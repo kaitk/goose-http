@@ -671,13 +671,27 @@ and bytes that arrive while no exchange waits wait in the kernel, not in a buffe
 loop's that someone must drain. The cost is the readiness pattern's: a `WAKE` may find
 nothing to read, so a handler treats `SOCKET_READY` as "try again".
 
-**Where it doesn't run yet.** The emulated ring and IOCP (`ConnectEx`) fail
-`wait_socket` with `ENOSYS`, and the exchange doesn't wait; io_uring runs it with a
+**Initial platform limits.** The emulated ring and IOCP (`ConnectEx`) initially failed
+`wait_socket` with `ENOSYS`, leaving the exchange running; io_uring runs it with a
 one-shot poll (2026-10-22, [io_uring cancels a socket's poll when its wait
 ends](#io_uring-cancels-a-sockets-poll-when-its-wait-ends)). The failure comes at the
 call, not at startup as for an h2c or TLS listener, since `serve` can't know whether a
 handler will call `wait_socket`. The blocking calls work on every platform, Windows included, where a Unix socket
 is `EAFNOSUPPORT`.
+
+**Emulated-ring readiness (2026-12-04).** The epoll/kqueue ring now implements the
+same `ring_bind`, `ring_socket`, and `ring_disarm` contracts as io_uring. A sparse
+table, allocated only when an outbound socket waits, associates each poller
+registration with an exchange key. Readiness removes the poller registration
+before queuing one completion. A completion keeps its index until the loop consumes
+it, so cancellation can make it stale without letting fd or table-slot reuse give
+it another wait's key. Teardown clears the calling thread's binding and releases
+the table. No field is added to an accepted connection or to `Reply`/`Config`.
+
+`outbound_loop` forces emulation for its HTTP/1.1 and h2c checks; `ring_readiness`
+exercises two sockets, cancellation before and after reporting, fd reuse, grouped
+disarm, rearming, peer closure and teardown. Linux is validated; macOS runtime
+validation is pending. IOCP still returns `ENOSYS`. No performance claim is made.
 
 **Names, in the blocking `connect` only (2026-10-22).** `http::connect` resolves a
 name with `getaddrinfo` in the shim, and tries its addresses in the resolver's order

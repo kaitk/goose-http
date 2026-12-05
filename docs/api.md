@@ -686,7 +686,7 @@ http::hangup(s);
 
 ### On the worker's loop
 
-A handler with state on `serve_epoll`, or on `serve` with io_uring, drives a socket
+A handler with state on `serve_epoll`, or on `serve` on Linux/macOS, drives a socket
 without blocking: the worker that
 asked owns it, and the exchange waits for it as it waits for mail
 ([answers that wait](#answers-that-wait)), so `Config.mail_slots` and
@@ -715,12 +715,12 @@ http::wait_socket(out, st.s, http::READABLE, 1000);
   the handler, until `s` is ready for `http::READABLE`, `http::WRITABLE`, or both, or
   for at most `ms`. The handler is then called with `WAKE`, whose `ev.tag` is
   `http::SOCKET_READY`, or with `TIMEOUT`. A message to the exchange's address ends the
-  wait too, as after `later`. Its `http::Error` is 0, or `ENOSYS` on `serve`'s
-  emulated ring and on IOCP, where the exchange doesn't wait and the handler answers.
+  wait too, as after `later`. Its `http::Error` is 0, or `ENOSYS` on IOCP,
+  where the exchange doesn't wait and the handler answers.
 - A wait that ends another way, by `TIMEOUT`, by mail, or at `CLOSED`, leaves the
   socket armed on epoll and kqueue: its event can still come as a `WAKE` with
   `SOCKET_READY` in the exchange's next wait, which the handler treats as "try again".
-  io_uring cancels the socket's poll as the wait ends, as the handler answers in the
+  io_uring and the emulated ring cancel the socket's poll as the wait ends, as the handler answers in the
   call that waited, and as an h2 stream that waits is reset or refused, so no such
   `WAKE` comes there, and a socket hung up then closes at once.
 - `SOCKET_READY` means the socket was ready: by the time the handler reads, it may not
@@ -738,8 +738,8 @@ http::wait_socket(out, st.s, http::READABLE, 1000);
   A socket kept between requests is read by whichever exchange waits on it next; the
   loop reads nothing of it meanwhile.
 
-`http::serve` watches sockets on io_uring only: on its emulation and on IOCP,
-`wait_socket` fails with `ENOSYS`, and only the blocking calls work.
+`http::serve` watches sockets on io_uring and on its epoll/kqueue emulation.
+On IOCP, `wait_socket` fails with `ENOSYS`, and only the blocking calls work.
 
 ### An HTTP client
 

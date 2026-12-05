@@ -286,6 +286,9 @@ int32_t urp_wait(int64_t h, ur_completions out, int32_t timeout_ms, int32_t batc
 void urp_destroy(int64_t h);
 int64_t urp_waker(int64_t h, uint64_t tag);
 int32_t urp_listeners(void);
+void urp_bind(int64_t h, uint64_t tag);
+uint64_t urp_socket(int64_t h, int32_t k);
+void urp_disarm(int64_t h, uint64_t key, uint64_t mask);
 
 /* From shim/shared.c: a gathered send's claim on its bytes. */
 struct shared_claim *shared_claim_take(const uint8_t *data, int64_t len);
@@ -1047,10 +1050,9 @@ static int32_t ur_arm(int32_t fd, uint32_t events, uint64_t key) {
 static void ur_disarm_bound(uint64_t key);
 
 /* Makes net_arm and net_disarm, on the calling thread, arm sockets on ring h,
-   with completions of tag, until h is destroyed. The emulation isn't bound,
-   and net_arm stays ENOSYS on it. */
+   with completions of tag, until h is destroyed. */
 void ur_bind(int64_t h, uint64_t tag) {
-    if (UR_EMULATED(h)) return;
+    if (UR_EMULATED(h)) { urp_bind(UR_POLL(h), tag); return; }
     struct ur *u = (struct ur *)(intptr_t)h;
     u->stag = tag;
     ur_bound = u;
@@ -1067,7 +1069,7 @@ static void ur_arm_free(struct ur *u, int32_t k) {
    and cancels its poll if it's still in the kernel, which holds the socket
    open until then. */
 void ur_disarm(int64_t h, uint64_t key, uint64_t mask) {
-    if (UR_EMULATED(h)) return;
+    if (UR_EMULATED(h)) { urp_disarm(UR_POLL(h), key, mask); return; }
     struct ur *u = (struct ur *)(intptr_t)h;
     if (!u->live) return;
     for (int32_t k = 0; k < u->narms; k++) {
@@ -1092,6 +1094,7 @@ static void ur_disarm_bound(uint64_t key) {
 /* The key of the armed socket whose completion had buf k, or 0 when it was
    disarmed since. Frees the record. */
 uint64_t ur_socket(int64_t h, int32_t k) {
+    if (UR_EMULATED(h)) return urp_socket(UR_POLL(h), k);
     struct ur *u = (struct ur *)(intptr_t)h;
     uint64_t key = u->arms[k].state == UR_ARM_REPORTED ? u->arms[k].key : 0;
     if (key) u->live--;

@@ -39,7 +39,8 @@ goose-postgres's blocking facade (its task 002) takes that socket as its transpo
 - [ ] Connect, read, write, and close work on epoll, io_uring, kqueue, and IOCP, each
       with a test (epoll, kqueue, and io_uring done, io_uring with a test of its
       stale poll and of a socket hung up at `TIMEOUT`, and each over h2c with a stream
-      reset while it waits; the emulated ring and IOCP fail with `ENOSYS`)
+      reset while it waits; the emulated ring is implemented and validated on
+      Linux, macOS runtime validation is pending, and IOCP fails with `ENOSYS`)
 - [x] A refused connection and a connect timeout reach the program as errors
 - [ ] A blocking socket for lanes, with a test, on Linux, macOS, and Windows (Linux and
       macOS pass; Windows's shim compiles, with Zig's MinGW target, but hasn't run)
@@ -99,8 +100,9 @@ On 2026-10-19, at Goose `dcc2747`, the pin:
 1. goose-postgres's task 002 builds its facade on the blocking calls (below), and task
    005 its pool on `wait_socket`.
 2. ~~io_uring~~: built 2026-10-22; see "io_uring" below.
-3. The emulated ring and IOCP: the emulation can arm its own epoll instance or kqueue
-   as `net_arm` does; IOCP needs `ConnectEx` and a zero-byte `WSARecv` for readability.
+3. IOCP needs `ConnectEx` and a zero-byte `WSARecv` for readability. The emulated
+   ring now arms its epoll/kqueue instance through the existing ring API
+   (2026-12-04); its Linux regressions pass and its macOS runtime run remains.
 4. ~~Name resolution in the blocking `connect`~~: built 2026-10-22, with `getaddrinfo`
    in each shim (`net_resolve`), its addresses tried in order. `test/run_tests.py`
    passed on macOS, and the branch's runs on Windows and on Linux in WSL passed
