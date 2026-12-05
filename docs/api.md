@@ -684,6 +684,11 @@ http::hangup(s);
 - `http::hangup(s)` closes the socket and sets `s.fd` to -1; it does nothing for a
   socket already closed.
 
+Partial writes, interrupted calls, and address retries use the same operation
+deadline. A zero timeout permits one immediate attempt; a negative timeout is
+unlimited. `http::deadline(ms)` saturates at the largest timestamp for a large
+positive timeout.
+
 ### On the worker's loop
 
 A handler with state on `serve_epoll`, or on `serve` with io_uring, drives a socket

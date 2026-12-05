@@ -152,6 +152,9 @@ fn connect(host: const u8[:], port: i64, ms: i64) -> Socket, Error {
     guard n > 0 else { return Socket { .. }, Error { call: "resolve", code: -n }; }
     var e = no_error();
     for i in n {
+        if (i > 0 || ms > 0) && until >= 0 && net_clock_ms() >= until {
+            return Socket { .. }, Error { call: "connect", code: ETIMEDOUT };
+        }
         let fd = net_connect(addrs[i * 16..i * 16 + 16], port as i32, 0);
         if fd < 0 {
             e = Error { call: "connect", code: -fd };
@@ -181,7 +184,10 @@ fn finish_connect(s: Socket, until: i64) -> Socket, Error {
 // without a limit does, or -ETIMEDOUT.
 fn recv(s: Socket, buf: u8[:], ms: i64) -> i64 {
     let until = deadline(ms);
+    var attempted = false;
     loop {
+        if attempted && until >= 0 && net_clock_ms() >= until { return -ETIMEDOUT; }
+        attempted = true;
         let n = net_recv(s.fd, buf);
         if n == -EINTR { continue; }
         guard n == -EAGAIN else { return n; }
@@ -196,7 +202,12 @@ fn recv(s: Socket, buf: u8[:], ms: i64) -> i64 {
 fn send_all(s: Socket, data: const u8[:], ms: i64) -> Error {
     let until = deadline(ms);
     var at = 0;
+    var attempted = false;
     while at < data.len {
+        if attempted && until >= 0 && net_clock_ms() >= until {
+            return Error { call: "send", code: ETIMEDOUT };
+        }
+        attempted = true;
         let n = net_send(s.fd, data[at..]);
         if n > 0 {
             at += n;
@@ -212,7 +223,11 @@ fn send_all(s: Socket, data: const u8[:], ms: i64) -> Error {
 }
 
 // The clock's time ms milliseconds from now, or -1 for no limit.
-fn deadline(ms: i64) -> i64 { if ms < 0 { -1 } else { net_clock_ms() + ms } }
+fn deadline(ms: i64) -> i64 {
+    if ms < 0 { return -1; }
+    let now = net_clock_ms();
+    return now + min(ms, 9223372036854775807 - now);
+}
 
 // Waits for s to be ready for events until the clock reaches until (-1: no
 // limit): the bits it's ready for, 0 once until has passed, or -code.
