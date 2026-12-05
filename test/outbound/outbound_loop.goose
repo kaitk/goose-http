@@ -8,7 +8,7 @@
 // that answers in the call that waited, over HTTP/1.1 or h2c, a stream reset
 // while it waits, and one refused 413 for its body while it waits, each hang
 // up a socket that the backend must see closed, as at TIMEOUT. On the
-// emulated ring, wait_socket fails with ENOSYS. The loops
+// forced emulated ring, the same readiness and cancellation contracts hold. The loops
 // listen on Unix sockets in the TMPDIR test/run_tests.py gives each run, so
 // parallel runs share no port.
 import std;
@@ -302,13 +302,10 @@ fn on_epoll(address: const u8[:], path: const u8[:]) {
     print(path, ": ", get(address, path));
 }
 
-// A route on serve's loop: on io_uring, answered as want says; on the
-// emulated ring, wait_socket's ENOSYS, or a refusal before it.
-fn on_ring(address: const u8[:], path: const u8[:], want: const u8[:], native: bool) {
+// A route on serve's loop must give the same answer as serve_epoll.
+fn on_ring(address: const u8[:], path: const u8[:], want: const u8[:]) {
     let got = get(address, path);
-    let ok = if native { got == want } else {
-        got == "HTTP/1.1 502 Bad Gateway: wait_socket ENOSYS" || got == "HTTP/1.1 502 Bad Gateway: connect refused"
-    };
+    let ok = got == want;
     if !ok { print("serve ", path, ": ", got); }
     print("serve ", path, ": ", ok);
 }
@@ -496,24 +493,23 @@ fn main() {
     let h2_got = on_h2(epoll_h2);
     print(h2_got[..h2_got.len - 1]);
     let ring = unix_address("ring.sock");
-    let rcfg = http::Config { address: ring, workers: 1, mail_slots: 16, max_waiting: 16, .. };
+    let rcfg = http::Config { address: ring, workers: 1, mail_slots: 16, max_waiting: 16, emulate_ring: true, .. };
     let r = thread_spawn(ring_worker, rcfg, ports);
-    let native = http::ring_probe() == 0;
-    on_ring(ring, "/ping", "HTTP/1.1 200 OK: pongpong", native);
-    on_ring(ring, "/large", "HTTP/1.1 200 OK: closed after \"4194304\"", native);
-    on_ring(ring, "/closes", "HTTP/1.1 200 OK: closed after \"\"", native);
-    on_ring(ring, "/refused", "HTTP/1.1 502 Bad Gateway: connect refused", native);
-    on_ring(ring, "/timeout", "HTTP/1.1 504 Gateway Timeout: connect timed out", native);
-    on_ring(ring, "/stale", "HTTP/1.1 200 OK: no stale wake", native);
-    on_ring(ring, "/hangup", "HTTP/1.1 200 OK: hung up", native);
-    on_ring(ring, "/ping", "HTTP/1.1 200 OK: pongpong", native);
-    on_ring(ring, "/answered", "HTTP/1.1 200 OK: answered", native);
-    on_ring(ring, "/ping", "HTTP/1.1 200 OK: pongpong", native);
+    on_ring(ring, "/ping", "HTTP/1.1 200 OK: pongpong");
+    on_ring(ring, "/large", "HTTP/1.1 200 OK: closed after \"4194304\"");
+    on_ring(ring, "/closes", "HTTP/1.1 200 OK: closed after \"\"");
+    on_ring(ring, "/refused", "HTTP/1.1 502 Bad Gateway: connect refused");
+    on_ring(ring, "/timeout", "HTTP/1.1 504 Gateway Timeout: connect timed out");
+    on_ring(ring, "/stale", "HTTP/1.1 200 OK: no stale wake");
+    on_ring(ring, "/hangup", "HTTP/1.1 200 OK: hung up");
+    on_ring(ring, "/ping", "HTTP/1.1 200 OK: pongpong");
+    on_ring(ring, "/answered", "HTTP/1.1 200 OK: answered");
+    on_ring(ring, "/ping", "HTTP/1.1 200 OK: pongpong");
     let ring_h2 = unix_address("ring_h2.sock");
     let r2 = thread_spawn(ring_worker, http::Config { address: ring_h2, h2c: true, workers: 1, mail_slots: 16,
-                                                      max_waiting: 16, max_body: H2_MAX_BODY, .. }, ports);
+                                                      max_waiting: 16, max_body: H2_MAX_BODY, emulate_ring: true, .. }, ports);
     let ring_got = on_h2(ring_h2);
-    let h2_ok = if native { ring_got == H2_WANT } else { find(ring_got, "ENOSYS") >= 0 };
+    let h2_ok = ring_got == H2_WANT;
     if !h2_ok { print(ring_got); }
     print("serve h2: ", h2_ok);
     http::stop();

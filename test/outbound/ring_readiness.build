@@ -1,0 +1,4 @@
+c_sources_linux = ["ring_readiness.c", "../../shim/net.c", "../../shim/uring.c", "../../shim/ring_epoll.c", "../../shim/mail.c", "../../shim/shared.c"];
+c_sources_macos = ["ring_readiness.c", "../../shim/kqueue.c", "../../shim/ring_epoll.c", "../../shim/mail.c", "../../shim/shared.c"];
+c_defines_macos = ["RING_EPOLL_ONLY"];
+c_libs_linux = ["uring"];

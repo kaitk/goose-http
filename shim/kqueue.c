@@ -675,6 +675,13 @@ int32_t net_poll(int32_t fd, uint32_t events, int32_t ms) {
 /* The kqueue of the loop the calling thread runs, which net_arm adds to:
    epoll_loop sets it while it runs, and -1 after. */
 static _Thread_local int32_t net_loop_kq = -1;
+static _Thread_local int32_t (*net_loop_arm)(int32_t, uint32_t, uint64_t);
+static _Thread_local void (*net_loop_disarm)(uint64_t);
+
+void net_loop_ring(int32_t (*arm)(int32_t, uint32_t, uint64_t), void (*disarm)(uint64_t)) {
+    net_loop_arm = arm;
+    net_loop_disarm = disarm;
+}
 
 void net_loop_bind(int32_t ep) {
     net_loop_kq = ep;
@@ -685,7 +692,7 @@ void net_loop_bind(int32_t ep) {
    socket ready already raises it at once. A filter not asked for is
    deleted. -ENOSYS on a thread that runs no kqueue loop. */
 int32_t net_arm(int32_t fd, uint32_t events, uint64_t tag) {
-    if (net_loop_kq < 0) return -net_err(ENOSYS);
+    if (net_loop_kq < 0) return net_loop_arm ? net_loop_arm(fd, events, tag) : -net_err(ENOSYS);
     struct kevent ch[2], res[2];
     uint16_t add = EV_ADD | EV_ONESHOT | EV_RECEIPT, del = EV_DELETE | EV_RECEIPT;
     EV_SET(&ch[0], fd, EVFILT_READ, events & NET_IN ? add : del, 0, 0, (void *)tag);
@@ -700,8 +707,8 @@ int32_t net_arm(int32_t fd, uint32_t events, uint64_t tag) {
     return 0;
 }
 
-/* Nothing to cancel: closing a socket deletes its filters. */
-void net_disarm(uint64_t tag) { (void)tag; }
+/* The emulated ring retires queued completions as well as its filters. */
+void net_disarm(uint64_t tag) { if (net_loop_disarm) net_loop_disarm(tag); }
 
 int32_t net_epoll_create(void) {
     int r = kqueue();

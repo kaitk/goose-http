@@ -80,8 +80,8 @@ extern "ur_give" fn ring_give(r: i64, buf: i32);
 extern "ur_waker" fn ring_waker(r: i64, tag: u64) -> i64;
 // Makes net_arm (wait_socket) on this thread arm sockets on ring r, until
 // it's destroyed: a socket's readiness completes with tag, and buf the
-// index ring_socket turns into net_arm's key. Only io_uring's ring takes
-// it: on the others net_arm stays ENOSYS, and these three do nothing.
+// index ring_socket turns into net_arm's key. io_uring and the epoll/kqueue
+// emulation take it; on IOCP net_arm stays ENOSYS.
 extern "ur_bind" fn ring_bind(r: i64, tag: u64);
 // The key of the socket whose completion had buf k, or 0 for none: it was
 // disarmed after its completion was queued.

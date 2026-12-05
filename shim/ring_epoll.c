@@ -29,6 +29,7 @@
 /* Linux's errno values, which the net_* calls return on every platform, and
    src's ring.goose and sys.goose name. */
 #define RP_EINTR 4
+#define RP_EINVAL 22
 #define RP_EAGAIN 11
 #define RP_ENOMEM 12
 #define RP_ENOSYS 38
@@ -54,6 +55,7 @@
 /* Listener k's epoll tag, and the waker's. A connection's is its fd. */
 #define RP_LISTENER(k) (UINT64_MAX - (uint64_t)(k))
 #define RP_WAKER (UINT64_MAX - RP_LISTENERS)
+#define RP_ARMED (UINT64_C(1) << 63)
 
 /* The layouts shared with Goose, packed as Goose packs them (spec C.2): a
    u8[:], http::PollEvent, http::Completion, and slices of the last two. */
@@ -80,6 +82,7 @@ int32_t net_epoll_wait(int32_t ep, rp_events out, int32_t timeout_ms);
 int64_t net_waker(int32_t ep, uint64_t tag);
 int64_t net_sendfile(int32_t s, int64_t fd, int64_t off, int64_t len);
 void net_file_close(int64_t fd);
+void net_loop_ring(int32_t (*arm)(int32_t, uint32_t, uint64_t), void (*disarm)(uint64_t));
 
 /* From shim/shared.c: a gathered send's claim on its bytes. */
 struct shared_claim *shared_claim_take(const uint8_t *data, int64_t len);
@@ -134,6 +137,13 @@ struct rp_listener {
     uint8_t added, accepting, acceptable;
 };
 
+enum { RP_ARM_FREE, RP_ARM_WAITING, RP_ARM_REPORTED, RP_ARM_STALE };
+struct rp_arm {
+    uint64_t key;
+    int32_t fd, next;
+    uint8_t state;
+};
+
 struct rp {
     int32_t ep;
     unsigned char *bufs;
@@ -152,7 +162,93 @@ struct rp {
     int32_t err;                    /* -ENOMEM once the bookkeeping ran out, for ur_wait */
     struct rp_send *small[RP_CLASSES], *big;  /* sent records, to reuse */
     uint32_t kept;                  /* the bytes of big's records */
+    struct rp_arm *arms;            /* outbound waits, allocated only on use */
+    int32_t narms, caparms, freearm, livearms;
+    uint64_t stag;
 };
+
+static _Thread_local struct rp *rp_bound;
+
+static void rp_arm_free(struct rp *u, int32_t k) {
+    u->arms[k].state = RP_ARM_FREE;
+    u->arms[k].next = u->freearm - 1;
+    u->freearm = k + 1;
+}
+
+static void rp_arm_drop(struct rp *u, int32_t k) {
+    struct rp_arm *a = &u->arms[k];
+    if (a->state == RP_ARM_WAITING) {
+        net_epoll_ctl(u->ep, RP_CTL_DEL, a->fd, 0, 0);
+        rp_arm_free(u, k);
+    } else {
+        /* A queued completion still owns the index until RP(socket). */
+        a->state = RP_ARM_STALE;
+    }
+    u->livearms--;
+}
+
+static int32_t rp_arm(int32_t fd, uint32_t events, uint64_t key) {
+    struct rp *u = rp_bound;
+    if (fd < 0) return -RP_EINVAL;
+    /* Replacing a wait, including after fd reuse, retires its old key. */
+    for (int32_t k = 0; k < u->narms; k++)
+        if ((u->arms[k].state == RP_ARM_WAITING || u->arms[k].state == RP_ARM_REPORTED) &&
+            u->arms[k].fd == fd)
+            rp_arm_drop(u, k);
+    int32_t k;
+    if (u->freearm) {
+        k = u->freearm - 1;
+        u->freearm = u->arms[k].next + 1;
+    } else {
+        if (u->narms == u->caparms) {
+            if (u->caparms > INT32_MAX / 2) return -RP_ENOMEM;
+            int32_t cap = u->caparms ? u->caparms * 2 : 16;
+            struct rp_arm *a = realloc(u->arms, (size_t)cap * sizeof *a);
+            if (!a) return -RP_ENOMEM;
+            u->arms = a;
+            u->caparms = cap;
+        }
+        k = u->narms++;
+    }
+    uint32_t watch = (events & (RP_IN | RP_OUT)) | RP_RDHUP;
+    int32_t r = net_epoll_ctl(u->ep, RP_CTL_ADD, fd, watch, RP_ARMED | (uint32_t)k);
+    if (r < 0) { rp_arm_free(u, k); return r; }
+    u->arms[k] = (struct rp_arm){ .key = key, .fd = fd, .state = RP_ARM_WAITING };
+    u->livearms++;
+    return 0;
+}
+
+void RP(disarm)(int64_t h, uint64_t key, uint64_t mask) {
+    struct rp *u = (struct rp *)(intptr_t)h;
+    if (!u->livearms) return;
+    for (int32_t k = 0; k < u->narms; k++) {
+        struct rp_arm *a = &u->arms[k];
+        if ((a->state == RP_ARM_WAITING || a->state == RP_ARM_REPORTED) &&
+            ((a->key ^ key) & mask) == 0)
+            rp_arm_drop(u, k);
+    }
+}
+
+static void rp_disarm_bound(uint64_t key) {
+    RP(disarm)((int64_t)(intptr_t)rp_bound, key, UINT64_MAX);
+}
+
+void RP(bind)(int64_t h, uint64_t tag) {
+    rp_bound = (struct rp *)(intptr_t)h;
+    rp_bound->stag = tag;
+    net_loop_ring(rp_arm, rp_disarm_bound);
+}
+
+uint64_t RP(socket)(int64_t h, int32_t k) {
+    struct rp *u = (struct rp *)(intptr_t)h;
+    if (k < 0 || k >= u->narms) return 0;
+    struct rp_arm *a = &u->arms[k];
+    if (a->state != RP_ARM_REPORTED && a->state != RP_ARM_STALE) return 0;
+    uint64_t key = a->state == RP_ARM_REPORTED ? a->key : 0;
+    if (a->state == RP_ARM_REPORTED) u->livearms--;
+    rp_arm_free(u, k);
+    return key;
+}
 
 static struct rp_send *rp_send_alloc(struct rp *u, int64_t len) {
     struct rp_send *s = NULL;
@@ -502,11 +598,6 @@ int64_t RP(waker)(int64_t h, uint64_t tag) {
 /* There's no io_uring to probe for: the ring is always this emulation. */
 int32_t ur_probe(void) { return -RP_ENOSYS; }
 
-/* net_arm arms no socket on the emulation: shim/kqueue.c's stays ENOSYS on
-   it. */
-void ur_bind(int64_t h, uint64_t tag) {}
-uint64_t ur_socket(int64_t h, int32_t k) { return 0; }
-void ur_disarm(int64_t h, uint64_t key, uint64_t mask) {}
 #endif
 
 void RP(take)(int64_t h, int32_t buf, int64_t off, rp_bytes dst) {
@@ -652,6 +743,15 @@ int32_t RP(wait)(int64_t h, rp_completions out, int32_t timeout_ms, int32_t batc
             rp_emit(u, out, &n, u->wtag, 0, -1, 1, 0);
             continue;
         }
+        if (evs[i].tag & RP_ARMED) {
+            uint64_t k = evs[i].tag & ~RP_ARMED;
+            if (k >= (uint64_t)u->narms || u->arms[k].state != RP_ARM_WAITING) continue;
+            struct rp_arm *a = &u->arms[k];
+            net_epoll_ctl(u->ep, RP_CTL_DEL, a->fd, 0, 0);
+            a->state = RP_ARM_REPORTED;
+            rp_emit(u, out, &n, u->stag, (int32_t)evs[i].events, (int32_t)k, 0, 0);
+            continue;
+        }
         int32_t fd = (int32_t)evs[i].tag;
         struct rp_fd *f = &u->fds[fd];
         if (!f->added) continue;
@@ -666,6 +766,7 @@ int32_t RP(wait)(int64_t h, rp_completions out, int32_t timeout_ms, int32_t batc
 /* Tears the ring down, with the sends still queued on it. */
 void RP(destroy)(int64_t h) {
     struct rp *u = (struct rp *)(intptr_t)h;
+    if (rp_bound == u) { rp_bound = NULL; net_loop_ring(NULL, NULL); }
     for (uint32_t fd = 0; fd < u->nfds; fd++) {
         struct rp_send *s = u->fds[fd].sends;
         while (s) {
@@ -694,5 +795,6 @@ void RP(destroy)(int64_t h) {
     free(u->fds);
     free(u->ready);
     free(u->done);
+    free(u->arms);
     free(u);
 }
