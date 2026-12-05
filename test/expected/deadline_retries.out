@@ -1,0 +1,5 @@
+partial writes and interrupted calls stop at the deadline
+unlimited calls retry until completion
+zero timeout allows one immediate attempt; empty sends need none
+large deadlines saturate without becoming unlimited
+address retries share the connection deadline
