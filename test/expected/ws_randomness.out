@@ -1,0 +1,7 @@
+handshake nonce uses all 16 supplied bytes
+entropy failure prevents the opening connection
+data and empty control frames use fresh four-byte masks
+text, binary and close failures send no bytes and close the socket
+automatic pong failure closes without an unmasked reply
+automatic close reply reports entropy failure
+protocol close reports entropy failure

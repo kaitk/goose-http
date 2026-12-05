@@ -864,6 +864,10 @@ The opening request has no extension field. It does not offer permessage-deflate
 A frame with an RSV bit set fails the connection. A frame from the server must be
 unmasked. Text is checked as UTF-8.
 
+The opening nonce and each frame's mask come directly from the OS's secure random
+bytes. If the OS cannot supply them, the call fails with `random`/`EIO` without
+sending the affected handshake or frame. A frame's failure closes its connection.
+
 A failure is an `http::Error`. `call` names the step. A `frame` or `text` failure
 first sends the server a Close with 1002, 1007, or 1009, and a Close from the server
 is answered with its code.
@@ -873,6 +877,7 @@ is answered with its code.
 | `url` | The URL is not `ws://` or `wss://` with a host |
 | `resolve`, `connect`, `send`, `recv` | The socket failed, with its code, as [on a thread without a loop](#on-a-thread-without-a-loop) |
 | `tls` | The TLS handshake failed, or a TLS record did. `tls::error_text()` says why |
+| `random` | The OS could not supply secure random bytes; code is `EIO` |
 | `handshake` | The reply is not 101, `Sec-WebSocket-Accept` does not match, or the reply names an extension |
 | `frame` | A frame breaks RFC 6455, or a message is longer than `limit` |
 | `text` | Text is not UTF-8 |

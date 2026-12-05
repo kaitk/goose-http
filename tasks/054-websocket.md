@@ -3,6 +3,27 @@
 Status: done on the branch `websocket` (asked for 2026-10-19); HttpArena's benchmark
 runs of the three echo profiles are still to run.
 
+## Client randomness (2026-12-04)
+
+The optional client takes its 16-byte opening nonce and each four-byte frame mask
+from Goose's OS-random byte API. A general-purpose PRNG seeded with `random_seed`
+does not have that contract: the seed API can fall back to noncryptographic inputs.
+The official pin moves to v2026.5, which supplies `random_bytes`, in a separate
+commit. A failed entropy request returns `random`/`EIO` without sending the affected
+handshake or frame; frame failures close the socket.
+
+`test/client/ws_randomness.goose` supplies known bytes and a failure in the test's
+namespace. It checks all 16 nonce bytes, fresh masks on data and empty control
+frames, and failures during text, binary, Close, automatic Pong and automatic
+Close operations, including the Close sent for a protocol error.
+`ws_client` separately exercises the real OS source over ws and wss.
+
+- [x] Linux: deterministic randomness and failure tests at O0 and O2.
+- [x] Linux release-pin stages: package tests, JIT, drain, HTTP/TLS, h2spec,
+      echo and examples. HTTP/TLS and h2spec cover io_uring, its epoll fallback,
+      direct descriptors and standalone epoll; examples run on isolated loopback.
+- [ ] Run the release-pin checks on macOS and Windows.
+
 WebSocket (RFC 6455) in goose-http, over the upgrade that already hands an upgraded
 connection's bytes to the program (`http::upgrade`, `docs/api.md`). HttpArena's three
 echo profiles score on a board of their own (goose-rest's task 047).

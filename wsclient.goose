@@ -63,7 +63,7 @@ fn wsc_error(call: const u8[:]) -> Error { Error { call: call, code: EINVAL } }
 // Opens url, ws:// or wss://, and finishes the opening handshake, with s's
 // ms, deadline, via, and TLS context, which stays s's to free. An Error
 // whose call is "url", "resolve", "connect", "send", "recv", "tls", or
-// "handshake".
+// "handshake", or "random" (EIO if the OS cannot supply randomness).
 fn ws_client_connect(s: const Session&, url: const u8[:]) -> WsClient, Error {
     var w = WsClient { session: Session { ms: s.ms, deadline: s.deadline, via: s.via, ctx: s.ctx, .. }, .. };
     // parse_url's slices point at rewritten, which stays live through the
@@ -80,13 +80,14 @@ fn ws_client_connect(s: const Session&, url: const u8[:]) -> WsClient, Error {
     }
     let u, ok = parse_url(rewritten);
     guard ok else { return w, wsc_error("url"); }
+    let key, random_ok = wsc_key();
+    guard random_ok else { return w, Error { call: "random", code: EIO }; }
     let opened = open(w.session, u);
     guard opened.code == 0 else {
         wsc_hangup(w);
         return w, opened;
     }
 
-    let key = wsc_key();
     var req: u8[>..] = [];
     req.append("GET ");
     req.append(u.target);
@@ -144,9 +145,10 @@ fn ws_client_recv(w: WsClient&) -> WsMessage, Error {
         if op == WS_CLOSE {
             guard payload.len != 1 else { return WsMessage { .. }, wsc_fail(w, "frame", WS_PROTOCOL_ERROR); }
             let code = if payload.len == 0 { 1005 } else { (payload[0] as i64) << 8 | payload[1] };
-            // The peer may have gone already, so a failed answer isn't reported.
-            wsc_send_frame(w, WS_CLOSE, payload[..min(payload.len, 2)]);
+            // The peer may have gone already, so a transport failure isn't reported.
+            let answered = wsc_send_frame(w, WS_CLOSE, payload[..min(payload.len, 2)]);
             wsc_hangup(w);
+            if answered.call == "random" { return WsMessage { .. }, answered; }
             return WsMessage { .. }, Error { call: "close", code: code };
         }
         if op == WS_CONTINUATION {
@@ -216,7 +218,8 @@ fn ws_client_close(w: WsClient&) -> Error {
 fn wsc_fail(w: WsClient&, call: const u8[:], code: i32) -> Error {
     if w.phase == WscLife.Open {
         var body: u8[2] = [(code >> 8) as! u8, code as! u8];
-        wsc_send_frame(w, WS_CLOSE, body);
+        let sent = wsc_send_frame(w, WS_CLOSE, body);
+        if sent.call == "random" { return sent; }
     }
     wsc_hangup(w);
     return wsc_error(call);
@@ -235,20 +238,14 @@ fn wsc_drop(w: WsClient&, e: Error) -> Error {
 }
 
 // 16 random bytes, base64, the opening key (RFC 6455 §4.1).
-fn wsc_key() -> u8[..24] {
-    var r = rng { random_seed() };
+fn wsc_key() -> u8[..24], bool {
     var raw: u8[16] = [0; 16];
-    let a = rand_u64(r);
-    let b = rand_u64(r);
-    for i in 8 {
-        raw[i] = (a >> (8 * i)) as! u8;
-        raw[8 + i] = (b >> (8 * i)) as! u8;
-    }
+    guard random_bytes(raw) else { return "", false; }
     var text: u8[>..] = [];
     base64::encode(text, raw);
     var key: u8[..24] = [];
     key.append(text[..min(text.len, 24)]);
-    return key;
+    return key, true;
 }
 
 fn wsc_token(value: const u8[:], want: const u8[:]) -> bool {
@@ -311,9 +308,7 @@ fn wsc_send_frame(w: WsClient&, op: u8, data: const u8[:]) -> Error {
     guard w.phase == WscLife.Open || w.phase == WscLife.Closing else { return wsc_error("send"); }
     guard op >= WS_CLOSE || data.len <= w.limit else { return wsc_error("frame"); }
     var mask: u8[4] = [0; 4];
-    var r = rng { random_seed() };
-    let bits = rand_u64(r);
-    for i in 4 { mask[i] = (bits >> (8 * i)) as! u8; }
+    guard random_bytes(mask) else { return wsc_drop(w, Error { call: "random", code: EIO }); }
     var frame: u8[>..] = [];
     frame.push(0x80 | op);
     let n = data.len;
