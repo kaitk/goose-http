@@ -351,7 +351,8 @@ in `bench/results/httparena-2026-10-20-tls-v0.0.2-Tiamat/`.
    486-523 before, and the rate 1.67-1.70 M against 1.61-1.69 M requests per
    second.
 
-   One check is pending, on the desktop (2026-10-20):
+   One check was pending, on the desktop (2026-10-20), and is done (2026-12-10,
+   below: no gain, and the change was dropped):
    - The TLS receive path's copy of the decrypted bytes from `plain` into `rbuf`,
      measured on json-tls, before anyone decrypts into `rbuf` directly.
 
@@ -383,12 +384,40 @@ in `bench/results/httparena-2026-10-20-tls-v0.0.2-Tiamat/`.
    cell has two after runs. The Mac slept on battery from about 19:45 that evening;
    these rounds ran from 20:20 to 20:39, after it.
 
-   Still to run, on the desktop: the same comparison on a quiet machine,
-   `7bb023a6^` against `7bb023a6`, alternated, three rounds each, from a detached
-   checkout of each commit in WSL2 (`docs/development.md`, "WSL2 on Windows"), with
-   `FRAMEWORKS=goose PROFILES="json-tls baseline-h2" RUNS=1 bench/httparena.sh run`
-   and the script's default CPUs, as "Measured" above ran; then keep or drop the
-   change on that spread.
+   **Measured on the desktop, and dropped** (2026-12-10, 21:31-21:57 EET): the same
+   comparison on a quiet machine. Tiamat, a Ryzen 7 5800X3D (8 cores, 16 threads),
+   Ubuntu 26.04.1 in WSL2 (kernel `6.18.58.1-microsoft-standard-WSL2`), Docker
+   Desktop 29.8.2; a detached checkout each of `1a1d3aa0` (`7bb023a6^`) and
+   `7bb023a6` in a clone on WSL's own filesystem, each running `FRAMEWORKS=goose
+   PROFILES="json-tls baseline-h2" RUNS=1 bench/httparena.sh run` with a private
+   `CACHE`, alternated, before then after, three rounds: HttpArena `58f6174`, the
+   server on CPUs 0-3 (4 workers; the image prints `uring loop` with no emulated
+   ring), the load generators in Docker on CPUs 4-15 with 4 threads, 5 s a run.
+   `env.txt` names each commit, clean, and the same kernel. WSL's 1-minute load was
+   under 1 before each round and Windows' background took about 5% of the CPUs. No
+   request failed or got a non-2xx. The harness's best rate per run, rounds 1, 2, 3:
+
+   | Profile | Connections | Before | After |
+   |---|---:|---|---|
+   | json-tls | 4,096 | 172.6 K, 175.9 K, 191.7 K | 170.5 K, 175.2 K, 192.4 K |
+   | baseline-h2 | 256 | 4.74 M, 4.98 M, 5.35 M | 5.21 M, 5.19 M, 5.41 M |
+   | baseline-h2 | 1,024 | 4.91 M, 4.57 M, 5.06 M | 4.31 M, 4.68 M, 5.10 M |
+
+   json-tls's median is 175.2 K against 175.9 K (-0.4%), and each round's pair is
+   within 1.2%; the Mac's +7% doesn't hold. baseline-h2 is unchanged within the
+   spread. Memory was 69-73 MiB on json-tls and 20 and 45 MiB on baseline-h2 in both.
+   Both builds rose each round alike. The server used only 152-214% of its 4 CPUs on
+   json-tls, so the load generator's 4 threads likely set the rate, and a saving
+   would show as server CPU rather than rate; it doesn't: from the harness's CPU
+   figures, 8.8, 10.9, and 11.0 µs of server CPU a request before, against 11.3,
+   12.1, and 11.1 after.
+
+   So the change went: a speed-only change with no gain beyond the spread
+   (`agents/benchmarks.md`), reverted on `main` with an inverse commit. It cost 8
+   lines each in `tls.goose` and `uring.goose`, and bought nothing measurable here.
+   Don't propose again decrypting through `t.wire` and appending, or `net_copy` for
+   the ring's receives, without a profile that shows the copy, measured where the
+   load generator doesn't cap json-tls.
 5. Windows: goose-tls hasn't been built there; `test/tls/` and `examples/tls` are
    skipped, and `server/server_epoll.goose`'s typecheck in `scripts/test.sh` now
    fetches goose-tls there too (untried).
