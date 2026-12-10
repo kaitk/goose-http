@@ -219,8 +219,14 @@ stops there. The same tree passes in Ubuntu 26.04, so test in a 26.04 image
   `TIME_WAIT`. The second run's `many` then fails with `Can't assign requested address`
   or a connect timeout, on any loop (2026-10-19). Run one suite at a time, or wait 30 s
   after the other's `many`; a distinct `PORT` doesn't help.
-- `kern.ipc.somaxconn` defaults to 128, limiting the listen backlog. The tests pass
-  there; `sudo sysctl kern.ipc.somaxconn=4096` raises it until reboot.
+- `kern.ipc.somaxconn` defaults to 128 and caps every listen backlog, whatever the
+  server asks for; `sudo sysctl kern.ipc.somaxconn=4096` raises it until reboot. A
+  burst of connects past it fails while the server is short of CPU: `many` opening all
+  10,000 at once failed on the 3-CPU CI runner with a connect timeout (2026-12-10),
+  as macOS 26.7 there drops a SYN to a full backlog (`net.inet.tcp.syncookie` is 0),
+  and locally under CPU load, one worker or four, with `Connection reset by peer`. So
+  `many` keeps at most 100 clients waiting on the server, and still holds all 10,000
+  open at the end.
 - macOS 27.2 answers a SYN to a full listen backlog with a SYN cookie
   (`net.inet.tcp.syncookie` is 1), so the connect completes and the connection is then
   reset, where Linux drops the SYN and the connect times out (2026-12-10). The outbound

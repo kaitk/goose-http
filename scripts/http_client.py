@@ -1239,23 +1239,27 @@ def emfile(port, n):
 
 
 def many(port, n):
-    async def client(i):
-        reader, writer = await asyncio.open_connection(HOST, port)
-        path = b"/json" if i % 2 else b"/plaintext"
-        writer.write(request(path) * 4)
-        await writer.drain()
-        for _ in range(4):
-            head = await reader.readuntil(b"\r\n\r\n")
-            # The reason phrase means nothing (RFC 9112 §4), and servers differ in it.
-            if head.split(b" ", 2)[:2] != [b"HTTP/1.1", b"200"]:
-                fail(f"client {i}: {head[:40]!r}")
-            length = [l for l in head.split(b"\r\n") if l.lower().startswith(b"content-length:")]
-            await reader.readexactly(int(length[0].split(b":")[1]))
+    async def client(i, slots):
+        async with slots:
+            reader, writer = await asyncio.open_connection(HOST, port)
+            path = b"/json" if i % 2 else b"/plaintext"
+            writer.write(request(path) * 4)
+            await writer.drain()
+            for _ in range(4):
+                head = await reader.readuntil(b"\r\n\r\n")
+                # The reason phrase means nothing (RFC 9112 §4), and servers differ in it.
+                if head.split(b" ", 2)[:2] != [b"HTTP/1.1", b"200"]:
+                    fail(f"client {i}: {head[:40]!r}")
+                length = [l for l in head.split(b"\r\n") if l.lower().startswith(b"content-length:")]
+                await reader.readexactly(int(length[0].split(b":")[1]))
         return writer
 
     async def run():
-        # All connections open at once before any closes.
-        writers = await asyncio.gather(*(client(i) for i in range(n)))
+        # All connections open at once before any closes. At most 100 wait on
+        # the server at a time, so the listen backlog can't fill: macOS caps it
+        # at kern.ipc.somaxconn, 128 by default, and fails a connect past it.
+        slots = asyncio.Semaphore(100)
+        writers = await asyncio.gather(*(client(i, slots) for i in range(n)))
         for w in writers:
             w.close()
 
