@@ -26,7 +26,8 @@ repeat that hits, a block that misses by a byte, by its version, or by a field m
 blocks refused after an accepted one, the limits, and pipelined repeats in one read.
 `fuzz_request` forgets the memo before each input, so an input repeats on its own, and
 parses each accepted head twice, the second time from the memo, asserting the same
-request.
+request. It ran 16.1 M inputs in 10 minutes from `fuzz/seeds/request` on Tiamat (below),
+with clang's libFuzzer, and found nothing.
 
 `bench/gate.sh f0de85d4 c8a5a777`: Tiamat, an AMD Ryzen 7 5800X3D, WSL2 kernel
 6.18.58.1, Ubuntu-26.04, Docker 29.8.2, the gate's `ubuntu:26.04` container. User
