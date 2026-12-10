@@ -1,0 +1,5 @@
+binary, 1920 cases, 0 wrong
+fragments, 499 cases, 0 wrong
+text, valid, 2530 cases, 0 wrong
+text, invalid, 420 cases, 0 wrong
+text, fragments, 160 cases, 0 wrong

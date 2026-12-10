@@ -285,7 +285,7 @@ fn ws_frames<F>(src: const u8[:], ws: WebSocket&, out: Reply, payload: u8[>..]&)
         // After a Close is sent, only the client's Close matters (§5.5.1).
         if ws.closing && op != WS_CLOSE { continue; }
         payload.resize(n, 0);
-        for b, i in body { payload[i] = b ^ mask[i & 3]; }
+        ws_unmask(payload, body, mask);
         if op == WS_PING {
             ws_frame(out, WS_PONG, payload);
         } else if op == WS_CLOSE {
@@ -323,6 +323,43 @@ fn ws_frames<F>(src: const u8[:], ws: WebSocket&, out: Reply, payload: u8[>..]&)
         }
     }
     return at;
+}
+
+// The eight bytes at s[i..] as a little-endian word; the C compiler merges the
+// loads into one.
+checkfree inline fn ws_load(s: const u8[:], i: i64) -> u64 {
+    assert(i >= 0 && i <= s.len - 8);
+    return s[i] | (s[i + 1] as u64) << 8 | (s[i + 2] as u64) << 16 | (s[i + 3] as u64) << 24 |
+           (s[i + 4] as u64) << 32 | (s[i + 5] as u64) << 40 | (s[i + 6] as u64) << 48 | (s[i + 7] as u64) << 56;
+}
+
+checkfree inline fn ws_store(s: u8[:], i: i64, w: u64) {
+    assert(i >= 0 && i <= s.len - 8);
+    s[i] = w as! u8;
+    s[i + 1] = (w >> 8) as! u8;
+    s[i + 2] = (w >> 16) as! u8;
+    s[i + 3] = (w >> 24) as! u8;
+    s[i + 4] = (w >> 32) as! u8;
+    s[i + 5] = (w >> 40) as! u8;
+    s[i + 6] = (w >> 48) as! u8;
+    s[i + 7] = (w >> 56) as! u8;
+}
+
+// dst = src with the four-byte mask applied from its start (§5.3), eight
+// bytes at a step.
+fn ws_unmask(dst: u8[:], src: const u8[:], mask: const u8[:]) {
+    assert(dst.len == src.len && mask.len == 4);
+    let m32 = mask[0] | (mask[1] as u64) << 8 | (mask[2] as u64) << 16 | (mask[3] as u64) << 24;
+    let m = m32 | m32 << 32;
+    var i = 0;
+    while i <= src.len - 8 {
+        ws_store(dst, i, ws_load(src, i) ^ m);
+        i += 8;
+    }
+    while i < src.len {
+        dst[i] = src[i] ^ mask[i & 3];
+        i++;
+    }
 }
 
 // Sends a message, op WS_TEXT or WS_BINARY, in one frame. Text must be UTF-8.
