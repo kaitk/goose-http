@@ -4,6 +4,13 @@ What each tag adds. Each release names the Goose compiler it was built and teste
 
 ## Unreleased
 
+Changed:
+
+- An h2 connection reuses the HPACK block of a response head with the same bytes as its
+  last, and the decoding of a request block with the same bytes as its last, while the
+  table is as that block left it. An h2c request on one connection takes half the
+  instructions it did (task 014.01, "Reused blocks").
+
 Fixed:
 
 - A WebSocket holding part of a message is promised the bytes it holds of the gather
