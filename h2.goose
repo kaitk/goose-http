@@ -33,6 +33,9 @@ let H2_RESET_RATE = 32;
 // Streams this side reset lately, whose frames in flight are ignored
 // rather than taken for a closed stream's (§5.1).
 let H2_RECENT_RESETS = 16;
+// The longest response head, and its block, that h2_head keeps for reuse.
+let H2_REPLAY_HEAD = 256;
+let H2_REPLAY_BLOCK = 64;
 
 // An h2c connection: its pool element, which the loop's slot points to
 // (EpollConn.h2).
@@ -79,6 +82,12 @@ struct H2Conn {
     // scheduler's turn starts.
     streams: i32[..H2_STREAM_CAP] = [],
     turn: i64 = 0,
+    // The last response head whose block left enc as it found it, with the
+    // block and enc.changes then: a head of the same bytes takes the block
+    // while the count holds (h2_head).
+    replay_head: u8[..H2_REPLAY_HEAD] = [],
+    replay_block: u8[..H2_REPLAY_BLOCK] = [],
+    replay_changes: i64 = -1,
 }
 
 // A stream, in the stream pool: its exchange, and what its frames left.
@@ -312,6 +321,31 @@ fn h2_head_block(enc: HpackTable&, fb: u8[>..]&, text: u8[:]) -> i64 {
     return size;
 }
 
+// h2_head_block through h.enc, but a head of the same bytes as the one h
+// kept takes the kept block, while enc is as that block left it.
+fn h2_head(h: H2Conn&, fb: u8[>..]&, text: u8[:]) -> i64 {
+    let n = h.replay_head.len;
+    if n > 0 && h.enc.changes == h.replay_changes && text.len >= n && text[..n] == h.replay_head {
+        fb.append(h.replay_block);
+        return n;
+    }
+    // Copied before h2_head_block lowercases the names in text.
+    h.replay_head.clear();
+    h.replay_head.append(text[..min(text.len, H2_REPLAY_HEAD)]);
+    let changes = h.enc.changes;
+    let mark = fb.len;
+    let size = h2_head_block(h.enc, fb, text);
+    if size < 0 || size > H2_REPLAY_HEAD || h.enc.changes != changes || fb.len - mark > H2_REPLAY_BLOCK {
+        h.replay_head.clear();
+        return size;
+    }
+    h.replay_head.resize(size);
+    h.replay_block.clear();
+    h.replay_block.append(fb[mark..]);
+    h.replay_changes = changes;
+    return size;
+}
+
 // Answers what connection c, an h2c one in slot, has in rbuf[..rlen], into
 // wbuf, as answer does for HTTP/1.1, and moves the rest of rbuf to its
 // front: frames in, the handler called for each stream's events, and the
@@ -485,7 +519,7 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
         }
         if st.head.len == 0 {
             bfb.clear();
-            let size = h2_head_block(h.enc, bfb, bytes);
+            let size = h2_head(h, bfb, bytes);
             if size >= 0 {
                 head_done(k, bytes[size..], ended);
                 return;

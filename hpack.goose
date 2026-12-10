@@ -57,6 +57,10 @@ struct HpackTable {
     // size update; low is the smallest it went to in between (§4.2).
     update: bool = false,
     low: i64 = HPACK_TABLE_SIZE,
+    // Counts the changes to the entries, to max, and to the size updates
+    // owed: while it holds, the same fields code to the same bytes, so a
+    // block that left it as it was may be reused.
+    changes: i64 = 0,
     first: i64 = 0,
     count: i64 = 0,
     start: i64 = 0,
@@ -165,6 +169,7 @@ fn hpack_evict(t: HpackTable&) {
 // Sets the table's maximum size, evicting the oldest entries that no longer
 // fit (§4.3).
 fn hpack_resize(t: HpackTable&, max: i64) {
+    t.changes++;
     t.max = max;
     while t.size > t.max { hpack_evict(t); }
 }
@@ -184,6 +189,7 @@ fn hpack_add(t: HpackTable&, name: const u8[:], value: const u8[:], named: bool)
 }
 
 fn hpack_put(t: HpackTable&, name: const u8[:], value: const u8[:]) {
+    t.changes++;
     let need = HPACK_ENTRY_OVERHEAD + name.len + value.len;
     if need > t.max {
         while t.count > 0 { hpack_evict(t); }
@@ -471,6 +477,7 @@ fn hpack_begin(t: HpackTable&, out: u8[>..]&) {
     guard t.update;
     if t.low < t.max { hpack_int(out, 0x20, 5, t.low); }
     hpack_int(out, 0x20, 5, t.max);
+    t.changes++;
     t.update = false;
     t.low = HPACK_TABLE_SIZE;
 }
