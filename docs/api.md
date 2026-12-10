@@ -914,7 +914,7 @@ and every worker then reads: one copy for the process
 
   ```rust
   struct Item { id: i64, price: i64, stock: i32 }
-  extern "app_item_read" fn item_read(id: i64, i: i64, out: Item&) -> i32;
+  extern fn item_read(id: i64, i: i64, out: Item&) -> i32 = "app_item_read";
   let item, ok = http::store_record<Item>(items, i, item_read);
   ```
 

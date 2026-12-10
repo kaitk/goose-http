@@ -866,7 +866,7 @@ fn answer<S, H, ROOM, C>(c: C&, rbuf: u8[:], rlen: i64, wbuf: u8[>..]&, common: 
         guard settle() else { break; }
     }
     let rest = rlen - off;
-    if rest > 0 && off > 0 { copy_into(rbuf[..rest], rbuf[off..rlen]); }
+    if rest > 0 && off > 0 { copy_from(rbuf[..rest], rbuf[off..rlen]); }
     return rest, done, full;
 }
 
@@ -979,7 +979,7 @@ fn gather_piece(g: Gather&, data: const u8[:]) -> bool {
         g.at = gathered.index_of(run[0]);
         g.cap = cap;
     }
-    copy_into(gathered[g.at + g.len..g.at + n], data);
+    copy_from(gathered[g.at + g.len..g.at + n], data);
     g.len = n;
     return true;
 }

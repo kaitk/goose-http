@@ -35,14 +35,14 @@ struct StoreF64 { v: f64, ok: bool }
 // The shim's calls. store_append's C appends to out, as a builder takes it
 // (goose.h), and keeps nothing of it; store_put's copies data and keeps
 // nothing of it either.
-extern "store_put" fn store_put_c(data: const u8[:]) -> i64;
-extern "store_freeze" fn store_freeze();
-extern "store_len" fn store_len_c(id: i64) -> i64;
-extern "store_append" fn store_append_c(id: i64, from: i64, to: i64, out: u8[>..]&) -> i32;
-extern "store_u8" fn store_u8_c(id: i64, at: i64) -> i64;
-extern "store_u32" fn store_u32_c(id: i64, at: i64) -> i64;
-extern "store_i64" fn store_i64_c(id: i64, at: i64) -> StoreI64;
-extern "store_f64" fn store_f64_c(id: i64, at: i64) -> StoreF64;
+extern fn store_put_c(data: const u8[:]) -> i64 = "store_put";
+extern fn store_freeze() = "store_freeze";
+extern fn store_len_c(id: i64) -> i64 = "store_len";
+extern fn store_append_c(id: i64, from: i64, to: i64, out: u8[>..]&) -> i32 = "store_append";
+extern fn store_u8_c(id: i64, at: i64) -> i64 = "store_u8";
+extern fn store_u32_c(id: i64, at: i64) -> i64 = "store_u32";
+extern fn store_i64_c(id: i64, at: i64) -> StoreI64 = "store_i64";
+extern fn store_f64_c(id: i64, at: i64) -> StoreF64 = "store_f64";
 
 // Copies data into a new blob. Returns it, and 0 or -code: EPERM after
 // store_freeze, ENOMEM.

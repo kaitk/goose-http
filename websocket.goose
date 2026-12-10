@@ -234,7 +234,7 @@ let WS_SLACK = 131;
 // the connection.
 fn ws_join(ws: WebSocket&, out: Reply, payload: const u8[:]) -> bool {
     if ws.held.len > ws.joined {
-        copy_into(gathered[ws.held.at + ws.joined..ws.held.at + ws.joined + payload.len], payload);
+        copy_from(gathered[ws.held.at + ws.joined..ws.held.at + ws.joined + payload.len], payload);
     } else if !ws_hold(ws, out, payload) {
         return false;
     }

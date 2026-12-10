@@ -311,7 +311,7 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     fn drive(c: EpollConn<S>&, hup: bool, wake: const Event&) -> bool {
         rlen = c.held.len;
         if rlen > 0 {
-            copy_into(rbuf[..rlen], c.held);
+            copy_from(rbuf[..rlen], c.held);
             spill.free_slice(c.held);
             c.held = c.held[..0];
         }
@@ -356,7 +356,7 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         }
         if rlen > 0 {
             c.held = spill.alloc_slice(rlen);
-            copy_into(c.held, rbuf[..rlen]);
+            copy_from(c.held, rbuf[..rlen]);
         }
         if shared_pending() > 0 {
             // What of wbuf and the ranges deferred into it the socket didn't take.
@@ -365,7 +365,7 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             guard shared_flatten(wbuf, woff, c.out) == left else { return false; }
         } else if woff < wbuf.len {
             c.out = spill.alloc_slice(wbuf.len - woff);
-            copy_into(c.out, wbuf[woff..]);
+            copy_from(c.out, wbuf[woff..]);
         }
         shared_gather(false);
         return true;

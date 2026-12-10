@@ -42,20 +42,20 @@ let TOO_LONG: i32 = 3;
 // The shim's calls, on a box's key (key_of its handle). shim/mail.c says
 // what each does. mail_take_one writes up to out.len bytes into out and 2
 // values into head.
-extern "mail_open" fn mail_open_c(slots: i32, size: i32, waker: i64, live_keys: i32, key_shift: i32) -> i64;
-extern "mail_close" fn mail_close_c(box: u64);
-extern "mail_mark" fn mail_mark_c(box: u64, key: u64, live: i32);
-extern "mail_live" fn mail_live_c(box: u64, key: u64) -> i32;
-extern "mail_send" fn mail_send_c(to: u64, key: u64, tag: i32, data: const u8[:]) -> i32;
-extern "mail_pending" fn mail_pending_c(box: u64) -> i64;
-extern "mail_size" fn mail_size_c(box: u64) -> i32;
-extern "mail_slot_size" fn mail_slot_size_c(to: u64, key: u64) -> i32;
-extern "mail_take_one" fn mail_take_one_c(box: u64, out: u8[:], head: i64[:]) -> i64;
-extern "mail_settle" fn mail_settle_c(box: u64, n: i64) -> i32;
-extern "mail_wait" fn mail_wait_c(box: u64, ms: i32) -> i32;
-extern "mail_stop" fn mail_stop_c(to: u64);
-extern "mail_queued" fn mail_queued_c(to: u64, key: u64) -> i64;
-extern "mail_stopped" fn mail_stopped_c(box: u64) -> i32;
+extern fn mail_open_c(slots: i32, size: i32, waker: i64, live_keys: i32, key_shift: i32) -> i64 = "mail_open";
+extern fn mail_close_c(box: u64) = "mail_close";
+extern fn mail_mark_c(box: u64, key: u64, live: i32) = "mail_mark";
+extern fn mail_live_c(box: u64, key: u64) -> i32 = "mail_live";
+extern fn mail_send_c(to: u64, key: u64, tag: i32, data: const u8[:]) -> i32 = "mail_send";
+extern fn mail_pending_c(box: u64) -> i64 = "mail_pending";
+extern fn mail_size_c(box: u64) -> i32 = "mail_size";
+extern fn mail_slot_size_c(to: u64, key: u64) -> i32 = "mail_slot_size";
+extern fn mail_take_one_c(box: u64, out: u8[:], head: i64[:]) -> i64 = "mail_take_one";
+extern fn mail_settle_c(box: u64, n: i64) -> i32 = "mail_settle";
+extern fn mail_wait_c(box: u64, ms: i32) -> i32 = "mail_wait";
+extern fn mail_stop_c(to: u64) = "mail_stop";
+extern fn mail_queued_c(to: u64, key: u64) -> i64 = "mail_queued";
+extern fn mail_stopped_c(box: u64) -> i32 = "mail_stopped";
 
 // A waker for a loop's epoll or kqueue instance ep: each wake makes the
 // loop's wait report tag as readable. Returns it, or -code. A box opened

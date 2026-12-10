@@ -131,7 +131,7 @@ fn feed(bytes: const u8[:], ev_kind: u8 = http::NO_EVENT, at: i64 = -1) {
     var pos = 0;
     loop {
         let n = min(bytes.len - pos, rbuf.len - rlen);
-        copy_into(rbuf[rlen..rlen + n], bytes[pos..pos + n]);
+        copy_from(rbuf[rlen..rlen + n], bytes[pos..pos + n]);
         rlen += n;
         pos += n;
         guard conn.state == http::OPEN else { break; }

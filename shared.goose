@@ -29,17 +29,17 @@ import message;
 // queues and mail.
 struct Shared { h: i64 = 0 }
 
-extern "shared_put" fn shared_put_c(data: const u8[:], refs: i64) -> i64;
-extern "shared_len" fn shared_len_c(h: i64) -> i64;
-extern "shared_retain" fn shared_retain_c(h: i64, n: i64) -> i32;
-extern "shared_release" fn shared_release_c(h: i64) -> i64;
-extern "shared_append" fn shared_append_c(h: i64, from: i64, to: i64, out: u8[>..]&) -> i32;
+extern fn shared_put_c(data: const u8[:], refs: i64) -> i64 = "shared_put";
+extern fn shared_len_c(h: i64) -> i64 = "shared_len";
+extern fn shared_retain_c(h: i64, n: i64) -> i32 = "shared_retain";
+extern fn shared_release_c(h: i64) -> i64 = "shared_release";
+extern fn shared_append_c(h: i64, from: i64, to: i64, out: u8[>..]&) -> i32 = "shared_append";
 // A loop's gathered sends: shim/shared.c says what each does.
-extern "shared_defer" fn shared_defer_c(h: i64, from: i64, to: i64, out: u8[>..]&) -> i32;
-extern "shared_gather" fn shared_gather_c(on: bool, buf: u8[>..]&);
-extern "shared_settle" fn shared_settle_c();
-extern "shared_flatten" fn shared_flatten_c(buf: const u8[:], skip: i64, out: u8[:]) -> i64;
-extern "shared_send" fn shared_send(fd: i32, buf: const u8[:], skip: i64) -> i64;
+extern fn shared_defer_c(h: i64, from: i64, to: i64, out: u8[>..]&) -> i32 = "shared_defer";
+extern fn shared_gather_c(on: bool, buf: u8[>..]&) = "shared_gather";
+extern fn shared_settle_c() = "shared_settle";
+extern fn shared_flatten_c(buf: const u8[:], skip: i64, out: u8[:]) -> i64 = "shared_flatten";
+extern fn shared_send(fd: i32, buf: const u8[:], skip: i64) -> i64 = "shared_send";
 
 // A loop's gathering, in its thread. The loop names its write buffer to C
 // once (shared_name), and each turn says whether send_shared defers into it

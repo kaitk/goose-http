@@ -1801,7 +1801,7 @@ fn join(sp: Spool&, data: const u8[:]) {
         sp.at = spill.index_of(run[0]);
         sp.cap = cap;
     }
-    copy_into(spill[sp.at + sp.len..sp.at + n], data);
+    copy_from(spill[sp.at + sp.len..sp.at + n], data);
     sp.len = n;
 }
 

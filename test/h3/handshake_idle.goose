@@ -12,7 +12,7 @@ import http.quic;
 import http.tls;
 import http.h3;
 
-extern "tlsg_ks_set" fn ks_set(id: i64, slot: i64, value: const u8[:]) -> bool;
+extern fn ks_set(id: i64, slot: i64, value: const u8[:]) -> bool = "tlsg_ks_set";
 
 var client_pn: i64 = 0;
 

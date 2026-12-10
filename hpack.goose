@@ -193,7 +193,7 @@ fn hpack_put(t: HpackTable&, name: const u8[:], value: const u8[:]) {
     let bytes = name.len + value.len;
     if t.end + bytes > HPACK_TABLE_BYTES {
         let live = t.end - t.start;
-        copy_into(t.data[0..live], t.data[t.start..t.end]);
+        copy_from(t.data[0..live], t.data[t.start..t.end]);
         for k in t.count {
             let j = (t.first + k) % HPACK_MAX_ENTRIES;
             t.ents[j].at = (t.ents[j].at - t.start) as u16;
@@ -202,8 +202,8 @@ fn hpack_put(t: HpackTable&, name: const u8[:], value: const u8[:]) {
         t.end = live;
     }
     let at = t.end;
-    copy_into(t.data[at..at + name.len], name);
-    copy_into(t.data[at + name.len..at + bytes], value);
+    copy_from(t.data[at..at + name.len], name);
+    copy_from(t.data[at + name.len..at + bytes], value);
     t.end = at + bytes;
     t.ents[(t.first + t.count) % HPACK_MAX_ENTRIES] =
         HpackEntry { at: at as u16, name: name.len as u16, value: value.len as u16 };

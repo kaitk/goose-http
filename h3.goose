@@ -2042,7 +2042,7 @@ fn h3_seal(h3tx: u8[>..]&, ci: i64, built: H3Built[..3]&, refs: const H3Ref[:], 
         var at: i64 = 0;
         if b.refs_len > 0 {
             let r = h3refs.alloc_slice(b.refs_len);
-            copy_into(r, refs[used..used + b.refs_len]);
+            copy_from(r, refs[used..used + b.refs_len]);
             at = h3refs.index_of(r[0]);
         }
         used += b.refs_len;

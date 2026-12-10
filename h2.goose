@@ -442,7 +442,7 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
             }
             if st.out.len > 0 { spill.free_slice(st.out); }
             st.out = spill.alloc_slice(data.len - sent);
-            copy_into(st.out, data[sent..]);
+            copy_from(st.out, data[sent..]);
             st.out_at = 0;
             st.out_end = end;
             return;
@@ -450,11 +450,11 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
         // Behind DATA already waiting: appended to it.
         let rest = st.out.len - st.out_at;
         if st.out_at > 0 {
-            copy_into(st.out[..rest], st.out[st.out_at..]);
+            copy_from(st.out[..rest], st.out[st.out_at..]);
             st.out_at = 0;
         }
         st.out = spill.realloc_slice(st.out, rest + data.len);
-        copy_into(st.out[rest..], data);
+        copy_from(st.out[rest..], data);
         st.out_end = st.out_end || end;
     }
 
@@ -493,13 +493,13 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
             // begin's head, open until the first send.
             if bytes.len > 0 {
                 st.head = spill.alloc_slice(bytes.len);
-                copy_into(st.head, bytes);
+                copy_from(st.head, bytes);
             }
             return;
         }
         let had = st.head.len;
         st.head = spill.realloc_slice(st.head, had + bytes.len);
-        copy_into(st.head[had..], bytes);
+        copy_from(st.head[had..], bytes);
         bfb.clear();
         let size = h2_head_block(h.enc, bfb, st.head);
         guard size >= 0 else { return; }
@@ -643,7 +643,7 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
             if st.held.len + piece.len <= min(cfg.max_head, h.ours.initial_window_size / 2) {
                 let had = st.held.len;
                 st.held = spill.realloc_slice(st.held, had + piece.len);
-                copy_into(st.held[had..], piece);
+                copy_from(st.held[had..], piece);
                 return;
             }
             // Too long to gather: REQUEST now, and the body in pieces.
@@ -658,7 +658,7 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
         if s.x.stream.waiting || s.held.len > 0 {
             let had = s.held.len;
             s.held = spill.realloc_slice(s.held, had + piece.len);
-            copy_into(s.held[had..], piece);
+            copy_from(s.held[had..], piece);
             pump(k);
             return;
         }
@@ -779,7 +779,7 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
             let st .= streams[k];
             if st.trailers.len > 0 { spill.free_slice(st.trailers); }
             st.trailers = spill.alloc_slice(bfields.len);
-            copy_into(st.trailers, bfields);
+            copy_from(st.trailers, bfields);
             remote_end(k);
             return;
         }
@@ -861,9 +861,9 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
         st.method_len = method.len;
         st.target_len = target.len;
         st.rq = spill.alloc_slice(method.len + target.len + bfields.len);
-        copy_into(st.rq[..method.len], method);
-        copy_into(st.rq[method.len..method.len + target.len], target);
-        copy_into(st.rq[method.len + target.len..], bfields);
+        copy_from(st.rq[..method.len], method);
+        copy_from(st.rq[method.len..method.len + target.len], target);
+        copy_from(st.rq[method.len + target.len..], bfields);
         // The client may wait for this before it sends the body; the
         // handler is called only once some of it has come.
         if expect {
@@ -938,7 +938,7 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
                     h.fb_stream = id;
                     h.fb_end = end;
                     h.fb = spill.alloc_slice(f.data.len);
-                    copy_into(h.fb, f.data);
+                    copy_from(h.fb, f.data);
                 }
             },
             H2_CONTINUATION => {
@@ -950,7 +950,7 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
                     conn_error(H2_ENHANCE_YOUR_CALM); return;
                 }
                 h.fb = spill.realloc_slice(h.fb, had + f.data.len);
-                copy_into(h.fb[had..], f.data);
+                copy_from(h.fb[had..], f.data);
                 if f.flags & H2_END_HEADERS != 0 {
                     let sid = h.fb_stream;
                     h.fb_stream = 0;
@@ -1205,7 +1205,7 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
         }
         if h.big_got > 0 {
             let n = min(rlen - off, h.big.len - h.big_got);
-            copy_into(h.big[h.big_got..h.big_got + n], rbuf[off..off + n]);
+            copy_from(h.big[h.big_got..h.big_got + n], rbuf[off..off + n]);
             h.big_got += n;
             off += n;
             if h.big_got == h.big.len {
@@ -1231,7 +1231,7 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
             guard size > rbuf.len else { break; }
             h.big = spill.alloc_slice(size);
             let n = rlen - off;
-            copy_into(h.big[..n], rbuf[off..rlen]);
+            copy_from(h.big[..n], rbuf[off..rlen]);
             h.big_got = n;
             off = rlen;
             break;
@@ -1251,6 +1251,6 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
         if h.goaway && h.streams.len == 0 && !full { c.state = CLOSING; }
     }
     let rest = if dead { 0 } else { rlen - off };
-    if rest > 0 && off > 0 { copy_into(rbuf[..rest], rbuf[off..rlen]); }
+    if rest > 0 && off > 0 { copy_from(rbuf[..rest], rbuf[off..rlen]); }
     return rest, full;
 }

@@ -41,7 +41,7 @@ fn main() {
 struct Item { id: i64, price: f64, stock: u32, name: u8[4] }
 
 // The test's own C for Item (shared_store.c), as docs/api.md shows.
-extern "test_item_read" fn item_read(id: i64, i: i64, out: Item&) -> i32;
+extern fn item_read(id: i64, i: i64, out: Item&) -> i32 = "test_item_read";
 
 // Scalars at their offsets, little-endian, in one blob: an i64, a u32, a
 // u8, an f64, as bytes_of writes them.

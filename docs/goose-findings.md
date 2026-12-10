@@ -74,9 +74,10 @@ are lost as above (checked at `46356c2`).
 
 ### `copy_into` copies a byte at a time
 
-Found on `8511ae3` (`v2026.3`), task 067. Status: open (not reported)
+Found on `8511ae3` (`v2026.3`), task 067. Status: open (not reported; unchanged at
+`052dc6f`, `v2026.6`, where the function is named `copy_from`)
 
-`copy_into(dst, src)` on `u8` slices compiles to a loop of one load and one store per
+`copy_from(dst, src)` on `u8` slices compiles to a loop of one load and one store per
 byte under gcc -O2, and so does the same loop written out. gcc keeps it scalar because
 the slices may overlap, and its default cost model at -O2 doesn't version a loop for
 that. Only `append` reaches the runtime's `gs_memcpy`, and it can't write into an
@@ -91,7 +92,7 @@ second, with 58% fewer instructions each.
     fn main() {
         var s: u8[>..] = [];
         for i in 100 { s.push(i as u8); }
-        copy_into(g[10..110], s);       // a byte loop in the C
+        copy_from(g[10..110], s);       // a byte loop in the C
         var a: u8[>..] = [];
         a.append(s);                    // gs_memcpy
         print(g[50], " ", a[50]);

@@ -15,7 +15,7 @@ import http.store;
 
 struct Item { id: i64, price: i64, stock: i32, rating: f32, flags: u8 }
 
-extern "bench_item" fn bench_item(id: i64, i: i64, out: Item&) -> i32;
+extern fn bench_item(id: i64, i: i64, out: Item&) -> i32 = "bench_item";
 
 let READS = 10000000;
 let ROUNDS = 7;

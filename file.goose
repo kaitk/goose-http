@@ -238,7 +238,7 @@ fn cached_file(name: const u8[:], info: const i64[:], budget: i64) -> i64 {
     } else {
         guard file_held + name.len + info[0] <= budget else { return -1; }
         let p = file_bytes.alloc_slice(name.len);
-        copy_into(p, name);
+        copy_from(p, name);
         k = file_cached.len;
         file_cached.push(CachedFile { path: file_bytes.index_of(p[0]), path_len: name.len });
         file_by_path.insert(h, k as i32);

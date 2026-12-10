@@ -479,7 +479,7 @@ fn dechunk(buf: u8[:]) -> i64, i64 {
         while buf[pos] != '\n' { pos++; }
         pos++;
         if size == 0 { return n, pos; }
-        copy_into(buf[n..n + size], buf[pos..pos + size]);
+        copy_from(buf[n..n + size], buf[pos..pos + size]);
         n += size;
         pos += size + 2;
     }

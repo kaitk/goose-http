@@ -45,7 +45,7 @@ Each is C for one of five reasons:
 - **Memory every thread reads.** Goose shares only static data between threads, and
   copies every other global a worker uses when it's spawned. `shim/store.c` holds
   byte blobs a program writes once, before its workers read them.
-- **A copy into an existing slice at memmove's speed.** Goose's `copy_into` is a byte
+- **A copy into an existing slice at memmove's speed.** Goose's `copy_from` is a byte
   loop under gcc, and only `append` copies whole runs. `net_move`, in each platform's
   shim, is `memmove`, which `sys.goose`'s `net_copy` calls after checking the lengths;
   HTTP/3 copies its bodies and datagrams with it

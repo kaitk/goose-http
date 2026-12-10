@@ -113,7 +113,7 @@ extern fn net_udp_send(fd: i32, buf: const u8[:], sizes: const i32[:], peers: co
 // the lengths agree.
 extern fn net_move(dst: u8[:], src: const u8[:]);
 
-// copy_into for bytes, at memmove's speed: copy_into is a byte loop under gcc
+// copy_from for bytes, at memmove's speed: copy_from is a byte loop under gcc
 // (docs/goose-findings.md), which costs most of a large response's time.
 fn net_copy(dst: u8[:], src: const u8[:]) {
     assert(dst.len == src.len);
@@ -181,7 +181,7 @@ extern fn net_strerror(err: i64, out: u8[:]) -> i64;
 // cfg.grace_ms, with an Error whose code is 0. Each loop's waker, which
 // net_stop_watch lists, ends its wait at once. A loop started after the stop
 // runs. Any thread may call it.
-extern "net_stop" fn stop();
+extern fn stop() = "net_stop";
 // Lists and unlists a loop's waker (mail.goose's net_waker, ring.goose's
 // ring_waker) for stop to wake. net_stop_watch returns 0, or -EMFILE when the
 // list is full, and then the loop sees a stop at its next timeout, within a
@@ -193,7 +193,7 @@ extern fn net_waker_close(waker: i64);
 extern fn net_stop_on_signals() -> i32;
 // How many times stop has run; a loop stops once it differs from what it was
 // at the loop's start.
-extern "net_stops" fn stops() -> i64;
+extern fn stops() -> i64 = "net_stops";
 
 // Writes "call: text of the error" to stderr, or "stopped" for a loop that
 // stop ended.
