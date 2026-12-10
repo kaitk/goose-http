@@ -15,6 +15,29 @@ Changed:
 - h2 copies a request body held while it gathers, or while its exchange waits, with
   `memmove`: a 4,000-byte h2c upload costs 47% fewer instructions.
 
+Fixed:
+
+- A QUIC packet without frames closes the connection with `PROTOCOL_VIOLATION`. It was
+  taken as an empty packet.
+- QUIC's STOP_SENDING or MAX_STREAM_DATA for a stream the server hasn't opened closes
+  the connection with `STREAM_STATE_ERROR`, and STREAMS_BLOCKED past 2^60 with
+  `FRAME_ENCODING_ERROR`. They were ignored.
+- An HTTP/3 request with an `http` or `https` `:scheme` and neither `:authority` nor
+  `Host` resets the stream with `H3_MESSAGE_ERROR`. It was served.
+- A client's HTTP/3 SETTINGS frame that ends inside a setting closes the connection
+  with `H3_FRAME_ERROR`, where it closed it with `H3_SETTINGS_ERROR`.
+- A client's MAX_PUSH_ID that falls, or GOAWAY that rises, closes the HTTP/3
+  connection with `H3_ID_ERROR`, and either frame with octets after its ID, or none,
+  with `H3_FRAME_ERROR`. They were skipped.
+- A client's QPACK encoder stream that sets a capacity past 30 closes the connection
+  with `QPACK_ENCODER_STREAM_ERROR`. The capacity's integer was too large to read, and
+  the stream waited for more.
+- A client's QPACK decoder stream that sends an Insert Count Increment or a Section
+  Acknowledgment closes the connection with `QPACK_DECODER_STREAM_ERROR`: the server
+  inserts nothing to acknowledge. They were skipped.
+- A client's control or QPACK stream that ends inside a frame or instruction closes the
+  connection with `H3_CLOSED_CRITICAL_STREAM`. The connection stayed open.
+
 ## v0.6.0 (2026-12-10)
 
 Gathered bodies promised their bytes as they arrive, and HTTP/3's STOP_SENDING for a

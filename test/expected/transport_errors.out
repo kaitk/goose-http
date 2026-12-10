@@ -1,0 +1,8 @@
+no frames: closed 0xa
+PING: open
+STOP_SENDING, stream 101: closed 0x5
+STOP_SENDING, stream 0: open
+MAX_STREAM_DATA, stream 101: closed 0x5
+MAX_STREAM_DATA, stream 0: open
+STREAMS_BLOCKED, 2^60 + 1: closed 0x7
+STREAMS_BLOCKED, 2^60: open

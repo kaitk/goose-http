@@ -122,6 +122,7 @@ let H3_REQUEST_INCOMPLETE = 0x10d;
 let H3_MESSAGE_ERROR = 0x10e;
 let QPACK_DECOMPRESSION_FAILED = 0x200;
 let QPACK_ENCODER_STREAM_ERROR = 0x201;
+let QPACK_DECODER_STREAM_ERROR = 0x202;
 // SETTINGS (7.2.4.1; RFC 9204, 5).
 let H3_SETTING_QPACK_CAPACITY = 0x01;
 let H3_SETTING_MAX_FIELD_SECTION = 0x06;
@@ -548,6 +549,10 @@ struct H3Conn {
     encoder_in: i32 = -1,
     decoder_in: i32 = -1,
     settings_seen: bool = false,
+    // The client's last MAX_PUSH_ID, which may only rise, and GOAWAY, which
+    // may only fall (RFC 9114, sections 7.2.7 and 5.2).
+    push_max: i64 = -1,
+    goaway_in: i64 = 0x7fffffffffffffff,
     goaway_sent: bool = false,
     goaway_owed: bool = false,
     streams: i32[..512] = [],
@@ -1449,6 +1454,8 @@ fn h3_frames(ci: i64, s: i64, b: const u8[:], now: i64) -> bool {
         r.at = b.len;
     }
 
+    // A packet has at least one frame (section 12.4).
+    if b.len == 0 { fail(QE_PROTOCOL_VIOLATION, 0); }
     while r.at < b.len {
         let t = qv(b, r);
         guard !r.bad else {
@@ -1502,8 +1509,10 @@ fn h3_frames(ci: i64, s: i64, b: const u8[:], now: i64) -> bool {
             let id = qv(b, r);
             let code = qv(b, r);
             guard !r.bad else { fail(QE_FRAME_ENCODING_ERROR, t); break; }
-            guard id & 3 != 2 else { fail(QE_STREAM_STATE_ERROR, t); break; }
             let k = strm_find(h3conns[ci], id);
+            // The client's unidirectional streams only send, and this side's
+            // streams exist only once it opens them (sections 19.5 and 19.10).
+            guard id & 3 != 2 && (k >= 0 || id & 1 == 0) else { fail(QE_STREAM_STATE_ERROR, t); break; }
             if k >= 0 && !h3strms[k].tx_stopped {
                 let st .= h3strms[k];
                 st.tx_stopped = true;
@@ -1522,15 +1531,15 @@ fn h3_frames(ci: i64, s: i64, b: const u8[:], now: i64) -> bool {
             let id = qv(b, r);
             let v = qv(b, r);
             guard !r.bad else { fail(QE_FRAME_ENCODING_ERROR, t); break; }
-            guard id & 3 != 2 else { fail(QE_STREAM_STATE_ERROR, t); break; }
             let k = strm_find(h3conns[ci], id);
+            guard id & 3 != 2 && (k >= 0 || id & 1 == 0) else { fail(QE_STREAM_STATE_ERROR, t); break; }
             if k >= 0 { h3strms[k].tx.max = max(h3strms[k].tx.max, v); }
         } else if t == QF_MAX_STREAMS_BIDI || t == QF_MAX_STREAMS_UNI {
             let v = qv(b, r);
             guard !r.bad && v <= 1 << 60 else { fail(QE_FRAME_ENCODING_ERROR, t); break; }
         } else if t == QF_DATA_BLOCKED || t == QF_STREAMS_BLOCKED_BIDI || t == QF_STREAMS_BLOCKED_UNI {
-            qv(b, r);
-            guard !r.bad else { fail(QE_FRAME_ENCODING_ERROR, t); break; }
+            let v = qv(b, r);
+            guard !r.bad && (t == QF_DATA_BLOCKED || v <= 1 << 60) else { fail(QE_FRAME_ENCODING_ERROR, t); break; }
         } else if t == QF_STREAM_DATA_BLOCKED {
             qv(b, r);
             qv(b, r);
@@ -2592,6 +2601,7 @@ fn h3_field_section<S, H>(q: H3ServerOf<S>&, ci: i64, k: i64, fb: const u8[:], e
     var p0 = -1; var p1 = -1;
     var a0 = -1; var a1 = -1;
     var scheme = false;
+    var web = false;
     var host = false;
     var length = -1;
     var expect = false;
@@ -2612,6 +2622,7 @@ fn h3_field_section<S, H>(q: H3ServerOf<S>&, ci: i64, k: i64, fb: const u8[:], e
                     if !is_host(value) { bad = true; }
                 } else if name == ":scheme" && !scheme {
                     scheme = true;
+                    web = value == "https" || value == "http";
                 } else { bad = true; }
                 if !h2_value_ok(value) { bad = true; }
             } else {
@@ -2663,6 +2674,9 @@ fn h3_field_section<S, H>(q: H3ServerOf<S>&, ci: i64, k: i64, fb: const u8[:], e
         return;
     }
     let connect = m0 >= 0 && pseudo[m0..m1] == "CONNECT";
+    // An http or https request names its authority, in :authority or Host
+    // (section 4.3.1).
+    if web && a0 < 0 && !host { bad = true; }
     if m0 < 0 || (connect && (a0 < 0 || scheme || p0 >= 0)) || (!connect && (!scheme || p0 < 0 || p1 == p0)) {
         bad = true;
     } else if !h2_request_ok(pseudo[m0..m1], if connect { pseudo[..0] } else { pseudo[p0..p1] }, connect) {
@@ -2907,15 +2921,17 @@ fn h3_control_in(ci: i64, k: i64, now: i64) {
             }
             c.settings_seen = true;
             var s = QRd { at: 0, bad: false };
-            while s.at < body.len {
+            var code = 0;
+            while s.at < body.len && code == 0 {
                 let id = qv(body, s);
                 qv(body, s);
+                // A frame cut short is H3_FRAME_ERROR (section 7.1), and
                 // HTTP/2's settings have no place here (section 7.2.4.1).
-                if id >= 0x02 && id <= 0x05 { s.bad = true; }
-                if s.bad { break; }
+                if s.bad { code = H3_FRAME_ERROR; }
+                else if id >= 0x02 && id <= 0x05 { code = H3_SETTINGS_ERROR; }
             }
-            guard !s.bad else {
-                h3_close_conn(ci, true, H3_SETTINGS_ERROR, 0, now);
+            guard code == 0 else {
+                h3_close_conn(ci, true, code, 0, now);
                 return;
             }
         } else if kind == H3F_SETTINGS || kind == H3F_DATA || kind == H3F_HEADERS || kind == H3F_PUSH_PROMISE ||
@@ -2926,6 +2942,19 @@ fn h3_control_in(ci: i64, k: i64, now: i64) {
             // This side promises no push.
             h3_close_conn(ci, true, H3_ID_ERROR, 0, now);
             return;
+        } else if kind == H3F_MAX_PUSH_ID || kind == H3F_GOAWAY {
+            var p = QRd { at: 0, bad: false };
+            let id = qv(body, p);
+            guard !p.bad && p.at == body.len else {
+                h3_close_conn(ci, true, H3_FRAME_ERROR, 0, now);
+                return;
+            }
+            let up = kind == H3F_MAX_PUSH_ID;
+            guard if up { id >= c.push_max } else { id <= c.goaway_in } else {
+                h3_close_conn(ci, true, H3_ID_ERROR, 0, now);
+                return;
+            }
+            if up { c.push_max = id; } else { c.goaway_in = id; }
         }
         rx_take(h3strms[k].rx, r.at + len);
         h3_consumed(ci, k, r.at + len);
@@ -2969,7 +2998,9 @@ fn h3_uni_in(ci: i64, k: i64, now: i64) {
         h3_control_in(ci, k, now);
     } else if st2.kind == K_ENCODER_IN {
         // The encoder may set the table's capacity to 0, what this side
-        // allows, and nothing more (RFC 9204, section 4.3).
+        // allows, and nothing more (RFC 9204, section 4.3). A capacity is
+        // judged once its integer is whole, so that a stream that ends inside
+        // one is closed, not in error; 0x20 alone is a capacity of 0.
         loop {
             let bytes = rx_ready(h3strms[k].rx);
             if bytes.len == 0 { break; }
@@ -2977,25 +3008,44 @@ fn h3_uni_in(ci: i64, k: i64, now: i64) {
                 h3_close_conn(ci, true, QPACK_ENCODER_STREAM_ERROR, 0, now);
                 return;
             }
-            let cap, p = hpack_read_int(bytes, 0, 5);
-            if p < 0 { break; }
-            guard cap == 0 else {
+            var n = 1;
+            if bytes[0] == 0x3f {
+                while n < bytes.len && bytes[n] >= 0x80 { n++; }
+                n++;
+            }
+            if n > bytes.len { break; }
+            guard bytes[0] == 0x20 else {
                 h3_close_conn(ci, true, QPACK_ENCODER_STREAM_ERROR, 0, now);
                 return;
             }
+            rx_take(h3strms[k].rx, n);
+            h3_consumed(ci, k, n);
+        }
+    } else if st2.kind == K_DECODER_IN {
+        // This side never inserts, so the decoder may only cancel streams:
+        // a Section Acknowledgment or Insert Count Increment acknowledges
+        // what was never sent (RFC 9204, sections 4.4.1 and 4.4.3).
+        loop {
+            let bytes = rx_ready(h3strms[k].rx);
+            if bytes.len == 0 { break; }
+            guard bytes[0] & 0xc0 == 0x40 else {
+                h3_close_conn(ci, true, QPACK_DECODER_STREAM_ERROR, 0, now);
+                return;
+            }
+            let id, p = hpack_read_int(bytes, 0, 6);
+            if p < 0 { break; }
             rx_take(h3strms[k].rx, p);
             h3_consumed(ci, k, p);
         }
     } else if st2.kind != K_UNI {
-        // The decoder's instructions concern a dynamic table this side never
-        // fills, and an unknown stream's bytes are dropped.
+        // An unknown stream's bytes are dropped.
         let n = rx_ready(st2.rx).len;
         rx_take(h3strms[k].rx, n);
         h3_consumed(ci, k, n);
     }
     let st3 .= h3strms[k];
     let critical = st3.kind == K_CONTROL_IN || st3.kind == K_ENCODER_IN || st3.kind == K_DECODER_IN;
-    if critical && (st3.rx_stopped || st3.rx.fin >= 0 && st3.rx.read >= st3.rx.fin) {
+    if critical && (st3.rx_stopped || st3.rx.fin >= 0) {
         h3_close_conn(ci, true, H3_CLOSED_CRITICAL_STREAM, 0, now);
     }
 }

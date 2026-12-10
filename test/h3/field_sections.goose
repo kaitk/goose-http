@@ -2,8 +2,8 @@
 // the head is, which gets 431 past it, and its :method and :path follow
 // HTTP/1.1's request line, a token and visible ASCII from '/'. A
 // content-length is digits only, and :authority and Host are a Host field's
-// value, as HTTP/1.1 takes them. A malformed request's stream is reset with
-// H3_MESSAGE_ERROR (0x10e).
+// value, as HTTP/1.1 takes them; an https request has one of the two. A
+// malformed request's stream is reset with H3_MESSAGE_ERROR (0x10e).
 import std;
 import http from "../../";
 import tls from "github.com/kaitk/goose-tls@v0.0.7";
@@ -110,4 +110,7 @@ fn main() {
         headers(g, [":method", "GET", ":scheme", "https", ":path", "/a", "host", v]);
         request(str("host ", v), g);
     }
+    f.clear();
+    headers(f, [":method", "GET", ":scheme", "https", ":path", "/a"]);
+    request("neither :authority nor Host", f);
 }

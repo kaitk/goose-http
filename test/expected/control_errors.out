@@ -1,0 +1,9 @@
+SETTINGS cut short: closed 0x106
+SETTINGS with an HTTP/2 setting: closed 0x109
+SETTINGS: open
+MAX_PUSH_ID 5, then 3: closed 0x108
+MAX_PUSH_ID 3, then 5: open
+GOAWAY 0, then 4: closed 0x108
+GOAWAY 4, then 0: open
+MAX_PUSH_ID with an octet more: closed 0x106
+GOAWAY without its ID: closed 0x106
