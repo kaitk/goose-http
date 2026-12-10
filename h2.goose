@@ -696,7 +696,7 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
             if st.held.len + piece.len <= min(cfg.max_head, h.ours.initial_window_size / 2) {
                 let had = st.held.len;
                 st.held = spill.realloc_slice(st.held, had + piece.len);
-                copy_from(st.held[had..], piece);
+                net_copy(st.held[had..], piece);
                 return;
             }
             // Too long to gather: REQUEST now, and the body in pieces.
@@ -711,7 +711,7 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
         if s.x.stream.waiting || s.held.len > 0 {
             let had = s.held.len;
             s.held = spill.realloc_slice(s.held, had + piece.len);
-            copy_from(s.held[had..], piece);
+            net_copy(s.held[had..], piece);
             pump(k);
             return;
         }

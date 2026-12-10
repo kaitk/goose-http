@@ -106,8 +106,17 @@ show (the slices don't overlap, or `dst` starts at or before `src`), as the spec
 Workaround: `net_copy` in `sys.goose`, a length check before the shim's `net_move`,
 which calls `memmove`, for HTTP/3's byte copies (2026-10-24), and for the epoll loop's
 held input and output, HTTP/1.1's unread bytes and gathered bodies, h2's request heads
-and queued DATA, and WebSocket fragments (2026-12-10). `dechunk` in `message.goose`
-stays on `copy_from`, so the parsers that `fuzz/build.sh` builds call no shim function.
+and queued DATA, and WebSocket fragments (2026-12-10), and h2's request bodies held
+while they gather or their exchange waits, which took a 4,000-byte h2c upload from
+49,763 instructions to 26,285 (2026-12-10: `bench/gate.sh`'s callgrind count with
+`h2load -c 1 -m 1 -d` on `/upload`, the median of 3 runs of 1,000 requests, one worker,
+Docker on an M1 Pro, kernel 7.0.14-linuxkit). `dechunk` in `message.goose` stays on
+`copy_from`, so the parsers that `fuzz/build.sh` builds call no shim function. Three
+copies in `h2.goose` stay on it too: the rest of the read buffer moved to its front,
+a partial frame header or HEADERS, which showed no change beyond the runs' spread on
+h2c with 16 streams in flight (+0.06%); and the two copies of a frame longer than the
+read buffer, which only a HEADERS frame past `Config.max_head` reaches, to be refused
+with 431.
 
 ### `json::format_string` scans a byte at a time
 
