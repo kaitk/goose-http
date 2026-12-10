@@ -706,10 +706,15 @@ fn strm_close(ci: i64, k: i64) {
 
 // ---- Connections ----
 
-// A random 8-byte Connection ID no connection of this worker has.
+// A random 8-byte Connection ID no connection of this worker has, or 0 when
+// the OS gives no random bytes. The bytes are the OS's, not h3rng's, whose
+// output predicts its next: one CID must not link to another (RFC 9000,
+// section 5.1).
 fn h3_new_cid() -> u64 {
+    var b: u8[8] = [0; 8];
     loop {
-        let v = rand_u64(h3rng);
+        guard random_bytes(b) else { return 0; }
+        let v = h3_cid_of(b);
         if v != 0 && !h3by_cid.contains(v) { return v; }
     }
 }
@@ -778,10 +783,12 @@ fn h3_params(odcid: const u8[:], cid: const u8[:], out: u8[>..]&) {
 }
 
 // A connection for a client's first Initial, as h3.dcid and h3.scid name
-// it: its index, or -1 when the worker holds its most or TLS can't make one.
+// it: its index, or -1 when the worker holds its most, or it or TLS can't
+// make one.
 fn h3_accept(ctx: tls::Context, k: i64, h: const QHeader&, peer: const UdpPeer&, now: i64) -> i64 {
     guard h3open < h3max_conns && !h3stopping && h.dcid.len >= 8 else { return -1; }
     let cid = h3_new_cid();
+    guard cid != 0 else { return -1; }
     var cid_bytes: u8[..20] = [];
     h3_cid_bytes(cid, cid_bytes);
     var params: u8[>..] = [];
