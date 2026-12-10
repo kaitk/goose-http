@@ -2035,15 +2035,18 @@ fn h3_packet_out(h3tx: u8[>..]&, h3refs_now: H3Ref[>..]&, ci: i64, s: i64, room:
     return true;
 }
 
-// Seals the packets laid out in a datagram and records them as sent.
-fn h3_seal(h3tx: u8[>..]&, ci: i64, built: H3Built[..3]&, refs: const H3Ref[:], now: i64) {
+// Seals the packets laid out in a datagram and records them as sent: false
+// when one didn't seal, and the datagram mustn't go. Its packets are recorded
+// even so, and loss detection finds them lost.
+fn h3_seal(h3tx: u8[>..]&, ci: i64, built: H3Built[..3]&, refs: const H3Ref[:], now: i64) -> bool {
     let c .= h3conns[ci];
     var used = 0;
+    var sealed = true;
     for b in built {
         let size = b.end + 16 - b.at;
         if b.len_at >= 0 { qv_put2_at(h3tx, b.len_at, b.end + 16 - b.pn_at); }
         let key = h3_space_key(b.space);
-        tls::quic_seal(c.t, key, h3tx[b.at..b.end + 16], b.pn_at - b.at + b.pn_len, b.pn_len, b.pn);
+        sealed = tls::quic_seal(c.t, key, h3tx[b.at..b.end + 16], b.pn_at - b.at + b.pn_len, b.pn_len, b.pn) && sealed;
         let sp .= c.sp[b.space];
         sp.largest_sent = b.pn;
         if b.space == 2 { c.sealed++; }
@@ -2067,6 +2070,7 @@ fn h3_seal(h3tx: u8[>..]&, ci: i64, built: H3Built[..3]&, refs: const H3Ref[:], 
         }
         if in_flight { c.in_flight += size; }
     }
+    return sealed;
 }
 
 // Lays out, seals, and queues one datagram of connection ci, in h3tx, with
@@ -2106,9 +2110,10 @@ fn h3_datagram_out(h3tx: u8[>..]&, h3refs_now: H3Ref[>..]&, refs: H3Ref[>..]&, c
         last.end += extra;
         last.padded = true;
     }
-    h3_seal(h3tx, ci, built, refs, now);
-    h3conns[ci].tx_bytes += h3tx.len;
-    h3_tx_end(c.listener, c.peer, h3tx);
+    if h3_seal(h3tx, ci, built, refs, now) {
+        h3conns[ci].tx_bytes += h3tx.len;
+        h3_tx_end(c.listener, c.peer, h3tx);
+    }
     // The AEAD's limit closes the connection rather than wait on a key
     // update (RFC 9001, section 6.6).
     if h3conns[ci].sealed >= H3_AEAD_PACKETS { h3_close_conn(ci, false, QE_AEAD_LIMIT_REACHED, 0, now); }
@@ -2161,7 +2166,8 @@ fn h3_close_out(h3tx: u8[>..]&, ci: i64, now: i64) {
     guard built.len > 0 else { return; }
     for b in built {
         if b.len_at >= 0 { qv_put2_at(h3tx, b.len_at, b.end + 16 - b.pn_at); }
-        tls::quic_seal(c.t, h3_space_key(b.space), h3tx[b.at..b.end + 16], b.pn_at - b.at + b.pn_len, b.pn_len, b.pn);
+        guard tls::quic_seal(c.t, h3_space_key(b.space), h3tx[b.at..b.end + 16], b.pn_at - b.at + b.pn_len, b.pn_len,
+                             b.pn) else { return; }
     }
     h3_tx_end(c.listener, c.peer, h3tx);
 }
@@ -2198,9 +2204,10 @@ fn h3_probe_out(h3tx: u8[>..]&, ci: i64, now: i64) {
     built.push(H3Built { space: 2, at: 0, len_at: -1, pn_at: pn_at, pn_len: pn_len, pn: pn, end: end,
                          eliciting: true, padded: false, refs_at: 0, refs_len: 0 });
     var refs: H3Ref[>..] = [];
-    h3_seal(h3tx, ci, built, refs, now);
+    let sealed = h3_seal(h3tx, ci, built, refs, now);
     h3sent[c.sp[2].tail].probe = true;
     c.probing = true;
+    guard sealed else { return; }
     c.tx_bytes += h3tx.len;
     let sizes: i32[1] = [h3tx.len as i32];
     let peers: UdpPeer[1] = [c.peer];
