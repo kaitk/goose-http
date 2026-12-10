@@ -615,7 +615,10 @@ minutes on Linux. The Linux runner has io_uring, so the uring loop runs on a rea
 there, and the macOS runner has Rosetta 2, so h2spec runs there too. A pull request gets
 only `test/run_tests.py` on Linux. The runners fetch Goose through `scripts/goose.sh`,
 and cache it under a key made from that script's hash, so moving the pin needs no
-change to the workflow (2026-12-10).
+change to the workflow (2026-12-10). Only a pull request shares a concurrency group
+(a newer push cancels the older run); every other run has its own, because GitHub keeps
+one pending run per group and cancels the waiting one when a third push to `main`
+arrives, which left commits without a full run (2026-12-10).
 
 ## Benchmarks
 
