@@ -392,11 +392,27 @@ where the host's CPU can't run the architecture.
 
 #### WSL2 on Windows
 
-**OS:** tested on WSL 3.0.3, kernel 6.18.54.1-microsoft-standard-WSL2 (since
-2026-10-13).
+**OS:** tested on WSL 3.0.5.0, kernel 6.18.58.1-microsoft-standard-WSL2 (since
+2026-12-10; WSL 3.0.3 and kernel 6.18.54.1 from 2026-10-13).
 
 On a Windows machine, Linux runs as Ubuntu 26.04 in WSL2; the [Linux](#linux) versions
-come from there. Set it up as the Linux section describes, in a WSL shell. Run
+come from there. `wsl --install` names the distribution `Ubuntu-26.04`. Installed with
+`--no-launch`, it starts as root with no first-user prompt, so a script can make the
+user, set it as the default, and install the Linux section's packages (2026-12-10):
+
+```sh
+wsl.exe --install -d Ubuntu-26.04 --no-launch
+wsl.exe -d Ubuntu-26.04 -u root -- bash -c 'useradd -m -s /bin/bash -G sudo USER &&
+    printf "\n[user]\ndefault=USER\n" >>/etc/wsl.conf'
+wsl.exe --terminate Ubuntu-26.04   # the next start takes the default user
+```
+
+The user has no password until `passwd` sets one in the distribution; until then,
+`sudo` there needs `wsl.exe -u root` instead. Docker Desktop with "Enable integration
+with my default WSL distro" integrated the new one once `wsl.exe --set-default
+Ubuntu-26.04` made it the default, without a restart; its socket then needs the user
+in the `docker` group (`groupadd docker; usermod -aG docker USER` as root, and a new
+WSL session). Set it up as the Linux section describes, in a WSL shell. Run
 `scripts/test.sh` for the Linux loops in a clone on WSL's own filesystem, and in Git
 Bash for IOCP in the Windows checkout. The clone takes the Windows checkout as a
 remote, so a branch reaches Linux without a push:

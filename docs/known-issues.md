@@ -80,7 +80,14 @@ intermediate shell can otherwise expand variables before bash sees them.
 
 - The name `Ubuntu` isn't always 26.04: a machine can have an older distribution under
   it and 26.04 as `Ubuntu-26.04`. Check with `cat /etc/os-release` before a test run
-  (2026-10-22).
+  (2026-10-22). `wsl.exe --install -d Ubuntu-26.04` names it `Ubuntu-26.04`, and the
+  commands here then take that name (2026-12-10).
+- A distribution can vanish: on 2026-12-10 the desktop's `Ubuntu` was no longer
+  registered (`wsl -l -v` listed only `docker-desktop`, and its package folder had no
+  `ext4.vhdx`), and WSL had been updated to 3.0.5 with kernel 6.18.58.1; what removed
+  it wasn't established. Its toolchain, clones, and caches went with it. Reinstall as
+  [development](development.md#wsl2-on-windows) says, and keep nothing in WSL that
+  isn't also elsewhere.
 - Git in WSL can't use a worktree that Windows git made: its `.git` file names a
   Windows path, and every git command there fails with "not a git repository". Test
   Linux from a clone on WSL's own filesystem instead
