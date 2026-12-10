@@ -4,6 +4,18 @@ Environment traps and incidents met while building, testing, and benchmarking
 goose-http, grouped by platform. A date records when an incident happened. Setup steps
 are in [development](development.md).
 
+## Every platform
+
+### Goose's program cache fills the disk
+
+Goose keeps each compiled program's generated C and build log in
+`~/.goose/build/prog/`, one entry per program and source path, and never removes them.
+Every worktree adds a full set for the tests it runs, so a day of parallel worktrees
+reached 75 GB and nearly filled a disk (2026-12-10). The entries are rebuilt on the next
+compile: delete those not recently used, such as
+`find ~/.goose/build/prog -mindepth 1 -maxdepth 1 -mmin +120 -exec rm -rf {} +`, and
+remove worktrees once their branch is merged.
+
 ## WSL2 on Windows
 
 ### wrk's clock in WSL2
