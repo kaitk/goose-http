@@ -185,6 +185,13 @@ reports the alert as `[SSL] unknown error`, so the check fails and `scripts/test
 stops there. The same tree passes in Ubuntu 26.04, so test in a 26.04 image
 (arm64 Docker on macOS, 2026-11-12).
 
+### The examples' stage under a PORT override
+
+`scripts/test.sh` exports `PORT`, and `examples/h3` takes its ports from it, while
+`scripts/test-examples.sh` polls the fixed ports 8080 and 8443. With `PORT` set, the
+suite's last stage fails with "h3 isn't listening after 10 s". Run
+`scripts/test-examples.sh` on its own without `PORT` (2026-12-11).
+
 ## Benchmarks
 
 - When V fails to compile the C it generated, it downloads a V release and retries with
