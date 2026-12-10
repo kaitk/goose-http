@@ -442,9 +442,10 @@ For h2 over TLS, build with `TLS=1`, start the server with `TLS_CERT` and `TLS_K
 and run `GODEBUG=tls13=1 /h/h2spec -t -k -h 127.0.0.1 -p 29443 -P /plaintext -o 2`
 (`docker run -e GODEBUG=tls13=1 ...`).
 
-To compare two builds' instructions per request on a Mac, where `bench/count.sh`'s
-perf isn't, cross-build each server for arm64 Linux as `scripts/test-aarch64.sh` builds
-the examples, and run it with `WORKERS=1` under `valgrind --tool=cachegrind
+To compare two commits' instructions per request on a Mac, where `bench/count.sh`'s
+perf isn't, run `bench/gate.sh BASE HEAD` ([benchmarks](../bench/README.md#benchmark)).
+For a build that isn't a commit, cross-build each server for arm64 Linux as
+`scripts/test-aarch64.sh` builds the examples, and run it with `WORKERS=1` under `valgrind --tool=cachegrind
 --cache-sim=no` in an arm64 `ubuntu:26.04` container with `valgrind` and
 `nghttp2-client`, stopping it with SIGTERM after `h2load --h1 -n N`. The difference of
 `I refs` at two values of N, divided by their difference, is a request's user

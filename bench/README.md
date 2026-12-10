@@ -11,6 +11,7 @@ bench/run.sh           # the matrix, into bench/results/<date>-<machine>/ (about
 bench/compilers.sh     # the Goose server built by gcc and clang, into build/bench/
 bench/instructions.sh  # instructions per request of servers in build/bench/, with perf
 bench/count.sh         # user instructions over a fixed request count, to compare builds
+bench/gate.sh          # BASE HEAD: fails when HEAD's instructions per request are 1% above BASE's
 bench/parse.sh         # http::parse alone on the requests in bench/parse/
 bench/hpack.sh         # HPACK alone: field blocks decoded and encoded, and Huffman coding; Linux or macOS
 bench/store.sh         # reads from http.store: scalars and records against store_append
@@ -42,6 +43,19 @@ function instruction counts. Specialization numbers change between builds, so co
 families. Static counts include cold branches; `bench/count.sh` measures executed
 user instructions over a fixed request count. Neither substitutes for rate and
 memory measurements.
+
+`bench/gate.sh BASE HEAD` needs only Docker and git, so it runs on macOS too. It
+builds the benchmark server at each commit, each with the Goose that commit's
+`scripts/goose.sh` pins, and counts the user instructions per request of five
+scenarios under callgrind in an `ubuntu:26.04` container: `/plaintext` with requests
+in flight, as `bench/count.sh` sends it, `/plaintext` and `/json` on one keep-alive
+connection, HttpArena's json-comp with gzip, and `/plaintext` over h2c. It exits 1
+when any scenario's median costs more than `LIMIT` percent (1) above BASE's. It needs
+HttpArena's `data/dataset.json`, which `bench/httparena.sh` fetches, or `DATASET`.
+On an M1 Pro a run takes about 7 minutes, most of it building Goose twice from source,
+since Goose has no arm64 Linux release. A commit against itself differed by 0.02% at
+most, and two runs of the same commit by 0.01%, at load averages from 6 to 40
+(2026-12-10, task 070).
 
 `bench/run-macos.sh` is the exception: it runs on macOS, without pinning, against the
 Rust servers that build there, and records wrk's rate and peak RSS only. macOS's

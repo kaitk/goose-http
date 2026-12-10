@@ -269,6 +269,15 @@ stops there. The same tree passes in Ubuntu 26.04, so test in a 26.04 image
   served 1,300 requests. Both servers run under
   `--tool=none` and natively, so the limit is callgrind's, and an io_uring
   comparison needs both builds to pass under it.
+- Under callgrind 3.26 (2026-12-10), the epoll server built with Goose v2026.4 runs
+  out of address space after about 2,100 requests on one keep-alive connection, with
+  137 GB mapped, and the v2026.6 build serves 4,200. `bench/gate.sh` counts 1,000
+  after 200, on a fresh server per scenario.
+- A count on one connection depends on the machine's load when the server and the
+  client run on separate CPUs: whether the server's next read finds the request or
+  waits for it changes the loop's work. Across runs beside other work, the same build
+  counted from 2,840 to 3,130 instructions a request on `/plaintext`. Pinned together
+  on one CPU, runs agree to 0.01% (2026-12-10).
 
 ## Windows
 
