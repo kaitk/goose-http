@@ -1,8 +1,9 @@
 // A client's control stream closes the connection with the code RFC 9114
 // names: a frame whose payload ends inside a field, or goes on past its last,
-// with H3_FRAME_ERROR (0x106, section 7.1); an HTTP/2 setting with
-// H3_SETTINGS_ERROR (0x109, section 7.2.4.1); and a MAX_PUSH_ID that falls or
-// a GOAWAY that rises with H3_ID_ERROR (0x108, sections 7.2.7 and 5.2).
+// with H3_FRAME_ERROR (0x106, section 7.1); an HTTP/2 setting, or a setting
+// twice, with H3_SETTINGS_ERROR (0x109, section 7.2.4.1); and a MAX_PUSH_ID
+// that falls or a GOAWAY that rises with H3_ID_ERROR (0x108, sections 7.2.7
+// and 5.2).
 import std;
 import http from "../../";
 import tls from "github.com/kaitk/goose-tls@v0.0.7";
@@ -56,6 +57,15 @@ fn main() {
     f.clear();
     frame(f, 0x04, "\x21\x00\x01\x00");
     control("SETTINGS", f);
+    f.clear();
+    frame(f, 0x04, "\x01\x00\x06\x00\x01\x00");
+    control("SETTINGS with QPACK_MAX_TABLE_CAPACITY twice", f);
+    f.clear();
+    frame(f, 0x04, "\x40\x40\x00\x21\x00\x40\x40\x01");
+    control("SETTINGS with reserved 0x40 twice", f);
+    f.clear();
+    frame(f, 0x04, "\x40\x40\x00\x40\x5f\x00\x21\x00\x06\x00");
+    control("SETTINGS with reserved 0x40, 0x5f, and 0x21", f);
     f.clear();
     frame(f, 0x0d, "\x05");
     frame(f, 0x0d, "\x03");

@@ -1,6 +1,9 @@
 SETTINGS cut short: closed 0x106
 SETTINGS with an HTTP/2 setting: closed 0x109
 SETTINGS: open
+SETTINGS with QPACK_MAX_TABLE_CAPACITY twice: closed 0x109
+SETTINGS with reserved 0x40 twice: closed 0x109
+SETTINGS with reserved 0x40, 0x5f, and 0x21: open
 MAX_PUSH_ID 5, then 3: closed 0x108
 MAX_PUSH_ID 3, then 5: open
 GOAWAY 0, then 4: closed 0x108

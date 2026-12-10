@@ -2922,6 +2922,11 @@ fn h3_control_in(ci: i64, k: i64, now: i64) {
             c.settings_seen = true;
             var s = QRd { at: 0, bad: false };
             var code = 0;
+            // Each identifier comes once (section 7.2.4.1): those under 64,
+            // which hold every one defined, in a bitmask, and the rest,
+            // reserved ones such as GREASE, sorted once the frame is read.
+            var small = 0;
+            var large: i64[>..] = [];
             while s.at < body.len && code == 0 {
                 let id = qv(body, s);
                 qv(body, s);
@@ -2929,6 +2934,15 @@ fn h3_control_in(ci: i64, k: i64, now: i64) {
                 // HTTP/2's settings have no place here (section 7.2.4.1).
                 if s.bad { code = H3_FRAME_ERROR; }
                 else if id >= 0x02 && id <= 0x05 { code = H3_SETTINGS_ERROR; }
+                else if id >= 64 { large.push(id); }
+                else if small & (1 << id) != 0 { code = H3_SETTINGS_ERROR; }
+                else { small |= 1 << id; }
+            }
+            if code == 0 && large.len > 1 {
+                sort(large);
+                for i in 1..large.len {
+                    if large[i] == large[i - 1] { code = H3_SETTINGS_ERROR; }
+                }
             }
             guard code == 0 else {
                 h3_close_conn(ci, true, code, 0, now);

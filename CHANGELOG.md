@@ -37,6 +37,8 @@ Fixed:
   inserts nothing to acknowledge. They were skipped.
 - A client's control or QPACK stream that ends inside a frame or instruction closes the
   connection with `H3_CLOSED_CRITICAL_STREAM`. The connection stayed open.
+- A client's HTTP/3 SETTINGS frame that carries a setting twice closes the connection
+  with `H3_SETTINGS_ERROR`. It was accepted.
 
 ## v0.6.0 (2026-12-10)
 
