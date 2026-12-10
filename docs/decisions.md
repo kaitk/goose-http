@@ -805,10 +805,9 @@ that promise, so nothing admitted fails for lack of room later.
   the body: a Content-Length's exact size, in a run placed whole then, which never grows
   or moves; or a chunked body's limit, in a run that doubles from 16 KB as it fills, up
   to that. A body the budget can't hold gets 503 with `Retry-After: 1` from `gather`,
-  and the connection closes rather than drain the body under memory pressure. For
-  `gather`, replaced on 2026-12-10 by
-  [a gathered body is promised its bytes as they arrive](#a-gathered-body-is-promised-its-bytes-as-they-arrive);
-  `gather_head` keeps this promise.
+  and the connection closes rather than drain the body under memory pressure. Replaced
+  on 2026-12-10 by
+  [a gathered body is promised its bytes as they arrive](#a-gathered-body-is-promised-its-bytes-as-they-arrive).
 - **A WebSocket is admitted at its upgrade.** `http::ws_admit` promises its limit and
   131 bytes: a message nearly at the limit and a control frame not yet whole after it,
   in one run, since a frame not yet whole takes only the bytes it lacks. A connection
@@ -1500,14 +1499,17 @@ work by the same client; and counting a CONTINUATION, which lets one header bloc
 
 Decided 2026-12-10. Replaces, of [the gather budget counts bytes promised, and refuses
 at admission](#the-gather-budget-counts-bytes-promised-and-refuses-at-admission), a body
-that `gather` admits at its head.
+admitted at its head.
 
-`http::gather` promises a body's run its head at `REQUEST`, and then the body's bytes
-as they arrive, as `ws_take` does a WebSocket's message: a piece that takes the run past
-its promise grows the promise to twice what it was, or to what the run then holds if
-more, and never past the head and `limit`; where the budget has no room for that, to
-what the run holds. A piece the budget can't hold even so gets 503 with
-`Retry-After: 1`, the run is given back, and the connection closes, as at the head. On
+`http::gather_head(g, req)` promises a body's run its rebuilt head alone, and
+`http::gather_piece(g, data, limit)` promises the body's bytes as they arrive, for
+`gather`, a WebSocket's held message, and a framework's runs alike: a piece that takes
+the run past its promise grows the promise to twice what it was, or to what the run
+then holds if more, and never past `limit`; where the budget has no room for that, to
+what the run holds. `gather_piece` returns the status to answer: 200, 413 past
+`limit`, or 503 where the budget can't hold even what the run would hold. `gather`
+answers the 503 with `Retry-After: 1`, gives the run back, and closes the connection,
+as at the head; a WebSocket closes with 1013. On
 h2 the 503's END_STREAM is followed by RST_STREAM with NO_ERROR, as for any response
 that ends before its request; HTTP/3 now sends STOP_SENDING with `H3_NO_ERROR` there
 too, where it had read the rest of the request and dropped it. A Content-Length body's
@@ -1527,14 +1529,19 @@ for a chunked body past `limit`, and a 503 costs the client the same partway as 
 head. A body's run can be up to twice its size before `END`, where a Content-Length
 body's was exact.
 
-`gather_head` keeps its promise of the whole body, for a framework that fills its run
-with `gather_piece` and would otherwise be refused at its first byte; `gather` promises
-the head alone through `gather_admit`, and grows through `gather_grow`, neither in the
-documented API. Moving a framework to the growing promise would add `gather_grow` to it.
+The rule lives in `gather_piece` so that every caller of `gather_head` and
+`gather_piece`, a framework's as well as `gather`, grows the same way: a framework that
+kept the whole-body promise would leave its program pinnable as before. So
+`gather_head` lost its `limit`, `gather_piece` gained one and returns a status where it
+returned a bool, and a framework answers 413 and 503 as `gather` does. A run promised
+its most up front with `gather_promise`, given that most as `limit`, never grows, as
+before.
 
-Rejected: capping a Content-Length body's promise at its length rather than at
-`limit`, which needs a field in `Gather`, as nothing at `BODY` carries the length;
-the promise stays within twice what the run holds either way, and the loops deliver no
+Rejected: keeping `gather_head`'s promise of the whole body for frameworks, with the
+growth in `gather` alone, which left a framework's gathered bodies open to the same
+pinning; and capping a Content-Length body's promise at its length rather than at
+`limit`, which needs a field in `Gather`, as nothing at `BODY` carries the length; the
+promise stays within twice what the run holds either way, and the loops deliver no
 byte past the length.
 
 ## Not yet decided

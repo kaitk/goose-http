@@ -1,5 +1,5 @@
-parts: promised at admission, refused there, runs within their promise
-gather_head: an exact run for a Content-Length, a promise of the limit for chunked
+parts: promised at admission or as bytes arrive, 413 past the limit, 503 past the budget
+gather_head: the head alone promised, the body's bytes as they come
 a 1 MiB body, 3000 bytes in: 3402 bytes promised past its head
 a 10-byte body beside it: [10 bytes]
 the rest of the 1 MiB: [1048576 bytes]

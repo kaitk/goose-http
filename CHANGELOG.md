@@ -4,16 +4,25 @@ What each tag adds. Each release names the Goose compiler it was built and teste
 
 ## Unreleased
 
+Breaking:
+
+- `http::gather_head(g, req)` takes no `limit` and promises the head alone, and
+  `http::gather_piece(g, data, limit)` takes the most bytes the run may hold and returns
+  the status to answer, 200, 413, or 503, where it returned a bool. It promises the
+  run's bytes as they arrive. A framework that gathers with them answers 413 and 503
+  as `http::gather` does; one that promised its run up front with `gather_promise`
+  passes that promise as `limit`.
+
 Fixed:
 
-- `http::gather` promises a body its bytes of the worker's gather budget as they
-  arrive, at most twice what it holds and never past its head and `limit`, where it
-  promised the whole Content-Length, or `limit` for a body without one, at the head.
-  About 64 HTTP/1.1 connections that each announced 1 MiB and sent a byte every few
-  seconds held a worker's 64 MiB, as did one h2 or HTTP/3 connection with 64 streams
-  that each sent 8 KiB of 1 MiB, and every other body the worker gathered got 503
-  meanwhile. A piece the budget can't hold now gets 503 with `Retry-After: 1` then, and
-  the connection closes. `gather_head` still promises the whole body
+- `http::gather`, and a framework's run filled by `gather_piece`, are promised a body's
+  bytes of the worker's gather budget as they arrive, at most twice what the run holds
+  and never past its `limit`, where `gather_head` promised the whole Content-Length, or
+  `limit` for a body without one, at the head. About 64 HTTP/1.1 connections that each
+  announced 1 MiB and sent a byte every few seconds held a worker's 64 MiB, as did one
+  h2 or HTTP/3 connection with 64 streams that each sent 8 KiB of 1 MiB, and every
+  other body the worker gathered got 503 meanwhile. A piece the budget can't hold now
+  gets 503 with `Retry-After: 1` then, and the connection closes
   ([decision](docs/decisions.md#a-gathered-body-is-promised-its-bytes-as-they-arrive)).
 - An HTTP/3 response that ends before its request does sends STOP_SENDING with
   `H3_NO_ERROR` for the rest of the request, as h2 resets such a stream with NO_ERROR,

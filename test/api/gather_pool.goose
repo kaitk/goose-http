@@ -1,7 +1,7 @@
 // The worker's gather pool and its budget: a promise made at admission and
-// refused there, runs that grow only within their promise, and gather's
-// promise of a body's bytes as they arrive, with 503 where the budget can't
-// hold them.
+// refused there, runs promised their bytes as they arrive within a limit,
+// gather_head's promise of the head alone, and gather's 503 where the budget
+// can't hold a body's next piece.
 import std;
 import http from "../../";
 import check from "../";
@@ -13,14 +13,20 @@ fn test_parts() {
     var b = http::Gather { .. };
     assert(http::gather_promise(a, 60));
     assert(!http::gather_promise(b, 50) && b.most == 0 && http::gather_promised == 60);
-    // A run never passes its promise, so the budget is never passed.
-    assert(http::gather_piece(a, "0123456789"));
+    // A run within its promise; past its limit, 413.
+    assert(http::gather_piece(a, "0123456789", 60) == 200);
     assert(a.cap == 60 && a.len == 10);
     var fifty: u8[>..] = [];
     for i in 50 { fifty.push('x'); }
-    assert(http::gather_piece(a, fifty) && a.len == 60);
-    assert(!http::gather_piece(a, "y") && a.len == 60);
+    assert(http::gather_piece(a, fifty, 60) == 200 && a.len == 60);
+    assert(http::gather_piece(a, "y", 60) == 413 && a.len == 60);
     check::same(http::gathered[a.at..a.at + 10], "0123456789");
+    // A run past its promise grows it; where the budget can't hold even the
+    // bytes the run would hold, 503, and nothing changes.
+    assert(http::gather_piece(b, "0123456789", 1000) == 200 && b.most == 10 && http::gather_promised == 70);
+    assert(http::gather_piece(b, "0123456789", 1000) == 200 && b.most == 20 && http::gather_promised == 80);
+    assert(http::gather_piece(b, fifty, 1000) == 503 && b.len == 20 && b.most == 20 && http::gather_promised == 80);
+    http::release_gather(b);
     // gather_clear frees the run and keeps the promise; release_gather gives
     // both back.
     http::gather_clear(a);
@@ -35,35 +41,32 @@ fn test_parts() {
     // A run that starts at 16 KB, doubling, stops at its promise.
     http::gather_budget(http::GATHER_BUDGET);
     assert(http::gather_promise(a, 20000));
-    assert(http::gather_piece(a, "z") && a.cap == 16384);
+    assert(http::gather_piece(a, "z", 20000) == 200 && a.cap == 16384);
     var more: u8[>..] = [];
     for i in 16384 { more.push('m'); }
-    assert(http::gather_piece(a, more) && a.cap == 20000);
+    assert(http::gather_piece(a, more, 20000) == 200 && a.cap == 20000);
     http::release_gather(a);
-    print("parts: promised at admission, refused there, runs within their promise");
+    print("parts: promised at admission or as bytes arrive, 413 past the limit, 503 past the budget");
 }
 
-// gather_head's runs: a Content-Length body's, of the head and the body's
-// exact size, placed at the head, and a chunked body's, promised limit
-// bytes and grown within them.
+// gather_head promises the head alone, for a Content-Length body as for a
+// chunked one; the body's bytes are promised as gather_piece takes them,
+// never past the limit given.
 fn test_heads() {
     var buf: u8[>..] = [];
     let req = check::request("POST", "Content-Length: 10\r\n", buf);
     var g = http::Gather { .. };
-    assert(http::gather_head(g, req, 100));
-    assert(g.most == g.head + 10 && g.cap == g.most && http::gather_promised == g.most);
-    let at = g.at;
-    assert(http::gather_piece(g, "abcdefghij") && g.at == at && g.cap == g.most);
+    assert(http::gather_head(g, req));
+    assert(g.most == g.head && g.len == g.head && g.cap == g.head && http::gather_promised == g.head);
+    assert(http::gather_piece(g, "abcdefghij", g.head + 10) == 200 && g.most == g.head + 10);
+    assert(http::gather_piece(g, "k", g.head + 10) == 413);
     http::release_gather(g);
     let chunked = check::request("POST", "Transfer-Encoding: chunked\r\n", buf);
-    assert(http::gather_head(g, chunked, 100));
-    assert(g.most == g.head + 100 && g.cap == g.most);
-    http::release_gather(g);
-    assert(http::gather_head(g, chunked, 1 << 20));
-    assert(g.most == g.head + (1 << 20) && g.cap == 16384);
+    assert(http::gather_head(g, chunked));
+    assert(g.most == g.head && g.cap == g.head);
     http::release_gather(g);
     assert(http::gather_promised == 0);
-    print("gather_head: an exact run for a Content-Length, a promise of the limit for chunked");
+    print("gather_head: the head alone promised, the body's bytes as they come");
 }
 
 // A request gathered into St.body, under the worker's budget, one event at
@@ -73,13 +76,13 @@ struct St { body: http::Gather = http::Gather { .. }, peak: i64 = 0, keep: bool 
 
 let LIMIT = 1 << 20;
 
-// What gather_head promises a body of length bytes, its head included.
+// The bytes of a body of length bytes and its head, rebuilt.
 fn promise_of(length: i64) -> i64 {
     var buf: u8[>..] = [];
     var g = http::Gather { .. };
     let req = check::request("POST", str("Content-Length: ", length, "\r\n"), buf);
-    assert(http::gather_head(g, req, LIMIT));
-    let most = g.most;
+    assert(http::gather_head(g, req));
+    let most = g.head + length;
     http::release_gather(g);
     return most;
 }

@@ -191,23 +191,14 @@ fn ws_take<F>(bytes: const u8[:], ws: WebSocket&, out: Reply) {
     if !ws.done && used < rest.len { ws_hold(ws, out, rest[used..]); }
 }
 
-// Appends data to ws.held, first growing its promise of the worker's pool to
-// hold it: to twice what it promised, or what it now holds if more, and never
-// past limit and WS_SLACK bytes, which bound it; or, where the budget has no
-// room for that, to what it now holds. Fails the connection with 1013 where
-// the budget can't hold even that, or with 1009 past the bound, and returns
-// false.
+// Appends data to ws.held, which gather_piece promises its bytes as they
+// arrive, up to limit and WS_SLACK bytes. Fails the connection with 1013
+// where the budget can't hold them, or with 1009 past that bound, and
+// returns false.
 fn ws_hold(ws: WebSocket&, out: Reply, data: const u8[:]) -> bool {
-    let n = ws.held.len + data.len;
-    let bound = ws.limit + WS_SLACK;
-    if n > ws.held.most && n <= bound {
-        guard gather_grow(ws.held, min(max(n, 2 * ws.held.most), bound)) || gather_grow(ws.held, n) else {
-            ws_fail(out, ws, WS_TRY_AGAIN);
-            return false;
-        }
-    }
-    guard gather_piece(ws.held, data) else {
-        ws_fail(out, ws, WS_TOO_BIG);
+    let status = gather_piece(ws.held, data, ws.limit + WS_SLACK);
+    guard status == 200 else {
+        ws_fail(out, ws, if status == 413 { WS_TOO_BIG } else { WS_TRY_AGAIN });
         return false;
     }
     return true;

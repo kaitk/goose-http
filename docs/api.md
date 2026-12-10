@@ -240,12 +240,17 @@ that answers in its own shape
   `http::gathered[g.at..g.at + g.len]`, in `g.cap` bytes that never pass `g.most`.
   `http::gather_promise(g, most)` promises `g` up to `most` bytes, or returns false and
   promises nothing where the budget can't hold them, the refusal a program answers.
-  `http::gather_piece(g, data)` appends, in a run that starts at 16 KB and doubles, up
-  to `g.most`, and returns false, appending nothing, past it. `http::gather_clear(g)`
+  `http::gather_piece(g, data, limit)` appends to a run that may hold `limit` bytes in
+  all, and returns the status to answer: 200 once appended, 413 past `limit`, or 503
+  where the budget can't hold the bytes, appending nothing for either. A run past its
+  promise grows it as bytes arrive, to twice what it was or what the run then holds,
+  never past `limit`, or to exactly what the run holds where the budget has no room for
+  more; the run starts at 16 KB and doubles, up to the promise. `http::gather_clear(g)`
   frees the run and keeps the promise; `http::release_gather(g)` gives back both.
-  `http::gather_head(g, req, limit)` promises the head, rebuilt, and the whole body, a
-  Content-Length's size or a chunked body's `limit`, and copies the head in; `parse`
-  reads it again. `gather` itself promises the body as it arrives.
+  `http::gather_head(g, req)` promises the head, rebuilt, and copies it in, or returns
+  false where the budget can't hold it; `parse` reads it again, and the body's bytes
+  follow through `gather_piece` with the head's length and the route's limit as its
+  `limit`.
 
 ## Bodies and responses of any size
 
