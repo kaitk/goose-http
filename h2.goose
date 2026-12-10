@@ -336,8 +336,17 @@ inline fn h2_field_lines(enc: HpackTable&, fb: u8[>..]&, text: u8[:], pos0: i64,
         for &c in name { if c >= 'A' && c <= 'Z' { c += 32; } }
         if name == "connection" || name == "keep-alive" || name == "proxy-connection" ||
            name == "transfer-encoding" || name == "upgrade" { continue; }
-        hpack_encode(enc, fb, name, trim(l[colon + 1..]));
+        let how = if h2_per_response(name) { HPACK_NO_INDEX } else { HPACK_INDEX };
+        hpack_encode(enc, fb, name, trim(l[colon + 1..]), how);
     }
+}
+
+// Whether a response field's value tells one response from another: an
+// entry for it would push out those that repeat, and change the table,
+// which ends h2_head's reuse of a block. Date is indexed: it changes once a
+// second, and every response then repeats it.
+inline fn h2_per_response(name: const u8[:]) -> bool {
+    return name == "etag" || name == "content-length" || name == "last-modified";
 }
 
 // Writes a response's trailer lines, which end with a blank line, as
