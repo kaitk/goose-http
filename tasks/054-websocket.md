@@ -111,6 +111,10 @@ into a local buffer and sent once saves 38 on 5 bytes. A frame is unmasked whole
 its first byte, so there is no offset case. `test/websocket/ws_words.goose` covers
 lengths, keys, alignments, fragments, and UTF-8.
 
+Still to run, on the desktop: HttpArena's `echo-ws`, `echo-ws-pipeline`, and
+`echo-ws-limited` before and after these three commits. A profile that shows a cost is
+reverted with an inverse commit.
+
 ## Acceptance criteria
 
 - [x] The API in `docs/api.md`, and the decision that WebSocket is in scope in
