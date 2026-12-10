@@ -242,10 +242,9 @@ def find_tests(names):
     # import http.h3 build goose-tls, which builds with OpenSSL, not yet set
     # up on Windows (docs/development.md, "OpenSSL"). outbound_loop,
     # timeout_tag, client/client, and client/ws_client listen on Unix sockets
-    # and serve on serve_epoll, which Windows lacks, and batched_wait listens
-    # on a Unix socket, which IOCP doesn't take.
+    # and serve on serve_epoll, which Windows lacks.
     if WINDOWS:
-        skip = {"outbound_loop", "timeout_tag", "client", "ws_client", "batched_wait"}
+        skip = {"outbound_loop", "timeout_tag", "client", "ws_client"}
         tests = [t for t in tests if t.parent.name != "tls" and t.stem not in skip
                  and "import http.h3;" not in t.read_text(encoding="utf-8")]
     stems = {}
