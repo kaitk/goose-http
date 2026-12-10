@@ -4,6 +4,12 @@ What each tag adds. Each release names the Goose compiler it was built and teste
 
 ## Unreleased
 
+Added:
+
+- `http::end(out, trailers)` sends the trailers on h2 and HTTP/3, as a HEADERS frame
+  after the body's DATA that ends the stream, as gRPC's `grpc-status` needs. They
+  were dropped there.
+
 Changed:
 
 - h2 copies a request body held while it gathers, or while its exchange waits, with

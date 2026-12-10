@@ -126,9 +126,11 @@ struct H2Stream<S> {
     method_len: i64 = 0,
     target_len: i64 = 0,
     rq: u8[:],
-    // The response's head while begin keeps it open; DATA waiting for
-    // window from out_at on, with END_STREAM after it where out_end; the body
-    // gathered or held while the exchange waits; and the trailers, held.
+    // The response's head while begin keeps it open, and once HEADERS went,
+    // its trailer lines, which carry END_STREAM in place of the body's last
+    // frame; DATA waiting for window from out_at on, with END_STREAM after it
+    // where out_end; the body gathered or held while the exchange waits; and
+    // the request's trailers, held.
     head: u8[:],
     out: u8[:],
     out_at: i64 = 0,
@@ -313,8 +315,17 @@ fn h2_head_block(enc: HpackTable&, fb: u8[>..]&, text: u8[:]) -> i64 {
     var digits: u8[..3] = [];
     format(digits, status);
     hpack_encode(enc, fb, ":status", digits);
-    var i = 1;
-    var pos = line.len + 2;
+    h2_field_lines(enc, fb, text, line.len + 2, size, ends, 1);
+    return size;
+}
+
+// Appends the HPACK of the field lines of text[pos0..size], which ends with
+// a blank line, through enc: the names lowercased in text itself, and those
+// of HTTP/1.1's connection dropped (§8.2.2). ends[i0..], where it reaches,
+// holds the lines' ends from pos0 on, and the rest are searched for.
+inline fn h2_field_lines(enc: HpackTable&, fb: u8[>..]&, text: u8[:], pos0: i64, size: i64, ends: const i32[:], i0: i64) {
+    var i = i0;
+    var pos = pos0;
     while pos < size - 2 {
         let cr = if i < ends.len { ends[i] as i64 } else { pos + find(text[pos..], "\r\n") };
         i++;
@@ -328,7 +339,15 @@ fn h2_head_block(enc: HpackTable&, fb: u8[>..]&, text: u8[:]) -> i64 {
            name == "transfer-encoding" || name == "upgrade" { continue; }
         hpack_encode(enc, fb, name, trim(l[colon + 1..]));
     }
-    return size;
+}
+
+// Writes a response's trailer lines, which end with a blank line, as
+// HEADERS with END_STREAM on stream id, their block in fb.
+fn h2_write_trailers(h: H2Conn&, out: u8[>..]&, fb: u8[>..]&, id: i64, lines: u8[:]) {
+    fb.clear();
+    hpack_begin(h.enc, fb);
+    h2_field_lines(h.enc, fb, lines, 0, lines.len, [], 0);
+    h2_write_headers(out, id, fb, true, h.peer.max_frame_size);
 }
 
 // h2_head_block through h.enc, but a head of the same bytes as the one h
@@ -448,14 +467,16 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
     }
 
     // DATA frames for st, as many as the windows and data allow; the last
-    // with END_STREAM when end and all of data went. Returns what went.
+    // with END_STREAM when end and all of data went, unless trailers carry
+    // it. Returns what went.
     fn data_frames(st: H2Stream<S>&, data: const u8[:], end: bool) -> i64 {
+        let fin = end && st.head.len == 0;
         var at = 0;
         loop {
             let n = min(min(data.len - at, h.peer.max_frame_size), min(st.send_window, h.send_window));
             let last = end && at + max(n, 0) == data.len;
-            guard n > 0 || (last && data.len == at) else { return at; }
-            h2_write_data(wbuf, st.id, data[at..at + n], last);
+            guard n > 0 || (fin && data.len == at) else { return at; }
+            h2_write_data(wbuf, st.id, data[at..at + n], last && fin);
             streamed = true;
             at += n;
             st.send_window -= n;
@@ -465,10 +486,15 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
         }
     }
 
-    // This side's END_STREAM went out: the stream closes once the client's
-    // has come, and if it hasn't, the rest of the body isn't wanted (§8.1).
+    // The response's end: its trailers, if it has any, as HEADERS with
+    // END_STREAM, encoded now so that the HPACK table's changes reach the
+    // client in the order they were made. Then the stream closes once the
+    // client's END_STREAM has come, and if it hasn't, the rest of the body
+    // isn't wanted (§8.1).
     fn local_end(k: i64) {
         let st .= streams[k];
+        // close_stream frees them.
+        if st.head.len > 0 { h2_write_trailers(h, wbuf, bfb, st.id, st.head); }
         st.local_closed = true;
         if st.remote_closed {
             close_stream(k);
@@ -509,10 +535,11 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
     }
 
     // A whole response head, in bfb, and the body bytes after it: HEADERS,
-    // with END_STREAM where the response ended with no body, then DATA.
+    // with END_STREAM where the response ended with no body and no
+    // trailers, then DATA.
     fn head_done(k: i64, body: const u8[:], ended: bool) {
         let st .= streams[k];
-        h2_write_headers(wbuf, st.id, bfb, ended && body.len == 0, h.peer.max_frame_size);
+        h2_write_headers(wbuf, st.id, bfb, ended && body.len == 0 && st.head.len == 0, h.peer.max_frame_size);
         streamed = true;
         st.headers_sent = true;
         if ended && body.len == 0 {
@@ -522,41 +549,60 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
         queue(k, body, ended);
     }
 
+    // Holds a response's trailer lines in st.head, idle once its HEADERS
+    // go, for local_end.
+    fn hold_trailers(st: H2Stream<S>&, lines: const u8[:]) {
+        st.head = spill.alloc_slice(lines.len);
+        net_copy(st.head, lines);
+    }
+
     // Turns what the handler wrote into stream k's output: the HTTP/1.1
     // head into HEADERS, once it's whole, and the rest into DATA, with
-    // END_STREAM once the response has ended. The head's names are
-    // lowercased in bytes.
+    // END_STREAM once the response has ended, or its trailers, which end
+    // leaves after the body, into HEADERS after the DATA. The head's names
+    // are lowercased in bytes.
     fn emit(k: i64, bytes: u8[:]) {
         let st .= streams[k];
+        var cut = bytes.len;
+        match st.x.stream.framing {
+            Trailers t => {
+                st.x.stream.framing = Framing.Close;
+                cut = t.at;
+            },
+            _ => {},
+        }
         guard !st.local_closed else { return; }
         let ended = !st.x.stream.open;
         if st.headers_sent {
-            queue(k, bytes, ended);
+            if cut < bytes.len { hold_trailers(st, bytes[cut..]); }
+            queue(k, bytes[..cut], ended);
             return;
         }
         if st.head.len == 0 {
             bfb.clear();
-            let size = h2_head(h, bfb, bytes);
+            let size = h2_head(h, bfb, bytes[..cut]);
             if size >= 0 {
-                head_done(k, bytes[size..], ended);
+                if cut < bytes.len { hold_trailers(st, bytes[cut..]); }
+                head_done(k, bytes[size..cut], ended);
                 return;
             }
             // begin's head, open until the first send.
-            if bytes.len > 0 {
-                st.head = spill.alloc_slice(bytes.len);
-                copy_from(st.head, bytes);
+            if cut > 0 {
+                st.head = spill.alloc_slice(cut);
+                copy_from(st.head, bytes[..cut]);
             }
             return;
         }
         let had = st.head.len;
-        st.head = spill.realloc_slice(st.head, had + bytes.len);
-        copy_from(st.head[had..], bytes);
+        st.head = spill.realloc_slice(st.head, had + cut);
+        copy_from(st.head[had..], bytes[..cut]);
         bfb.clear();
         let size = h2_head_block(h.enc, bfb, st.head);
         guard size >= 0 else { return; }
         // The head leaves the stream before head_done, which may close it.
         let text = st.head;
         st.head = st.head[..0];
+        if cut < bytes.len { hold_trailers(st, bytes[cut..]); }
         head_done(k, text[size..], ended);
         spill.free_slice(text);
     }
@@ -1222,7 +1268,7 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
                 if left > 0 || (st.out_end && st.out.len > 0) {
                     let room = min(min(left, h.peer.max_frame_size), min(st.send_window, h.send_window));
                     if room > 0 {
-                        let last = st.out_end && room == left;
+                        let last = st.out_end && room == left && st.head.len == 0;
                         h2_write_data(wbuf, st.id, st.out[st.out_at..st.out_at + room], last);
                         streamed = true;
                         st.out_at += room;

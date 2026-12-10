@@ -1544,6 +1544,37 @@ pinning; and capping a Content-Length body's promise at its length rather than a
 promise stays within twice what the run holds either way, and the loops deliver no
 byte past the length.
 
+## h2 and HTTP/3 send a response's trailers
+
+Decided 2026-12-10. Reverses, for response trailers, task 018's scope, which left
+gRPC out.
+
+`http::end(out, trailers)` on an h2 or HTTP/3 stream writes the trailer lines after the
+body, as a chunked HTTP/1.1 response has them, and marks where they start with the
+stream's framing, `Framing.Trailers { at }`, which takes no more room than
+`Framing.Length`. The h2 driver holds the lines in the stream's `head`, idle once
+HEADERS went, and sends them as a HEADERS frame with END_STREAM where END_STREAM would
+otherwise go, on the last DATA or on the response's HEADERS. It encodes the block as it
+writes the frame, so the client reads the HPACK table's changes in the order they were
+made, and a change invalidates the kept head block as any other does. HTTP/3 queues
+the trailers' HEADERS frame after the DATA; its QPACK has no dynamic table, so there
+the order can't matter. gRPC needs this: it sends `grpc-status` in trailers after the
+response's DATA, and a client takes a response without it for a failure.
+
+The handlers' API doesn't change: `end` already took trailers, and dropped them on h2
+and HTTP/3. HTTP/1.1 pays a length check in `end`; an h2 response without trailers
+pays a check of its framing in the driver and of `head`'s length where END_STREAM
+goes, 0.65% more instructions a request on `bench/gate.sh`'s h2c scenario (the median
+of 3 runs of 1,000 requests at each revision, one worker, Docker on an M1 Pro, kernel
+7.0.14-linuxkit). The trailers' encoding is a function of its own, `h2_write_trailers`:
+written out in the driver's `local_end`, where h2c never runs it, it took a single
+run's difference from 0.47% to 0.94%.
+
+Rejected: a field in `Stream` or `Reply` for the trailers' offset, which every
+HTTP/1.1 exchange would carry; and encoding the trailers at `end`, where a closed
+window can hold them behind other streams' HEADERS encoded later, so the client would
+read the table's changes out of order.
+
 ## Not yet decided
 
 ### Compression in an optional module

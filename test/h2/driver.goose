@@ -7,16 +7,21 @@
 // requests, a content-length and a Host as HTTP/1.1 takes them, a body
 // without a content-length gathered, a gathered body refused partway by the
 // worker's budget, Expect, a handler that ends
-// keep-alive, the flood guards, a request repeated, and which frames move a
-// stream, and so the connection's deadline. Each frame the server writes is
-// printed, its Date left out.
+// keep-alive, the flood guards, a request repeated, which frames move a
+// stream, and so the connection's deadline, and responses with trailers.
+// Each frame the server writes is printed, its Date left out.
 import std;
 import http from "../../";
 import http.hpack;
 import http.h2frame;
 import check from "../";
 
-struct St { n: i64 = 0, open: bool = false, gathering: bool = false, body: http::Gather = http::Gather { .. } }
+struct St { n: i64 = 0, open: bool = false, gathering: bool = false, trailing: bool = false,
+            body: http::Gather = http::Gather { .. } }
+
+// The grpc-status the next /trailers response ends with, so that each one's
+// trailers change the server's HPACK table.
+var status_count = 0;
 
 let GATHER_LIMIT = 65536;
 struct Conn { fd: i32 = -1, state: u8 = 0, x: http::Exchange<St> }
@@ -74,7 +79,7 @@ fn handle(ev: http::Event, st: St&, out: http::Reply) {
     }
     if ev.kind == http::MORE {
         st.n++;
-        if st.n < 3 { http::send(out, "more ") } else { http::end(out); }
+        if st.n < 3 { http::send(out, "more ") } else { http::end(out, if st.trailing { "Grpc-Status: 0\r\n" } else { "" }); }
         return;
     }
     guard ev.kind == http::REQUEST else { return; }
@@ -128,6 +133,29 @@ fn handle(ev: http::Event, st: St&, out: http::Reply) {
         each_split(ev.req.fields, '\n') { if it.len > 1 { format(line, " ", it[..it.len - 1]); } };
         print(line, ")");
         http::respond(out, 200, "text/plain", "seen");
+    } else if path == "/trailers" {
+        http::begin(out, 200, -1);
+        http::field(out, "Content-Type", "application/grpc");
+        http::send(out, "body");
+        http::end(out, str("Grpc-Status: ", status_count, "\r\nGrpc-Message: ok\r\nConnection: x\r\n"));
+        status_count++;
+    } else if path == "/trailers-empty" {
+        http::begin(out, 200, -1);
+        http::end(out, "Grpc-Status: 5\r\n");
+    } else if path == "/trailers-big" {
+        var body: u8[>..] = [];
+        for i in 100 { body.push(('a' + i % 26) as u8); }
+        http::begin(out, 200, body.len);
+        http::send(out, body);
+        http::end(out, "Grpc-Status: 0\r\n");
+    } else if path == "/trailers-more" {
+        st.trailing = true;
+        http::begin(out, 200, -1);
+        http::send(out, "first ");
+    } else if path == "/trailers-dropped" {
+        http::begin(out, 200, -1);
+        http::send(out, "x");
+        http::end(out, "no colon\r\n: no name\r\n");
     } else if path == "/held" {
         // The head stays open until MORE's first send.
         http::begin(out, 200, -1);
@@ -675,7 +703,50 @@ fn moves() {
     step("a CONTINUATION", input);
 }
 
+// Trailers go as HEADERS with END_STREAM after the body's DATA, which then
+// carries none, encoded as they're written. Each line before a request says
+// whether the server's kept response head may be reused.
+fn trailers() {
+    print("trailers after a body, with none, after MORE, for HEAD, and with every line dropped:");
+    session(http::Config { .. });
+    var input: u8[>..] = [];
+    opening(input, http::H2Settings { .. });
+    request(input, 1, "POST", "/trailers", "content-type: application/grpc", true);
+    request(input, 3, "GET", "/trailers-empty", "", true);
+    request(input, 5, "GET", "/trailers-more", "", true);
+    request(input, 7, "HEAD", "/trailers", "", true);
+    request(input, 9, "GET", "/trailers-dropped", "", true);
+    feed(input);
+
+    print("trailers among reused heads, each changing the HPACK table:");
+    session(http::Config { .. });
+    input.clear();
+    opening(input, http::H2Settings { .. });
+    feed(input);
+    let paths = ["/", "/", "/", "/trailers", "/", "/", "/trailers", "/trailers", "/"];
+    for i in paths.len {
+        let c = conns[h];
+        print("  reuse: ", if c.replay_head.len > 0 && c.replay_changes == c.enc.changes { "yes" } else { "no" });
+        input.clear();
+        request(input, 2 * i + 1, "GET", paths[i], "", true);
+        feed(input);
+    }
+
+    print("trailers held behind a stream window of 10, while another stream's go first:");
+    session(http::Config { .. });
+    input.clear();
+    opening(input, http::H2Settings { initial_window_size: 10, .. });
+    request(input, 1, "GET", "/trailers-big", "", true);
+    request(input, 3, "GET", "/trailers", "", true);
+    feed(input);
+    input.clear();
+    http::h2_write_window_update(input, 1, 100);
+    request(input, 5, "GET", "/trailers", "", true);
+    feed(input);
+}
+
 fn main() {
+    trailers();
     closed_in_call();
     basics();
     streamed();

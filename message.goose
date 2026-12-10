@@ -779,13 +779,16 @@ let H2_MINOR: i32 = 100;
 // How a response's body ends: after a Content-Length, with the bytes still to
 // send; with a zero-length chunk; when the connection closes, as in HTTP/1.0
 // without a length; or, upgraded, with the connection, send writing bytes as
-// they are.
+// they are. On an HTTP/2 or HTTP/3 stream, a response that end gave trailers
+// is Trailers: its trailer lines and a blank line follow the body, from at in
+// what the handler's call wrote, for the driver to send as a HEADERS frame.
 enum Framing {
     Length { left: i64 },
     Chunked,
     Close,
     Raw,
     RawDrain,
+    Trailers { at: i64 },
 }
 
 struct Stream {
@@ -919,7 +922,7 @@ fn begin(out: Reply, status: i32, length: i64) {
             format(out.buf, length);
             out.buf.append("\r\n");
         },
-        Close, Raw, RawDrain => {},
+        Close, Raw, RawDrain, Trailers => {},
     }
 }
 
@@ -952,14 +955,25 @@ fn send(out: Reply, data: const u8[:]) {
             s.framing = Framing.Length { left: l.left - k };
             if k < data.len { out.keep_alive = false; }
         },
-        Close, Raw, RawDrain => { out.buf.append(data); },
+        Close, Raw, RawDrain, Trailers => { out.buf.append(data); },
     }
 }
 
+// The lines of end's trailers that field keeps.
+inline fn trailer_lines(out: Reply, trailers: const u8[:]) {
+    each_split(trailers, "\r\n") {
+        if it.len > 0 {
+            let colon = position(it, ':');
+            if colon > 0 { field(out, it[..colon], trim_ows(it[colon + 1..])); }
+        }
+    };
+}
+
 // Ends the response begin started, or after an upgrade, the connection. A
-// chunked response ends with trailers, field lines each ending in CRLF, as
-// "Digest: x\r\n" (RFC 9112 §7.1.2), less any line field would drop; any
-// other response drops them all.
+// chunked response, or one on an HTTP/2 or HTTP/3 stream, ends with
+// trailers, field lines each ending in CRLF, as "Digest: x\r\n" (RFC 9112
+// §7.1.2), less any line field would drop; any other response drops them
+// all.
 fn end(out: Reply, trailers: const u8[:] = "") {
     let s .= out.stream;
     guard s.open else { return; }
@@ -974,17 +988,18 @@ fn end(out: Reply, trailers: const u8[:] = "") {
     match s.framing {
         Chunked => {
             out.buf.append("0\r\n");
-            each_split(trailers, "\r\n") {
-                if it.len > 0 {
-                    let colon = position(it, ':');
-                    if colon > 0 { field(out, it[..colon], trim_ows(it[colon + 1..])); }
-                }
-            };
+            trailer_lines(out, trailers);
             out.buf.append("\r\n");
         },
         Length l => { if l.left > 0 { out.keep_alive = false; } },
-        Close, Raw, RawDrain => {},
+        Close, Raw, RawDrain, Trailers => {},
     }
+    guard trailers.len > 0 && out.minor == H2_MINOR else { return; }
+    let at = out.buf.len;
+    trailer_lines(out, trailers);
+    guard out.buf.len > at else { return; }
+    out.buf.append("\r\n");
+    s.framing = Framing.Trailers { at: at };
 }
 
 // Answers a request that asked to switch to protocol (upgrade_of) with 101,

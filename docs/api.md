@@ -302,7 +302,9 @@ thread_fn worker(cfg: http::Config) {
 - `http::begin(out, status, length)` opens a response: `Content-Length`, or chunked
   for -1. HTTP/1.0 then closes at the end.
 - `http::send(out, bytes)` writes a piece. `http::end(out)` ends it;
-  `http::end(out, trailers)` adds trailer fields to a chunked one.
+  `http::end(out, trailers)` adds trailer fields to a chunked one, and on h2 and
+  HTTP/3 to any response with a body, as a HEADERS frame after its DATA, as gRPC's
+  `grpc-status` needs. HTTP/1.1 drops them from a response with a `Content-Length`.
 - The loop calls `MORE` only while the client takes what it's sent, so a slow client
   can't make the worker hold a whole response. A `MORE` that neither sends, ends, nor
   waits closes the connection. The client has fallen behind once the output queued for
@@ -1081,9 +1083,12 @@ fn main() {
 
 Handlers don't change: each stream is an exchange, called with the events an HTTP/1.1
 request gets, and the response a handler writes, head and body, is sent as HEADERS and
-DATA frames under HTTP/2's flow control. A body that fits in `Config.max_head` and in
-half the stream window comes whole at `REQUEST`; a longer one comes in pieces, and one
-without a `content-length` is chunked, as HTTP/1.1's body of unknown length is. A stream
+DATA frames under HTTP/2's flow control. Trailers given to `http::end` follow as a
+HEADERS frame that ends the stream, in place of END_STREAM on the last DATA
+([why](decisions.md#h2-and-http3-send-a-responses-trailers)). A body that fits in
+`Config.max_head` and in half the stream window comes whole at `REQUEST`; a longer one
+comes in pieces, and one without a `content-length` is chunked, as HTTP/1.1's body of
+unknown length is. A stream
 that waits (`later`) holds back no other. A handler that clears `out.keep_alive` ends
 the connection with a GOAWAY once its open streams are done, and at a stop each h2c
 connection gets a GOAWAY. `upgrade` answers 501 on a stream.
@@ -1266,7 +1271,8 @@ fn main() {
   `http::H3ServerOf<S>` for the forms with state, whose `fresh` it takes.
   `http::release(h3)` frees its reference to the context.
 - The handler is the one HTTP/1.1 and h2 call, with the same events: each request
-  stream is an exchange, its response is turned into HEADERS and DATA frames, and
+  stream is an exchange, its response is turned into HEADERS and DATA frames, with
+  trailers given to `http::end` in a HEADERS frame after the DATA, and
   files are read in pieces at `MORE`, as over TLS. `Reply.minor` is `H2_MINOR`, and
   `Reply.fd` is -1: a request on a UDP socket has no socket of its own.
 - goose-http adds no `Alt-Svc` field. A browser finds h3 where the program's

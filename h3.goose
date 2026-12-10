@@ -2359,7 +2359,21 @@ fn h3_head_block(fb: u8[>..]&, text: u8[:]) -> i64 {
         status = d0 * 100 + d1 * 10 + d2;
     }
     qpack_status(fb, status);
-    var pos = line.len + 2;
+    h3_field_lines(fb, text, line.len + 2, size);
+    let n = fb.len - base;
+    if memo && n <= H3_MEMO {
+        net_copy(h3memo_block[..n], fb[base..]);
+        h3memo_block_len = n;
+        h3memo_head_len = size;
+    }
+    return size;
+}
+
+// Appends the QPACK of the field lines of text[pos0..size], which ends with a
+// blank line: the names lowercased in text itself, and HTTP/1.1's connection
+// fields dropped.
+fn h3_field_lines(fb: u8[>..]&, text: u8[:], pos0: i64, size: i64) {
+    var pos = pos0;
     while pos < size - 2 {
         let cr = pos + find(text[pos..], "\r\n");
         let l = text[pos..cr];
@@ -2372,13 +2386,6 @@ fn h3_head_block(fb: u8[>..]&, text: u8[:]) -> i64 {
            name == "transfer-encoding" || name == "upgrade" { continue; }
         qpack_encode(fb, name, trim(l[colon + 1..]));
     }
-    let n = fb.len - base;
-    if memo && n <= H3_MEMO {
-        net_copy(h3memo_block[..n], fb[base..]);
-        h3memo_block_len = n;
-        h3memo_head_len = size;
-    }
-    return size;
 }
 
 // Queues an HTTP/3 frame of kind with payload on stream k.
@@ -2404,11 +2411,22 @@ fn h3_emit_head(k: i64, text: u8[:]) -> bool {
 }
 
 // Turns what the handler wrote for stream k into frames: the HTTP/1.1 head
-// into HEADERS once it's whole, and the rest into DATA, with the stream's
-// end once the response has ended.
-fn h3_emit<S>(q: H3ServerOf<S>&, k: i64, bytes: u8[:]) {
+// into HEADERS once it's whole, the rest into DATA, and the trailers end
+// leaves after the body into HEADERS, with the stream's end once the
+// response has ended.
+fn h3_emit<S>(q: H3ServerOf<S>&, k: i64, all: u8[:]) {
     let e .= q.ex[k];
     let st .= h3strms[k];
+    var bytes = all;
+    var tail = all[..0];
+    match e.x.stream.framing {
+        Trailers t => {
+            e.x.stream.framing = Framing.Close;
+            bytes = all[..t.at];
+            tail = all[t.at..];
+        },
+        _ => {},
+    }
     guard !e.ended && !st.tx_stopped else { return; }
     if !e.headers_sent {
         if e.head.len > 0 {
@@ -2429,6 +2447,12 @@ fn h3_emit<S>(q: H3ServerOf<S>&, k: i64, bytes: u8[:]) {
         e.headers_sent = true;
     } else if bytes.len > 0 && !e.x.head {
         h3_queue_frame(k, H3F_DATA, bytes);
+    }
+    if tail.len > 0 {
+        var fb: u8[>..] = [];
+        qpack_begin(fb);
+        h3_field_lines(fb, tail, 0, tail.len);
+        h3_queue_frame(k, H3F_HEADERS, fb);
     }
     if !e.x.stream.open {
         st.tx.fin = true;

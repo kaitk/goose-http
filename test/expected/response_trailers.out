@@ -1,0 +1,9 @@
+/trailers:
+  HEADERS :status=200 content-type=application/grpc
+  DATA 'body'
+  HEADERS grpc-status=0 grpc-message=ok
+  end: true
+/none:
+  HEADERS :status=200 content-type=application/grpc
+  DATA 'body'
+  end: true

@@ -1,3 +1,68 @@
+trailers after a body, with none, after MORE, for HEAD, and with every line dropped:
+  SETTINGS 0 4 values
+  WINDOW_UPDATE 0 +983041
+  SETTINGS 0 ACK 0 values
+  HEADERS 1 :status=200 server=goose content-type=application/grpc
+  DATA 1 4 'body'
+  HEADERS 1 grpc-status=0 grpc-message=ok END_STREAM
+  HEADERS 3 :status=200 server=goose
+  HEADERS 3 grpc-status=5 END_STREAM
+  HEADERS 5 :status=200 server=goose
+  DATA 5 6 'first '
+  HEADERS 7 :status=200 server=goose content-type=application/grpc END_STREAM
+  HEADERS 9 :status=200 server=goose
+  DATA 9 1 'x' END_STREAM
+  DATA 5 5 'more '
+  DATA 5 5 'more '
+  HEADERS 5 grpc-status=0 END_STREAM
+trailers among reused heads, each changing the HPACK table:
+  SETTINGS 0 4 values
+  WINDOW_UPDATE 0 +983041
+  SETTINGS 0 ACK 0 values
+  reuse: no
+  HEADERS 1 :status=200 server=goose content-type=text/plain content-length=18
+  DATA 1 18 'hello example.test' END_STREAM
+  reuse: no
+  HEADERS 3 :status=200 server=goose content-type=text/plain content-length=18
+  DATA 3 18 'hello example.test' END_STREAM
+  reuse: yes
+  HEADERS 5 :status=200 server=goose content-type=text/plain content-length=18
+  DATA 5 18 'hello example.test' END_STREAM
+  reuse: yes
+  HEADERS 7 :status=200 server=goose content-type=application/grpc
+  DATA 7 4 'body'
+  HEADERS 7 grpc-status=2 grpc-message=ok END_STREAM
+  reuse: no
+  HEADERS 9 :status=200 server=goose content-type=text/plain content-length=18
+  DATA 9 18 'hello example.test' END_STREAM
+  reuse: yes
+  HEADERS 11 :status=200 server=goose content-type=text/plain content-length=18
+  DATA 11 18 'hello example.test' END_STREAM
+  reuse: yes
+  HEADERS 13 :status=200 server=goose content-type=application/grpc
+  DATA 13 4 'body'
+  HEADERS 13 grpc-status=3 grpc-message=ok END_STREAM
+  reuse: no
+  HEADERS 15 :status=200 server=goose content-type=application/grpc
+  DATA 15 4 'body'
+  HEADERS 15 grpc-status=4 grpc-message=ok END_STREAM
+  reuse: no
+  HEADERS 17 :status=200 server=goose content-type=text/plain content-length=18
+  DATA 17 18 'hello example.test' END_STREAM
+trailers held behind a stream window of 10, while another stream's go first:
+  SETTINGS 0 4 values
+  WINDOW_UPDATE 0 +983041
+  SETTINGS 0 ACK 0 values
+  HEADERS 1 :status=200 server=goose content-length=100
+  DATA 1 10 'abcdefghij'
+  HEADERS 3 :status=200 server=goose content-type=application/grpc
+  DATA 3 4 'body'
+  HEADERS 3 grpc-status=5 grpc-message=ok END_STREAM
+  HEADERS 5 :status=200 server=goose content-type=application/grpc
+  DATA 5 4 'body'
+  HEADERS 5 grpc-status=6 grpc-message=ok END_STREAM
+  DATA 1 90 'klmnopqrstuvwxyzabcdefgh'
+  HEADERS 1 grpc-status=0 END_STREAM
 a stream closed in its REQUEST call, then a body past what's gathered:
   SETTINGS 0 4 values
   WINDOW_UPDATE 0 +983041
