@@ -2,6 +2,32 @@
 
 What each tag adds. Each release names the Goose compiler it was built and tested with.
 
+## v0.5.21 (2026-12-10)
+
+A move to Goose `v2026.6`, and WebSocket client masks and HTTP/3 connection IDs that
+can't be predicted. Goose `v2026.6`, goose-hash `v0.0.5`, goose-tls `v0.0.7`, and
+goose-compress `v0.1.5`. No breaking changes in the API; a program needs Goose
+`v2026.5` or later.
+
+Changed:
+
+- The package and its dependencies build with Goose `v2026.6` without warnings:
+  `copy_from` for `copy_into`, and each `extern fn` names its C symbol after the
+  signature.
+
+Fixed:
+
+- `http.wsclient`'s opening key and frame masks come from the OS's random bytes, through
+  the stdlib's `random_bytes`, as RFC 6455 §5.3 requires, where they came from std's
+  `rng`, which is never for secrets. When the OS gives none, the call fails with call
+  `random` and sends nothing, and a send leaves the connection open
+  ([the client](docs/api.md#a-websocket-client)).
+- HTTP/3's connection IDs come from the OS's random bytes, where a worker's `rng`, seeded
+  once, let one CID predict the worker's later ones (RFC 9000 §5.1). When the OS gives
+  none, the connection is refused.
+- `http::deadline(ms)` saturates for a huge `ms`, where the sum overflowed to a negative
+  value, which means no limit.
+
 ## v0.5.20 (2026-11-14)
 
 Receives that find no buffer wait for one. Goose `v2026.3`, goose-hash `v0.0.4`,
