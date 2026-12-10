@@ -408,7 +408,10 @@ wsl.exe --terminate Ubuntu-26.04   # the next start takes the default user
 ```
 
 The user has no password until `passwd` sets one in the distribution; until then,
-`sudo` there needs `wsl.exe -u root` instead. Docker Desktop with "Enable integration
+`sudo` there needs `wsl.exe -u root` instead. Plod's `bench/all.sh` runs its instruction
+counts with `sudo -n`, so give the user passwordless sudo with a file of its own in
+`/etc/sudoers.d` (`USER ALL=(ALL) NOPASSWD:ALL`, checked with `visudo -c`) (2026-12-10).
+Docker Desktop with "Enable integration
 with my default WSL distro" integrated the new one once `wsl.exe --set-default
 Ubuntu-26.04` made it the default, without a restart; its socket then needs the user
 in the `docker` group (`groupadd docker; usermod -aG docker USER` as root, and a new
