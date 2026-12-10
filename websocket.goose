@@ -391,12 +391,18 @@ fn ws_release(ws: WebSocket&) {
 // One unmasked frame, whole, as a server sends it (§5.2).
 fn ws_frame(out: Reply, op: u8, data: const u8[:]) {
     guard out.stream.open && raw(out.stream) else { return; }
-    var head: u8[..10] = [];
-    head.push(0x80 | op);
     let n = data.len;
     if n < 126 {
-        head.push(n as! u8);
-    } else if n < 65536 {
+        var small: u8[..127] = [];
+        small.push(0x80 | op);
+        small.push(n as! u8);
+        small.append(data);
+        send(out, small);
+        return;
+    }
+    var head: u8[..10] = [];
+    head.push(0x80 | op);
+    if n < 65536 {
         head.push(126);
         head.push((n >> 8) as! u8);
         head.push(n as! u8);
