@@ -1709,13 +1709,14 @@ fn h3_datagram<S>(h3tx: u8[>..]&, srv: H3ServerOf<S>&, k: i64, d: u8[:], peer: c
             if at == 0 && d.len >= 1200 && h.version != 0 { h3_version_negotiation(h3tx, k, h, peer); }
             break;
         }
+        // A client's Initial comes in a datagram of at least 1,200 bytes
+        // (section 14.1).
+        guard !h.long || h.kind != QP_INITIAL || d.len >= 1200 else { break; }
         let found = h3_lookup(h.dcid, h.long);
         if ci < 0 {
             ci = found;
             if ci < 0 {
-                // A client's first Initial comes in a datagram of at least
-                // 1,200 bytes (section 14.1).
-                guard h.long && h.kind == QP_INITIAL && d.len >= 1200 else { break; }
+                guard h.long && h.kind == QP_INITIAL else { break; }
                 ci = h3_accept(srv.ctx, k, h, peer, now);
                 guard ci >= 0 else { break; }
             }

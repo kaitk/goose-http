@@ -27,6 +27,10 @@ Fixed:
 - An HTTP/3 datagram with a packet that fails to seal isn't sent, and loss detection
   finds its packets lost. It went out as far as sealing had got, which could be the
   packet's plaintext.
+- An HTTP/3 Initial packet in a datagram under 1,200 bytes is discarded for a
+  connection that exists, as for a new one (RFC 9000, section 14.1). Its bytes counted
+  toward the three times as many that the server may send before the client's address
+  is validated.
 
 ## v0.5.22 (2026-12-10)
 
