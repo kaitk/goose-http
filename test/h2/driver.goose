@@ -2,7 +2,7 @@
 // preface and settings, requests whole and with bodies, a response sent in
 // pieces, a response's fields translated, flow control at a small window, a stream that waits while another
 // is answered, a begun response owed TIMEOUT, streams that wait at once, upgrade answering 501, malformed requests, Expect, a handler
-// that ends keep-alive, and the flood guards. Each frame the server writes is printed, its Date left out.
+// that ends keep-alive, the flood guards, and a request repeated. Each frame the server writes is printed, its Date left out.
 import std;
 import http from "../../";
 import http.hpack;
@@ -102,6 +102,12 @@ fn handle(ev: http::Event, st: St&, out: http::Reply) {
         for i in 34 { http::field(out, str("X-F", i), "v"); }
         http::field(out, "Connection", "close");
         http::finish(out, http::NO_TYPE, "long");
+    } else if path == "/seen" || path == "/seen?b" {
+        var line: u8[>..] = [];
+        format(line, "  (handler: ", ev.req.method, " ", path, " |");
+        each_split(ev.req.fields, '\n') { if it.len > 1 { format(line, " ", it[..it.len - 1]); } };
+        print(line, ")");
+        http::respond(out, 200, "text/plain", "seen");
     } else if path == "/held" {
         // The head stays open until MORE's first send.
         http::begin(out, 200, -1);
@@ -270,6 +276,26 @@ fn translation() {
     request(input, 3, "GET", "/held", "", true);
     request(input, 5, "GET", "/long", "", true);
     feed(input);
+}
+
+// One request again and again, its block decoded until it leaves the
+// server's table as it was, then kept: the next of the same bytes is the kept
+// request, until another request changes the table. Each line before a
+// request says whether the server holds one it may reuse.
+fn repeats() {
+    print("a request repeated, kept once its block leaves the table as it was, until the table changes:");
+    session(http::Config { .. });
+    var input: u8[>..] = [];
+    opening(input, http::H2Settings { .. });
+    feed(input);
+    let paths = ["/seen", "/seen", "/seen", "/seen?b", "/seen", "/seen"];
+    for i in paths.len {
+        let c = conns[h];
+        print("  kept: ", if c.seen_block.len > 0 && c.seen_changes == c.dec.changes { "yes" } else { "no" });
+        input.clear();
+        request(input, 2 * i + 1, "GET", paths[i], "user-agent: t\ncookie: a=1\ncookie: b=2", true);
+        feed(input);
+    }
 }
 
 fn flow_control() {
@@ -492,4 +518,5 @@ fn main() {
     field_limits();
     expectations();
     floods();
+    repeats();
 }

@@ -134,3 +134,31 @@ empty CONTINUATIONs:
   WINDOW_UPDATE 0 +983041
   SETTINGS 0 ACK 0 values
   GOAWAY 0 ENHANCE_YOUR_CALM last 1
+a request repeated, kept once its block leaves the table as it was, until the table changes:
+  SETTINGS 0 4 values
+  WINDOW_UPDATE 0 +983041
+  SETTINGS 0 ACK 0 values
+  kept: no
+  (handler: GET /seen | user-agent: t cookie: a=1; b=2 host: example.test)
+  HEADERS 1 :status=200 server=goose content-type=text/plain content-length=4
+  DATA 1 4 'seen' END_STREAM
+  kept: no
+  (handler: GET /seen | user-agent: t cookie: a=1; b=2 host: example.test)
+  HEADERS 3 :status=200 server=goose content-type=text/plain content-length=4
+  DATA 3 4 'seen' END_STREAM
+  kept: yes
+  (handler: GET /seen | user-agent: t cookie: a=1; b=2 host: example.test)
+  HEADERS 5 :status=200 server=goose content-type=text/plain content-length=4
+  DATA 5 4 'seen' END_STREAM
+  kept: yes
+  (handler: GET /seen?b | user-agent: t cookie: a=1; b=2 host: example.test)
+  HEADERS 7 :status=200 server=goose content-type=text/plain content-length=4
+  DATA 7 4 'seen' END_STREAM
+  kept: no
+  (handler: GET /seen | user-agent: t cookie: a=1; b=2 host: example.test)
+  HEADERS 9 :status=200 server=goose content-type=text/plain content-length=4
+  DATA 9 4 'seen' END_STREAM
+  kept: yes
+  (handler: GET /seen | user-agent: t cookie: a=1; b=2 host: example.test)
+  HEADERS 11 :status=200 server=goose content-type=text/plain content-length=4
+  DATA 11 4 'seen' END_STREAM

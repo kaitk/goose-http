@@ -88,6 +88,15 @@ struct H2Conn {
     replay_head: u8[..H2_REPLAY_HEAD] = [],
     replay_block: u8[..H2_REPLAY_BLOCK] = [],
     replay_changes: i64 = -1,
+    // The same for the last request whose block left dec as it found it: the
+    // block, the request's method, path, and field lines, the lengths of the
+    // first two, its content-length, and dec.changes then (field_block).
+    seen_block: u8[..H2_REPLAY_BLOCK] = [],
+    seen_request: u8[..H2_REPLAY_HEAD] = [],
+    seen_method: i64 = 0,
+    seen_path: i64 = 0,
+    seen_length: i64 = -1,
+    seen_changes: i64 = -1,
 }
 
 // A stream, in the stream pool: its exchange, and what its frames left.
@@ -752,9 +761,23 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
         var expect = false;
         var unmet = false;
         let trailers = k >= 0;
+        let changes = h.dec.changes;
+        // A block of the same bytes as the request h kept, while dec is as
+        // that block left it, is that request again: its parts go where the
+        // decoding puts them, its host line among the fields, and the checks
+        // below pass as they did for it.
+        let seen = !trailers && h.seen_block.len > 0 && changes == h.seen_changes && fb == h.seen_block;
+        if seen {
+            let mp = h.seen_method + h.seen_path;
+            bpseudo.append(h.seen_request[..mp]);
+            bfields.append(h.seen_request[mp..]);
+            m0 = 0; m1 = h.seen_method; p0 = m1; p1 = mp;
+            scheme = true;
+            length = h.seen_length;
+        }
         // One byte of the block can stand for a table entry of 4 KB, so
         // nothing is kept past max_head.
-        let ok = hpack_decode(h.dec, fb, bhuff) { name, value =>
+        let ok = seen || hpack_decode(h.dec, fb, bhuff) { name, value =>
             size += name.len + value.len + 32;
             if !bad && size <= cfg.max_head {
                 if name.len > 0 && name[0] == ':' {
@@ -860,6 +883,19 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
         }
         let method = bpseudo[m0..m1];
         let target = if connect { bpseudo[a0..a1] } else { bpseudo[p0..p1] };
+        if !seen && !connect && !expect && h.dec.changes == changes && fb.len <= H2_REPLAY_BLOCK &&
+           method.len + target.len + bfields.len <= H2_REPLAY_HEAD {
+            h.seen_block.clear();
+            h.seen_block.append(fb);
+            h.seen_request.clear();
+            h.seen_request.append(method);
+            h.seen_request.append(target);
+            h.seen_request.append(bfields);
+            h.seen_method = method.len;
+            h.seen_path = target.len;
+            h.seen_length = length;
+            h.seen_changes = changes;
+        }
 
         let k2 = streams.alloc_index(H2Stream<S> { x: Exchange<S> { state: fresh, .. }, .. });
         if !h2_keyed(cfg.max_conns, k2) {

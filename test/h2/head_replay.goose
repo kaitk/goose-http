@@ -1,0 +1,78 @@
+// h2_head's reuse of a response head's block: each head goes through a
+// connection's h2_head and, beside it, through h2_head_block on an encoder
+// table of its own, and the two blocks must be the same bytes, before and
+// after the table changes: a new entry, the peer's smaller table, a head too
+// long to keep, and a head not yet whole.
+import std;
+import http from "../../";
+import http.hpack;
+import check from "../";
+
+var cfg = http::Config { .. };
+var h = http::h2_conn(cfg, 0);
+var fresh = http::hpack_table();
+var dec = http::hpack_table();
+
+var A: u8[>..] = [];
+var B: u8[>..] = [];
+
+fn step(label: const u8[:], head: const u8[:]) {
+    var a: u8[>..] = [];
+    a.append(head);
+    var b: u8[>..] = [];
+    b.append(head);
+    var got: u8[>..] = [];
+    var want: u8[>..] = [];
+    let size = http::h2_head(h, got, a);
+    let fsize = http::h2_head_block(fresh, want, b);
+    check::same(got, want);
+    assert(size == fsize);
+    var line: u8[>..] = [];
+    format(line, label, ": ");
+    if size < 0 {
+        line.append("not whole");
+    } else {
+        // h2_head_block lowercases the names in the head it encodes, so a
+        // head left as it was took the kept block.
+        line.append(if a[..size] == head[..size] { "reused" } else { "encoded" });
+        format(line, ", ", got.len, " bytes,");
+        var scratch: u8[>..] = [];
+        assert(http::hpack_decode(dec, got, scratch) { n, v =>
+            if v.len > 40 { format(line, " ", n, "=(", v.len, " bytes)"); }
+            else if n != "date" && n != "server" { format(line, " ", n, "=", v); }
+        });
+    }
+    print(line);
+}
+
+fn main() {
+    format(A, "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 13\r\n", check::COMMON,
+           "\r\nHello, World!");
+    format(B, "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 2\r\n", check::COMMON, "\r\nhi");
+    step("A, first", A);
+    step("A, all indexed", A);
+    step("A again", A);
+    step("A again", A);
+    step("B, a new length", B);
+    step("A, after B's entry", A);
+    step("A again", A);
+    step("A not yet whole", A[..30]);
+    step("A again", A);
+    http::hpack_limit(h.enc, 100);
+    http::hpack_limit(fresh, 100);
+    step("A, the peer's table now 100 bytes", A);
+    step("A again", A);
+    step("A again", A);
+    var long: u8[>..] = [];
+    long.append("HTTP/1.1 200 OK\r\nX-Long: ");
+    for i in 300 { long.push('a' + (i % 26) as u8); }
+    long.append("\r\n\r\n");
+    http::hpack_limit(h.enc, 4096);
+    http::hpack_limit(fresh, 4096);
+    step("A long head", long);
+    step("A long head again", long);
+    step("A long head again", long);
+    step("A again", A);
+    step("A again", A);
+    step("A again", A);
+}
