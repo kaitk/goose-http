@@ -35,6 +35,9 @@ Fixed:
   were taken as 0.
 - An HTTP/3 request's `:authority` and `Host` are checked as HTTP/1.1's `Host` is: a
   value with `@` or `/`, for example, resets the stream with `H3_MESSAGE_ERROR`.
+- An HTTP/2 request's `content-length` is digits only, and its `:authority` and `Host`
+  are checked as HTTP/1.1's `Host` is, as on HTTP/3. A malformed one resets the stream
+  with `PROTOCOL_ERROR`; `+0` and `-0` were taken as 0, and any `Host` was taken.
 
 ## v0.5.22 (2026-12-10)
 

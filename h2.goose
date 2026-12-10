@@ -788,6 +788,7 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
                         p0 = bpseudo.len; bpseudo.append(value); p1 = bpseudo.len;
                     } else if name == ":authority" && a0 < 0 {
                         a0 = bpseudo.len; bpseudo.append(value); a1 = bpseudo.len;
+                        if !is_host(value) { bad = true; }
                     } else if name == ":scheme" && !scheme {
                         scheme = true;
                     } else { bad = true; }
@@ -800,14 +801,17 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
                         if bcookie.len > 0 { bcookie.append("; "); }
                         bcookie.append(value);
                     } else {
-                        if name == "host" { host = true; }
+                        if name == "host" {
+                            host = true;
+                            if !is_host(value) { bad = true; }
+                        }
                         if name == "expect" {
                             // 100-continue is the only expectation (RFC 9110 §10.1.1).
                             if eq_fold(value, "100-continue") { expect = true; } else { unmet = true; }
                         }
                         if name == "content-length" {
                             let n, nok = parse_int(value);
-                            if !nok || n < 0 || (length >= 0 && n != length) { bad = true; }
+                            if !nok || !digits_only(value) || (length >= 0 && n != length) { bad = true; }
                             length = n;
                         }
                         bfields.append(name);

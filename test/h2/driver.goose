@@ -1,7 +1,8 @@
 // The h2c driver, h2_answer, fed a client's bytes without a socket: the
 // preface and settings, requests whole and with bodies, a response sent in
 // pieces, a response's fields translated, flow control at a small window, a stream that waits while another
-// is answered, a begun response owed TIMEOUT, streams that wait at once, upgrade answering 501, malformed requests, Expect, a handler
+// is answered, a begun response owed TIMEOUT, streams that wait at once, upgrade answering 501, malformed requests, a content-length and a Host
+// as HTTP/1.1 takes them, Expect, a handler
 // that ends keep-alive, the flood guards, and a request repeated. Each frame the server writes is printed, its Date left out.
 import std;
 import http from "../../";
@@ -447,6 +448,38 @@ fn field_limits() {
     feed(input);
 }
 
+// A GET of / with its :authority, and with extra fields as request's.
+fn authority(out: u8[>..]&, id: i64, auth: const u8[:], extra: const u8[:]) {
+    var fb: u8[>..] = [];
+    http::hpack_encode(cenc, fb, ":method", "GET");
+    http::hpack_encode(cenc, fb, ":scheme", "http");
+    http::hpack_encode(cenc, fb, ":path", "/");
+    http::hpack_encode(cenc, fb, ":authority", auth);
+    each_split(extra, '\n') {
+        let colon = find(it, ": ");
+        if colon > 0 { http::hpack_encode(cenc, fb, it[..colon], it[colon + 2..]); }
+    };
+    http::h2_write_headers(out, id, fb, true);
+}
+
+fn host_and_length() {
+    print("content-length 0, +0, -0, then :authority and host x:443, u@x, x/y:");
+    session(http::Config { .. });
+    var input: u8[>..] = [];
+    opening(input, http::H2Settings { .. });
+    var id = 1;
+    for v in ["0", "+0", "-0"] {
+        authority(input, id, "x", str("content-length: ", v));
+        id += 2;
+    }
+    for v in ["x:443", "u@x", "x/y"] {
+        authority(input, id, v, "");
+        authority(input, id + 2, "x", str("host: ", v));
+        id += 4;
+    }
+    feed(input);
+}
+
 fn expectations() {
     print("100-continue, another expectation, and a handler that ends keep-alive:");
     session(http::Config { .. });
@@ -516,6 +549,7 @@ fn main() {
     waiting_streams();
     refusals();
     field_limits();
+    host_and_length();
     expectations();
     floods();
     repeats();
