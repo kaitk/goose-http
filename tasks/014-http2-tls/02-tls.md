@@ -354,6 +354,41 @@ in `bench/results/httparena-2026-10-20-tls-v0.0.2-Tiamat/`.
    One check is pending, on the desktop (2026-10-20):
    - The TLS receive path's copy of the decrypted bytes from `plain` into `rbuf`,
      measured on json-tls, before anyone decrypts into `rbuf` directly.
+
+   `7bb023a6` (2026-12-10) decrypts through `t.wire` and appends, rather than
+   growing the output by 16 KB of zeros each call, and copies the ring's receives
+   with `net_copy`. HttpArena before (`1a1d3aa0`) and after (`7bb023a6`),
+   alternated, `RUNS=1` each, three rounds: an Apple M1 Pro (macOS 27.2.1), Docker
+   Desktop 29.9.3's arm64 VM (10 CPUs, 8 GB, kernel 7.0.14-linuxkit), the harness
+   in a container on the VM's host network ("HttpArena under Docker on macOS" in
+   `bench/README.md`), HttpArena `58f6174`, `FRAMEWORKS=goose PROFILES="json-tls
+   baseline-h2" SERVER_CPUS=0-3 LOAD_CPUS=4-9 RUNS=1 bench/httparena.sh run` with a
+   private `CACHE` (the script sets `SKIP_TUNE`); the entry's server started with
+   "4 workers ... uring loop". A round started only with the Mac's 1-minute load
+   under 8 (6.4-7.7 at each start); another agent's builds shared the Mac.
+   `env.txt` leaves the commit blank and says "modified", as in "Measured": the
+   container's git couldn't read the worktree's `.git` file; the trees were clean.
+
+   | Profile | Connections | Before | After |
+   |---|---:|---|---|
+   | json-tls | 4,096 | 198.8 K, 172.3 K, 193.5 K | 199.9 K, 214.8 K, 207.9 K |
+   | baseline-h2 | 256 | 4.31 M, 4.63 M, 4.56 M | 4.59 M, 4.54 M, 4.29 M |
+   | baseline-h2 | 1,024 | 4.34 M, 4.34 M, 4.25 M | 4.35 M, 4.12 M (incomplete) |
+
+   json-tls's median is 207.9 K against 193.5 K (+7%), and the slowest after run is
+   just above the fastest before run, with the before runs 15% apart: a gain at the
+   edge of the spread, not beyond it. Memory was 75-78 MiB in both. baseline-h2 is
+   unchanged. The third round's after run was stopped at baseline-h2's 1,024
+   connections when the HttpArena runs moved to the desktop (2026-12-10), so that
+   cell has two after runs. The Mac slept on battery from about 19:45 that evening;
+   these rounds ran from 20:20 to 20:39, after it.
+
+   Still to run, on the desktop: the same comparison on a quiet machine,
+   `7bb023a6^` against `7bb023a6`, alternated, three rounds each, from a detached
+   checkout of each commit in WSL2 (`docs/development.md`, "WSL2 on Windows"), with
+   `FRAMEWORKS=goose PROFILES="json-tls baseline-h2" RUNS=1 bench/httparena.sh run`
+   and the script's default CPUs, as "Measured" above ran; then keep or drop the
+   change on that spread.
 5. Windows: goose-tls hasn't been built there; `test/tls/` and `examples/tls` are
    skipped, and `server/server_epoll.goose`'s typecheck in `scripts/test.sh` now
    fetches goose-tls there too (untried).
