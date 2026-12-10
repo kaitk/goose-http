@@ -483,8 +483,8 @@ Below its 20 bits of slot, a `later` key has a 44-bit number, from a counter of 
 worker's (`later_draw`). A connection draws one as it opens, each HTTP/1.1 request
 adds one to its key, and its close moves the counter past its last key; an h2 stream
 draws one as it opens. So no number repeats in a slot until the worker has counted
-2^44 requests and streams, about seven months at a million a second, and a reply held past its
-exchange's end returns `STALE` until then. The key is the exchange's while it lasts,
+2^44 requests and streams, about seven months at a million a second, and a reply held
+past its exchange's end returns `STALE` until then. The key is the exchange's while it lasts,
 which makes it the worker's handle for an exchange: an HTTP/3 exchange, which can't
 wait yet and has no box entry, draws a number too, in the worker's own slot.
 
