@@ -370,7 +370,7 @@ let SLOT_BITS: u64 = 0xFFFFF00000000000;
 // wait_socket takes slot 0's keys, to LATER_LAST, which leaves an HTTP/1.1
 // connection 2^32 requests below the slot's bits and every key below the
 // loops' own tags, and then again: they repeat after 2^44 requests and
-// streams, years at a million a second.
+// streams, about seven months at a million a second.
 var later_n: u64 = SOCKET_KEYS;
 let LATER_LAST: u64 = (1 << 44) - (1 << 32);
 fn later_draw() -> u64 {
