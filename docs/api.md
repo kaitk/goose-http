@@ -862,7 +862,9 @@ bounds every call on the WebSocket until the program changes it.
 
 The opening request has no extension field. It does not offer permessage-deflate.
 A frame with an RSV bit set fails the connection. A frame from the server must be
-unmasked. Text is checked as UTF-8.
+unmasked. Text is checked as UTF-8. The opening key and every frame's mask come from
+the OS's random bytes, through the stdlib's `random_bytes`, since RFC 6455 §5.3
+requires masks that can't be predicted.
 
 A failure is an `http::Error`. `call` names the step. A `frame` or `text` failure
 first sends the server a Close with 1002, 1007, or 1009, and a Close from the server
@@ -871,6 +873,7 @@ is answered with its code.
 | `call` | When |
 |---|---|
 | `url` | The URL is not `ws://` or `wss://` with a host |
+| `random` | The OS gave no random bytes for the opening key or a frame's mask. Nothing was sent, and a send leaves the connection open |
 | `resolve`, `connect`, `send`, `recv` | The socket failed, with its code, as [on a thread without a loop](#on-a-thread-without-a-loop) |
 | `tls` | The TLS handshake failed, or a TLS record did. `tls::error_text()` says why |
 | `handshake` | The reply is not 101, `Sec-WebSocket-Accept` does not match, or the reply names an extension |

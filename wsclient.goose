@@ -62,8 +62,8 @@ fn wsc_error(call: const u8[:]) -> Error { Error { call: call, code: EINVAL } }
 
 // Opens url, ws:// or wss://, and finishes the opening handshake, with s's
 // ms, deadline, via, and TLS context, which stays s's to free. An Error
-// whose call is "url", "resolve", "connect", "send", "recv", "tls", or
-// "handshake".
+// whose call is "url", "random" (the OS gave no random bytes for the key),
+// "resolve", "connect", "send", "recv", "tls", or "handshake".
 fn ws_client_connect(s: const Session&, url: const u8[:]) -> WsClient, Error {
     var w = WsClient { session: Session { ms: s.ms, deadline: s.deadline, via: s.via, ctx: s.ctx, .. }, .. };
     // parse_url's slices point at rewritten, which stays live through the
@@ -80,13 +80,14 @@ fn ws_client_connect(s: const Session&, url: const u8[:]) -> WsClient, Error {
     }
     let u, ok = parse_url(rewritten);
     guard ok else { return w, wsc_error("url"); }
+    let key, keyed = wsc_key();
+    guard keyed else { return w, wsc_error("random"); }
     let opened = open(w.session, u);
     guard opened.code == 0 else {
         wsc_hangup(w);
         return w, opened;
     }
 
-    let key = wsc_key();
     var req: u8[>..] = [];
     req.append("GET ");
     req.append(u.target);
@@ -110,7 +111,9 @@ fn ws_client_connect(s: const Session&, url: const u8[:]) -> WsClient, Error {
 }
 
 // Sends data in one masked text frame. call "send" when the connection is
-// not open, "text" when data is not UTF-8, "frame" past limit.
+// not open, "text" when data is not UTF-8, "frame" past limit, "random" when
+// the OS gave no random bytes for the mask, and then nothing was sent and the
+// connection stays open.
 fn ws_client_text(w: WsClient&, data: const u8[:]) -> Error {
     guard w.phase == WscLife.Open else { return wsc_error("send"); }
     var state: u32 = 0;
@@ -118,7 +121,7 @@ fn ws_client_text(w: WsClient&, data: const u8[:]) -> Error {
     return wsc_send_frame(w, WS_TEXT, data);
 }
 
-// Sends data in one masked binary frame. call "send" or "frame".
+// Sends data in one masked binary frame. call "send", "frame", or "random".
 fn ws_client_binary(w: WsClient&, data: const u8[:]) -> Error {
     guard w.phase == WscLife.Open else { return wsc_error("send"); }
     return wsc_send_frame(w, WS_BINARY, data);
@@ -177,7 +180,7 @@ fn ws_client_recv(w: WsClient&) -> WsMessage, Error {
 
 // Sends a Close with code 1000, reads until the peer answers it or ends the
 // connection, and closes the socket. A second call does nothing. call
-// "send" or "recv" when that wait fails. A peer that has already gone is
+// "send", "random", or "recv" when that wait fails. A peer that has already gone is
 // code 0.
 fn ws_client_close(w: WsClient&) -> Error {
     guard w.phase == WscLife.Open else {
@@ -234,21 +237,16 @@ fn wsc_drop(w: WsClient&, e: Error) -> Error {
     return e;
 }
 
-// 16 random bytes, base64, the opening key (RFC 6455 §4.1).
-fn wsc_key() -> u8[..24] {
-    var r = rng { random_seed() };
+// 16 random bytes, base64, the opening key (RFC 6455 §4.1). False when the
+// OS gives no random bytes.
+fn wsc_key() -> u8[..24], bool {
     var raw: u8[16] = [0; 16];
-    let a = rand_u64(r);
-    let b = rand_u64(r);
-    for i in 8 {
-        raw[i] = (a >> (8 * i)) as! u8;
-        raw[8 + i] = (b >> (8 * i)) as! u8;
-    }
+    guard random_bytes(raw) else { return [], false; }
     var text: u8[>..] = [];
     base64::encode(text, raw);
     var key: u8[..24] = [];
     key.append(text[..min(text.len, 24)]);
-    return key;
+    return key, true;
 }
 
 fn wsc_token(value: const u8[:], want: const u8[:]) -> bool {
@@ -311,9 +309,7 @@ fn wsc_send_frame(w: WsClient&, op: u8, data: const u8[:]) -> Error {
     guard w.phase == WscLife.Open || w.phase == WscLife.Closing else { return wsc_error("send"); }
     guard op >= WS_CLOSE || data.len <= w.limit else { return wsc_error("frame"); }
     var mask: u8[4] = [0; 4];
-    var r = rng { random_seed() };
-    let bits = rand_u64(r);
-    for i in 4 { mask[i] = (bits >> (8 * i)) as! u8; }
+    guard random_bytes(mask) else { return wsc_error("random"); }
     var frame: u8[>..] = [];
     frame.push(0x80 | op);
     let n = data.len;
