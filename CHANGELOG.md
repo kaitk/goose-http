@@ -2,16 +2,21 @@
 
 What each tag adds. Each release names the Goose compiler it was built and tested with.
 
-## Unreleased
+## v0.6.0 (2026-12-10)
+
+Gathered bodies promised their bytes as they arrive, and HTTP/3's STOP_SENDING for a
+request answered early. Goose `v2026.6`, goose-hash `v0.0.5`, goose-tls `v0.0.7`, and
+goose-compress `v0.1.5`.
 
 Breaking:
 
 - `http::gather_head(g, req)` takes no `limit` and promises the head alone, and
   `http::gather_piece(g, data, limit)` takes the most bytes the run may hold and returns
   the status to answer, 200, 413, or 503, where it returned a bool. It promises the
-  run's bytes as they arrive. A framework that gathers with them answers 413 and 503
-  as `http::gather` does; one that promised its run up front with `gather_promise`
-  passes that promise as `limit`.
+  run's bytes as they arrive, and a framework that gathers with them answers 413 and
+  503 as `http::gather` does. To migrate, a caller that promised its run up front with
+  `gather_promise` passes that promise as `limit`, and checks the result against 200:
+  413 is over `limit`, and 503 is the budget exhausted.
 
 Fixed:
 
