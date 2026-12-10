@@ -362,8 +362,12 @@ fn h2_head(h: H2Conn&, fb: u8[>..]&, text: u8[:]) -> i64 {
 // epoll, and what cfg.max_queued leaves on the completion loop. wake, unless
 // its kind is NO_EVENT, is a WAKE or TIMEOUT for stream wake_at, which
 // stopped waiting. A connection error writes GOAWAY and leaves c CLOSING.
-// Returns the bytes left in rbuf, and whether wbuf filled with output still
-// to write. The worker's scratch, which this reuses: bout, the handler's
+// Returns the bytes left in rbuf, whether wbuf filled with output still to
+// write, and whether a stream moved: the preface, a HEADERS frame's or a
+// DATA payload's bytes taken, or a HEADERS or DATA frame written. Only that
+// moves the connection's deadline: control frames, CONTINUATIONs, and
+// output queued behind a closed window don't. The worker's scratch, which
+// this reuses: bout, the handler's
 // response; bfields and bpseudo, the request's field lines and its
 // pseudo-fields' values; bcookie, its cookies joined; bhuff, HPACK's
 // Huffman-decoded strings; and bfb, a field block to send.
@@ -372,9 +376,10 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
                       bpseudo: u8[>..]&, bcookie: u8[>..]&, bhuff: u8[>..]&, bfb: u8[>..]&,
                       common: const u8[:],
                       cfg: const Config&, fresh: const S&, stopping: bool, now: i64, wake: const Event&,
-                      wake_at: i64, timers: Timers&, overdue: u64[>..]&) -> i64, bool {
+                      wake_at: i64, timers: Timers&, overdue: u64[>..]&) -> i64, bool, bool {
     var off = 0;
     var dead = false;
+    var streamed = false;
     var closed_now = 0;
     let max_frame = h.ours.max_frame_size;
     let gone = Request { .. };
@@ -450,6 +455,7 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
             let last = end && at + max(n, 0) == data.len;
             guard n > 0 || (last && data.len == at) else { return at; }
             h2_write_data(wbuf, st.id, data[at..at + n], last);
+            streamed = true;
             at += n;
             st.send_window -= n;
             h.send_window -= n;
@@ -506,6 +512,7 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
     fn head_done(k: i64, body: const u8[:], ended: bool) {
         let st .= streams[k];
         h2_write_headers(wbuf, st.id, bfb, ended && body.len == 0, h.peer.max_frame_size);
+        streamed = true;
         st.headers_sent = true;
         if ended && body.len == 0 {
             local_end(k);
@@ -999,6 +1006,7 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
         match f.kind {
             H2_HEADERS => {
                 guard h2_client_stream(id) else { conn_error(H2_PROTOCOL_ERROR); return; }
+                if f.data.len > 0 { streamed = true; }
                 let k = stream_at(id);
                 if k >= 0 {
                     if streams[k].remote_closed { conn_error(H2_STREAM_CLOSED); return; }
@@ -1161,7 +1169,10 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
             let k = stream_at(h.data_stream);
             if k >= 0 {
                 if n > payload { streams[k].taken += n - payload; }
-                if payload > 0 { body(k, piece); }
+                if payload > 0 {
+                    streamed = true;
+                    body(k, piece);
+                }
             }
         }
         if h.data_left == 0 { data_done(); }
@@ -1212,6 +1223,7 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
                     if room > 0 {
                         let last = st.out_end && room == left;
                         h2_write_data(wbuf, st.id, st.out[st.out_at..st.out_at + room], last);
+                        streamed = true;
                         st.out_at += room;
                         st.send_window -= room;
                         h.send_window -= room;
@@ -1249,12 +1261,13 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
 
     if !h.started {
         let p = h2_preface(rbuf[..rlen]);
-        if p == 0 { return rlen, false; }
+        if p == 0 { return rlen, false, false; }
         if p < 0 {
             conn_error(H2_PROTOCOL_ERROR);
-            return 0, false;
+            return 0, false, false;
         }
         h.started = true;
+        streamed = true;
         off = p;
         h2_write_settings(wbuf, h.ours);
         if cfg.h2_conn_window > H2_INITIAL_WINDOW {
@@ -1328,5 +1341,5 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
     }
     let rest = if dead { 0 } else { rlen - off };
     if rest > 0 && off > 0 { copy_from(rbuf[..rest], rbuf[off..rlen]); }
-    return rest, full;
+    return rest, full, streamed;
 }

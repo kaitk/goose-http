@@ -193,3 +193,23 @@ a request repeated, kept once its block leaves the table as it was, until the ta
   (handler: GET /seen | user-agent: t cookie: a=1; b=2 host: example.test)
   HEADERS 11 :status=200 server=goose content-type=text/plain content-length=4
   DATA 11 4 'seen' END_STREAM
+what moves a stream: the preface, HEADERS, DATA in and out; not PING, SETTINGS, CONTINUATION, or output a closed window holds:
+  SETTINGS 0 4 values
+  WINDOW_UPDATE 0 +983041
+  SETTINGS 0 ACK 0 values
+  the preface: moved
+  HEADERS: moved
+  DATA past what's gathered: moved
+  PING acknowledgments: 1
+  a PING: not moved
+  SETTINGS 0 ACK 0 values
+  SETTINGS: not moved
+  a connection WINDOW_UPDATE: not moved
+  HEADERS 3 :status=200 server=goose content-type=text/plain content-length=100
+  a GET whose body the window of 0 holds: moved
+  PING acknowledgments: 1
+  a PING: not moved
+  DATA 3 40 'abcdefghijklmnopqrstuvwx'
+  a WINDOW_UPDATE that releases DATA: moved
+  a HEADERS without END_HEADERS: moved
+  a CONTINUATION: not moved

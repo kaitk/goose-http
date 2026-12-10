@@ -577,6 +577,10 @@ struct H3Conn {
     close_sends: i64 = 0,
     close_until: i64 = 0,
     idle_at: i64 = 0,
+    // When a request stream last moved: new bytes in, or bytes out
+    // acknowledged. Past the handshake, a connection closes H3_IDLE_MS after
+    // it, whatever other packets keep idle_at.
+    moved_at: i64 = 0,
     // Listed for a flush after this pass's datagrams, and its timer.
     touched: bool = false,
     timer_at: i64 = 0,
@@ -807,6 +811,7 @@ fn h3_accept(ctx: tls::Context, k: i64, h: const QHeader&, peer: const UdpPeer&,
     for b in h.scid { c.client_scid.push(b); c.dcid.push(b); }
     c.odcid_key = h3_odcid_key(h.dcid);
     c.idle_at = now + H3_IDLE_MS;
+    c.moved_at = now;
     // A ClientHello and the client's Handshake flight need a few KB, and an
     // Initial from any address can have this held until the idle timeout
     // (RFC 9000, section 7.5, asks for 4,096 bytes).
@@ -971,8 +976,10 @@ fn sent_drop_space(ci: i64, s: i64) {
     c.sp[s].loss_time = 0;
 }
 
-// A sent packet's frames, acknowledged.
-fn refs_acked(ci: i64, s: i64, refs: const H3Ref[:]) {
+// A sent packet's frames, acknowledged. Returns whether they held a request
+// stream's bytes or its end.
+fn refs_acked(ci: i64, s: i64, refs: const H3Ref[:]) -> bool {
+    var moved = false;
     for r in refs {
         if r.kind == R_CRYPTO {
             tx_ack(h3conns[ci].sp[s].crypto_tx, r.off, r.off + r.len);
@@ -981,9 +988,11 @@ fn refs_acked(ci: i64, s: i64, refs: const H3Ref[:]) {
             if st.conn == ci && st.gen == r.gen {
                 if !tx_ack(st.tx, r.off, r.off + r.len) { strm_sends(r.stream); }
                 if r.fin { st.tx.fin_acked = true; }
+                if st.kind == K_REQUEST && (r.len > 0 || r.fin) { moved = true; }
             }
         }
     }
+    return moved;
 }
 
 // A sent packet's frames, lost: sent again, with current values where they
@@ -1134,7 +1143,7 @@ fn on_ack(ci: i64, s: i64, ranges: const QRange[:], largest: i64, delay: i64, no
             c.probe_at = 0x7fffffffffffffff;
         }
         if p.eliciting { sp.eliciting_in_flight--; }
-        refs_acked(ci, s, sent_refs(p));
+        if refs_acked(ci, s, sent_refs(p)) { c.moved_at = now; }
         let next = p.next;
         sent_unlink(ci, s, prev, k);
         k = next;
@@ -1157,12 +1166,13 @@ fn on_ack(ci: i64, s: i64, ranges: const QRange[:], largest: i64, delay: i64, no
 }
 
 // The connection's timer: the earliest of its ACK delay, its loss detection
-// (RFC 9002, section 6.2.1), its idle timeout, its closing, and the end of
-// its previous key phase.
+// (RFC 9002, section 6.2.1), its idle timeout, its streams', its closing,
+// and the end of its previous key phase.
 fn h3_deadline(ci: i64, now: i64) -> i64 {
     let c .= h3conns[ci];
     if c.state != H3_OPEN { return c.close_until; }
     var at = c.idle_at;
+    if c.shaken { at = min(at, c.moved_at + H3_IDLE_MS); }
     for s in 3 {
         let sp .= c.sp[s];
         if sp.ack_at > 0 { at = min(at, sp.ack_at); }
@@ -1196,12 +1206,20 @@ fn h3_arm(ci: i64, now: i64) {
 }
 
 // Connection ci's timer is due: closes it past its end or its idle timeout,
-// or detects losses, or sends probes for a PTO, or an ACK.
+// or with H3_NO_ERROR once no request stream has moved for H3_IDLE_MS, or
+// detects losses, or sends probes for a PTO, or an ACK. Every packet
+// restarts the idle timeout (RFC 9000, section 10.1), so PINGs alone would
+// keep a stalled request, and what it holds, such as a gathered body's
+// promise, forever.
 fn h3_expire(ci: i64, now: i64) {
     let c .= h3conns[ci];
     if (c.state != H3_OPEN && now >= c.close_until) || (c.state == H3_OPEN && now >= c.idle_at) {
         c.dead = true;
         h3_touch(ci);
+        return;
+    }
+    if c.state == H3_OPEN && c.shaken && now >= c.moved_at + H3_IDLE_MS {
+        h3_close_conn(ci, true, H3_NO_ERROR, 0, now);
         return;
     }
     if c.state != H3_OPEN { return; }
@@ -1315,6 +1333,7 @@ fn h3_crypto_in(ci: i64, s: i64, now: i64) {
 fn h3_shaken(ci: i64, now: i64) {
     let c .= h3conns[ci];
     c.shaken = true;
+    c.moved_at = now;
     c.owe_done = true;
     tls::quic_drop(c.t, tls::QUIC_HANDSHAKE);
     sent_drop_space(ci, 1);
@@ -1467,8 +1486,11 @@ fn h3_frames(ci: i64, s: i64, b: const u8[:], now: i64) -> bool {
             let len = if t & 0x02 != 0 { qv(b, r) } else { b.len - r.at };
             let data = qtake(b, r, len);
             guard !r.bad else { fail(QE_FRAME_ENCODING_ERROR, t); break; }
+            let before = h3conns[ci].rx_total;
             let e = h3_stream_in(ci, id, off, data, t & 0x01 != 0);
             guard e == 0 else { fail(e, t); break; }
+            // New bytes on a request stream, not those sent again.
+            if id & 2 == 0 && h3conns[ci].rx_total > before { h3conns[ci].moved_at = now; }
         } else if t == QF_RESET_STREAM {
             let id = qv(b, r);
             let code = qv(b, r);

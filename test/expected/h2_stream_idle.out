@@ -1,0 +1,14 @@
+epoll:
+  a stalled upload: closed
+  a response a window of 0 holds: closed
+  a header block trickled: closed
+  a moving upload: open
+  an upload while the stalled one holds the budget: 503
+  an upload once the stalled one closed: 200
+uring:
+  a stalled upload: closed
+  a response a window of 0 holds: closed
+  a header block trickled: closed
+  a moving upload: open
+  an upload while the stalled one holds the budget: 503
+  an upload once the stalled one closed: 200

@@ -1080,6 +1080,14 @@ that waits (`later`) holds back no other. A handler that clears `out.keep_alive`
 the connection with a GOAWAY once its open streams are done, and at a stop each h2c
 connection gets a GOAWAY. `upgrade` answers 501 on a stream.
 
+A connection closes `Config.idle_ms` after its streams last moved: a HEADERS frame or a
+DATA payload taken, or a HEADERS or DATA frame sent. PING, SETTINGS, WINDOW_UPDATE, and
+other control frames don't extend it, nor do CONTINUATIONs, so a stream that stops
+moving, a response that a window of 0 holds, or a header block sent a byte at a time
+ends there. `Config.write_ms` doesn't apply: a client that stops reading stops its
+streams. While a stream waits (`later`), its own limit applies instead
+([why](decisions.md#only-a-streams-progress-keeps-an-h2-or-h3-connection)).
+
 The benchmark server serves h2c on its port + 2, 8082 beside 8080, on every loop but
 IOCP. `H2C_PORT` names another port, and `H2C_PORT=0` turns it off.
 
@@ -1259,6 +1267,11 @@ fn main() {
   MiB on the connection before more credit comes; the credit goes back as the handler
   takes the bytes. A worker holds at most `Config.max_conns` QUIC connections, and
   an idle one closes after 30 s.
+- A connection also closes, with `H3_NO_ERROR`, 30 s after its request streams last
+  moved: new bytes of a request taken, or bytes of a response acknowledged. PINGs,
+  ACKs, and other frames keep QUIC's idle timeout but don't extend this, so a stream
+  that stops moving ends there
+  ([why](decisions.md#only-a-streams-progress-keeps-an-h2-or-h3-connection)).
 - On Linux each worker has its own socket, with `SO_REUSEPORT`, and the kernel keeps
   a client's datagrams on one worker; runs of datagrams to one client go out
   together with GSO where the kernel can segment them. On macOS, `SO_REUSEPORT` gives

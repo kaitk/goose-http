@@ -42,6 +42,13 @@ Fixed:
   HTTP/1.1's body of unknown length is, so `http::gather` gathers it up to its limit,
   and `http::whole` refuses one that doesn't come whole with 413. It was neither, with
   a length of 0, so `gather` answered 413 to any such body past about 8 KiB.
+- An h2 connection closes `idle_ms` after its streams last moved, and an HTTP/3 one,
+  with `H3_NO_ERROR`, 30 s after its request streams last moved. A PING a minute kept
+  either open forever: a stalled upload's gathered body held the gather budget, so 64
+  of them made every gathered body on the worker get 503, and a window of 0 kept
+  responses queued. CONTINUATIONs don't move an h2 stream, and `write_ms` no longer
+  applies to h2
+  ([decisions](docs/decisions.md#only-a-streams-progress-keeps-an-h2-or-h3-connection)).
 
 ## v0.5.22 (2026-12-10)
 

@@ -1457,6 +1457,42 @@ Rejected: parking in the shim, which a receive's completion can't do, as it give
 tag but not the socket; and a fixed number of receives a pass, which still fails
 those beyond the buffers free.
 
+## Only a stream's progress keeps an h2 or h3 connection
+
+Decided 2026-12-10.
+
+An h2 connection's deadline is `idle_ms` from the last time one of its streams moved:
+the preface, a HEADERS frame's bytes or a DATA payload taken, or a HEADERS or DATA frame
+written. `h2_answer` returns whether a turn moved a stream, and only that moves the
+deadline, on both loops. PING, SETTINGS, PRIORITY, WINDOW_UPDATE, empty frames, and
+CONTINUATION don't, so a header block has `idle_ms` from its HEADERS to arrive whole.
+`write_ms` no longer applies to h2. An h3 connection past its handshake closes with a
+CONNECTION_CLOSE of `H3_NO_ERROR` once no request stream has moved for 30 s: new bytes
+in on one, or its bytes out acknowledged. Its QUIC idle timeout stays as RFC 9000,
+section 10.1, has it, restarted by every packet; the stream time is one `i64` in its
+`H3Conn`. A stream that waits (`later`) still has its own limit.
+
+Until 2026-12-10 any bytes in or out moved an h2 connection's deadline, and every h3
+packet its idle timeout, so a client that sent a PING a minute kept a connection
+forever, whatever its streams did. A stream past the 8 KiB that a body may gather into
+the read buffer calls `REQUEST`, and `http::gather` then promises the whole
+Content-Length: 64 h2 streams that each sent just over 8 KiB of a 1 MiB body held the
+worker's 64 MiB gather budget for as long as the PINGs came, and every gathered body on
+the worker got 503. A client with a window of 0 kept its responses queued the same way,
+since `write_ms` timed only bytes the socket hadn't taken, as did a header block sent a
+byte per CONTINUATION.
+
+`write_ms` goes for h2 because the deadline is moved only at a stream's move: a deadline
+of `write_ms` set while output waited would stay that short once the output drained,
+and an idle connection would close at `write_ms` after a long response rather than at
+`idle_ms`, unless the time of the move were kept. A client that stops reading stops
+its streams' output, so `idle_ms` bounds it.
+
+Rejected: a time limit of its own for each stream, which needs a field in each stream
+and a timer, where a stalled stream of a connection whose other streams move is real
+work by the same client; and counting a CONTINUATION, which lets one header block take
+`idle_ms` a byte.
+
 ## Not yet decided
 
 ### Compression in an optional module

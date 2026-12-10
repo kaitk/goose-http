@@ -201,6 +201,8 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     var wake_at: i64 = -1;
     // The slot go drives.
     var driving: i64 = -1;
+    // Whether a stream moved on the h2 connection drive drives (h2_answer).
+    var streamed = false;
     // Whether files go out with sendfile: on Linux and macOS, whose shims
     // refuse fd -1 with EBADF.
     let direct = net_sendfile(-1, -1, 0, 0) != -ENOSYS;
@@ -331,12 +333,12 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         // function of its own, which cost an HTTP/1.1 request about 170
         // instructions (task 056).
         let going = if c.h2 >= 0 {
+            streamed = false;
             advance(c, hup, wake) { c, ev =>
-                let before = wbuf.len;
-                let rest, full = h2_answer(c, driving, h2conns[c.h2], h2streams, spill, rbuf, rlen, wbuf, cfg.write_buffer,
-                                           h2out, h2fields, h2pseudo, h2cookie, h2huff, h2fb, common, cfg, fresh, stopping, now, ev,
-                                           wake_at, timers, overdue, H);
-                let moved = rest != rlen || wbuf.len > before;
+                let rest, full, moved = h2_answer(c, driving, h2conns[c.h2], h2streams, spill, rbuf, rlen, wbuf,
+                                                  cfg.write_buffer, h2out, h2fields, h2pseudo, h2cookie, h2huff, h2fb, common,
+                                                  cfg, fresh, stopping, now, ev, wake_at, timers, overdue, H);
+                if moved { streamed = true; }
                 rlen = rest;
                 EpollTurn { moved: moved, full: full }
             }
@@ -527,11 +529,13 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         // A handshake has request_ms from the accept, however it progresses.
         guard c.tls < 0 || tls_ready(tls, c.tls) else { return true; }
         let writing = woff < wbuf.len + shared_pending() || c.x.stream.file >= 0;
-        // An h2c connection's streams have their own limits (later's), so
-        // the connection's is idle_ms, or write_ms while the client doesn't
-        // take what it was sent.
+        // An h2 connection's deadline is idle_ms from a stream's last move
+        // (h2_answer): PINGs and other control frames, which cost a client
+        // nothing, don't keep a stalled stream, and a client that stops
+        // reading stops its streams. A stream that waits has later's limit
+        // instead (sweep).
         if c.h2 >= 0 {
-            if progress { c.deadline = now + (if writing { cfg.write_ms } else { cfg.idle_ms }); }
+            if streamed { c.deadline = now + cfg.idle_ms; }
             return true;
         }
         let idle = rlen == 0 && c.x.body == BodyReader.None && !c.x.stream.open && !c.x.stream.waiting && !writing;

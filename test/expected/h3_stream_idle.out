@@ -1,0 +1,8 @@
+PINGs at 10, 20, and 29 s, and no stream:
+  idle at 59 s
+  at 30 s: closing, application code 256
+a PING at 10 s, a request stream's bytes at 20 s, PINGs at 29 and 45 s, and the bytes again at 40 s:
+  at 30 s: open
+  idle at 75 s
+  at 49 s: open
+  at 50 s: closing, application code 256

@@ -271,7 +271,7 @@ loop answers or closes rather than grow:
 | A request head | `max_head`, 8 KB; `max_line`, `max_fields` | 414 for a long request line, 431 for too many fields |
 | A body | `max_body`, 1 MB | 413 |
 | Time for a head to arrive, and between a body's pieces | `request_ms`, `body_ms`, 10 s each | 408, or the connection closes |
-| A client that stops taking its response | `write_ms`, 10 s | the connection closes |
+| A client that stops taking its response | `write_ms`, 10 s; on h2, `idle_ms` from its streams' last move | the connection closes |
 | Responses queued and not yet sent | `max_queued`, 64 KB | the loop stops reading from the connection until the client takes them |
 | Connections | `max_conns`, 16,384 per worker | new ones are refused |
 | Routes waiting at once | `max_waiting` | `later`'s exchange gets `TIMEOUT` at once |

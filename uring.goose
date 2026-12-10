@@ -210,6 +210,9 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     var plain: u8[>..] = [];
     // Whether the driven connection answered a request or sent a response.
     var progress = false;
+    // Whether a stream of an h2 connection moved (h2_answer) since its
+    // last touch.
+    var streamed = false;
 
     // Cancels the accepts queued, at cfg.max_conns.
     fn stop_accepting() {
@@ -265,6 +268,8 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         // any of an h2 connection's streams may, for its own key.
         if c.x.stream.waiting { ring_disarm(r, c.x.stream.later.key, SLOT_BITS); }
         if c.h2 >= 0 {
+            // Its streams' moves, which no touch took, aren't the next one's.
+            streamed = false;
             for k in h2conns[c.h2].streams {
                 if h2streams[k].x.stream.waiting { ring_disarm(r, h2streams[k].x.stream.later.key, ~0); }
             }
@@ -428,11 +433,12 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
                 rlen = 0;
                 break;
             }
-            let rest, full = h2_answer(c, slot, h2conns[c.h2], h2streams, spill, rbuf, rlen, wbuf,
-                                       max(cfg.max_queued - c.queued, 0), h2out, h2fields, h2pseudo, h2cookie,
-                                       h2huff, h2fb, common, cfg, fresh, stopping, now, ev, wake_at, timers, overdue, H);
+            let rest, full, moved = h2_answer(c, slot, h2conns[c.h2], h2streams, spill, rbuf, rlen, wbuf,
+                                              max(cfg.max_queued - c.queued, 0), h2out, h2fields, h2pseudo, h2cookie,
+                                              h2huff, h2fb, common, cfg, fresh, stopping, now, ev, wake_at, timers,
+                                              overdue, H);
             ev.kind = NO_EVENT;
-            if rest != rlen || wbuf.len > 0 { progress = true; }
+            if moved { streamed = true; }
             rlen = rest;
             flush(c);
             if c.state != OPEN {
@@ -661,17 +667,21 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     // restarts the clock; the first bytes of a request after an idle spell
     // shorten it.
     fn touch(c: RingConn<S>&) {
+        // An h2 connection's deadline is idle_ms from a stream's last move
+        // (h2_answer): PINGs and other control frames, which cost a client
+        // nothing, don't keep a stalled stream, and a client that stops
+        // reading stops its streams. A stream that waits has later's limit
+        // instead (sweep).
+        if c.h2 >= 0 {
+            let moved = streamed;
+            streamed = false;
+            if moved && c.state != DRAINING { c.deadline = now + cfg.idle_ms; }
+            return;
+        }
         guard c.state != DRAINING else { return; }
         // A handshake has request_ms from the accept, however it progresses.
         guard c.tls < 0 || tls_ready(tls, c.tls) else { return; }
         let sending = c.queued > 0;
-        // An h2c connection's streams have their own limits (later's), so
-        // the connection's is idle_ms, or write_ms while the client doesn't
-        // take what it was sent.
-        if c.h2 >= 0 {
-            if progress { c.deadline = now + (if sending { cfg.write_ms } else { cfg.idle_ms }); }
-            return;
-        }
         let idle = idle(c) && !sending;
         if progress { c.deadline = now + (if idle { cfg.idle_ms } else { busy_ms(c, sending, cfg) }); }
         else if !idle { c.deadline = min(c.deadline, now + busy_ms(c, sending, cfg)); }

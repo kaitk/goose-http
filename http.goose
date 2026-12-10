@@ -111,7 +111,8 @@ struct Config {
     // from its first byte to arrive whole. A body that comes in pieces has
     // body_ms between them, and a response write_ms to move on once the
     // client stops taking it. A connection gets 408 or is closed past them.
-    // An idle keep-alive connection closes after idle_ms. A refused
+    // An idle keep-alive connection closes after idle_ms, and an h2 one
+    // idle_ms after its streams last moved, whatever else it sends. A refused
     // connection has linger_ms for the client to read the refusal and close.
     request_ms: i64 = 10000,
     body_ms: i64 = 10000,

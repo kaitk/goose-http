@@ -5,8 +5,9 @@
 // TIMEOUT, streams that wait at once, upgrade answering 501, malformed
 // requests, a content-length and a Host as HTTP/1.1 takes them, a body
 // without a content-length gathered, Expect, a handler that ends
-// keep-alive, the flood guards, and a request repeated. Each frame the
-// server writes is printed, its Date left out.
+// keep-alive, the flood guards, a request repeated, and which frames move a
+// stream, and so the connection's deadline. Each frame the server writes is
+// printed, its Date left out.
 import std;
 import http from "../../";
 import http.hpack;
@@ -34,6 +35,8 @@ var cfg = http::Config { .. };
 // hasn't printed yet, which come in runs.
 var pending: u8[>..] = [];
 var pings = 0;
+// Whether a stream moved in feed's last call (h2_answer).
+var moved = false;
 
 fn handle(ev: http::Event, st: St&, out: http::Reply) {
     if st.gathering || ev.kind == http::REQUEST && ev.req.target == "/gather" {
@@ -159,14 +162,16 @@ fn feed(bytes: const u8[:], ev_kind: u8 = http::NO_EVENT, at: i64 = -1) {
     var ev = http::Event { kind: ev_kind, req: nothing, data: "", whole: false, trailers: "" };
     let fresh = St { .. };
     var pos = 0;
+    moved = false;
     loop {
         let n = min(bytes.len - pos, rbuf.len - rlen);
         copy_from(rbuf[rlen..rlen + n], bytes[pos..pos + n]);
         rlen += n;
         pos += n;
         guard conn.state == http::OPEN else { break; }
-        let rest, full = http::h2_answer(conn, 0, conns[h], streams, spill, rbuf, rlen, wbuf, cfg.write_buffer, o, f, p, ck, hf, fbuf,
-                                         check::COMMON, cfg, fresh, false, 0, ev, at, timers, overdue, handle);
+        let rest, full, m = http::h2_answer(conn, 0, conns[h], streams, spill, rbuf, rlen, wbuf, cfg.write_buffer, o, f, p, ck,
+                                            hf, fbuf, check::COMMON, cfg, fresh, false, 0, ev, at, timers, overdue, handle);
+        if m { moved = true; }
         ev.kind = http::NO_EVENT;
         rlen = rest;
         show(wbuf);
@@ -576,6 +581,50 @@ fn floods() {
     feed(input);
 }
 
+// Feeds input, prints what the server writes and whether a stream moved, and
+// clears input.
+fn step(what: const u8[:], input: u8[>..]&) {
+    feed(input);
+    input.clear();
+    if pings > 0 {
+        print("  PING acknowledgments: ", pings);
+        pings = 0;
+    }
+    print("  ", what, ": ", if moved { "moved" } else { "not moved" });
+}
+
+fn moves() {
+    print("what moves a stream: the preface, HEADERS, DATA in and out; not PING, SETTINGS, CONTINUATION, or output a closed window holds:");
+    session(http::Config { .. });
+    var input: u8[>..] = [];
+    opening(input, http::H2Settings { initial_window_size: 0, .. });
+    step("the preface", input);
+    request(input, 1, "POST", "/echo", "", false);
+    step("HEADERS", input);
+    var body: u8[>..] = [];
+    for i in 9000 { body.push('x'); }
+    http::h2_write_data(input, 1, body, false);
+    step("DATA past what's gathered", input);
+    http::h2_write_ping(input, "12345678", false);
+    step("a PING", input);
+    http::h2_write_settings(input, http::H2Settings { initial_window_size: 0, .. });
+    step("SETTINGS", input);
+    http::h2_write_window_update(input, 0, 1000);
+    step("a connection WINDOW_UPDATE", input);
+    request(input, 3, "GET", "/big", "", true);
+    step("a GET whose body the window of 0 holds", input);
+    http::h2_write_ping(input, "12345678", false);
+    step("a PING", input);
+    http::h2_write_window_update(input, 3, 40);
+    step("a WINDOW_UPDATE that releases DATA", input);
+    http::h2_head(input, 1, http::H2_HEADERS, 0, 5);
+    input.push(0x82);
+    step("a HEADERS without END_HEADERS", input);
+    http::h2_head(input, 1, http::H2_CONTINUATION, 0, 5);
+    input.push(0x84);
+    step("a CONTINUATION", input);
+}
+
 fn main() {
     basics();
     streamed();
@@ -590,4 +639,5 @@ fn main() {
     expectations();
     floods();
     repeats();
+    moves();
 }
