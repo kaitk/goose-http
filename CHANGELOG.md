@@ -31,6 +31,8 @@ Fixed:
   connection that exists, as for a new one (RFC 9000, section 14.1). Its bytes counted
   toward the three times as many that the server may send before the client's address
   is validated.
+- An HTTP/3 request's `content-length` is digits only, as HTTP/1.1's is. `+0` and `-0`
+  were taken as 0.
 
 ## v0.5.22 (2026-12-10)
 

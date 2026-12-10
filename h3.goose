@@ -2580,7 +2580,7 @@ fn h3_field_section<S, H>(q: H3ServerOf<S>&, ci: i64, k: i64, fb: const u8[:], e
                     }
                     if name == "content-length" {
                         let n, nok = parse_int(value);
-                        if !nok || n < 0 || (length >= 0 && n != length) { bad = true; }
+                        if !nok || !digits_only(value) || (length >= 0 && n != length) { bad = true; }
                         length = n;
                     }
                     fields.append(name);

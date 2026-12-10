@@ -1,7 +1,8 @@
 // A request's field sections on HTTP/3: trailers are bound by max_head as
 // the head is, which gets 431 past it, and its :method and :path follow
-// HTTP/1.1's request line, a token and visible ASCII from '/'. A malformed
-// request's stream is reset with H3_MESSAGE_ERROR (0x10e).
+// HTTP/1.1's request line, a token and visible ASCII from '/'. A
+// content-length is digits only, as HTTP/1.1 takes it. A malformed request's
+// stream is reset with H3_MESSAGE_ERROR (0x10e).
 import std;
 import http from "../../";
 import tls from "github.com/kaitk/goose-tls@v0.0.7";
@@ -95,4 +96,9 @@ fn main() {
     f.clear();
     headers(f, [":method", "OPTIONS", ":scheme", "https", ":path", "*", ":authority", "x"]);
     request("OPTIONS *", f);
+    for v in ["0", "+0", "-0"] {
+        var g: u8[>..] = [];
+        headers(g, [":method", "GET", ":scheme", "https", ":path", "/a", ":authority", "x", "content-length", v]);
+        request(str("content-length ", v), g);
+    }
 }

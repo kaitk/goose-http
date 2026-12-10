@@ -11,3 +11,6 @@ a head past max_head: status 431
 :method with a space: reset 0x10e
 :method with nothing: reset 0x10e
 OPTIONS *: REQUEST OPTIONS *, trailers 0 bytes, status 204
+content-length 0: REQUEST GET /a, trailers 0 bytes, status 204
+content-length +0: reset 0x10e
+content-length -0: reset 0x10e
