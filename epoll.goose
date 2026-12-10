@@ -346,7 +346,7 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             advance(c, hup, wake) { c, ev =>
                 let rest, done, full = answer(c, rbuf, rlen, wbuf, common, cfg, fresh, stopping, now, ev, H) { false };
                 rlen = rest;
-                if c.x.stream.rearm && start_wait(c, timers, now) { overdue.push(c.x.stream.later.key); }
+                if c.x.stream.rearm && start_wait(c, timers) { overdue.push(c.x.stream.later.key); }
                 EpollTurn { moved: done > 0, full: full }
             }
         };

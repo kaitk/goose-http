@@ -23,7 +23,7 @@ fn test_wait_liveness() {
     var timers = http::timer_table(0);
     // No timer: owed TIMEOUT at once, it waits and its key stays live until
     // the loop gives it.
-    assert(http::start_wait(c, timers, 0));
+    assert(http::start_wait(c, timers));
     assert(c.x.stream.waiting && http::mail_live(to));
     http::later(reply, 1000);
     var closed = false;

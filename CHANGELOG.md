@@ -30,6 +30,10 @@ Changed:
 
 Fixed:
 
+- A `later` wait never ends before its time on Linux and macOS: its timer counts from
+  when the handler returns, plus a millisecond. It counted from the loop pass's start,
+  so on a busy worker most waits ended up to a millisecond early
+  ([decisions](docs/decisions.md#timers-fall-due-by-the-precise-monotonic-clock)).
 - A QUIC packet without frames closes the connection with `PROTOCOL_VIOLATION`. It was
   taken as an empty packet.
 - QUIC's STOP_SENDING or MAX_STREAM_DATA for a stream the server hasn't opened closes

@@ -489,11 +489,13 @@ fn drop_first(overdue: u64[>..]&, n: i64) {
 // Starts the timer of c's exchange, which later asked for. With no room for
 // it, true says it's owed TIMEOUT now, and it waits until that comes, so a
 // pass before then doesn't offer MORE to a response that waits.
-fn start_wait(c, timers: Timers&, now: i64) -> bool {
+fn start_wait(c, timers: Timers&) -> bool {
     let s .= c.x.stream;
     s.rearm = false;
     cancel(timers, c.x.timer);
-    c.x.timer = arm(timers, s.later.key, now + s.wait_ms);
+    // The clock is read now, not at the pass's start, and counts whole
+    // milliseconds down: the extra one keeps the wait from ending early.
+    c.x.timer = arm(timers, s.later.key, net_clock_ms() + 1 + s.wait_ms);
     return c.x.timer.slot < 0;
 }
 

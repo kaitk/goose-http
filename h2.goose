@@ -688,7 +688,7 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
         let open = h.streams;
         for k in open {
             let st .= streams[k];
-            if st.x.stream.rearm && start_wait(st, timers, now) { overdue.push(st.x.stream.later.key); }
+            if st.x.stream.rearm && start_wait(st, timers) { overdue.push(st.x.stream.later.key); }
         }
     }
 

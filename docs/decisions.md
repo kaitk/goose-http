@@ -1077,6 +1077,23 @@ deadlines, which would read two clocks a pass to save 17 ns; and nanosecond wait
 (`epoll_pwait2`, as viltrum v1.5.1 uses), which help only deadlines finer than a
 millisecond, and `later` takes milliseconds.
 
+Since 2026-12-10 a wait's timer is armed from a reading of the clock taken as the
+handler returns, plus one millisecond, not from the pass's reading: that one is older
+by the pass's work so far, and both count whole milliseconds down, so a timer fell due
+up to a millisecond and more before its time whenever another event woke the loop at
+its deadline. With a second connection's requests keeping a worker busy, 92 to 98 of
+100 waits of 2 ms ended early, on both loops; `test/timers/never_early.goose` checks
+that none does. Arming reads the clock once more, 21 ns, and a wait lasts up to a
+millisecond longer. On the Ryzen 7 5800X3D (WSL2, kernel 6.18.58.1), the server with 4
+workers on CPUs 0-3 and wrk on 4-15 with 8 threads and 2,000 connections on
+`/delay/10`, two 10 s runs each: before, 38% of waits on io_uring ended early, by
+the server's own clock; after, none. The mean latency on io_uring went from 14.3 to
+15.3 ms, the rate from 139,000 to 130,000 a second; on epoll from 12.85 to 13.2 ms,
+and from 154,000 to 150,000. HttpArena's async profile on the same machine (32,000
+connections, 4 CPUs, three alternating rounds of one run) gave 223,000 to 234,000
+requests a second after, against 233,000 to 249,000 before. On Windows, whose tick
+advances every 15.6 ms, a wait can still end early.
+
 ## 64 provided buffers a ring
 
 Decided 2026-10-24, task 065. Replaces task 005's 256.

@@ -416,7 +416,7 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             c.held.move_from(rbuf[..rlen]);
         }
         flush(c);
-        if c.x.stream.rearm && start_wait(c, timers, now) { overdue.push(c.x.stream.later.key); }
+        if c.x.stream.rearm && start_wait(c, timers) { overdue.push(c.x.stream.later.key); }
     }
 
     // pump for an h2c connection: the h2 driver takes every byte but a
