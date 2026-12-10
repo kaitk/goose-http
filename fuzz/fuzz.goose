@@ -27,8 +27,16 @@ export fn fuzz_request(data: const u8[:]) -> i64 {
     guard data.len >= 2 else { return 0; }
     var r = rng { (data[0] as u64) << 8 | data[1] | 1 };
     let buf = data[2..];
+    // Forgotten, so that an input gives the same result on its own.
+    http::fields_memo = http::FieldsMemo { .. };
     let req, status = http::parse(buf);
     guard status == 200 else { return status; }
+
+    // The same bytes again reuse the remembered fields, which must give the
+    // same request.
+    let again, same = http::parse(buf);
+    assert(same == 200 && again.len == req.len && again.fields == req.fields && again.body == req.body &&
+           again.chunked == req.chunked && again.expect == req.expect && again.keep_alive == req.keep_alive);
 
     // An accepted head is still INCOMPLETE without its last bytes, or the
     // server would answer a request before it had all arrived.

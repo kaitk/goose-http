@@ -61,6 +61,26 @@ struct Request {
     fields: const u8[:],     // the header field lines, each with its CRLF
 }
 
+// The last field block that parse accepted, of up to FIELDS_MEMO bytes with
+// its blank line, and what parse found in it with that minor version. A
+// client sends the same fields request after request, and what parse checks
+// in them depends on nothing else but max_body and max_fields, which a reuse
+// checks again. A global is a worker's own copy (spec §11.2), so this costs a
+// connection nothing, as serve_cached's cache doesn't.
+let FIELDS_MEMO = 256;
+
+struct FieldsMemo {
+    bytes: u8[..FIELDS_MEMO] = [],
+    minor: i32 = 0,
+    count: i64 = 0,
+    body: i64 = 0,
+    chunked: bool = false,
+    expect: bool = false,
+    keep_alive: bool = false,
+}
+
+var fields_memo = FieldsMemo { .. };
+
 // Parses the request head at the start of buf, which may hold max_head bytes
 // of it and announce a body of max_body. Returns the request and 200 once the
 // whole head is there, INCOMPLETE until then, or the status to refuse it with. Lines end in CRLF only: a bare LF is 400, which
@@ -117,9 +137,17 @@ inline fn parse(buf: const u8[:], max_head: i64 = MAX_HEAD, max_body: i64 = MAX_
     pos += 10;
     guard target[0] == '/' || other_form(method, target) else { return Request { .. }, 400; }
 
-    // The header fields, up to the blank line.
-    var r = Request { method: method, target: target, minor: minor, .. };
+    // The header fields, up to the blank line. A block that starts with the
+    // one parse last accepted ends where it did, at its first blank line.
     let f0 = pos;
+    let mn = fields_memo.bytes.len;
+    if mn > 0 && fields_memo.minor == minor && buf.len - pos >= mn && buf[pos..pos + mn] == fields_memo.bytes &&
+       fields_memo.body <= max_body && fields_memo.count <= max_fields {
+        return Request { method: method, target: target, minor: minor, keep_alive: fields_memo.keep_alive,
+                         body: fields_memo.body, chunked: fields_memo.chunked, expect: fields_memo.expect,
+                         len: pos + mn, fields: buf[f0..pos + mn - 2] }, 200;
+    }
+    var r = Request { method: method, target: target, minor: minor, .. };
     // Counted down, so that max_fields doesn't hold a register through the
     // loop: counted up, the fields cost 7 more instructions per request.
     var fields_left = max_fields;
@@ -216,6 +244,16 @@ inline fn parse(buf: const u8[:], max_head: i64 = MAX_HEAD, max_body: i64 = MAX_
     r.keep_alive = !close && (minor > 0 || keep);
     r.len = pos;
     r.fields = buf[f0..pos - 2];
+    if pos - f0 <= FIELDS_MEMO {
+        fields_memo.bytes.clear();
+        fields_memo.bytes.append(buf[f0..pos]);
+        fields_memo.minor = minor;
+        fields_memo.count = max_fields - fields_left;
+        fields_memo.body = r.body;
+        fields_memo.chunked = r.chunked;
+        fields_memo.expect = r.expect;
+        fields_memo.keep_alive = r.keep_alive;
+    }
     return r, 200;
 }
 

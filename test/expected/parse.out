@@ -3,3 +3,4 @@ fields: Host=x;Cookie=a=1;X-Empty=;cookie=b=2;Accept=*/*;
 keep-alive: Connection close and keep-alive, HTTP/1.0, HTTP/1.7
 expect: 100-continue, 417 for another, none in HTTP/1.0
 limits: line 414, fields 431, head 431, body 413
+memo: a repeat, a byte, version, or field more, refused blocks, limits, pipelined
