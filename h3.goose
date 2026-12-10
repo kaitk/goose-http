@@ -1290,6 +1290,12 @@ fn h3_crypto_in(ci: i64, s: i64, now: i64) {
         let pp = tls::quic_peer_params(c.t);
         if pp.len > 0 {
             c.params_read = true;
+            // The context may list protocols for TCP too, such as h2: any
+            // other is no_application_protocol (RFC 9001, section 8.1).
+            guard tls::alpn(c.t) == "h3" else {
+                h3_close_conn(ci, false, QE_CRYPTO + 120, QF_CRYPTO, now);
+                return;
+            }
             guard quic_read_params(pp, c.peer_params, c.client_scid) else {
                 h3_close_conn(ci, false, QE_TRANSPORT_PARAMETER_ERROR, 0, now);
                 return;

@@ -21,6 +21,9 @@ Fixed:
   can't hold now closes its connection with 1013 when its run must grow, which can be
   partway through it
   ([decisions](docs/decisions.md#a-websocket-is-promised-its-bytes-while-it-holds-a-message)).
+- An HTTP/3 connection whose handshake chose an ALPN protocol other than `h3`, as a
+  context that also lists `h2` for TCP could, closes with `no_application_protocol`
+  (0x178). It went on as HTTP/3.
 
 ## v0.5.22 (2026-12-10)
 
