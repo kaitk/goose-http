@@ -1,4 +1,8 @@
 parts: promised at admission, refused there, runs within their promise
 gather_head: an exact run for a Content-Length, a promise of the limit for chunked
-gather past the budget: 503 at the head, and close
-gather after a body's END: its promise given back, the next admitted
+a 1 MiB body, 3000 bytes in: 3402 bytes promised past its head
+a 10-byte body beside it: [10 bytes]
+the rest of the 1 MiB: [1048576 bytes]
+a body past the budget: refused after 217 bytes, promised exactly what it held first, close
+its promise and the other's, given back at 503 and CLOSED: 0 promised
+a prompt body: [100000 bytes]; after its END and another's CLOSED partway, 0 promised

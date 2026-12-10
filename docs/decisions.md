@@ -805,7 +805,10 @@ that promise, so nothing admitted fails for lack of room later.
   the body: a Content-Length's exact size, in a run placed whole then, which never grows
   or moves; or a chunked body's limit, in a run that doubles from 16 KB as it fills, up
   to that. A body the budget can't hold gets 503 with `Retry-After: 1` from `gather`,
-  and the connection closes rather than drain the body under memory pressure.
+  and the connection closes rather than drain the body under memory pressure. For
+  `gather`, replaced on 2026-12-10 by
+  [a gathered body is promised its bytes as they arrive](#a-gathered-body-is-promised-its-bytes-as-they-arrive);
+  `gather_head` keeps this promise.
 - **A WebSocket is admitted at its upgrade.** `http::ws_admit` promises its limit and
   131 bytes: a message nearly at the limit and a control frame not yet whole after it,
   in one run, since a frame not yet whole takes only the bytes it lacks. A connection
@@ -1492,6 +1495,47 @@ Rejected: a time limit of its own for each stream, which needs a field in each s
 and a timer, where a stalled stream of a connection whose other streams move is real
 work by the same client; and counting a CONTINUATION, which lets one header block take
 `idle_ms` a byte.
+
+## A gathered body is promised its bytes as they arrive
+
+Decided 2026-12-10. Replaces, of [the gather budget counts bytes promised, and refuses
+at admission](#the-gather-budget-counts-bytes-promised-and-refuses-at-admission), a body
+that `gather` admits at its head.
+
+`http::gather` promises a body's run its head at `REQUEST`, and then the body's bytes
+as they arrive, as `ws_take` does a WebSocket's message: a piece that takes the run past
+its promise grows the promise to twice what it was, or to what the run then holds if
+more, and never past the head and `limit`; where the budget has no room for that, to
+what the run holds. A piece the budget can't hold even so gets 503 with
+`Retry-After: 1`, the run is given back, and the connection closes, as at the head. On
+h2 the 503's END_STREAM is followed by RST_STREAM with NO_ERROR, as for any response
+that ends before its request; HTTP/3 now sends STOP_SENDING with `H3_NO_ERROR` there
+too, where it had read the rest of the request and dropped it. A Content-Length body's
+run grows as a chunked one's does, rather than being placed whole at the head.
+
+Until 2026-12-10 a body was promised its whole Content-Length, or `limit` for a body
+whose length comes only at its end, before any of it arrived. On HTTP/1.1 only
+`body_ms` between pieces bounds a body, so about 64 connections that each announced
+1 MiB and sent a byte every few seconds, or 4 at a limit of 16 MiB, held a worker's
+64 MiB budget, and every other body the worker gathered got 503. On h2 and HTTP/3 one
+connection did the same with 64 streams that each sent just over 8 KiB of a 1 MiB body,
+for as long as any of its streams moved. Now a body holds at most twice what it has sent.
+
+The trade-off is the one the earlier decision rejected: a body can be refused partway,
+after the client has sent part of it. But `gather` already refused partway, with 413
+for a chunked body past `limit`, and a 503 costs the client the same partway as at the
+head. A body's run can be up to twice its size before `END`, where a Content-Length
+body's was exact.
+
+`gather_head` keeps its promise of the whole body, for a framework that fills its run
+with `gather_piece` and would otherwise be refused at its first byte; `gather` promises
+the head alone through `gather_admit`, and grows through `gather_grow`, neither in the
+documented API. Moving a framework to the growing promise would add `gather_grow` to it.
+
+Rejected: capping a Content-Length body's promise at its length rather than at
+`limit`, which needs a field in `Gather`, as nothing at `BODY` carries the length;
+the promise stays within twice what the run holds either way, and the loops deliver no
+byte past the length.
 
 ## Not yet decided
 

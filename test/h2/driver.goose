@@ -5,7 +5,8 @@
 // stream that waits while another is answered, a begun response owed
 // TIMEOUT, streams that wait at once, upgrade answering 501, malformed
 // requests, a content-length and a Host as HTTP/1.1 takes them, a body
-// without a content-length gathered, Expect, a handler that ends
+// without a content-length gathered, a gathered body refused partway by the
+// worker's budget, Expect, a handler that ends
 // keep-alive, the flood guards, a request repeated, and which frames move a
 // stream, and so the connection's deadline. Each frame the server writes is
 // printed, its Date left out.
@@ -522,6 +523,35 @@ fn unknown_length() {
     }
 }
 
+// A gathered body is promised its bytes as they arrive: one that outgrows
+// the worker's budget partway gets 503, and the stream ends with RST_STREAM
+// NO_ERROR, as the rest isn't wanted.
+fn budget_partway() {
+    print("a body of 60000 bytes past a gather budget of 20000:");
+    http::gather_budget(20000);
+    session(http::Config { .. });
+    var input: u8[>..] = [];
+    opening(input, http::H2Settings { .. });
+    request(input, 1, "POST", "/gather", "content-length: 60000", false);
+    var body: u8[>..] = [];
+    body.resize(60000, 'a');
+    var at = 0;
+    while at < body.len {
+        let end = min(at + 16384, body.len);
+        http::h2_write_data(input, 1, body[at..end], end == body.len);
+        at = end;
+        // The first piece fits, and is held.
+        if at == 16384 {
+            feed(input);
+            input.clear();
+            print("  the first 16384 bytes: ", http::gather_promised, " promised");
+        }
+    }
+    feed(input);
+    print("  promised after: ", http::gather_promised);
+    http::gather_budget(http::GATHER_BUDGET);
+}
+
 // A stream answered and closed within its REQUEST call gives its runs back
 // to the spill pool once: freed twice, the pool handed the next stream's
 // body run out over its request's fields. First in main, so that the pool
@@ -657,6 +687,7 @@ fn main() {
     field_limits();
     host_and_length();
     unknown_length();
+    budget_partway();
     expectations();
     floods();
     repeats();

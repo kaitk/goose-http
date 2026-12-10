@@ -2728,6 +2728,9 @@ fn h3_body<S, H>(q: H3ServerOf<S>&, ci: i64, k: i64, piece: const u8[:], cfg: co
         }
     }
     h3_call(q, ci, k, Event { kind: BODY, req: gone, data: piece, whole: false, trailers: "" }, common, H);
+    // A response that ended before the request needs none of the rest, as
+    // h2's local_end resets the stream (RFC 9114, section 4.1).
+    if q.ex[k].ended { h3_stop_request(k); }
 }
 
 // The client's end of stream k's request: REQUEST with the body gathered,

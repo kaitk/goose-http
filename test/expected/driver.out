@@ -142,6 +142,15 @@ a body of 65537 bytes without a content-length, gathered:
   HEADERS 1 :status=413 server=goose content-length=0 END_STREAM
   RST_STREAM 1 NO_ERROR
   GOAWAY 0 NO_ERROR last 1
+a body of 60000 bytes past a gather budget of 20000:
+  SETTINGS 0 4 values
+  WINDOW_UPDATE 0 +983041
+  SETTINGS 0 ACK 0 values
+  the first 16384 bytes: 16452 promised
+  HEADERS 1 :status=503 server=goose retry-after=1 content-length=0 END_STREAM
+  RST_STREAM 1 NO_ERROR
+  GOAWAY 0 NO_ERROR last 1
+  promised after: 0
 100-continue, another expectation, and a handler that ends keep-alive:
   SETTINGS 0 4 values
   WINDOW_UPDATE 0 +983041

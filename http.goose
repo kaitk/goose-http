@@ -969,7 +969,7 @@ fn gather_promise(g: Gather&, most: i64) -> bool {
 
 // Grows g's promise to most bytes, more than it holds, and returns true, or
 // returns false, changing nothing, when the budget can't hold the rise. For
-// ws_hold; not part of the documented API.
+// gather and ws_hold; not part of the documented API.
 fn gather_grow(g: Gather&, most: i64) -> bool {
     guard gather_promised + most - g.most <= gather_most else { return false; }
     gather_promised += most - g.most;
@@ -1015,10 +1015,17 @@ fn release_gather(g: Gather&) {
 // as gather_piece grows it. Returns false, promising nothing, when the
 // worker's budget can't hold them.
 fn gather_head(g: Gather&, req: const Request&, limit: i64) -> bool {
+    return gather_admit(g, req, if req.chunked { limit } else { req.body });
+}
+
+// gather_head with body bytes promised after the head: none for gather,
+// which grows the promise as the body arrives. Not part of the documented
+// API.
+fn gather_admit(g: Gather&, req: const Request&, body: i64) -> bool {
     var version: u8[..16] = [];
     format(version, " HTTP/1.", req.minor, "\r\n");
     let head = req.method.len + 1 + req.target.len + version.len + req.fields.len + 2;
-    guard gather_promise(g, head + (if req.chunked { limit } else { req.body })) else { return false; }
+    guard gather_promise(g, head + body) else { return false; }
     if !req.chunked {
         let run = gathered.alloc_slice(g.most);
         g.at = gathered.index_of(run[0]);
@@ -1041,9 +1048,12 @@ fn gather_head(g: Gather&, req: const Request&, limit: i64) -> bool {
 // H at END, with the head parsed again from a copy, as the read buffer is
 // reused. g, in the request's state, holds the gathered bytes, which END and
 // CLOSED give back. Past limit, at most Config.max_body, answers 413 and
-// closes, as body_within does. A body the worker's budget can't promise its
-// bytes gets 503 with Retry-After at its head (gather_head), and the
-// connection closes. H can't keep req or body past its call.
+// closes, as body_within does. g is promised the head and then the body's
+// bytes as they arrive, as ws_hold promises a message's: twice what it
+// promised, or what it now holds if more, and never past the head and
+// limit; or, where the budget has no room for that, what it now holds. A
+// head or a piece the budget can't hold even so gets 503 with Retry-After,
+// and the connection closes. H can't keep req or body past its call.
 //
 //   http::serve(cfg, St { .. }) { ev, st, out =>
 //       http::gather(ev, st.body, out, 1 << 24) { req, body, o => ... };
@@ -1055,17 +1065,22 @@ inline fn gather<H>(ev: Event, g: Gather&, out: Reply, limit: i64) {
             too_large(out);
         } else if ev.whole {
             H(ev.req, ev.data, out);
-        } else if !gather_head(g, ev.req, limit) {
-            out.keep_alive = false;
-            start(out, 503);
-            finish(out, "Retry-After: 1\r\nContent-Length: ", "");
+        } else if !gather_admit(g, ev.req, 0) {
+            too_busy(out);
         }
     } else if g.len == 0 {
         // Nothing gathered: answered at REQUEST, or past the limit.
     } else if ev.kind == BODY {
-        if !gather_piece(g, ev.data) {
+        let n = g.len + ev.data.len;
+        let bound = g.head + limit;
+        if n > bound {
             release_gather(g);
             too_large(out);
+        } else if n > g.most && !gather_grow(g, min(max(n, 2 * g.most), bound)) && !gather_grow(g, n) {
+            release_gather(g);
+            too_busy(out);
+        } else {
+            gather_piece(g, ev.data);
         }
     } else if ev.kind == END {
         // Limits of the head's own size take back what parse took at REQUEST.
@@ -1086,4 +1101,10 @@ fn too_large(out: Reply) {
     out.keep_alive = false;
     start(out, 413);
     finish(out, NO_TYPE, "");
+}
+
+fn too_busy(out: Reply) {
+    out.keep_alive = false;
+    start(out, 503);
+    finish(out, "Retry-After: 1\r\nContent-Length: ", "");
 }

@@ -5,7 +5,7 @@ import http.hpack;
 import http.h2frame;
 
 let IDLE_MS = 1000;
-let BUDGET = 200000;
+let BUDGET = 16000;
 
 struct St { g: http::Gather = http::Gather { .. }, count: bool = false }
 
@@ -196,7 +196,7 @@ fn main() {
         print(names[c.kind], ": ", if c.closed { "closed" } else { "open" });
     }
     print(names[PROBE], ": ", status(clients[4]));
-    print("an upload once the stalled one closed: ", upload(port, 60000));
+    print("an upload once the stalled one closed: ", upload(port, 12000));
     for &c in clients { http::hangup(c.s); }
     http::stop();
     thread_wait(w);

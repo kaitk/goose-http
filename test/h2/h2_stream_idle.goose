@@ -3,16 +3,16 @@
 // upload, a response a window of 0 holds, and a header block
 // trickled a byte per CONTINUATION each end there though the client sends a
 // frame every 100 ms, while a stream whose body keeps coming stays open. The
-// stalled upload's gathered body holds most of the worker's gather budget,
-// so another upload gets 503 meanwhile, and 200 once the close gives the
-// budget back.
+// 9,000 bytes the stalled upload gathered hold most of the worker's gather
+// budget, so another upload's 9,000 get 503 meanwhile, and an upload gets 200
+// once the close gives the budget back.
 import std;
 import http from "../../";
 import http.hpack;
 import http.h2frame;
 
 let IDLE_MS = 1000;
-let BUDGET = 200000;
+let BUDGET = 16000;
 
 struct St { g: http::Gather = http::Gather { .. }, count: bool = false }
 
@@ -203,7 +203,7 @@ fn main() {
         print(names[c.kind], ": ", if c.closed { "closed" } else { "open" });
     }
     print(names[PROBE], ": ", status(clients[4]));
-    print("an upload once the stalled one closed: ", upload(port, 60000));
+    print("an upload once the stalled one closed: ", upload(port, 12000));
     for &c in clients { http::hangup(c.s); }
     http::stop();
     thread_wait(w);

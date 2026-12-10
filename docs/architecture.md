@@ -198,9 +198,11 @@ A whole-request handler gets a body that fits with its head in the read buffer. 
 longer body needs a handler with state, which can copy it whole up to a limit with
 `http::gather`, into a run of the worker's gather pool, `http::gathered`. The pool is
 a slice pool that only a program that gathers has, and each worker's has a budget, the
-bytes it may promise its runs at once. A body's run is promised its most at its head,
-and refused there with 503, so a body admitted never fails later
+bytes it may promise its runs at once
 ([decision](decisions.md#the-gather-budget-counts-bytes-promised-and-refuses-at-admission)).
+A body's run is promised its head, and then its bytes as they arrive, up to twice what
+it holds, and a piece the budget can't hold gets 503
+([decision](decisions.md#a-gathered-body-is-promised-its-bytes-as-they-arrive)).
 A WebSocket's run is promised only while it holds part of a message, and a message
 the budget can't hold closes the connection with 1013
 ([decision](decisions.md#a-websocket-is-promised-its-bytes-while-it-holds-a-message)).

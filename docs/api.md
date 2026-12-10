@@ -157,11 +157,13 @@ call's result to a reference parameter.
 - The gather pool has a budget in each worker: the most bytes it promises its runs at
   once, `http::GATHER_BUDGET`, 64 MiB, unless `http::gather_budget(bytes)` sets another,
   in `main` before `http::run`, for every worker, or in a worker before its loop. A body
-  is promised its bytes at its head: a Content-Length's exact size, or a chunked body's
-  `limit`. One the budget can't hold gets 503 with `Retry-After: 1` there, and the
-  connection closes; a body admitted is never refused later. A WebSocket is promised
-  the bytes it holds of a message ([WebSocket](#websocket))
-  ([decision](decisions.md#the-gather-budget-counts-bytes-promised-and-refuses-at-admission)).
+  is promised its head, and then its bytes as they arrive, at most twice what it holds,
+  so a client that sends a body slowly holds only what it has sent. A head or a piece
+  the budget can't hold gets 503 with `Retry-After: 1`, partway through the body if it
+  comes there, and the connection closes; h2 resets the stream with NO_ERROR, and
+  HTTP/3 sends STOP_SENDING. A WebSocket is promised the bytes it holds of a message
+  ([WebSocket](#websocket))
+  ([decision](decisions.md#a-gathered-body-is-promised-its-bytes-as-they-arrive)).
 - `http::peer(out)`: the connection's address and port. `http::client(req, out,
   trusted)`: the client a trusted proxy forwarded for, from `Forwarded` or
   `X-Forwarded-For`, with `trusted` from `http::network("10.0.0.0/8")`.
@@ -241,8 +243,9 @@ that answers in its own shape
   `http::gather_piece(g, data)` appends, in a run that starts at 16 KB and doubles, up
   to `g.most`, and returns false, appending nothing, past it. `http::gather_clear(g)`
   frees the run and keeps the promise; `http::release_gather(g)` gives back both.
-  `http::gather_head(g, req, limit)` promises the head, rebuilt, and the body, as
-  `gather` does at `REQUEST`, and copies the head in; `parse` reads it again.
+  `http::gather_head(g, req, limit)` promises the head, rebuilt, and the whole body, a
+  Content-Length's size or a chunked body's `limit`, and copies the head in; `parse`
+  reads it again. `gather` itself promises the body as it arrives.
 
 ## Bodies and responses of any size
 

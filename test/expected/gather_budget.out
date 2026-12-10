@@ -1,0 +1,3 @@
+60000 bytes announced, 40000 sent, budget 20000: :status 503 retry-after 1 and the stream's end
+STOP_SENDING owed: H3_NO_ERROR
+promised after: 0
