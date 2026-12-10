@@ -1,7 +1,11 @@
 # 071: HTTP/1.1's parse cost per request
 
-Status: in-progress (asked for 2026-12-10). The memo is on the branch `h1-header-memo`;
-HttpArena's before and after runs remain before it reaches `main`.
+Status: in-progress (asked for 2026-12-10). The memo is on `main` (2026-12-11), with
+HttpArena's before and after runs pending.
+
+Pending: HttpArena's baseline, pipelined, limited-conn, and json-tls profiles, before
+and after the memo, on the desktop in a later run. A cost there reverts the memo on
+`main` with an inverse commit.
 
 Task 009 (archived) put 43% of `parse`'s cycles on wrk's request in `find_any`, which
 costs more per call than the short names and values it scans. Cut what a request costs
@@ -14,7 +18,7 @@ parsing where a miss still matters, then the response's status line joined with
 - [x] A repeated field block reuses its parse, with tests and the fuzz target
 - [x] Word-at-a-time parsing tried, or why not recorded
 - [ ] The joined status line tried, or why not recorded
-- [ ] HttpArena's before and after runs
+- [ ] HttpArena's baseline, pipelined, limited-conn, and json-tls before and after
 
 ## The field block memo (2026-12-10)
 
