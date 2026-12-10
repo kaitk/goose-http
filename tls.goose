@@ -202,11 +202,11 @@ fn tls_recv<C>(t: TlsServerOf<C>&, k: i32, fd: i32, buf: u8[:]) -> i64, bool {
 fn tls_take<C>(t: TlsServerOf<C>&, k: i32, bytes: const u8[:], out: u8[>..]&) -> bool {
     let s .= t.slots[k];
     guard tls::feed(s.conn, bytes) == bytes.len else { return false; }
+    // Through t.wire, which only tls_recv uses otherwise: growing out to read
+    // into it would fill 16 KB with zeros on every call.
     loop {
-        let end = out.len;
-        out.resize(end + t.wire.len, 0);
-        let got, done = tls_plain(s, out[end..], t.chooser);
-        out.resize(end + got, 0);
+        let got, done = tls_plain(s, t.wire, t.chooser);
+        out.append(t.wire[..got]);
         guard !done else { return false; }
         if got < t.wire.len { return true; }
     }
