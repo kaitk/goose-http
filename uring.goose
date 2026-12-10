@@ -393,6 +393,11 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
                 if c.state == OPEN && !blocked(c) && !holds_input(&c.x) { continue; }
             }
             if c.state != OPEN {
+                // h2's preface (answer): feed hands what arrived to pump_h2.
+                if c.state == PREFACE {
+                    hold(c, buf, src, off, n);
+                    return;
+                }
                 rlen = 0;
                 break;
             }
@@ -467,6 +472,17 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         shared_gather(c.tls < 0);
         pump(c, buf, src, n, wake);
         shared_gather(false);
+        if c.state == PREFACE {
+            // h2c by prior knowledge: the connection's h2 state, as accept
+            // allocates it on an h2c listener, and what pump held, preface
+            // first, to the h2 driver.
+            c.state = OPEN;
+            c.h2 = h2conns.alloc_index(h2_conn(cfg, now)) as i32;
+            let held = c.held;
+            c.held = c.held[..0];
+            pump_h2(c, -1, held, held.len, none);
+            spill.free_slice(held);
+        }
     }
 
     // Goes on with c's exchange, which waited, with ev, its WAKE or TIMEOUT,

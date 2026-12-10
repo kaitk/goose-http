@@ -463,10 +463,17 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
                     full = true;    // to answer what arrived meanwhile
                 }
             }
-            if c.state == CLOSING {
-                net_shutdown(c.fd, SHUT_WR);
-                c.state = DRAINING;
-                c.deadline = now + cfg.linger_ms;
+            if c.state != OPEN {
+                // h2's preface (answer): go hands the connection to h2_answer.
+                if c.state == PREFACE {
+                    c.ready = true;
+                    return wait(c, progress);
+                }
+                if c.state == CLOSING {
+                    net_shutdown(c.fd, SHUT_WR);
+                    c.state = DRAINING;
+                    c.deadline = now + cfg.linger_ms;
+                }
             }
             if full { continue; }
             if drained { return wait(c, progress); }
@@ -636,9 +643,13 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         if c.ready && !c.listed {
             c.listed = true;
             turns.push(i as u64);
-            // advance stopped at an h2 preface (ALPN): the connection's h2
-            // state, here, off the request path, before any event drives it.
-            if c.h2 == -1 && c.tls >= 0 && tls_h2(tls, c.tls) {
+            // advance stopped at an h2 preface (h2c's, or ALPN's): the
+            // connection's h2 state, here, off the request path, before any
+            // event drives it.
+            if c.state == PREFACE {
+                c.state = OPEN;
+                c.h2 = h2conns.alloc_index(h2_conn(cfg, now)) as i32;
+            } else if c.h2 == -1 && c.tls >= 0 && tls_h2(tls, c.tls) {
                 c.h2 = h2conns.alloc_index(h2_conn(cfg, now)) as i32;
             }
         }

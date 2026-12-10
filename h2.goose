@@ -2,7 +2,8 @@
 // over: frames in, through HPACK, to the handler's events, one exchange per
 // stream; and the handler's HTTP/1.1 response back out as HEADERS and DATA,
 // under the flow-control windows, the streams taking turns. A listener with
-// Config.h2c (or a Listener's h2c) gives its connections here. Nothing here
+// Config.h2c (or a Listener's h2c) gives its connections here, and an
+// HTTP/1.1 one those that open with the preface. Nothing here
 // makes a system call: the loop reads and writes, and calls h2_answer with
 // what it read, as it calls answer for HTTP/1.1.
 namespace http;
@@ -171,11 +172,9 @@ fn h2_keyed(max_conns: i64, index: i64) -> bool { max_conns + 1 + index < 1 << 2
 
 // The live entries a loop's box keeps for streams, past the connections' and
 // the worker's: one for each stream its connections may have open at once,
-// as many as keys reach, and none where no listener may speak h2.
+// as many as keys reach. Every listener may speak h2: an HTTP/1.1 one takes
+// h2c by prior knowledge.
 fn h2_live_keys(cfg: const Config&) -> i64 {
-    var h2 = cfg.h2c || cfg.tls;
-    for l in cfg.listeners { h2 = h2 || l.h2c || l.tls; }
-    guard h2 else { return 0; }
     return min(cfg.max_conns * clamp(cfg.h2_max_streams, 1, H2_STREAM_CAP), (1 << 20) - 1 - cfg.max_conns);
 }
 

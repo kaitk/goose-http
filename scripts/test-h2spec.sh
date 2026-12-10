@@ -1,7 +1,8 @@
 #!/bin/sh
 # Runs h2spec, HTTP/2's conformance tests, against the h2c listener of
 # build/server, run with LOOP (epoll by default), which serves h2c on PORT +
-# 2 (29082), and, for the TLS build where openssl makes it a certificate,
+# 2 (29082), then against its HTTP/1.1 port, PORT (29080), which takes h2c by
+# prior knowledge too, and, for the TLS build where openssl makes it a certificate,
 # against its h2 over TLS on PORT + 363 (29443), with ALPN h2 (h2spec -t -k).
 # Fetches h2spec's release binary into build/ first, checked
 # against the SHA-256 sums below: h2spec v2.6.0 has binaries for Linux and
@@ -72,6 +73,12 @@ sleep 0.2
 # /plaintext, since h2spec's tests of flow control expect a response with a
 # body.
 "$h2spec" -h 127.0.0.1 -p "$h2c" -P /plaintext -o 2 ${H2SPEC_ARGS:-}
+echo "h2c by prior knowledge, on the HTTP/1.1 port $port:"
+# Every test but 3.5/2's invalid preface, which HTTP/1.1 refuses with a 400
+# that h2spec can't read as a frame.
+# shellcheck disable=SC2086
+"$h2spec" -h 127.0.0.1 -p "$port" -P /plaintext -o 2 ${H2SPEC_ARGS:-} \
+    generic hpack http2/3.5/1 http2/4 http2/5 http2/6 http2/7 http2/8
 h2=$(grep -o ', TLS on port [0-9]*' "$log" | sed -n '2s/.* //p')
 if [ -n "$h2" ]; then
     echo "h2 over TLS, on port $h2:"

@@ -8,7 +8,7 @@ import std;
 import http from "../../";
 import check from "../";
 
-struct WaitingConn { fd: i32, state: u8, x: http::Exchange<bool> }
+struct WaitingConn { fd: i32, state: u8, tls: i32 = -1, x: http::Exchange<bool> }
 
 fn sent(r: i32) -> const u8[:] { if r == http::SENT { "SENT" } else if r == http::STALE { "STALE" } else { "other" } }
 

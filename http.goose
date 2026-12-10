@@ -247,6 +247,7 @@ fn listen_on(cfg: const Config&, on: i32 = 0) -> i32, Error {
 let OPEN: u8 = 0;       // answering requests
 let CLOSING: u8 = 1;    // sending what's left, then shutting down its side
 let DRAINING: u8 = 2;   // shut down, and dropping what arrives until the client closes
+let PREFACE: u8 = 3;    // opened with HTTP/2's preface: the loop hands it to h2_answer
 
 // What a handler given to serve(cfg, fresh) or serve_epoll(cfg, fresh) is
 // called for: Event.kind.
@@ -572,7 +573,8 @@ let INTERIM = "HTTP/1.1 100 Continue\r\n\r\n";
 // rbuf, the number of calls to H, and whether ROOM, or a file for the loop
 // to send (Stream.direct), stopped it. A refused
 // request, or a response that doesn't keep the connection open, leaves c
-// CLOSING and rbuf empty. wake, unless its kind is NO_EVENT, is a WAKE or
+// CLOSING and rbuf empty; HTTP/2's preface leaves c PREFACE and rbuf as it
+// was. wake, unless its kind is NO_EVENT, is a WAKE or
 // TIMEOUT for c's exchange, which stopped waiting, for H before the rest. It
 // does nothing while c's exchange waits, and stops when it starts to, unless
 // the exchange is upgraded (holds_input).
@@ -770,6 +772,12 @@ fn answer<S, H, ROOM, C>(c: C&, rbuf: u8[:], rlen: i64, wbuf: u8[>..]&, common: 
         let req, status = parse(rbuf[off..rlen], rbuf.len, max_body, max_line, max_fields);
         if status == INCOMPLETE { break; }
         if status != 200 {
+            // h2c with prior knowledge (RFC 9113 §3.3): a plain connection
+            // that opens with the preface, whole or its start, is h2's.
+            if x.served == 0 && c.tls < 0 && h2_preface(rbuf[..rlen]) >= 0 {
+                c.state = PREFACE;
+                break;
+            }
             refuse(wbuf, status, common);
             close();
             break;

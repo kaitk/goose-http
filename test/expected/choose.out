@@ -11,6 +11,9 @@ serve:
   localhost offering http/1.1:
     the server's certificate, ALPN 'http/1.1'
     HTTP/1.1 200 OK
+  localhost offering http/1.1, sending h2's preface:
+    the server's certificate, ALPN 'http/1.1'
+    HTTP/1.1 505 HTTP Version Not Supported
   seen.test offering acme-tls/1:
     refused
   seen.test offering acme-tls/1:
@@ -28,6 +31,9 @@ serve_epoll:
   localhost offering http/1.1:
     the server's certificate, ALPN 'http/1.1'
     HTTP/1.1 200 OK
+  localhost offering http/1.1, sending h2's preface:
+    the server's certificate, ALPN 'http/1.1'
+    HTTP/1.1 505 HTTP Version Not Supported
   seen.test offering acme-tls/1:
     refused
   seen.test offering acme-tls/1:

@@ -7,7 +7,7 @@ import check from "../";
 
 let GET = "GET /plaintext HTTP/1.1\r\nHost: x\r\n\r\n";
 
-struct WaitingConn { fd: i32, state: u8, x: http::Exchange<bool> }
+struct WaitingConn { fd: i32, state: u8, tls: i32 = -1, x: http::Exchange<bool> }
 
 fn test_wait_liveness() {
     let box, err = http::mail_open(2, 8, 0, 1, 44);

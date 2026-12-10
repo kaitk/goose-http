@@ -1,0 +1,18 @@
+serve:
+  the preface in one read: h2 200 hello
+  split after 3 bytes: h2 200 hello
+  split after the request line: h2 200 hello
+  split after the preface: h2 200 hello
+  HTTP/1.1: HTTP/1.1 200 OK
+  a bad request line: HTTP/1.1 400 Bad Request
+  the preface after a request: HTTP/1.1 200 OK | HTTP/1.1 505 HTTP Version Not Supported
+  a line that starts as the preface: HTTP/1.1 505 HTTP Version Not Supported
+serve_epoll:
+  the preface in one read: h2 200 hello
+  split after 3 bytes: h2 200 hello
+  split after the request line: h2 200 hello
+  split after the preface: h2 200 hello
+  HTTP/1.1: HTTP/1.1 200 OK
+  a bad request line: HTTP/1.1 400 Bad Request
+  the preface after a request: HTTP/1.1 200 OK | HTTP/1.1 505 HTTP Version Not Supported
+  a line that starts as the preface: HTTP/1.1 505 HTTP Version Not Supported

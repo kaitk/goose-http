@@ -1051,13 +1051,16 @@ or `uring-epoll`. See
 ### Several ports, and h2c
 
 Both loops serve h2c, HTTP/2 over TCP with prior knowledge: each connection must open
-with HTTP/2's preface, as `curl --http2-prior-knowledge` and `h2load` send it. There is
-no `Upgrade: h2c`, and no detection of the preface on an HTTP/1.1 port. On Windows,
+with HTTP/2's preface, as `curl --http2-prior-knowledge`, `h2load`, and gRPC clients
+send it. Every plaintext HTTP/1.1 port serves it too: a connection that opens with the
+preface is served over h2, and any other is HTTP/1.1's, so one port serves both
+([why](decisions.md#one-port-serves-http11-and-h2c-with-prior-knowledge)). There is no
+`Upgrade: h2c`, and a TLS port leaves the choice to ALPN ([HTTPS](#https)). On Windows,
 `http::serve` takes one listener, since its ring keeps one accept, and fails with
 `ENOSYS` on `Config.listeners`; `http::ring_listeners()` says how many a ring takes.
 h2c on Windows is untested.
 
-- `Config.h2c` makes `Config.port` serve h2c instead of HTTP/1.1.
+- `Config.h2c` makes `Config.port` serve only h2c, with no HTTP/1.1.
 - `Config.listeners` adds up to `http::MAX_LISTENERS` (3) more ports on the same
   address, each an `http::Listener { port, h2c, tls }`, served by the same workers. It
   can't be used with a Unix socket address. `tls` is [HTTPS](#https)'s.

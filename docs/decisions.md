@@ -1575,6 +1575,39 @@ HTTP/1.1 exchange would carry; and encoding the trailers at `end`, where a close
 window can hold them behind other streams' HEADERS encoded later, so the client would
 read the table's changes out of order.
 
+## One port serves HTTP/1.1 and h2c with prior knowledge
+
+Decided 2026-12-10. Replaces [several
+listeners](#a-loop-takes-several-listeners-each-with-its-own-mode)'s "There is no
+detection of the preface on an HTTP/1.1 listener."
+
+A plaintext HTTP/1.1 listener also serves h2c with prior knowledge (RFC 9113 §3.3): a
+connection whose first bytes are HTTP/2's preface, in one read or several, goes to the
+h2 driver with the bytes already read, as it would on an h2c listener. HttpArena's gRPC
+profile sends h2c to port 8080, an entry's HTTP/1.1 port.
+
+Detection is implicit, with no listener mode or setting, since a client's first bytes
+already say which protocol it speaks. The HTTP/1.1 parser refuses the preface's request
+line, `PRI * HTTP/2.0`, with 505, so `answer` compares the connection's bytes with the
+preface only there, before its first request, and a request that parses pays nothing.
+The epoll loop then allocates the h2 state in `go`, where it does for h2 that ALPN
+chose. The io_uring loop does it in `feed`, which also serves its emulations and IOCP,
+at the cost of one compare of the connection's state per receive: in `pump`, the
+hand-off would add `pump_h2`'s captured state to the arguments of every call. TLS
+listeners don't detect the preface, since ALPN chooses h2 there. On an HTTP/1.1 port,
+an invalid preface gets HTTP/1.1's 400, so h2spec runs there without its test 3.5/2.
+`bench/gate.sh` found no cost: every scenario took 0.04% to 0.41% fewer instructions a
+request (the median of 3 runs of 1,000 requests at each revision, one worker, the
+epoll loop, Docker on an M1 Pro).
+
+Every listener may now carry h2 streams, so a loop with a box (`Config.mail_slots` and
+`Config.max_waiting`) always keeps their live entries (`h2_live_keys`): about 8 MB of
+address space at the default `max_conns`, zeroed by `calloc`, so its pages are committed
+only as streams use them.
+
+Rejected: a listener mode or setting for it, another name a porter would learn; and
+`Upgrade: h2c` (RFC 7540 §3.2), which RFC 9113 removed.
+
 ## Not yet decided
 
 ### Compression in an optional module

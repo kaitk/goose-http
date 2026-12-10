@@ -9,6 +9,9 @@ Added:
 - `http::end(out, trailers)` sends the trailers on h2 and HTTP/3, as a HEADERS frame
   after the body's DATA that ends the stream, as gRPC's `grpc-status` needs. They
   were dropped there.
+- A plaintext HTTP/1.1 port serves h2c with prior knowledge too: a connection that
+  opens with HTTP/2's preface is served over h2, so one port serves both, as
+  HttpArena's gRPC profile needs ([api](docs/api.md#several-ports-and-h2c)).
 
 Changed:
 

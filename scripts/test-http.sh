@@ -312,7 +312,8 @@ echo "load: ok"
 # h2c, on the port the server says it serves it on (H2C_PORT, the port + 2):
 # responses through curl with prior knowledge, /delay's TIMEOUT at once
 # without waiting configured, a body larger than a stream's window both ways,
-# a file, and a short h2load run. h2spec is scripts/test-h2spec.sh's.
+# a file, and a short h2load run; and h2c on the HTTP/1.1 port too. h2spec is
+# scripts/test-h2spec.sh's.
 h2c=$(sed -n 's/.*, h2c on port \([0-9]*\),.*/\1/p' "$log" | head -n 1)
 if [ -z "$h2c" ]; then
     echo "h2c: not served by this loop"
@@ -327,6 +328,8 @@ else
     [ "$body" = '{"message":"Hello, World!"}' ] || fail "h2c /json: $body"
     version=$(h2get -o /dev/null -w '%{http_version}' "$h2url/plaintext")
     [ "$version" = 2 ] || fail "h2c answered in HTTP/$version"
+    version=$(h2get -o /dev/null -w '%{http_version}' "$url/plaintext")
+    [ "$version" = 2 ] || fail "h2c on the HTTP/1.1 port answered in HTTP/$version"
     status=$(h2get -o /dev/null -w '%{http_code}' "$h2url/missing")
     [ "$status" = 404 ] || fail "h2c /missing: $status"
     for q in "" "?open=1"; do

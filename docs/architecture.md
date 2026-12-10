@@ -276,7 +276,18 @@ serve h2c, HTTP/2 with prior knowledge, on a listener with `Config.h2c` or a
 `Listener`'s `h2c`, and h2 over TLS where ALPN chooses it ([TLS](#tls)): `h2.goose`'s
 `h2_answer` takes such a connection's bytes in place of `answer`, with its state in
 pools outside the connection's slot, and a stream per exchange. An idle h2 connection
-is sent GOAWAY before it closes. It writes frames until its output reaches a limit the loop gives:
+is sent GOAWAY before it closes.
+
+A plaintext HTTP/1.1 listener takes h2c too
+([decisions](decisions.md#one-port-serves-http11-and-h2c-with-prior-knowledge)). The
+parser refuses the preface's request line, and there, before a connection's first
+request, `answer` checks whether the bytes are the preface, or its start. If they are,
+it leaves the connection in the state `PREFACE` with the bytes unanswered. The epoll
+loop's `advance` stops the connection's turn and `go` lists it for another, as for
+ALPN's h2. The io_uring loop's `pump` holds the bytes, and `feed` hands them to
+`pump_h2`. Both allocate the h2 state as accept does on an h2c listener.
+
+The h2 driver writes frames until its output reaches a limit the loop gives:
 `Config.write_buffer` on epoll, and what `Config.max_queued` leaves on the completion
 loop, which then stops receiving until a send completes. A completion port keeps one
 accept, so on Windows `serve` takes one listener (`ring_listeners`). Two modules

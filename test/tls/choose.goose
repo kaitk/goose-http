@@ -5,7 +5,8 @@
 // client keeps the server's context, whose ALPN offers h2 and http/1.1. The
 // chooser keeps state between hellos: it moves a client sending seen.test only
 // from that name's second hello on. The clients are goose-tls's, each trusting
-// the one certificate it should get.
+// the one certificate it should get. HTTP/2's preface over TLS whose ALPN chose
+// http/1.1 is HTTP/1.1's to refuse: only a plain listener takes h2c.
 import std;
 import os;
 import http from "../../";
@@ -62,9 +63,10 @@ fn flush(s: http::Socket, c: tls::Conn) {
 
 // Connects to address as host, offering protocols and trusting only chain,
 // and prints which certificate and protocol the server answered with, and,
-// for HTTP/1.1, the status line of its answer to a request.
+// for HTTP/1.1, the status line of its answer to a request, or with preface,
+// to HTTP/2's preface.
 fn client(address: const u8[:], host: const u8[:], protocols: const u8[:][:], chain: const u8[:],
-          normal: const u8[:]) {
+          normal: const u8[:], preface: bool = false) {
     let ctx, ok = tls::client_trusting(chain, protocols);
     assert(ok);
     var s = http::Socket { .. };
@@ -88,7 +90,7 @@ fn client(address: const u8[:], host: const u8[:], protocols: const u8[:][:], ch
         guard n > 0 else { break; }
         tls::feed(c, wire[..n]);
     }
-    print("  ", host, " offering ", protocols[0], ":");
+    print("  ", host, " offering ", protocols[0], if preface { ", sending h2's preface" } else { "" }, ":");
     if r != 0 {
         tls::error_text();
         print("    refused");
@@ -97,7 +99,7 @@ fn client(address: const u8[:], host: const u8[:], protocols: const u8[:][:], ch
         print("    ", cert, " certificate, ALPN '", tls::alpn(c), "'");
     }
     if r == 0 && tls::alpn(c) == "http/1.1" {
-        let req = "GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n";
+        let req = if preface { "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n" } else { "GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n" };
         assert(tls::write(c, req) == req.len);
         flush(s, c);
         var got: u8[>..] = [];
@@ -127,6 +129,7 @@ fn clients(address: const u8[:], normal: const u8[:], challenge: const u8[:]) {
     client(address, "localhost", ["acme-tls/1"], normal, normal);
     client(address, "localhost", ["h2", "http/1.1"], normal, normal);
     client(address, "localhost", ["http/1.1"], normal, normal);
+    client(address, "localhost", ["http/1.1"], normal, normal, true);
     client(address, "seen.test", ["acme-tls/1"], challenge, normal);
     client(address, "seen.test", ["acme-tls/1"], challenge, normal);
 }
