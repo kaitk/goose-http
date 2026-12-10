@@ -48,7 +48,7 @@ Each is C for one of five reasons:
 - **A copy into an existing slice at memmove's speed.** Goose's `copy_from` is a byte
   loop under gcc, and only `append` copies whole runs. The builtin `dst.move_from(src)`
   is a length check and `memmove`, and every hot copy uses it, so the shim has no copy
-  function ([findings](goose-findings.md#copy_from-copies-a-byte-at-a-time)).
+  function ([decision](decisions.md#c-where-goose-blocks-a-measured-cost-until-goose-has-a-way)).
 
 A program that imports `http.websocket` also links goose-hash's C, which runs the
 handshake's SHA-1 on the CPU's SHA instructions where it has them, and goose-hash's

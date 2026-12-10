@@ -73,30 +73,6 @@ are lost as above (checked at `46356c2`).
 
 ## Feature requests
 
-### `copy_from` copies a byte at a time
-
-Found on `8511ae3` (`v2026.3`, where the function was `copy_into`), task 067. Status:
-not a request: `move_from` is the way (2026-12-10)
-
-`copy_from(dst, src)` on `u8` slices compiles to a loop of one load and one store per
-byte under gcc -O2, and so does the same loop written out: the stdlib defines it
-element by element, first to last, and gcc keeps it scalar because the slices may
-overlap. Only `append` reached the runtime's `gs_memcpy`, and it can't write into an
-existing slice: a run of a pool, or a fixed buffer. HTTP/3 copies each response body
-into its stream's run, and each datagram into the send queue. On static-h3 (20 files,
-about 15 KB each compressed), those loops took 33% and 11% of the server's user
-instructions. With `memmove` in their place the server answered 31% more requests a
-second, with 58% fewer instructions each.
-
-The language's `dst.move_from(src)` (spec §3.3, "checked equal-length copy, safe for
-overlapping slices"; `v2026.6`, `codegen_builtins.h`) is that memmove: a length check
-and `memmove`, with no shim. The package had written it as `net_copy`, a length check
-before a shim `net_move` that called `memmove`, and a `copy_from` where it didn't
-measure a gain, before it found `move_from`; all of them are `move_from` now, and the
-shim function is gone (2026-12-10). A growing array as the source takes `src[..]`,
-which `copy_from` took as it was. Counts in
-[task 014.01](../tasks/014-http2-tls/01-h2c.md#what-remains).
-
 ### `json::format_string` scans a byte at a time
 
 Found on `46356c2`, task 033. Status: open (not reported)
