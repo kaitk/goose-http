@@ -588,13 +588,13 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
             // begin's head, open until the first send.
             if cut > 0 {
                 st.head = spill.alloc_slice(cut);
-                copy_from(st.head, bytes[..cut]);
+                st.head.move_from(bytes[..cut]);
             }
             return;
         }
         let had = st.head.len;
         st.head = spill.realloc_slice(st.head, had + cut);
-        copy_from(st.head[had..], bytes[..cut]);
+        st.head[had..].move_from(bytes[..cut]);
         bfb.clear();
         let size = h2_head_block(h.enc, bfb, st.head);
         guard size >= 0 else { return; }
@@ -897,7 +897,7 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
             let st .= streams[k];
             if st.trailers.len > 0 { spill.free_slice(st.trailers); }
             st.trailers = spill.alloc_slice(bfields.len);
-            copy_from(st.trailers, bfields);
+            st.trailers.move_from(bfields[..]);
             remote_end(k);
             return;
         }
@@ -1073,7 +1073,7 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
                     h.fb_stream = id;
                     h.fb_end = end;
                     h.fb = spill.alloc_slice(f.data.len);
-                    copy_from(h.fb, f.data);
+                    h.fb.move_from(f.data);
                 }
             },
             H2_CONTINUATION => {
@@ -1085,7 +1085,7 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
                     conn_error(H2_ENHANCE_YOUR_CALM); return;
                 }
                 h.fb = spill.realloc_slice(h.fb, had + f.data.len);
-                copy_from(h.fb[had..], f.data);
+                h.fb[had..].move_from(f.data);
                 if f.flags & H2_END_HEADERS != 0 {
                     let sid = h.fb_stream;
                     h.fb_stream = 0;
@@ -1345,7 +1345,7 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
         }
         if h.big_got > 0 {
             let n = min(rlen - off, h.big.len - h.big_got);
-            copy_from(h.big[h.big_got..h.big_got + n], rbuf[off..off + n]);
+            h.big[h.big_got..h.big_got + n].move_from(rbuf[off..off + n]);
             h.big_got += n;
             off += n;
             if h.big_got == h.big.len {
@@ -1371,7 +1371,7 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
             guard size > rbuf.len else { break; }
             h.big = spill.alloc_slice(size);
             let n = rlen - off;
-            copy_from(h.big[..n], rbuf[off..rlen]);
+            h.big[..n].move_from(rbuf[off..rlen]);
             h.big_got = n;
             off = rlen;
             break;
@@ -1391,6 +1391,6 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
         if h.goaway && h.streams.len == 0 && !full { c.state = CLOSING; }
     }
     let rest = if dead { 0 } else { rlen - off };
-    if rest > 0 && off > 0 { copy_from(rbuf[..rest], rbuf[off..rlen]); }
+    if rest > 0 && off > 0 { rbuf[..rest].move_from(rbuf[off..rlen]); }
     return rest, full, streamed;
 }

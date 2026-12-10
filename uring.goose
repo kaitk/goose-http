@@ -358,7 +358,7 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     fn hold(c: RingConn<S>&, buf: i32, src: const u8[:], off: i64, n: i64) {
         guard rlen + n - off > 0 else { return; }
         c.held = spill.alloc_slice(rlen + n - off);
-        copy_from(c.held[..rlen], rbuf[..rlen]);
+        c.held[..rlen].move_from(rbuf[..rlen]);
         if buf >= 0 { ring_take(r, buf, off, c.held[rlen..]); }
         else { copy_from(c.held[rlen..], src[off..n]); }
         rlen = 0;
@@ -413,7 +413,7 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         }
         if rlen > 0 {
             c.held = spill.alloc_slice(rlen);
-            copy_from(c.held, rbuf[..rlen]);
+            c.held.move_from(rbuf[..rlen]);
         }
         flush(c);
         if c.x.stream.rearm && start_wait(c, timers, now) { overdue.push(c.x.stream.later.key); }
@@ -460,7 +460,7 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         }
         if rlen > 0 {
             c.held = spill.alloc_slice(rlen);
-            copy_from(c.held, rbuf[..rlen]);
+            c.held.move_from(rbuf[..rlen]);
         }
         drain(c);
     }
@@ -593,7 +593,7 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             rlen = c.held.len;
             if rlen == 0 { c.x.since = now; }
             if rlen > 0 {
-                copy_from(rbuf[..rlen], c.held);
+                rbuf[..rlen].move_from(c.held);
                 spill.free_slice(c.held);
                 c.held = c.held[..0];
             }
