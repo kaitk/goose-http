@@ -39,6 +39,8 @@ Fixed:
   connection with `H3_CLOSED_CRITICAL_STREAM`. The connection stayed open.
 - A client's HTTP/3 SETTINGS frame that carries a setting twice closes the connection
   with `H3_SETTINGS_ERROR`. It was accepted.
+- An HTTP/2 request with an `http` or `https` `:scheme` and neither `:authority` nor
+  `Host` resets the stream with `PROTOCOL_ERROR`, as on HTTP/3. It was served.
 
 ## v0.6.0 (2026-12-10)
 

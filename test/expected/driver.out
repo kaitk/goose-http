@@ -176,7 +176,7 @@ trailers past max_head, and a :path and a :method HTTP/1.1 refuses:
   RST_STREAM 5 PROTOCOL_ERROR
   RST_STREAM 7 PROTOCOL_ERROR
   HEADERS 9 :status=404 server=goose content-type=text/plain content-length=0 END_STREAM
-content-length 0, +0, -0, then :authority and host x:443, u@x, x/y:
+content-length 0, +0, -0, then :authority and host x:443, u@x, x/y, then host y alone, and neither:
   SETTINGS 0 4 values
   WINDOW_UPDATE 0 +983041
   SETTINGS 0 ACK 0 values
@@ -192,6 +192,9 @@ content-length 0, +0, -0, then :authority and host x:443, u@x, x/y:
   RST_STREAM 13 PROTOCOL_ERROR
   RST_STREAM 15 PROTOCOL_ERROR
   RST_STREAM 17 PROTOCOL_ERROR
+  HEADERS 19 :status=200 server=goose content-type=text/plain content-length=7
+  DATA 19 7 'hello y' END_STREAM
+  RST_STREAM 21 PROTOCOL_ERROR
 a body of 65536 bytes without a content-length, gathered:
   SETTINGS 0 4 values
   WINDOW_UPDATE 0 +983041

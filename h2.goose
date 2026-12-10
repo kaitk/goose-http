@@ -812,6 +812,7 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
         var p0 = -1; var p1 = -1;
         var a0 = -1; var a1 = -1;
         var scheme = false;
+        var web = false;
         var host = false;
         var length = -1;
         var expect = false;
@@ -847,6 +848,7 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
                         if !is_host(value) { bad = true; }
                     } else if name == ":scheme" && !scheme {
                         scheme = true;
+                        web = value == "https" || value == "http";
                     } else { bad = true; }
                     if !h2_value_ok(value) { bad = true; }
                 } else {
@@ -909,6 +911,9 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
             return;
         }
         let connect = m0 >= 0 && bpseudo[m0..m1] == "CONNECT";
+        // An http or https request names its authority, in :authority or Host
+        // (§8.3.1).
+        if web && a0 < 0 && !host { bad = true; }
         if m0 < 0 || (connect && (a0 < 0 || scheme || p0 >= 0)) || (!connect && (!scheme || p0 < 0 || p1 == p0)) {
             bad = true;
         } else if !h2_request_ok(bpseudo[m0..m1], if connect { bpseudo[..0] } else { bpseudo[p0..p1] }, connect) {

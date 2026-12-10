@@ -4,7 +4,8 @@
 // pieces, a response's fields translated, flow control at a small window, a
 // stream that waits while another is answered, a begun response owed
 // TIMEOUT, streams that wait at once, upgrade answering 501, malformed
-// requests, a content-length and a Host as HTTP/1.1 takes them, a body
+// requests, a content-length and a Host as HTTP/1.1 takes them, and an http
+// request's authority in :authority, Host, or neither, a body
 // without a content-length gathered, a gathered body refused partway by the
 // worker's budget, Expect, a handler that ends
 // keep-alive, the flood guards, a request repeated, which frames move a
@@ -497,13 +498,14 @@ fn field_limits() {
     feed(input);
 }
 
-// A GET of / with its :authority, and with extra fields as request's.
+// A GET of / with its :authority, none if empty, and with extra fields as
+// request's.
 fn authority(out: u8[>..]&, id: i64, auth: const u8[:], extra: const u8[:]) {
     var fb: u8[>..] = [];
     http::hpack_encode(cenc, fb, ":method", "GET");
     http::hpack_encode(cenc, fb, ":scheme", "http");
     http::hpack_encode(cenc, fb, ":path", "/");
-    http::hpack_encode(cenc, fb, ":authority", auth);
+    if auth.len > 0 { http::hpack_encode(cenc, fb, ":authority", auth); }
     each_split(extra, '\n') {
         let colon = find(it, ": ");
         if colon > 0 { http::hpack_encode(cenc, fb, it[..colon], it[colon + 2..]); }
@@ -512,7 +514,7 @@ fn authority(out: u8[>..]&, id: i64, auth: const u8[:], extra: const u8[:]) {
 }
 
 fn host_and_length() {
-    print("content-length 0, +0, -0, then :authority and host x:443, u@x, x/y:");
+    print("content-length 0, +0, -0, then :authority and host x:443, u@x, x/y, then host y alone, and neither:");
     session(http::Config { .. });
     var input: u8[>..] = [];
     opening(input, http::H2Settings { .. });
@@ -526,6 +528,8 @@ fn host_and_length() {
         authority(input, id + 2, "x", str("host: ", v));
         id += 4;
     }
+    authority(input, id, "", "host: y");
+    authority(input, id + 2, "", "");
     feed(input);
 }
 
