@@ -4,7 +4,7 @@
 // declares at the reference this file names:
 //
 //   import http from "github.com/kaitk/goose-http@<tag>";
-//   import tls from "github.com/kaitk/goose-tls@v0.0.6";
+//   import tls from "github.com/kaitk/goose-tls@v0.0.7";
 //   import http.tls;
 //
 // The listeners with Listener.tls (or Config.tls for Config.port's) serve
@@ -34,7 +34,7 @@
 namespace http;
 
 import std;
-import tls from "github.com/kaitk/goose-tls@v0.0.6";
+import tls from "github.com/kaitk/goose-tls@v0.0.7";
 import sys;
 import epoll;
 

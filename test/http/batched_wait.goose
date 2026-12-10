@@ -5,7 +5,7 @@
 import std;
 import os;
 import http from "../../";
-import tls from "github.com/kaitk/goose-tls@v0.0.6";
+import tls from "github.com/kaitk/goose-tls@v0.0.7";
 import http.client;
 
 thread_fn worker(cfg: http::Config) {

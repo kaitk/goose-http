@@ -5,7 +5,7 @@
 // 9001 test sets them, so the test seals the client's packets itself.
 import std;
 import http from "../../";
-import tls from "github.com/kaitk/goose-tls@v0.0.6";
+import tls from "github.com/kaitk/goose-tls@v0.0.7";
 import http.tls;
 import http.h3;
 
