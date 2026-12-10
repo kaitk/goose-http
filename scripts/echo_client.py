@@ -71,34 +71,40 @@ def cut(port, rounds):
     ping(port)
 
 
-async def one_client(port, size):
+async def one_client(port, size, slots):
     payload = os.urandom(size)
-    reader, writer = await asyncio.open_connection(HOST, port)
+    async with slots:
+        reader, writer = await asyncio.open_connection(HOST, port)
 
-    async def send():
-        for off in range(0, size, 65536):
-            writer.write(payload[off:off + 65536])
-            await writer.drain()
+        async def send():
+            for off in range(0, size, 65536):
+                writer.write(payload[off:off + 65536])
+                await writer.drain()
 
-    async def receive():
-        got = bytearray()
-        while len(got) < size:
-            chunk = await reader.read(65536)
-            if not chunk:
-                break
-            got += chunk
-        return bytes(got)
+        async def receive():
+            got = bytearray()
+            while len(got) < size:
+                chunk = await reader.read(65536)
+                if not chunk:
+                    break
+                got += chunk
+            return bytes(got)
 
-    _, got = await asyncio.gather(send(), receive())
-    writer.close()
-    await writer.wait_closed()
+        _, got = await asyncio.gather(send(), receive())
+        writer.close()
+        await writer.wait_closed()
     return got == payload
 
 
 async def many(port, n, size):
     start = time.monotonic()
+    # At most 100 wait on the server at a time, so the listen backlog can't
+    # fill: macOS caps it at kern.ipc.somaxconn, 128 by default, and fails a
+    # connect past it. Each client closes when echoed, as the blocking server
+    # serves one connection at a time.
+    slots = asyncio.Semaphore(100)
     results = await asyncio.wait_for(
-        asyncio.gather(*(one_client(port, size) for _ in range(n))), timeout=120)
+        asyncio.gather(*(one_client(port, size, slots) for _ in range(n))), timeout=120)
     bad = results.count(False)
     took = time.monotonic() - start
     if bad:
