@@ -73,50 +73,29 @@ are lost as above (checked at `46356c2`).
 
 ## Feature requests
 
-### `copy_into` copies a byte at a time
+### `copy_from` copies a byte at a time
 
-Found on `8511ae3` (`v2026.3`), task 067. Status: open (not reported; unchanged at
-`052dc6f`, `v2026.6`, where the function is named `copy_from`)
+Found on `8511ae3` (`v2026.3`, where the function was `copy_into`), task 067. Status:
+not a request: `move_from` is the way (2026-12-10)
 
 `copy_from(dst, src)` on `u8` slices compiles to a loop of one load and one store per
-byte under gcc -O2, and so does the same loop written out. gcc keeps it scalar because
-the slices may overlap, and its default cost model at -O2 doesn't version a loop for
-that. Only `append` reaches the runtime's `gs_memcpy`, and it can't write into an
+byte under gcc -O2, and so does the same loop written out: the stdlib defines it
+element by element, first to last, and gcc keeps it scalar because the slices may
+overlap. Only `append` reached the runtime's `gs_memcpy`, and it can't write into an
 existing slice: a run of a pool, or a fixed buffer. HTTP/3 copies each response body
 into its stream's run, and each datagram into the send queue. On static-h3 (20 files,
 about 15 KB each compressed), those loops took 33% and 11% of the server's user
 instructions. With `memmove` in their place the server answered 31% more requests a
 second, with 58% fewer instructions each.
 
-    import std;
-    var g: u8[4096] = [0; 4096];
-    fn main() {
-        var s: u8[>..] = [];
-        for i in 100 { s.push(i as u8); }
-        copy_from(g[10..110], s);       // a byte loop in the C
-        var a: u8[>..] = [];
-        a.append(s);                    // gs_memcpy
-        print(g[50], " ", a[50]);
-    }
-
-Expected: an element-run copy for scalar elements, `gs_memmove` where the order can't
-show (the slices don't overlap, or `dst` starts at or before `src`), as the spec's
-"overlapping copies have memmove semantics" already allows.
-
-Workaround: `net_copy` in `sys.goose`, a length check before the shim's `net_move`,
-which calls `memmove`, for HTTP/3's byte copies (2026-10-24), and for the epoll loop's
-held input and output, HTTP/1.1's unread bytes and gathered bodies, h2's request heads
-and queued DATA, and WebSocket fragments (2026-12-10), and h2's request bodies held
-while they gather or their exchange waits, which took a 4,000-byte h2c upload from
-49,763 instructions to 26,285 (2026-12-10: `bench/gate.sh`'s callgrind count with
-`h2load -c 1 -m 1 -d` on `/upload`, the median of 3 runs of 1,000 requests, one worker,
-Docker on an M1 Pro, kernel 7.0.14-linuxkit). `dechunk` in `message.goose` stays on
-`copy_from`, so the parsers that `fuzz/build.sh` builds call no shim function. Three
-copies in `h2.goose` stay on it too: the rest of the read buffer moved to its front,
-a partial frame header or HEADERS, which showed no change beyond the runs' spread on
-h2c with 16 streams in flight (+0.06%); and the two copies of a frame longer than the
-read buffer, which only a HEADERS frame past `Config.max_head` reaches, to be refused
-with 431.
+The language's `dst.move_from(src)` (spec §3.3, "checked equal-length copy, safe for
+overlapping slices"; `v2026.6`, `codegen_builtins.h`) is that memmove: a length check
+and `memmove`, with no shim. The package had written it as `net_copy`, a length check
+before a shim `net_move` that called `memmove`, and a `copy_from` where it didn't
+measure a gain, before it found `move_from`; all of them are `move_from` now, and the
+shim function is gone (2026-12-10). A growing array as the source takes `src[..]`,
+which `copy_from` took as it was. Counts in
+[task 014.01](../tasks/014-http2-tls/01-h2c.md#what-remains).
 
 ### `json::format_string` scans a byte at a time
 

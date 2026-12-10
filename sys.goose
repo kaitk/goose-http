@@ -109,17 +109,6 @@ extern fn net_udp_recv(fd: i32, buf: u8[:], slot: i32, sizes: i32[:], peers: Udp
 // none the error the first met, negated: -EAGAIN where the socket has no
 // room, and -EINVAL or -EIO where the kernel can't segment them.
 extern fn net_udp_send(fd: i32, buf: const u8[:], sizes: const i32[:], peers: const UdpPeer[:], gso: bool) -> i32;
-// Writes src into dst with the C library's memmove; net_copy checks that
-// the lengths agree.
-extern fn net_move(dst: u8[:], src: const u8[:]);
-
-// copy_from for bytes, at memmove's speed: copy_from is a byte loop under gcc
-// (docs/goose-findings.md), which costs most of a large response's time.
-fn net_copy(dst: u8[:], src: const u8[:]) {
-    assert(dst.len == src.len);
-    net_move(dst, src);
-}
-
 // A non-blocking TCP socket, or with UNIX a Unix socket's, whose connect to
 // addr and port, as net_listen takes them, has started or finished; an
 // empty addr is EINVAL. net_connected says which: 0 once connected,

@@ -253,7 +253,7 @@ fn run_drop(r: H3Run&) {
 // Moves bytes [from, from + n) of r to its front.
 fn run_shift(r: H3Run, from: i64, n: i64) {
     guard n > 0 else { return; }
-    net_copy(h3bytes[r.at..r.at + n], h3bytes[r.at + from..r.at + from + n]);
+    h3bytes[r.at..r.at + n].move_from(h3bytes[r.at + from..r.at + from + n]);
 }
 
 // Room in t for its offsets up to need: what's acknowledged goes from the
@@ -274,7 +274,7 @@ fn tx_put(t: H3Tx&, bytes: const u8[:]) {
     guard bytes.len > 0 else { return; }
     tx_room(t, t.end + bytes.len);
     let at = t.data.at + t.end - t.start;
-    net_copy(h3bytes[at..at + bytes.len], bytes);
+    h3bytes[at..at + bytes.len].move_from(bytes);
     t.end += bytes.len;
 }
 
@@ -349,7 +349,7 @@ fn rx_put(r: H3Rx&, off: i64, bytes: const u8[:]) -> bool {
         }
     }
     let at = r.data.at + lo - r.start;
-    net_copy(h3bytes[at..at + end - lo], bytes[lo - off..]);
+    h3bytes[at..at + end - lo].move_from(bytes[lo - off..]);
     return spans_add(r.got, lo, end);
 }
 
@@ -1817,7 +1817,7 @@ fn h3_tx_begin(k: i64, peer: const UdpPeer&) -> bool {
 // Queues datagram dg, at most H3_DATAGRAM_MAX bytes, for peer, once
 // h3_tx_begin made room.
 fn h3_tx_end(k: i64, peer: const UdpPeer&, dg: const u8[:]) {
-    net_copy(h3q[h3q_len..h3q_len + dg.len], dg);
+    h3q[h3q_len..h3q_len + dg.len].move_from(dg);
     h3q_len += dg.len;
     h3tx_sizes[h3tx_count] = dg.len as i32;
     h3tx_peers[h3tx_count] = peer;
@@ -2355,7 +2355,7 @@ fn h3_head_block(fb: u8[>..]&, text: u8[:]) -> i64 {
         return size;
     }
     // Before the names are lowercased in text.
-    if memo { net_copy(h3memo_head[..size], text[..size]); }
+    if memo { h3memo_head[..size].move_from(text[..size]); }
     h3memo_head_len = 0;
     let base = fb.len;
     qpack_begin(fb);
@@ -2371,7 +2371,7 @@ fn h3_head_block(fb: u8[>..]&, text: u8[:]) -> i64 {
     h3_field_lines(fb, text, line.len + 2, size);
     let n = fb.len - base;
     if memo && n <= H3_MEMO {
-        net_copy(h3memo_block[..n], fb[base..]);
+        h3memo_block[..n].move_from(fb[base..]);
         h3memo_block_len = n;
         h3memo_head_len = size;
     }
@@ -2441,7 +2441,7 @@ fn h3_emit<S>(q: H3ServerOf<S>&, k: i64, all: u8[:]) {
         if e.head.len > 0 {
             let had = e.head.len;
             e.head = h3bytes.realloc_slice(e.head, had + bytes.len);
-            net_copy(e.head[had..], bytes);
+            e.head[had..].move_from(bytes);
             guard h3_emit_head(k, e.head) else { return; }
             run_free(e.head);
             e.head = h3bytes[..0];
@@ -2449,7 +2449,7 @@ fn h3_emit<S>(q: H3ServerOf<S>&, k: i64, all: u8[:]) {
             // begin's head, open until the first send.
             if bytes.len > 0 {
                 e.head = h3bytes.alloc_slice(bytes.len);
-                net_copy(e.head, bytes);
+                e.head.move_from(bytes);
             }
             return;
         }
@@ -2670,7 +2670,7 @@ fn h3_field_section<S, H>(q: H3ServerOf<S>&, ci: i64, k: i64, fb: const u8[:], e
         let e .= q.ex[k];
         run_free(e.trailers);
         e.trailers = h3bytes.alloc_slice(fields.len);
-        net_copy(e.trailers, fields);
+        e.trailers.move_from(fields[..]);
         return;
     }
     let connect = m0 >= 0 && pseudo[m0..m1] == "CONNECT";
@@ -2724,9 +2724,9 @@ fn h3_field_section<S, H>(q: H3ServerOf<S>&, ci: i64, k: i64, fb: const u8[:], e
     e.method_len = method.len;
     e.target_len = target.len;
     e.rq = h3bytes.alloc_slice(method.len + target.len + fields.len);
-    net_copy(e.rq[..method.len], method);
-    net_copy(e.rq[method.len..method.len + target.len], target);
-    net_copy(e.rq[method.len + target.len..], fields);
+    e.rq[..method.len].move_from(method);
+    e.rq[method.len..method.len + target.len].move_from(target);
+    e.rq[method.len + target.len..].move_from(fields[..]);
 }
 
 // A piece of stream k's body.
@@ -2748,7 +2748,7 @@ fn h3_body<S, H>(q: H3ServerOf<S>&, ci: i64, k: i64, piece: const u8[:], cfg: co
         if e.held.len + piece.len <= min(cfg.max_head, H3_STREAM_WINDOW / 2) {
             let had = e.held.len;
             e.held = if had == 0 { h3bytes.alloc_slice(piece.len) } else { h3bytes.realloc_slice(e.held, had + piece.len) };
-            net_copy(e.held[had..], piece);
+            e.held[had..].move_from(piece);
             return;
         }
         // Too long to gather: REQUEST now, with what's held, and the body in

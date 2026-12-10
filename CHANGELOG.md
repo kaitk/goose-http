@@ -95,7 +95,7 @@ Changed:
 - The epoll loop's held input and output, HTTP/1.1's unread bytes and gathered bodies,
   h2's request heads and queued DATA, and WebSocket fragments are copied by `memmove`,
   as HTTP/3's bytes are, since Goose's `copy_from` is a byte loop under gcc
-  ([findings](docs/goose-findings.md#copy_into-copies-a-byte-at-a-time)). Chunked
+  ([findings](docs/goose-findings.md#copy_from-copies-a-byte-at-a-time)). Chunked
   bodies stay on `copy_from`, so the parsers that `fuzz/build.sh` builds call no shim
   function and the fuzz build links.
 
@@ -383,7 +383,7 @@ Changed:
   head's field section kept for the next head like it, lists of each connection's
   streams to read and to send in place of visits to all of them, and its copies by
   `memmove`, since Goose's `copy_into` is a byte loop under gcc
-  ([findings](docs/goose-findings.md#copy_into-copies-a-byte-at-a-time)).
+  ([findings](docs/goose-findings.md#copy_from-copies-a-byte-at-a-time)).
 - A connection with 64 KB of responses queued unsent takes no new request until they
   go out, as a TCP server stops reading on a full socket.
 
