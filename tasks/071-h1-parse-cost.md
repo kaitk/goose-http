@@ -29,7 +29,8 @@ parses each accepted head twice, the second time from the memo, asserting the sa
 request. It ran 16.1 M inputs in 10 minutes from `fuzz/seeds/request` on Tiamat (below),
 with clang's libFuzzer, and found nothing.
 
-`bench/gate.sh f0de85d4 c8a5a777`: Tiamat, an AMD Ryzen 7 5800X3D, WSL2 kernel
+`bench/gate.sh f0de85d4 c8a5a777`, where `c8a5a777` is the memo's commit before its
+rebase onto `aee3085b` as `442b49a3`, with the same change: Tiamat, an AMD Ryzen 7 5800X3D, WSL2 kernel
 6.18.58.1, Ubuntu-26.04, Docker 29.8.2, the gate's `ubuntu:26.04` container. User
 instructions per request under callgrind, the median of 3 runs of 1,000 requests after
 200, one worker, on epoll, the server and h2load sharing CPU 0:
