@@ -5,7 +5,6 @@ namespace http;
 
 import std;
 import mail;
-import sys;
 
 // The longest request head (the request line, the header fields, and the
 // blank line), unless parse's caller sets another. The server's read buffer
@@ -480,7 +479,7 @@ fn dechunk(buf: u8[:]) -> i64, i64 {
         while buf[pos] != '\n' { pos++; }
         pos++;
         if size == 0 { return n, pos; }
-        net_copy(buf[n..n + size], buf[pos..pos + size]);
+        copy_from(buf[n..n + size], buf[pos..pos + size]);
         n += size;
         pos += size + 2;
     }

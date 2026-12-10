@@ -104,8 +104,9 @@ show (the slices don't overlap, or `dst` starts at or before `src`), as the spec
 
 Workaround: `net_copy` in `sys.goose`, a length check before the shim's `net_move`,
 which calls `memmove`, for HTTP/3's byte copies (2026-10-24), and for the epoll loop's
-held input and output, HTTP/1.1's unread bytes and gathered bodies, chunked bodies, h2's
-request heads and queued DATA, and WebSocket fragments (2026-12-10).
+held input and output, HTTP/1.1's unread bytes and gathered bodies, h2's request heads
+and queued DATA, and WebSocket fragments (2026-12-10). `dechunk` in `message.goose`
+stays on `copy_from`, so the parsers that `fuzz/build.sh` builds call no shim function.
 
 ### `json::format_string` scans a byte at a time
 
