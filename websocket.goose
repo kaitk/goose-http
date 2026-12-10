@@ -455,12 +455,24 @@ fn ws_end(out: Reply, ws: WebSocket&) {
     end(out);
 }
 
+// How many bytes at the start of s, a multiple of 16, are all ASCII.
+fn ws_ascii(s: const u8[:]) -> i64 {
+    var i = 0;
+    while i <= s.len - 16 && (ws_load(s, i) | ws_load(s, i + 8)) & 0x8080808080808080 == 0 { i += 16; }
+    return i;
+}
+
 // Whether s goes on UTF-8 that state leaves to check, and so far is valid,
 // with state updated to what s leaves: 0 at the end of a character, or the
 // count of continuation bytes still due, with the range the next must fall
 // in, which excludes overlong forms, surrogates, and code points past
 // U+10FFFF (RFC 3629 §4).
 fn ws_utf8(s: const u8[:], state: u32&) -> bool {
+    if s.len >= 16 && state >> 16 == 0 { return ws_utf8_bytes(s[ws_ascii(s)..], state); }
+    return ws_utf8_bytes(s, state);
+}
+
+fn ws_utf8_bytes(s: const u8[:], state: u32&) -> bool {
     var need = state >> 16;
     var lo = (state >> 8) & 0xFF;
     var hi = state & 0xFF;
