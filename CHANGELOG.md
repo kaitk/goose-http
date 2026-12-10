@@ -2,6 +2,18 @@
 
 What each tag adds. Each release names the Goose compiler it was built and tested with.
 
+## v0.5.22 (2026-12-10)
+
+A fix for a wait that finds no timer. Goose `v2026.6`, goose-hash `v0.0.5`, goose-tls
+`v0.0.7`, and goose-compress `v0.1.5`. No breaking changes.
+
+Fixed:
+
+- An exchange that calls `later` when its worker has no timer free waits until the
+  `TIMEOUT` it is then owed comes, later in the same pass, on every loop. It stopped
+  waiting at once, so on h2 a response already begun could be offered `MORE` before its
+  `TIMEOUT`.
+
 ## v0.5.21 (2026-12-10)
 
 A move to Goose `v2026.6`, and WebSocket client masks and HTTP/3 connection IDs that
