@@ -957,10 +957,21 @@ fn gather_budget(bytes: i64) { gather_most = bytes; }
 
 // Promises g up to most bytes of the worker's pool and returns true, or
 // returns false, promising nothing, when the budget can't hold them beside
-// what it has promised. g holds no promise yet.
+// what it has promised. g holds no promise yet; gather_grow grows one it
+// holds.
 fn gather_promise(g: Gather&, most: i64) -> bool {
     guard gather_promised + most <= gather_most else { return false; }
     gather_promised += most;
+    g.most = most;
+    return true;
+}
+
+// Grows g's promise to most bytes, more than it holds, and returns true, or
+// returns false, changing nothing, when the budget can't hold the rise. For
+// ws_hold; not part of the documented API.
+fn gather_grow(g: Gather&, most: i64) -> bool {
+    guard gather_promised + most - g.most <= gather_most else { return false; }
+    gather_promised += most - g.most;
     g.most = most;
     return true;
 }

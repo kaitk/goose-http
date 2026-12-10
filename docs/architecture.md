@@ -254,8 +254,9 @@ split across reads, wait in one run of the worker's gather pool, held in the
 `WebSocket` in the connection's state and freed when the message is whole or the
 connection closes; an idle connection holds no buffer. A frame split across reads takes
 from the next bytes only what it lacks, so the run never holds more than the message
-and one frame: `WebSocket.limit` and 131 bytes, which the run is promised when it
-first holds a byte and gives back when it's empty, or `ws_release` at the close.
+and one frame: `WebSocket.limit` and 131 bytes. The run is promised of the budget what
+it holds, the promise doubling as it fills up to that bound, and gives the promise back
+when it's empty, or `ws_release` at the close.
 A frame's head is checked
 before its payload arrives, so a frame past `WebSocket.limit` closes the connection
 with 1009 without being buffered. Text is checked as UTF-8 a fragment at a time, so bad

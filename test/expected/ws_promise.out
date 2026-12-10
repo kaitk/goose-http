@@ -1,0 +1,8 @@
+2000 idle, 2 bytes each: 0 closed, 4000 bytes promised
+completed: 2000 echoed, 0 bytes promised
+200 bytes in fragments, budget 1000: 204 bytes back, open
+1600 bytes in fragments, budget 1000: 4 bytes back, closed, code 1013
+80 bytes in fragments, budget 100: 82 bytes back, open
+limit 100, a ping split after 100 bytes: promised 231 of 231, 127 bytes back
+and its last fragment: 102 bytes back, promised 0
+limit 100, 101 bytes in fragments: closed, code 1009

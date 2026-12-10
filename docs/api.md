@@ -160,7 +160,7 @@ call's result to a reference parameter.
   is promised its bytes at its head: a Content-Length's exact size, or a chunked body's
   `limit`. One the budget can't hold gets 503 with `Retry-After: 1` there, and the
   connection closes; a body admitted is never refused later. A WebSocket is promised
-  its bytes at its upgrade ([WebSocket](#websocket))
+  the bytes it holds of a message ([WebSocket](#websocket))
   ([decision](decisions.md#the-gather-budget-counts-bytes-promised-and-refuses-at-admission)).
 - `http::peer(out)`: the connection's address and port. `http::client(req, out,
   trusted)`: the client a trusted proxy forwarded for, from `Forwarded` or
@@ -345,12 +345,14 @@ thread_fn worker(cfg: http::Config) {
   `http::field_of(req, "sec-websocket-protocol")` gives.
 - A WebSocket is promised bytes of the worker's gather budget
   ([Helpers for APIs](#helpers-for-apis)) only while it holds part of a message: the
-  fragments of one, or a frame split across reads. Then it's promised `limit` and 131
-  bytes, a message nearly at the limit and a control frame not yet whole after it, and
-  gives them back once the message is whole. A frame that arrives whole holds nothing,
-  so idle connections and small messages cost no budget, and a worker holds as many
-  WebSockets as `Config.max_conns` allows. A message the budget can't hold closes its
-  connection with 1013 (Try Again Later), in a Close first.
+  fragments of one, or a frame split across reads. Then it's promised what it holds,
+  the promise doubling as it fills, up to `limit` and 131 bytes: a message at the limit
+  and a control frame not yet whole after it. It gives the promise back once the
+  message is whole. A frame that arrives whole holds nothing, so idle connections and
+  small messages cost no budget, and a worker holds as many WebSockets as
+  `Config.max_conns` allows. A message the budget can't hold closes its connection with
+  1013 (Try Again Later), in a Close first, when its run must grow, which can be partway
+  through it.
 - `ws_upgrade` is two parts, for a program that answers a refusal in its own shape.
   `http::ws_check(req, out.minor)` answers nothing and returns the status, `ws_upgrade`'s
   101, 426, 400, or 501; for 101, the request's `Sec-WebSocket-Key`; and otherwise the

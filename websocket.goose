@@ -55,8 +55,8 @@ struct WebSocket {
     // a longer one closes the connection with 1009.
     limit: i64 = 1 << 16,
     // The message so far, its first joined bytes, and then a frame not yet
-    // whole, if one is. It's promised limit and WS_SLACK bytes of the pool
-    // when it first holds any, and gives them back when it's empty again.
+    // whole, if one is. Its promise of the pool grows as it holds more, up
+    // to limit and WS_SLACK bytes, and goes back when it's empty again.
     held: Gather = Gather { .. },
     joined: i64 = 0,
     // The opcode of the message whose fragments are coming, or 0.
@@ -190,14 +190,20 @@ fn ws_take<F>(bytes: const u8[:], ws: WebSocket&, out: Reply) {
     if !ws.done && used < rest.len { ws_hold(ws, out, rest[used..]); }
 }
 
-// Appends data to ws.held, promising it limit and WS_SLACK bytes of the
-// worker's pool first if it holds none, which bounds it from then on. Fails
-// the connection with 1013 where the budget can't promise them, or with 1009
-// past them, and returns false.
+// Appends data to ws.held, first growing its promise of the worker's pool to
+// hold it: to twice what it promised, or what it now holds if more, and never
+// past limit and WS_SLACK bytes, which bound it; or, where the budget has no
+// room for that, to what it now holds. Fails the connection with 1013 where
+// the budget can't hold even that, or with 1009 past the bound, and returns
+// false.
 fn ws_hold(ws: WebSocket&, out: Reply, data: const u8[:]) -> bool {
-    if ws.held.most == 0 && !gather_promise(ws.held, ws.limit + WS_SLACK) {
-        ws_fail(out, ws, WS_TRY_AGAIN);
-        return false;
+    let n = ws.held.len + data.len;
+    let bound = ws.limit + WS_SLACK;
+    if n > ws.held.most && n <= bound {
+        guard gather_grow(ws.held, min(max(n, 2 * ws.held.most), bound)) || gather_grow(ws.held, n) else {
+            ws_fail(out, ws, WS_TRY_AGAIN);
+            return false;
+        }
     }
     guard gather_piece(ws.held, data) else {
         ws_fail(out, ws, WS_TOO_BIG);

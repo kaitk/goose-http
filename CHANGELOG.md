@@ -2,6 +2,19 @@
 
 What each tag adds. Each release names the Goose compiler it was built and tested with.
 
+## Unreleased
+
+Fixed:
+
+- A WebSocket holding part of a message is promised the bytes it holds of the gather
+  budget, growing the promise as more arrive, up to `limit` and 131 bytes, where it was
+  promised all of them at its first held byte. A connection that sent the first bytes of
+  a frame head and then nothing took 64 KiB of its worker's 64 MiB until `idle_ms`, so
+  about 1,000 of them made the worker's gathered bodies get 503. A message the budget
+  can't hold now closes its connection with 1013 when its run must grow, which can be
+  partway through it
+  ([decisions](docs/decisions.md#a-websocket-is-promised-its-bytes-while-it-holds-a-message)).
+
 ## v0.5.22 (2026-12-10)
 
 A fix for a wait that finds no timer. Goose `v2026.6`, goose-hash `v0.0.5`, goose-tls

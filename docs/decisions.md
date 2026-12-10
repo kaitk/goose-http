@@ -1117,19 +1117,23 @@ desktop's few workers refused HttpArena's echo-ws at 16,384 connections: on 4 wo
 1,824 messages a second, the rest of the connections refused with 503 and reconnecting
 (Plod's task 061).
 
-Now `ws_take` promises the run `limit` and 131 bytes when it first holds a byte, and
-gives the promise back when the run is empty: when the message is whole, or the split
-frame is. A message the budget can't promise closes the connection with 1013 (Try
-Again Later) in a Close, RFC 6455's code for a server that is overloaded, since after
-the upgrade there is no status to answer with. `ws_upgrade` no longer answers 503, and
-`ws_admit` is gone.
+Now `ws_take` promises the run what it holds, growing the promise as bytes arrive: to
+twice what it promised, or to what it holds where the budget has no room for twice,
+and never past `limit` and 131 bytes (2026-12-10). It gives the promise back when the
+run is empty: when the message is whole, or the split frame is. A message the budget
+can't promise closes the connection with 1013 (Try Again Later) in a Close, RFC 6455's
+code for a server that is overloaded, since after the upgrade there is no status to
+answer with. `ws_upgrade` no longer answers 503, and `ws_admit` is gone.
 
-Nothing admitted still fails partway through a message: the promise is the whole limit,
-taken before the message's first byte is held. What changes is where a refusal comes:
-at a message rather than at the upgrade, so a client that sends a long message in
-fragments while the worker's budget is spent is closed then, where before it would have
-been refused at its upgrade. That is the trade the earlier decision rejected for a
-body, whose refusal partway has no answer; a WebSocket's has 1013.
+A refusal comes at a message rather than at the upgrade, and can come partway through
+one: a client that sends a long message in fragments while the worker's budget is
+spent is closed when its run must grow. That is the trade the earlier decision rejected
+for a body, whose refusal partway has no answer; a WebSocket's has 1013, which costs
+the client the same partway through a message as at its first byte. Until 2026-12-10
+the whole limit was promised at the first held byte, so nothing failed partway; but a
+promise made before the bytes arrive let about 1,000 idle connections a worker, each
+holding a frame head's first bytes, pin the 64 MiB budget until `idle_ms`, and the
+worker's gathered bodies got 503 meanwhile.
 
 Rejected: keeping `ws_admit` beside the new default, for a program that would rather
 refuse at the upgrade, which needs a field in `WebSocket` to keep an admitted
