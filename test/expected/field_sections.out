@@ -14,3 +14,9 @@ OPTIONS *: REQUEST OPTIONS *, trailers 0 bytes, status 204
 content-length 0: REQUEST GET /a, trailers 0 bytes, status 204
 content-length +0: reset 0x10e
 content-length -0: reset 0x10e
+:authority x:443: REQUEST GET /a, trailers 0 bytes, status 204
+host x:443: REQUEST GET /a, trailers 0 bytes, status 204
+:authority u@x: reset 0x10e
+host u@x: reset 0x10e
+:authority x/y: reset 0x10e
+host x/y: reset 0x10e

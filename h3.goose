@@ -2562,6 +2562,7 @@ fn h3_field_section<S, H>(q: H3ServerOf<S>&, ci: i64, k: i64, fb: const u8[:], e
                     p0 = pseudo.len; pseudo.append(value); p1 = pseudo.len;
                 } else if name == ":authority" && a0 < 0 {
                     a0 = pseudo.len; pseudo.append(value); a1 = pseudo.len;
+                    if !is_host(value) { bad = true; }
                 } else if name == ":scheme" && !scheme {
                     scheme = true;
                 } else { bad = true; }
@@ -2574,7 +2575,10 @@ fn h3_field_section<S, H>(q: H3ServerOf<S>&, ci: i64, k: i64, fb: const u8[:], e
                     if cookie.len > 0 { cookie.append("; "); }
                     cookie.append(value);
                 } else {
-                    if name == "host" { host = true; }
+                    if name == "host" {
+                        host = true;
+                        if !is_host(value) { bad = true; }
+                    }
                     if name == "expect" {
                         if eq_fold(value, "100-continue") { expect = true; } else { unmet = true; }
                     }

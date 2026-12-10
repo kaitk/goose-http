@@ -33,6 +33,8 @@ Fixed:
   is validated.
 - An HTTP/3 request's `content-length` is digits only, as HTTP/1.1's is. `+0` and `-0`
   were taken as 0.
+- An HTTP/3 request's `:authority` and `Host` are checked as HTTP/1.1's `Host` is: a
+  value with `@` or `/`, for example, resets the stream with `H3_MESSAGE_ERROR`.
 
 ## v0.5.22 (2026-12-10)
 
