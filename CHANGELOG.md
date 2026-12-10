@@ -2,7 +2,12 @@
 
 What each tag adds. Each release names the Goose compiler it was built and tested with.
 
-## Unreleased
+## v0.5.23 (2026-12-10)
+
+A fix for an h2 stream that freed its body twice, h2 and HTTP/3 connections and bodies
+held only while they move, stricter h2 and HTTP/3 request checks, and HPACK block reuse.
+Goose `v2026.6`, goose-hash `v0.0.5`, goose-tls `v0.0.7`, and goose-compress `v0.1.5`.
+No breaking changes in the API; `write_ms` no longer applies to h2.
 
 Changed:
 
@@ -10,13 +15,23 @@ Changed:
   last, and the decoding of a request block with the same bytes as its last, while the
   table is as that block left it. An h2c request on one connection takes half the
   instructions it did (task 014.01, "Reused blocks").
+- TLS on the io_uring loop decrypts a receive into a buffer of its own and appends what
+  it gets, where it grew the connection's input by 16 KB of zeros on every receive, and
+  the ring loop copies received bytes by `memmove`.
+- The epoll loop's held input and output, HTTP/1.1's unread bytes and gathered bodies,
+  h2's request heads and queued DATA, and WebSocket fragments are copied by `memmove`,
+  as HTTP/3's bytes are, since Goose's `copy_from` is a byte loop under gcc
+  ([findings](docs/goose-findings.md#copy_into-copies-a-byte-at-a-time)). Chunked
+  bodies stay on `copy_from`, so the parsers that `fuzz/build.sh` builds call no shim
+  function and the fuzz build links.
 
 Fixed:
 
-- An h2 stream that closes gives back its runs in the spill pool once. Closing worked
-  on a copy of the stream, so a stream answered within its handler's call had its body's
-  run freed twice, and the pool could then hand a later stream's body the bytes of its
-  request's fields: its handler saw them overwritten, and a field lookup could abort.
+- An h2 stream that closes gives back its runs in the spill pool once. Since h2c came in
+  `v0.4.0`, closing worked on a copy of the stream, so a stream answered within its
+  handler's call had its body's run freed twice. The pool could then hand a later
+  stream's body the bytes of its request's fields, which corrupted that request: its
+  handler saw them overwritten, and a field lookup could abort the server.
 - A WebSocket holding part of a message is promised the bytes it holds of the gather
   budget, growing the promise as more arrive, up to `limit` and 131 bytes, where it was
   promised all of them at its first held byte. A connection that sent the first bytes of
@@ -53,6 +68,12 @@ Fixed:
   responses queued. CONTINUATIONs don't move an h2 stream, and `write_ms` no longer
   applies to h2
   ([decisions](docs/decisions.md#only-a-streams-progress-keeps-an-h2-or-h3-connection)).
+- The docs give a `later` key's number about seven months at a million requests a
+  second before it repeats in its slot, where they said years, and a Goose finding's
+  expected behavior follows the spec: an untyped parameter given a fixed-size value is
+  a copy. Known issues record that callgrind can't count a TLS request and cachegrind
+  can, and `bench/httparena.sh` pins HttpArena at `58f6174`, which fetches zrk for arm64
+  itself.
 
 ## v0.5.22 (2026-12-10)
 
