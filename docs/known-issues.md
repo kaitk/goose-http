@@ -291,6 +291,13 @@ stops there. The same tree passes in Ubuntu 26.04, so test in a 26.04 image
   out of address space after about 2,100 requests on one keep-alive connection, with
   137 GB mapped, and the v2026.6 build serves 4,200. `bench/gate.sh` counts 1,000
   after 200, on a fresh server per scenario.
+- Under callgrind 3.26 (2026-12-10), the TLS build (`TLS=1`, Goose v2026.6) runs out
+  of address space at its first TLS handshake, with 137 GB mapped, on epoll, uring,
+  and uring-epoll alike, so `callgrind_control` gets no count over TLS. Cachegrind
+  (`--cache-sim=no`) serves it, and that build exits on SIGINT on io_uring too: a TLS
+  request's count is the difference between a server that served 200 requests and
+  one that served 200 + N, over N. `perf stat` is no way around it there: Docker
+  Desktop's VM (kernel 7.0.14-linuxkit) has no instruction counter.
 - A count on one connection depends on the machine's load when the server and the
   client run on separate CPUs: whether the server's next read finds the request or
   waits for it changes the loop's work. Across runs beside other work, the same build
