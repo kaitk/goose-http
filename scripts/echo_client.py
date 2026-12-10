@@ -50,11 +50,15 @@ def cut(port, rounds):
     # Odd rounds send 24 KB, two of the server's reads, and close before the
     # echo arrives. The close is a FIN, the server's first send draws a reset
     # in CLOSE_WAIT, and its second send fails with EPIPE: the one error that
-    # raises SIGPIPE unless the server sends with MSG_NOSIGNAL.
+    # raises SIGPIPE unless the server sends with MSG_NOSIGNAL. If the echo
+    # reached the client first, the close would be a reset instead, so on
+    # Linux the data is corked and leaves with the FIN in one segment.
     for i in range(rounds):
         s = socket.create_connection((HOST, port), timeout=5)
         if i % 2:
             sent = 24576
+            if hasattr(socket, "TCP_CORK"):
+                s.setsockopt(socket.IPPROTO_TCP, socket.TCP_CORK, 1)
             s.sendall(b"x" * sent)
         else:
             s.setblocking(False)

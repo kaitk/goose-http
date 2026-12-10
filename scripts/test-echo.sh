@@ -92,9 +92,10 @@ for mode in $modes; do
         echo "nc: ok"
     fi
     # An odd cut round ends in EPIPE only when the client's close sends a FIN,
-    # before the echo reaches it; on a fast loopback the echo often wins, and
-    # the close resets the connection instead (ECONNRESET). So the rounds
-    # repeat until the server has seen its send error, up to 5 times.
+    # before the echo reaches it. The client corks its data on Linux to make
+    # that so; elsewhere the echo can win, and the close resets the connection
+    # instead (ECONNRESET). So the rounds repeat until the server has seen its
+    # send error, up to 5 times.
     tries=0
     until grep -q "$send_error" "$log" || [ $tries -eq 5 ]; do
         $client cut 10
