@@ -1,5 +1,6 @@
-// An h2c connection's deadline is idle_ms from a stream's last move, on each
-// loop: a stalled upload, a response a window of 0 holds, and a header block
+// An h2c connection's deadline is idle_ms from a stream's last move, on serve,
+// so on IOCP on Windows too; h2_stream_idle_epoll checks serve_epoll. A stalled
+// upload, a response a window of 0 holds, and a header block
 // trickled a byte per CONTINUATION each end there though the client sends a
 // frame every 100 ms, while a stream whose body keeps coming stays open. The
 // stalled upload's gathered body holds most of the worker's gather budget,
@@ -32,12 +33,6 @@ fn handle(ev: http::Event, st: St&, out: http::Reply) {
 
 fn config(port: i32) -> http::Config {
     return http::Config { address: "127.0.0.1", port: port, workers: 1, h2c: true, idle_ms: IDLE_MS, .. };
-}
-
-thread_fn on_epoll(cfg: http::Config) {
-    http::gather_budget(BUDGET);
-    let e = http::serve_epoll(cfg, St { .. }) { ev, st, out => handle(ev, st, out); };
-    if e.code != 0 { http::report(e); }
 }
 
 thread_fn on_ring(cfg: http::Config) {
@@ -184,21 +179,16 @@ fn upload(port: i32, n: i64) -> i64 {
 
 fn main() {
     let port = 20000 + (random_seed() % 20000) as i32;
-    let loops = ["epoll", "uring"];
-    let ports = [port, port + 1];
-    let w1 = thread_spawn(on_epoll, config(ports[0]));
-    let w2 = thread_spawn(on_ring, config(ports[1]));
+    let w = thread_spawn(on_ring, config(port));
     var clients: Client[>..] = [];
-    for p in ports {
-        for kind in [STALL, ZERO_WINDOW, TRICKLE, MOVING] { clients.push(open(p, kind)); }
-    }
+    for kind in [STALL, ZERO_WINDOW, TRICKLE, MOVING] { clients.push(open(port, kind)); }
     // Four times idle_ms, for the sweep each second, and a loaded machine.
     let start = http::net_clock_ms();
     var probed = false;
     while http::net_clock_ms() - start < 4 * IDLE_MS {
         sleep_ms(100);
         if !probed && http::net_clock_ms() - start >= 300 {
-            for p in ports { clients.push(open(p, PROBE)); }
+            clients.push(open(port, PROBE));
             probed = true;
         }
         for &c in clients {
@@ -208,18 +198,13 @@ fn main() {
     }
     let names = ["a stalled upload", "a response a window of 0 holds", "a header block trickled", "a moving upload",
                  "an upload while the stalled one holds the budget"];
-    // Each loop's four, then the probes, epoll's first.
-    for j in 2 {
-        print(loops[j], ":");
-        for i in 4 {
-            let c .= clients[4 * j + i];
-            print("  ", names[c.kind], ": ", if c.closed { "closed" } else { "open" });
-        }
-        print("  ", names[PROBE], ": ", status(clients[8 + j]));
-        print("  an upload once the stalled one closed: ", upload(ports[j], 60000));
+    for i in 4 {
+        let c .= clients[i];
+        print(names[c.kind], ": ", if c.closed { "closed" } else { "open" });
     }
+    print(names[PROBE], ": ", status(clients[4]));
+    print("an upload once the stalled one closed: ", upload(port, 60000));
     for &c in clients { http::hangup(c.s); }
     http::stop();
-    thread_wait(w1);
-    thread_wait(w2);
+    thread_wait(w);
 }
