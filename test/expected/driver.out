@@ -61,6 +61,13 @@ a stream that waits holds back no other:
   (handler: TIMEOUT)
   HEADERS 1 :status=200 server=goose content-type=text/plain content-length=6
   DATA 1 6 'waited' END_STREAM
+a begun response owed TIMEOUT waits for it:
+  SETTINGS 0 4 values
+  WINDOW_UPDATE 0 +983041
+  SETTINGS 0 ACK 0 values
+  (handler: TIMEOUT)
+  HEADERS 1 :status=200 server=goose
+  DATA 1 6 'waited' END_STREAM
 streams that wait at once, each live until it ends:
   SETTINGS 0 4 values
   WINDOW_UPDATE 0 +983041

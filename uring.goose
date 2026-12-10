@@ -518,13 +518,15 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     }
 
     // The exchange of key, which waited, or wanted to and found no timer,
-    // is owed TIMEOUT.
+    // is owed TIMEOUT. One that found none still waits, with no timer; a
+    // WAKE may have ended that wait first.
     fn timed_out(key: u64, waited: bool) {
         let k = h2_key_index(cfg.max_conns, key);
         if k >= 0 {
             guard k < h2streams.len else { return; }
             let st .= h2streams[k];
-            guard st.id > 0 && st.x.stream.later.key == key && st.x.stream.waiting == waited else { return; }
+            guard st.id > 0 && st.x.stream.later.key == key && st.x.stream.waiting &&
+                  (waited || st.x.timer.slot < 0) else { return; }
             let s .= conns[st.slot];
             guard s.fd >= 0 && s.state == OPEN else { return; }
             st.x.stream.waiting = false;
@@ -539,7 +541,8 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         let i = later_slot(key);
         guard i < conns.len else { return; }
         let c .= conns[i];
-        guard c.fd >= 0 && c.state == OPEN && c.h2 < 0 && c.x.stream.later.key == key && c.x.stream.waiting == waited else { return; }
+        guard c.fd >= 0 && c.state == OPEN && c.h2 < 0 && c.x.stream.later.key == key && c.x.stream.waiting &&
+              (waited || c.x.timer.slot < 0) else { return; }
         c.x.stream.waiting = false;
         // An upgraded exchange's TIMEOUT is a tick that ends nothing: its key stays live through the
         // handler, as through WAKE, so a publisher's mail_live finds it; answer retires it after.

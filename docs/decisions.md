@@ -168,8 +168,9 @@ Decided 2026-10-14. Replaces clearing the key before `WAKE`, in the entry above.
 before the handler returns. The key stays live through a `WAKE` and is cleared after
 the handler returns without waiting again, so a reply sent in pieces never finds it
 stale between one piece and the handler's next `later`. It is cleared before
-`TIMEOUT` and `CLOSED`, when a timer cannot be armed, and when a handler answers or
-stops waiting instead of waiting. `Stream.live` records whether the key is marked, so
+`TIMEOUT` and `CLOSED`, and when a handler answers or stops waiting instead of
+waiting. An exchange whose timer cannot be armed waits until its `TIMEOUT` comes, in
+the same pass, so its key is cleared then (2026-12-10). `Stream.live` records whether the key is marked, so
 only an exchange that waited pays for an atomic write. This covers io_uring, epoll,
 kqueue, and IOCP through their shared Goose paths.
 

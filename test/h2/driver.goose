@@ -1,7 +1,7 @@
 // The h2c driver, h2_answer, fed a client's bytes without a socket: the
 // preface and settings, requests whole and with bodies, a response sent in
 // pieces, a response's fields translated, flow control at a small window, a stream that waits while another
-// is answered, streams that wait at once, upgrade answering 501, malformed requests, Expect, a handler
+// is answered, a begun response owed TIMEOUT, streams that wait at once, upgrade answering 501, malformed requests, Expect, a handler
 // that ends keep-alive, and the flood guards. Each frame the server writes is printed, its Date left out.
 import std;
 import http from "../../";
@@ -9,7 +9,7 @@ import http.hpack;
 import http.h2frame;
 import check from "../";
 
-struct St { n: i64 = 0 }
+struct St { n: i64 = 0, open: bool = false }
 struct Conn { fd: i32 = -1, state: u8 = 0, x: http::Exchange<St> }
 
 reusable[] var spill: u8[>..] = [];
@@ -36,7 +36,12 @@ fn handle(ev: http::Event, st: St&, out: http::Reply) {
     }
     if ev.kind == http::WAKE || ev.kind == http::TIMEOUT {
         print("  (handler: ", if ev.kind == http::WAKE { "WAKE" } else { "TIMEOUT" }, ")");
-        http::respond(out, 200, "text/plain", "waited");
+        if st.open {
+            http::send(out, "waited");
+            http::end(out);
+        } else {
+            http::respond(out, 200, "text/plain", "waited");
+        }
         return;
     }
     if ev.kind == http::BODY {
@@ -67,6 +72,10 @@ fn handle(ev: http::Event, st: St&, out: http::Reply) {
         http::begin(out, 200, -1);
         http::send(out, "first ");
     } else if path == "/wait" {
+        http::later(out, 1000);
+    } else if path == "/wait-open" {
+        st.open = true;
+        http::begin(out, 200, -1);
         http::later(out, 1000);
     } else if path == "/close" {
         out.keep_alive = false;
@@ -319,8 +328,22 @@ fn waiting() {
     let key = overdue[0];
     overdue.clear();
     let at = http::h2_key_index(cfg.max_conns, key);
-    assert(streams[at].id == 1 && !streams[at].x.stream.waiting);
+    assert(streams[at].id == 1 && streams[at].x.stream.waiting);
     feed("", http::TIMEOUT, at);
+
+    // A begun response owed TIMEOUT still waits: a pass before the TIMEOUT
+    // comes offers it no MORE.
+    print("a begun response owed TIMEOUT waits for it:");
+    session(http::Config { .. });
+    input.clear();
+    opening(input, http::H2Settings { .. });
+    request(input, 1, "GET", "/wait-open", "", true);
+    feed(input);
+    assert(overdue.len == 1);
+    let open_at = http::h2_key_index(cfg.max_conns, overdue[0]);
+    overdue.clear();
+    feed("");
+    feed("", http::TIMEOUT, open_at);
 }
 
 fn sent(r: i32) -> const u8[:] { if r == http::SENT { "SENT" } else if r == http::STALE { "STALE" } else { "other" } }

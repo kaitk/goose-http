@@ -21,8 +21,10 @@ fn test_wait_liveness() {
     assert(http::mail_live(to));
     assert(http::mail_send(to, 0, "now") == http::SENT);
     var timers = http::timer_table(0);
+    // No timer: owed TIMEOUT at once, it waits and its key stays live until
+    // the loop gives it.
     assert(http::start_wait(c, timers, 0));
-    assert(!http::mail_live(to) && http::mail_send(to, 0, "late") == http::STALE);
+    assert(c.x.stream.waiting && http::mail_live(to));
     http::later(reply, 1000);
     var closed = false;
     http::abandon(c) { ev, st, out =>
