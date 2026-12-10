@@ -360,7 +360,7 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         c.held = spill.alloc_slice(rlen + n - off);
         c.held[..rlen].move_from(rbuf[..rlen]);
         if buf >= 0 { ring_take(r, buf, off, c.held[rlen..]); }
-        else { copy_from(c.held[rlen..], src[off..n]); }
+        else { c.held[rlen..].move_from(src[off..n]); }
         rlen = 0;
     }
 
@@ -377,7 +377,7 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         loop {
             let k = min(n - off, rbuf.len - rlen);
             if buf >= 0 { ring_take(r, buf, off, rbuf[rlen..rlen + k]); }
-            else { copy_from(rbuf[rlen..rlen + k], src[off..off + k]); }
+            else { rbuf[rlen..rlen + k].move_from(src[off..off + k]); }
             rlen += k;
             off += k;
             let rest, done, full = answer(c, rbuf, rlen, wbuf, common, cfg, fresh, stopping, now, ev, H) {
@@ -431,7 +431,7 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         loop {
             let k = min(n - off, rbuf.len - rlen);
             if buf >= 0 { ring_take(r, buf, off, rbuf[rlen..rlen + k]); }
-            else { copy_from(rbuf[rlen..rlen + k], src[off..off + k]); }
+            else { rbuf[rlen..rlen + k].move_from(src[off..off + k]); }
             rlen += k;
             off += k;
             if c.state != OPEN {
@@ -584,7 +584,7 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             if m == 0 { c.x.since = now; }
             c.held = if m == 0 { spill.alloc_slice(n) } else { spill.realloc_slice(c.held, m + n) };
             if buf >= 0 { ring_take(r, buf, 0, c.held[m..]); }
-            else { copy_from(c.held[m..], src[..n]); }
+            else { c.held[m..].move_from(src[..n]); }
             if !c.stalled && c.held.len >= rbuf.len {
                 c.stalled = true;
                 if c.reading { ring_cancel(r, c.tag); }
