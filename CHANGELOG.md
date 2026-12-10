@@ -13,6 +13,10 @@ Changed:
 
 Fixed:
 
+- An h2 stream that closes gives back its runs in the spill pool once. Closing worked
+  on a copy of the stream, so a stream answered within its handler's call had its body's
+  run freed twice, and the pool could then hand a later stream's body the bytes of its
+  request's fields: its handler saw them overwritten, and a field lookup could abort.
 - A WebSocket holding part of a message is promised the bytes it holds of the gather
   budget, growing the promise as more arrive, up to `limit` and 131 bytes, where it was
   promised all of them at its first held byte. A connection that sent the first bytes of

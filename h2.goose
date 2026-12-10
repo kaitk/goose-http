@@ -225,7 +225,7 @@ fn h2_abandon<S, H>(st: H2Stream<S>&, fd: i32) {
 }
 
 // Gives back a stream's runs and timer; the caller frees its pool element.
-fn h2_free(st, spill: u8[>..]&, timers: Timers&) {
+fn h2_free<S>(st: H2Stream<S>&, spill: u8[>..]&, timers: Timers&) {
     cancel(timers, st.x.timer);
     h2_unwait(st.x.stream);
     retire(st.x.stream);

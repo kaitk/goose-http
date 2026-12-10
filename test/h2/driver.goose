@@ -1,5 +1,6 @@
 // The h2c driver, h2_answer, fed a client's bytes without a socket: the
-// preface and settings, requests whole and with bodies, a response sent in
+// preface and settings, a stream's runs freed once when it closes in its
+// handler's call, requests whole and with bodies, a response sent in
 // pieces, a response's fields translated, flow control at a small window, a
 // stream that waits while another is answered, a begun response owed
 // TIMEOUT, streams that wait at once, upgrade answering 501, malformed
@@ -521,6 +522,25 @@ fn unknown_length() {
     }
 }
 
+// A stream answered and closed within its REQUEST call gives its runs back
+// to the spill pool once: freed twice, the pool handed the next stream's
+// body run out over its request's fields. First in main, so that the pool
+// starts empty.
+fn closed_in_call() {
+    print("a stream closed in its REQUEST call, then a body past what's gathered:");
+    session(http::Config { .. });
+    var input: u8[>..] = [];
+    opening(input, http::H2Settings { .. });
+    request(input, 1, "POST", "/echo", "content-length: 11", false);
+    http::h2_write_data(input, 1, "hello world", true);
+    request(input, 3, "POST", "/seen", "content-length: 9000", false);
+    var big: u8[>..] = [];
+    for i in 4500 { big.push('x'); }
+    http::h2_write_data(input, 3, big, false);
+    http::h2_write_data(input, 3, big, true);
+    feed(input);
+}
+
 fn expectations() {
     print("100-continue, another expectation, and a handler that ends keep-alive:");
     session(http::Config { .. });
@@ -626,6 +646,7 @@ fn moves() {
 }
 
 fn main() {
+    closed_in_call();
     basics();
     streamed();
     translation();

@@ -1,3 +1,13 @@
+a stream closed in its REQUEST call, then a body past what's gathered:
+  SETTINGS 0 4 values
+  WINDOW_UPDATE 0 +983041
+  SETTINGS 0 ACK 0 values
+  HEADERS 1 :status=200 server=goose content-type=text/plain content-length=8
+  DATA 1 8 'whole 11' END_STREAM
+  (handler: POST /seen | content-length: 9000 host: example.test)
+  HEADERS 3 :status=200 server=goose content-type=text/plain content-length=4
+  DATA 3 4 'seen' END_STREAM
+  RST_STREAM 3 NO_ERROR
 a GET, a HEAD, a POST gathered whole, a POST in pieces, a 404:
   SETTINGS 0 4 values
   WINDOW_UPDATE 0 +983041
