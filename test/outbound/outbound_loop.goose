@@ -41,6 +41,19 @@ fn listener(backlog: i32) -> i32, i32 {
     return fd, http::net_port(fd);
 }
 
+// Where a SYN to a full backlog goes unanswered. macOS 27 answers it with a
+// SYN cookie, so the connect completes and is then reset, but there 127.0.0.2,
+// which lo0 routes and doesn't own, drops every SYN. Linux and Windows own all
+// of 127/8: where 127.0.0.2 binds, 127.0.0.1's full backlog drops them.
+fn silent_host() -> const u8[:] {
+    let a, ok = http::address("127.0.0.2");
+    assert(ok);
+    let fd = http::net_listen(a.ip, 0, 1, 0);
+    if fd < 0 { return "127.0.0.2"; }
+    http::net_close(fd);
+    return "127.0.0.1";
+}
+
 fn send_text(fd: i32, text: const u8[:]) {
     var at = 0;
     while at < text.len {
@@ -146,7 +159,7 @@ fn handle(ev: http::Event, st: St&, out: http::Reply, ports: Ports, large: const
         else if path == "/refused" { st.route = PING; port = ports.refused; }
         else if path == "/timeout" { st.route = PING; port = ports.full; }
         else { http::respond(out, 404, "text/plain", ""); return; }
-        let s, e = http::connect_start("127.0.0.1", port);
+        let s, e = http::connect_start(if port == ports.full { silent_host() } else { "127.0.0.1" }, port);
         // A refused connect may fail at once.
         guard e.code == 0 else { failed(st, out, e); return; }
         st.s = s;

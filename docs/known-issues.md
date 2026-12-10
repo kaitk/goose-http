@@ -209,6 +209,13 @@ stops there. The same tree passes in Ubuntu 26.04, so test in a 26.04 image
   after the other's `many`; a distinct `PORT` doesn't help.
 - `kern.ipc.somaxconn` defaults to 128, limiting the listen backlog. The tests pass
   there; `sudo sysctl kern.ipc.somaxconn=4096` raises it until reboot.
+- macOS 27.2 answers a SYN to a full listen backlog with a SYN cookie
+  (`net.inet.tcp.syncookie` is 1), so the connect completes and the connection is then
+  reset, where Linux drops the SYN and the connect times out (2026-12-10). The outbound
+  tests' connect timeouts failed for it; the tests written on macOS 26.3 passed there.
+  On macOS, `lo0` owns only 127.0.0.1 but routes all of 127/8, so a connect to
+  127.0.0.2 gets no answer and times out, with no network. The outbound tests use it
+  where 127.0.0.2 can't be bound.
 - `lsof` resolves `/var` and `/tmp` through `/private`. Match resolved paths when
   checking open files.
 - Apple's `nc -N` means keepalive probes, not OpenBSD's shutdown-after-input.
