@@ -1,18 +1,9 @@
-// TIMEOUT's tag on both loops: NO_ROOM for an exchange that found no room to
-// wait, a loop with no box or one whose max_waiting is taken, and 0 for one
-// whose time limit passed, again after a wait made at TIMEOUT. With
-// outbound_loop's setup: the loops listen on Unix sockets in TMPDIR.
+// TIMEOUT's tag on serve: NO_ROOM for an exchange that found no room to wait,
+// a loop with no box or one whose max_waiting is taken, and 0 for one whose
+// time limit passed, again after a wait made at TIMEOUT. timeout_tag_epoll
+// checks serve_epoll. The loops listen on TCP loopback, so this runs on IOCP.
 import std;
-import os;
 import http from "../../";
-
-fn unix_address(name: const u8[:]) -> u8[>..] {
-    var dir: u8[>..] = [];
-    var a: u8[>..] = [];
-    if env("TMPDIR", dir) && dir.len > 0 { format(a, "unix:", dir, "/", name); }
-    else { format(a, "unix:", name); }
-    return a;
-}
 
 // /again waits twice, the second time from its first TIMEOUT; /long waits
 // 300 ms, holding a worker's one waiting exchange.
@@ -37,21 +28,17 @@ fn handle(ev: http::Event, st: St&, out: http::Reply) {
     }
 }
 
-thread_fn epoll_worker(cfg: http::Config) {
-    http::report(http::serve_epoll(cfg, St { .. }) { ev, st, out => handle(ev, st, out); });
-}
-
 thread_fn ring_worker(cfg: http::Config) {
     http::report(http::serve(cfg, St { .. }) { ev, st, out => handle(ev, st, out); });
 }
 
-thread_fn long_get(name: u8[..32], address: u8[..128]) { get(name, address, "/long"); }
+thread_fn long_get(name: u8[..32], port: i32) { get(name, port, "/long"); }
 
-// A request for path to the loop at address, and its body.
-fn get(name: const u8[:], address: const u8[:], path: const u8[:] = "/") {
+// A request for path to the loop on port, and its body.
+fn get(name: const u8[:], port: i32, path: const u8[:] = "/") {
     var s = http::Socket { .. };
     for i in 500 {
-        let c, e = http::connect(address, 0, 1000);
+        let c, e = http::connect("127.0.0.1", port, 1000);
         if e.code == 0 { s = c; break; }
         sleep_ms(10);
     }
@@ -74,41 +61,28 @@ fn get(name: const u8[:], address: const u8[:], path: const u8[:] = "/") {
 }
 
 fn main() {
-    let a = unix_address("t1.sock");
-    let b = unix_address("t2.sock");
-    let c = unix_address("t3.sock");
-    let d = unix_address("t4.sock");
-    let e = unix_address("t5.sock");
-    let f = unix_address("t6.sock");
+    // Ports of its own, as the runner runs tests in parallel.
+    let p = 20000 + (random_seed() % 20000) as i32;
     let w = [
-        thread_spawn(epoll_worker, http::Config { address: a, workers: 1, .. }),
-        thread_spawn(epoll_worker, http::Config { address: b, workers: 1, mail_slots: 16, max_waiting: 16, .. }),
-        thread_spawn(epoll_worker, http::Config { address: e, workers: 1, mail_slots: 16, max_waiting: 1, .. }),
-        thread_spawn(ring_worker, http::Config { address: c, workers: 1, .. }),
-        thread_spawn(ring_worker, http::Config { address: d, workers: 1, mail_slots: 16, max_waiting: 16, .. }),
-        thread_spawn(ring_worker, http::Config { address: f, workers: 1, mail_slots: 16, max_waiting: 1, .. }),
+        thread_spawn(ring_worker, http::Config { address: "127.0.0.1", port: p, workers: 1, .. }),
+        thread_spawn(ring_worker, http::Config { address: "127.0.0.1", port: p + 1, workers: 1, mail_slots: 16, max_waiting: 16, .. }),
+        thread_spawn(ring_worker, http::Config { address: "127.0.0.1", port: p + 2, workers: 1, mail_slots: 16, max_waiting: 1, .. }),
     ];
-    get("epoll, no box", a);
-    get("epoll, a timer", b);
-    get("epoll, twice", b, "/again");
-    full("epoll, max_waiting taken", e);
-    get("serve, no box", c);
-    get("serve, a timer", d);
-    get("serve, twice", d, "/again");
-    full("serve, max_waiting taken", f);
+    get("serve, no box", p);
+    get("serve, a timer", p + 1);
+    get("serve, twice", p + 1, "/again");
+    full("serve, max_waiting taken", p + 2);
     http::stop();
     for t in w { thread_wait(t); }
 }
 
 // A request to a loop whose one waiting exchange /long holds.
-fn full(name: const u8[:], address: const u8[:]) {
+fn full(name: const u8[:], port: i32) {
     var n: u8[..32] = "";
     n.append(name[..min(name.len, 26)]);
     n.append(", long");
-    var at: u8[..128] = "";
-    at.append(address);
-    let t = thread_spawn(long_get, n, at);
+    let t = thread_spawn(long_get, n, port);
     sleep_ms(100);
-    get(name, address);
+    get(name, port);
     thread_wait(t);
 }

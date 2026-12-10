@@ -283,20 +283,30 @@ The io_uring loop runs natively on Windows through `shim/iocp.c` and `shim/net_w
 which `http.build` lists under `c_sources_windows`
 ([architecture](architecture.md#c-in-the-package)), and
 `scripts/test-http.sh` and `scripts/test-echo.sh` pass there, in Git Bash. The epoll loop doesn't build on Windows. Windows isn't for benchmarks.
-TLS, which IOCP doesn't serve, isn't set up on Windows: `test/run_tests.py`
-leaves out `test/tls/` and the tests that import `http.h3` there, and
-`scripts/test-examples.sh` `examples/tls`.
+IOCP serves no TLS, so `scripts/test-examples.sh` leaves out `examples/tls` there, and
+`test/run_tests.py` the tests that need serve_epoll, a TLS listener, or a UDP socket
+(`find_tests` names each). The tests that import goose-tls run, and build it with CMake
+and OpenSSL 3, which the GitHub runner's image has.
 
 The scripts fetch the `windows-x64` release ([Get Goose](#get-goose)). `goose build`
 needs the Visual Studio 2026 Build Tools: run
 `winget install Microsoft.VisualStudio.BuildTools` with the
-`Microsoft.VisualStudio.Workload.VCTools` workload. While a commit is pinned
-([Get Goose](#get-goose)), the scripts build it with CMake, which the Build Tools
-include but don't put on Git Bash's `PATH`; without it the build stops at
-`cmake: command not found` (2026-10-19):
+`Microsoft.VisualStudio.Workload.VCTools` workload. goose-tls, and Goose while a commit
+is pinned ([Get Goose](#get-goose)), build with CMake, which the Build Tools include but
+don't put on Git Bash's `PATH`; without it the build stops at `cmake: command not found`
+(2026-10-19):
 
 ```sh
 export PATH="$PATH:/c/Program Files (x86)/Microsoft Visual Studio/18/BuildTools/Common7/IDE/CommonExtensions/Microsoft/CMake/CMake/bin"
+```
+
+goose-tls also needs OpenSSL 3 with its headers and libraries, which CMake looks for in
+`C:\Program Files\OpenSSL*`, or where `OPENSSL_ROOT_DIR` points. Without it, each test
+that imports goose-tls fails its build at "Could NOT find OpenSSL". Install the
+Shining Light build, which goes in `C:\Program Files\OpenSSL-Win64`:
+
+```sh
+winget install ShiningLight.OpenSSL.Dev
 ```
 
 Then, in Git Bash:

@@ -238,15 +238,15 @@ class Tests:
 def find_tests(names):
     """test/<area>/*.goose, or those of them whose area or name is in `names`."""
     tests = sorted(p for p in HERE.glob("*/*.goose") if p.parent != EXPECTED)
-    # test/tls/'s programs, client/client, client/ws_client, and those that
-    # import http.h3 build goose-tls, which builds with OpenSSL, not yet set
-    # up on Windows (docs/development.md, "OpenSSL"). outbound_loop,
-    # timeout_tag, client/client, and client/ws_client listen on Unix sockets
-    # and serve on serve_epoll, which Windows lacks.
+    # Windows lacks serve_epoll, and these listen on Unix sockets and serve on
+    # it: outbound_loop, timeout_tag_epoll, client/client, client/ws_client,
+    # and tls/choose, whose TLS listener IOCP doesn't take either. tls_config's
+    # golden output is the other loops': IOCP has no TLS and one listener.
+    # h3/send_stall's net_udp_open fails on Windows.
     if WINDOWS:
-        skip = {"outbound_loop", "timeout_tag", "client", "ws_client"}
-        tests = [t for t in tests if t.parent.name != "tls" and t.stem not in skip
-                 and "import http.h3;" not in t.read_text(encoding="utf-8")]
+        skip = {"outbound_loop", "timeout_tag_epoll", "client", "ws_client",
+                "choose", "tls_config", "send_stall"}
+        tests = [t for t in tests if t.stem not in skip]
     stems = {}
     for t in tests:
         if t.stem in stems:

@@ -319,9 +319,11 @@ stops there. The same tree passes in Ubuntu 26.04, so test in a 26.04 image
 - On IOCP, `serve` refuses a TLS listener and a second listener with `ENOSYS`, where
   the other loops refuse a TLS listener without goose-tls with `EINVAL`
   (2026-10-22).
-- A program that makes an `http.client` session builds goose-tls, whose CMake step
-  stops at "Could NOT find OpenSSL" without OpenSSL 3 (2026-10-22), so
-  `test/run_tests.py` leaves out `test/client/client.goose` on Windows.
+- A program that imports goose-tls builds it, whose CMake step stops at "Could NOT find
+  OpenSSL" without OpenSSL 3 (2026-10-22). Install it as
+  [development](development.md#windows) says.
+- `net_udp_open` fails on Windows, so `test/h3/send_stall.goose` is left out there
+  (2026-12-10).
 - h2spec v2.6.0 has a Windows release, `h2spec_windows_amd64.zip` (SHA-256
   `57b608578bd9c8c3b6b821c2ab64925a6caee16185b356fff611a7a86fe8e697`), but
   `scripts/test-h2spec.sh` fetches only the Linux and macOS ones, and the benchmark
