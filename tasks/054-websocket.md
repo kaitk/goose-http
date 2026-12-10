@@ -89,6 +89,28 @@ HttpArena's `scripts/validate-ws.py` (at `0720ee57`, the commit `bench/httparena
 pins) against `build/server http` on macOS: 7 passed, 0 failed. The three echo profiles
 share that validation.
 
+## Instructions per message (2026-12-10)
+
+User instructions per echoed message on the branch `ws-word-ops`: the slope between
+5,000 and 25,000 messages, so connection setup cancels, from `perf stat -e
+instructions:u` on the server (epoll loop, one worker on CPU 0, one client connection
+on CPU 4, text messages, 5 runs each). Tiamat, AMD Ryzen 7 5800X3D, WSL2 kernel
+6.18.58.1, Ubuntu-26.04, gcc. The spread is under 0.1%, except about 1% on main for
+5-byte messages one at a time.
+
+| message | main | unmask by word | + ASCII skip | + one send |
+| --- | --- | --- | --- | --- |
+| 5 bytes, 16 pipelined | 512.2 | 511.5 | 498.5 | 460.5 |
+| 5 bytes, one at a time | 2,548 | 2,559 | 2,546 | 2,508 |
+| 4,096 bytes, one at a time | 72,720 | 47,157 | 33,348 | 33,350 |
+
+The word unmask is free on 5 bytes and saves a third at 4 KB. The ASCII skip cost 14 to
+27 instructions on 5 bytes when written inside the byte loop; as a wrapper that skips
+only texts of 16 bytes or more, it is free there. A frame of up to 125 bytes written
+into a local buffer and sent once saves 38 on 5 bytes. A frame is unmasked whole, from
+its first byte, so there is no offset case. `test/websocket/ws_words.goose` covers
+lengths, keys, alignments, fragments, and UTF-8.
+
 ## Acceptance criteria
 
 - [x] The API in `docs/api.md`, and the decision that WebSocket is in scope in
