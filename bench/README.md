@@ -142,9 +142,9 @@ docker run --rm --network host -v /var/run/docker.sock:/var/run/docker.sock \
   and dusty's Dockerfile then builds for x86-64.
 - The safe.directory setting lets the container's git read a working tree owned by
   another user.
-- HttpArena's zrk image downloads an x86-64 binary, and its vanilla-epoll image pins
-  tccbin's x86-64 branch, whose `libgc.a` V's bootstrap links. On an arm64 Docker host,
-  `bench/httparena.sh` swaps in zrk's aarch64 release and tccbin's arm64 branch.
+- HttpArena's vanilla-epoll image pins tccbin's x86-64 branch, whose `libgc.a` V's
+  bootstrap links. On an arm64 Docker host, `bench/httparena.sh` swaps in tccbin's arm64
+  branch.
 
 ## Servers
 

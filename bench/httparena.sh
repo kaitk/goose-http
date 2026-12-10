@@ -27,10 +27,8 @@
 #
 # - Under Docker Desktop, the readiness probe and the cgroup CPU reads run in
 #   helper containers (bench/httparena/docker-desktop.sh).
-# - On an arm64 Docker host (Docker Desktop on Apple Silicon), zrk's image
-#   takes zrk's aarch64-linux release of the same version, where HttpArena's
-#   downloads the x86-64 one, and vanilla-epoll's takes tccbin's arm64 branch
-#   for V's bootstrap.
+# - On an arm64 Docker host (Docker Desktop on Apple Silicon), vanilla-epoll's
+#   image takes tccbin's arm64 branch for V's bootstrap.
 #
 # SKIP_TUNE leaves the host as bench/run.sh measures it: the harness's
 # system_tune changes sysctls and restarts Docker.
@@ -41,9 +39,7 @@
 #
 # Settings, from the environment:
 #   FRAMEWORKS  goose tokio dusty vanilla-epoll
-#   PROFILES    baseline limited-conn latency-1m pipelined latency-10k async.
-#               latency-500k-8cpu is left out: with its cpuset rewritten to
-#               SERVER_CPUS as well, it would be latency-1m again.
+#   PROFILES    baseline limited-conn latency-1m pipelined latency-10k async
 #   SERVER_CPUS 0-3, LOAD_CPUS 4-15, and THREADS 4, as above
 #   MACHINE     a short name for the machine (the host name), for OUT
 #   RUNS 3 (the harness keeps the best), DURATION 5s,
@@ -61,10 +57,8 @@ out=${OUT:-$root/bench/results/httparena-$(date -u +%Y-%m-%dT%H%M)-$machine}
 # The runs happen in the checkout, so a relative OUT is taken from here.
 case $out in /*) ;; *) out=$PWD/$out ;; esac
 
-HTTPARENA_COMMIT=3717e256e9e4c1783f040c126341c5c4a11abe42
+HTTPARENA_COMMIT=58f61745bfe5c323cc6841f27b8518f017951686
 GCANNON_COMMIT=11c802b2bdfe9af2fac4ac2571ae2de4c530cc62
-# zrk-2.3.0-aarch64-linux.tar.gz's SHA-256, from the release's SHA256SUMS.txt.
-ZRK_ARM64_SHA256=361f2632e3cee672cf6a8676438c9fa93e8a5702a0007bacc266861767bab213
 # The tccbin vanilla-epoll's Dockerfile pins, and the head of tccbin's
 # thirdparty-linux-arm64 branch (2024-07-08), as in bench/build.sh.
 TCCBIN_COMMIT=d6e7ac1b1bcc98aed734a6ecbfa8509f24606c74
@@ -91,8 +85,6 @@ if docker info --format '{{.OperatingSystem}}' | grep -q 'Docker Desktop'; then
     cat "$root/bench/httparena/docker-desktop.sh" >>"$arena/scripts/lib/stats.sh"
 fi
 if [ "$(docker info --format '{{.Architecture}}')" = aarch64 ]; then
-    sed -i -e 's/x86_64-linux\.tar\.gz/aarch64-linux.tar.gz/' \
-        -e "s/^ARG ZRK_SHA256=.*/ARG ZRK_SHA256=$ZRK_ARM64_SHA256/" "$arena/docker/zrk.Dockerfile"
     sed -i "s/$TCCBIN_COMMIT/$TCCBIN_ARM64_COMMIT/" "$arena/frameworks/vanilla-epoll/Dockerfile"
 fi
 
