@@ -13,6 +13,7 @@ import hpack;
 import h2frame;
 import timers;
 import mail;
+import sys;
 
 // The most streams a connection's H2Conn lists; Config.h2_max_streams is
 // taken up to it.
@@ -491,7 +492,7 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
             }
             if st.out.len > 0 { spill.free_slice(st.out); }
             st.out = spill.alloc_slice(data.len - sent);
-            copy_from(st.out, data[sent..]);
+            net_copy(st.out, data[sent..]);
             st.out_at = 0;
             st.out_end = end;
             return;
@@ -499,11 +500,11 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
         // Behind DATA already waiting: appended to it.
         let rest = st.out.len - st.out_at;
         if st.out_at > 0 {
-            copy_from(st.out[..rest], st.out[st.out_at..]);
+            net_copy(st.out[..rest], st.out[st.out_at..]);
             st.out_at = 0;
         }
         st.out = spill.realloc_slice(st.out, rest + data.len);
-        copy_from(st.out[rest..], data);
+        net_copy(st.out[rest..], data);
         st.out_end = st.out_end || end;
     }
 
@@ -944,9 +945,9 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
         st.method_len = method.len;
         st.target_len = target.len;
         st.rq = spill.alloc_slice(method.len + target.len + bfields.len);
-        copy_from(st.rq[..method.len], method);
-        copy_from(st.rq[method.len..method.len + target.len], target);
-        copy_from(st.rq[method.len + target.len..], bfields);
+        net_copy(st.rq[..method.len], method);
+        net_copy(st.rq[method.len..method.len + target.len], target);
+        net_copy(st.rq[method.len + target.len..], bfields);
         // The client may wait for this before it sends the body; the
         // handler is called only once some of it has come.
         if expect {

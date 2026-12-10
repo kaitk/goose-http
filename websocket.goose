@@ -27,6 +27,7 @@ import std;
 import base64;
 import hash from "github.com/kaitk/goose-hash@v0.0.5";
 import message;
+import sys;
 
 // A message's opcode, as ws_take gives it and ws_send takes it.
 let WS_TEXT: u8 = 1;
@@ -240,7 +241,7 @@ let WS_SLACK = 131;
 // the connection.
 fn ws_join(ws: WebSocket&, out: Reply, payload: const u8[:]) -> bool {
     if ws.held.len > ws.joined {
-        copy_from(gathered[ws.held.at + ws.joined..ws.held.at + ws.joined + payload.len], payload);
+        net_copy(gathered[ws.held.at + ws.joined..ws.held.at + ws.joined + payload.len], payload);
     } else if !ws_hold(ws, out, payload) {
         return false;
     }
