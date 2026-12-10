@@ -412,12 +412,46 @@ in `bench/results/httparena-2026-10-20-tls-v0.0.2-Tiamat/`.
    figures, 8.8, 10.9, and 11.0 µs of server CPU a request before, against 11.3,
    12.1, and 11.1 after.
 
+   Counted on one saturated core, to test the Mac's instruction counts where the
+   load generator can't cap the rate (2026-12-10, 21:08-21:16 UTC, the same desktop
+   and kernel): the TLS build (`TLS=1 LOOP=epoll scripts/build.sh`) of each commit
+   run with `LOOP=uring WORKERS=1` on CPU 0, its SMT sibling CPU 1 idle, which
+   prints `uring loop` with no emulated ring; h2load nghttp2/1.68.0 over TLS on CPUs
+   4-15 with 8 threads and 256 connections, a warm-up, then a fixed count, under
+   `perf stat -e instructions:u,instructions:k,cycles,task-clock -p` on the server;
+   before then after, alternated. The server's core was busy 98-100% of every run
+   (task-clock over wall time), and no request failed or got a non-2xx. Per request,
+   median (lowest-highest):
+
+   | Load | Rounds | Measure | Before | After |
+   |---|---:|---|---:|---:|
+   | json-tls's seven `/json/{count}` URIs, HTTP/1.1, 16 pipelined, 3 M requests | 3 | user instructions | 36,083 (36,082-36,085) | 35,615 (35,610-35,616) |
+   | | | kernel instructions | 2,159 (2,156-2,161) | 2,158 (2,156-2,165) |
+   | | | cycles | 16,670 (16,200-17,081) | 16,393 (16,178-17,423) |
+   | | | requests a second | 231 K (220-240 K) | 237 K (212-241 K) |
+   | `/plaintext`, HTTP/1.1, 16 pipelined, 10 M requests | 6 | user instructions | 2,915 (2,914-2,929) | 2,453 (2,452-2,468) |
+   | | | kernel instructions | 1,010 (1,009-1,012) | 1,009 (1,009-1,012) |
+   | | | cycles | 2,524 (2,510-2,647) | 2,404 (2,392-2,528) |
+   | | | requests a second | 1.34 M (1.25-1.36 M) | 1.40 M (1.30-1.41 M) |
+   | `/baseline2?a=1&b=1`, h2 by ALPN, 100 streams, 10 M requests | 5 | user instructions | 3,525 (3,525-3,525) | 3,377 (3,373-3,377) |
+   | | | kernel instructions | 168 | 168 |
+   | | | cycles | 1,993 (1,934-2,087) | 1,962 (1,890-2,022) |
+   | | | requests a second | 1.99 M (1.90-2.07 M) | 2.02 M (1.93-2.12 M) |
+
+   User instructions fall on every load: 1.3% on json, 16% on pipelined plaintext,
+   and 4.2% on h2, against the Mac's 11% and 23%. Cycles don't follow beyond the
+   spread. On json they don't fall at all. On pipelined plaintext they fell in five
+   of six paired rounds, by 4.3-6.1%, and rose 0.6% in the fifth. On h2 they fell in
+   three of five, a median 1.6% lower.
+
    So the change went: a speed-only change with no gain beyond the spread
-   (`agents/benchmarks.md`), reverted on `main` with an inverse commit. It cost 8
-   lines each in `tls.goose` and `uring.goose`, and bought nothing measurable here.
-   Don't propose again decrypting through `t.wire` and appending, or `net_copy` for
-   the ring's receives, without a profile that shows the copy, measured where the
-   load generator doesn't cap json-tls.
+   (`agents/benchmarks.md`), reverted on `main` with an inverse commit. Keeping it
+   needed cycles a request to fall in every pipelined pair and in h2's median, most
+   pairs agreeing (decided before the last pipelined and h2 rounds). It cost 8 lines
+   each in `tls.goose` and `uring.goose`, and saved instructions that didn't become
+   cycles. Don't propose again decrypting through `t.wire` and appending, or
+   `net_copy` for the ring's receives, on instruction counts alone: show cycles a
+   request falling on a saturated core.
 5. Windows: goose-tls hasn't been built there; `test/tls/` and `examples/tls` are
    skipped, and `server/server_epoll.goose`'s typecheck in `scripts/test.sh` now
    fetches goose-tls there too (untried).
