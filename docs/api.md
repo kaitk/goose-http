@@ -317,7 +317,7 @@ goose-hash, which a program that imports the module declares in its root file:
 
 ```rust
 import http from "github.com/kaitk/goose-http@<tag>";
-import hash from "github.com/kaitk/goose-hash@v0.0.4";
+import hash from "github.com/kaitk/goose-hash@v0.0.5";
 import http.websocket;
 
 struct St { ws: http::WebSocket = http::WebSocket { limit: 1 << 16, .. } }
@@ -834,7 +834,7 @@ Shown in `test/client/ws_client.goose`.
 ```rust
 import http from "github.com/kaitk/goose-http@<tag>";
 import tls from "github.com/kaitk/goose-tls@v0.0.7";
-import hash from "github.com/kaitk/goose-hash@v0.0.4";
+import hash from "github.com/kaitk/goose-hash@v0.0.5";
 import http.wsclient;
 
 var session = http::session();

@@ -4,7 +4,7 @@
 // file names:
 //
 //   import http from "github.com/kaitk/goose-http@<tag>";
-//   import hash from "github.com/kaitk/goose-hash@v0.0.4";
+//   import hash from "github.com/kaitk/goose-hash@v0.0.5";
 //   import http.websocket;
 //
 // An echo, with a WebSocket in the handler's state:
@@ -25,7 +25,7 @@ namespace http;
 
 import std;
 import base64;
-import hash from "github.com/kaitk/goose-hash@v0.0.4";
+import hash from "github.com/kaitk/goose-hash@v0.0.5";
 import message;
 
 // A message's opcode, as ws_take gives it and ws_send takes it.

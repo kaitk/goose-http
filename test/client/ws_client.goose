@@ -8,7 +8,7 @@
 import std;
 import os;
 import http from "../../";
-import hash from "github.com/kaitk/goose-hash@v0.0.4";
+import hash from "github.com/kaitk/goose-hash@v0.0.5";
 import tls from "github.com/kaitk/goose-tls@v0.0.7";
 import http.tls;
 import http.websocket;
