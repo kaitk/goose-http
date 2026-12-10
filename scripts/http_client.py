@@ -50,6 +50,7 @@ import gzip
 import hashlib
 import json
 import os
+import select
 import signal
 import socket
 import ssl
@@ -138,12 +139,58 @@ class Conn:
             self.sock = tls_context().wrap_socket(self.sock, suppress_ragged_eofs=False)
         # A bytearray, which drops a prefix without copying the rest.
         self.buf = bytearray()
+        self.timeout = timeout
+        self.out = memoryview(b"")
+        self.hold_until = 0
 
     def send(self, data):
         self.sock.sendall(data)
 
+    def send_while_reading(self, data, hold=0):
+        """Queue data that goes out as the socket takes it, during the reads
+        that follow and in flush: from this thread, as an SSL socket must not
+        be used from two. Nothing is read for the first hold seconds."""
+        self.out = memoryview(data)
+        self.hold_until = time.monotonic() + hold
+
+    def step(self, reading):
+        """Wait for the socket to take more of the queued data, or with
+        reading for bytes to read, and return them (b"" at the end of the
+        stream); None once the queue is empty and nothing is to be read."""
+        deadline = time.monotonic() + self.timeout
+        self.sock.settimeout(0)
+        try:
+            while True:
+                wait = deadline - time.monotonic()
+                if wait <= 0:
+                    raise TimeoutError("timed out")
+                hold = self.hold_until - time.monotonic()
+                if reading and hold > 0:
+                    wait = min(wait, hold)
+                if not reading and not self.out:
+                    return None
+                # select doesn't see bytes that TLS has decrypted already.
+                if reading and hold <= 0 and TLS and self.sock.pending():
+                    return self.sock.recv(65536)
+                r, w, _ = select.select([self.sock] if reading and hold <= 0 else [],
+                                        [self.sock] if self.out else [], [], wait)
+                try:
+                    if w:
+                        self.out = self.out[self.sock.send(self.out[:16384]):]
+                        deadline = time.monotonic() + self.timeout
+                    if r:
+                        return self.sock.recv(65536)
+                except (BlockingIOError, ssl.SSLWantReadError, ssl.SSLWantWriteError):
+                    pass
+        finally:
+            self.sock.settimeout(self.timeout)
+
+    def flush(self):
+        while self.out:
+            self.step(False)
+
     def fill(self):
-        chunk = self.sock.recv(65536)
+        chunk = self.step(True) if self.out else self.sock.recv(65536)
         if not chunk:
             fail(f"connection closed with {len(self.buf)} bytes unparsed")
         self.buf += chunk
@@ -349,13 +396,11 @@ def pipeline(port):
     # after 2 s either way.
     n = 20000
     c = Conn(port, rcvbuf=4096)
-    sender = threading.Thread(target=c.send, args=(request(b"/json") * n,))
-    sender.start()
-    sender.join(2)
+    c.send_while_reading(request(b"/json") * n, hold=2)
     for i in range(n):
         if c.response().status != 200:
             fail("a client that reads late")
-    sender.join()
+    c.flush()
     c.close()
     print("pipeline: ok")
 
@@ -508,11 +553,10 @@ def stream(port):
                            b"".join(b"%x\r\n" % len(body[i:i + 65536]) + body[i:i + 65536] + b"\r\n"
                                     for i in range(0, len(body), 65536)) + b"0\r\nX-Check: 42\r\n\r\n")):
         c = Conn(port, timeout=30)
-        sender = threading.Thread(target=c.send, args=(request(b"/echo", b"POST", framing) + data,))
-        sender.start()
+        c.send_while_reading(request(b"/echo", b"POST", framing) + data)
         r = c.response()
         check(r, 200, body, f"/echo, {framing!r}")
-        sender.join()
+        c.flush()
         c.close()
         # A chunked body's trailers come back as the response's.
         if r.trailers != ([("x-check", "42")] if b"chunked" in framing else []):
