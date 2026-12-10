@@ -611,12 +611,14 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
         }
     }
 
-    // The request of stream k, from what was kept while its body gathered.
+    // The request of stream k, from what was kept while its body gathered. A
+    // body without a content-length is chunked, as HTTP/1.1 marks a body
+    // whose length is known only at its end.
     fn kept_request(st: H2Stream<S>&) -> Request {
         let m = st.method_len;
         let t = m + st.target_len;
         return Request { method: st.rq[..m], target: st.rq[m..t], minor: 1, keep_alive: true,
-                         body: max(st.length, 0), fields: st.rq[t..], .. };
+                         body: max(st.length, 0), chunked: st.length < 0, fields: st.rq[t..], .. };
     }
 
     // After a call that the body's end leaves owing an answer: one that did

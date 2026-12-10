@@ -38,6 +38,10 @@ Fixed:
 - An HTTP/2 request's `content-length` is digits only, and its `:authority` and `Host`
   are checked as HTTP/1.1's `Host` is, as on HTTP/3. A malformed one resets the stream
   with `PROTOCOL_ERROR`; `+0` and `-0` were taken as 0, and any `Host` was taken.
+- An HTTP/2 or HTTP/3 request body without a `content-length` is chunked, as
+  HTTP/1.1's body of unknown length is, so `http::gather` gathers it up to its limit,
+  and `http::whole` refuses one that doesn't come whole with 413. It was neither, with
+  a length of 0, so `gather` answered 413 to any such body past about 8 KiB.
 
 ## v0.5.22 (2026-12-10)
 

@@ -1074,7 +1074,8 @@ fn main() {
 Handlers don't change: each stream is an exchange, called with the events an HTTP/1.1
 request gets, and the response a handler writes, head and body, is sent as HEADERS and
 DATA frames under HTTP/2's flow control. A body that fits in `Config.max_head` and in
-half the stream window comes whole at `REQUEST`; a longer one comes in pieces. A stream
+half the stream window comes whole at `REQUEST`; a longer one comes in pieces, and one
+without a `content-length` is chunked, as HTTP/1.1's body of unknown length is. A stream
 that waits (`later`) holds back no other. A handler that clears `out.keep_alive` ends
 the connection with a GOAWAY once its open streams are done, and at a stop each h2c
 connection gets a GOAWAY. `upgrade` answers 501 on a stream.

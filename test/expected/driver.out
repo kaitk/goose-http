@@ -117,6 +117,21 @@ content-length 0, +0, -0, then :authority and host x:443, u@x, x/y:
   RST_STREAM 13 PROTOCOL_ERROR
   RST_STREAM 15 PROTOCOL_ERROR
   RST_STREAM 17 PROTOCOL_ERROR
+a body of 65536 bytes without a content-length, gathered:
+  SETTINGS 0 4 values
+  WINDOW_UPDATE 0 +983041
+  SETTINGS 0 ACK 0 values
+  WINDOW_UPDATE 1 +40871
+  HEADERS 1 :status=200 server=goose content-type=text/plain content-length=20
+  DATA 1 20 'gathered 65536, same' END_STREAM
+a body of 65537 bytes without a content-length, gathered:
+  SETTINGS 0 4 values
+  WINDOW_UPDATE 0 +983041
+  SETTINGS 0 ACK 0 values
+  WINDOW_UPDATE 1 +40871
+  HEADERS 1 :status=413 server=goose content-length=0 END_STREAM
+  RST_STREAM 1 NO_ERROR
+  GOAWAY 0 NO_ERROR last 1
 100-continue, another expectation, and a handler that ends keep-alive:
   SETTINGS 0 4 values
   WINDOW_UPDATE 0 +983041

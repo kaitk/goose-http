@@ -1,16 +1,21 @@
 // The h2c driver, h2_answer, fed a client's bytes without a socket: the
 // preface and settings, requests whole and with bodies, a response sent in
-// pieces, a response's fields translated, flow control at a small window, a stream that waits while another
-// is answered, a begun response owed TIMEOUT, streams that wait at once, upgrade answering 501, malformed requests, a content-length and a Host
-// as HTTP/1.1 takes them, Expect, a handler
-// that ends keep-alive, the flood guards, and a request repeated. Each frame the server writes is printed, its Date left out.
+// pieces, a response's fields translated, flow control at a small window, a
+// stream that waits while another is answered, a begun response owed
+// TIMEOUT, streams that wait at once, upgrade answering 501, malformed
+// requests, a content-length and a Host as HTTP/1.1 takes them, a body
+// without a content-length gathered, Expect, a handler that ends
+// keep-alive, the flood guards, and a request repeated. Each frame the
+// server writes is printed, its Date left out.
 import std;
 import http from "../../";
 import http.hpack;
 import http.h2frame;
 import check from "../";
 
-struct St { n: i64 = 0, open: bool = false }
+struct St { n: i64 = 0, open: bool = false, gathering: bool = false, body: http::Gather = http::Gather { .. } }
+
+let GATHER_LIMIT = 65536;
 struct Conn { fd: i32 = -1, state: u8 = 0, x: http::Exchange<St> }
 
 reusable[] var spill: u8[>..] = [];
@@ -31,6 +36,15 @@ var pending: u8[>..] = [];
 var pings = 0;
 
 fn handle(ev: http::Event, st: St&, out: http::Reply) {
+    if st.gathering || ev.kind == http::REQUEST && ev.req.target == "/gather" {
+        st.gathering = true;
+        http::gather(ev, st.body, out, GATHER_LIMIT) { req, body, o =>
+            var same = true;
+            for i in body.len { if body[i] != ('a' + i % 26) as u8 { same = false; } }
+            http::respond(o, 200, "text/plain", str("gathered ", body.len, ", ", if same { "same" } else { "differs" }));
+        };
+        return;
+    }
     if ev.kind == http::CLOSED {
         print("  (handler: CLOSED)");
         return;
@@ -480,6 +494,28 @@ fn host_and_length() {
     feed(input);
 }
 
+// A body without a content-length, its length known only at its end, is
+// gathered up to the handler's limit as HTTP/1.1's chunked body is, and
+// refused with 413 past it.
+fn unknown_length() {
+    for n in [GATHER_LIMIT, GATHER_LIMIT + 1] {
+        print("a body of ", n, " bytes without a content-length, gathered:");
+        session(http::Config { .. });
+        var input: u8[>..] = [];
+        opening(input, http::H2Settings { .. });
+        request(input, 1, "POST", "/gather", "", false);
+        var body: u8[>..] = [];
+        for i in n { body.push(('a' + i % 26) as u8); }
+        var at = 0;
+        while at < n {
+            let end = min(at + 16384, n);
+            http::h2_write_data(input, 1, body[at..end], end == n);
+            at = end;
+        }
+        feed(input);
+    }
+}
+
 fn expectations() {
     print("100-continue, another expectation, and a handler that ends keep-alive:");
     session(http::Config { .. });
@@ -550,6 +586,7 @@ fn main() {
     refusals();
     field_limits();
     host_and_length();
+    unknown_length();
     expectations();
     floods();
     repeats();

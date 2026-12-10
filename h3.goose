@@ -2514,12 +2514,13 @@ fn h3_reset<S, H>(q: H3ServerOf<S>&, k: i64, code: i64) {
     q.ex[k].ended = true;
 }
 
-// The request kept while its body gathered.
+// The request kept while its body gathered. A body without a content-length
+// is chunked, as HTTP/1.1 marks a body whose length is known only at its end.
 fn h3_kept_request<S>(e: H3Ex<S>&) -> Request {
     let m = e.method_len;
     let t = m + e.target_len;
     return Request { method: e.rq[..m], target: e.rq[m..t], minor: 1, keep_alive: true,
-                     body: max(e.length, 0), fields: e.rq[t..], .. };
+                     body: max(e.length, 0), chunked: e.length < 0, fields: e.rq[t..], .. };
 }
 
 // After a call that leaves the exchange owing an answer: one that did
