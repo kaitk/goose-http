@@ -595,6 +595,17 @@ The compiler fetches it into `~/.goose/pkg/github.com/kaitk/goose-http/<12-hex
 hash>/`. Check both `goose build` and `goose run`, the second with a program that calls
 `http::serve` from `main`: TinyCC can't run one that reaches `thread_spawn`.
 
+## Continuous integration
+
+`.github/workflows/ci.yml` runs on GitHub Actions. On a push to `main`, nightly, and by
+manual dispatch (`gh workflow run CI`), it runs `scripts/test.sh` on Ubuntu 26.04,
+macOS 26 (arm64), and Windows Server 2025, then fuzzes each target in `fuzz/` for two
+minutes on Linux. The Linux runner has io_uring, so the uring loop runs on a real ring
+there, and the macOS runner has Rosetta 2, so h2spec runs there too. A pull request gets
+only `test/run_tests.py` on Linux. The runners fetch Goose through `scripts/goose.sh`,
+and cache it under a key made from that script's hash, so moving the pin needs no
+change to the workflow (2026-12-10).
+
 ## Benchmarks
 
 Benchmarks run on Linux. [bench/README.md](../bench/README.md) sets them up: the
