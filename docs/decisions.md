@@ -1610,6 +1610,25 @@ only as streams use them.
 Rejected: a listener mode or setting for it, another name a porter would learn; and
 `Upgrade: h2c` (RFC 7540 §3.2), which RFC 9113 removed.
 
+## A worker remembers the last field block it accepted
+
+Decided 2026-12-10, task 071.
+
+`parse` keeps, in a worker global (`http::fields_memo`), the last field block of up to
+256 bytes, blank line included, that it accepted, with the HTTP minor version and what
+it found: the body's length, chunked, Expect, keep-alive, and the field count. A
+request whose block starts with those bytes, at that version, ends where it did, and
+takes them, with its fields sliced from its own buffer. What `parse` checks in the
+fields depends only on their bytes, the version, and the caller's body and field
+limits, which a reuse checks again; a refused block is never kept. The request line is
+parsed every time.
+
+A global is each worker's own copy (spec §11.2), as `serve_cached`'s cache is, so the
+memo adds no field to a connection, `Reply`, or `Config`. One per worker suffices
+because a worker's clients mostly send one block, request after request.
+
+Rejected: a memo per connection, which every connection would carry.
+
 ## Not yet decided
 
 ### Compression in an optional module

@@ -17,6 +17,9 @@ Changed:
 
 - h2 copies a request body held while it gathers, or while its exchange waits, with
   `memmove`: a 4,000-byte h2c upload costs 47% fewer instructions.
+- Each worker remembers the last HTTP/1.1 field block of up to 256 bytes that `parse`
+  accepted, and a request whose block has the same bytes reuses what was found in it:
+  a keep-alive `/plaintext` request costs 28% fewer instructions, a pipelined one 47%.
 
 Fixed:
 

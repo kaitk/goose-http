@@ -182,7 +182,10 @@ and `net_strerror` gives the platform's text. A code with no Linux equivalent be
 ## The handler and its events
 
 The parser enforces CRLF, HTTP/1.1's single `Host`, the framing rules, and
-configurable head, body, and field limits. HTTP/1.1 keeps connections alive by
+configurable head, body, and field limits. Each worker remembers the last field block
+it accepted, and a request with a block of the same bytes and HTTP version reuses
+what was found in it ([decision](decisions.md#a-worker-remembers-the-last-field-block-it-accepted)).
+HTTP/1.1 keeps connections alive by
 default; HTTP/1.0 does so only when the client asks. Pipelined requests are answered
 in order, and their responses batched. `Server` and `Date` are rendered once a second
 per worker.
