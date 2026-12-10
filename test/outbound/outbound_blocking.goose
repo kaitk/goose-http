@@ -90,6 +90,7 @@ fn read_all(s: http::Socket, out: u8[>..]&) -> i64 {
 }
 
 fn main() {
+    assert(http::deadline(9223372036854775807) > 0);
     let lfd, port = listener(16);
     let t = thread_spawn(server, lfd);
 

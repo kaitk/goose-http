@@ -211,8 +211,13 @@ fn send_all(s: Socket, data: const u8[:], ms: i64) -> Error {
     return no_error();
 }
 
-// The clock's time ms milliseconds from now, or -1 for no limit.
-fn deadline(ms: i64) -> i64 { if ms < 0 { -1 } else { net_clock_ms() + ms } }
+// The clock's time ms milliseconds from now, or -1 for no limit. A huge ms
+// saturates: the sum would overflow, and a wrapped negative means no limit.
+fn deadline(ms: i64) -> i64 {
+    guard ms >= 0 else { return -1; }
+    let now = net_clock_ms();
+    return now + min(ms, 9223372036854775807 - now);
+}
 
 // Waits for s to be ready for events until the clock reaches until (-1: no
 // limit): the bits it's ready for, 0 once until has passed, or -code.
