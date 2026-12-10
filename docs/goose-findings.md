@@ -41,8 +41,9 @@ reference parameter instead, the same block writes through to the caller's value
 block's parameters can't be typed, so it can't ask for a reference either. The REST
 server met this with `json::Reader`: a loader that read each file's records with
 `json::each_element(r) { F(r); }` saw the cursor never move, and the parse failed at
-byte 1. Expected: the block's parameter binds the argument as a call to an untyped
-function parameter does, or the compiler refuses the write to a copy.
+byte 1. Expected: the compiler refuses the write to a copy. The block's parameter binds
+the argument as an untyped function parameter does, which for a fixed-size value is a
+copy from `f(x)` and a reference only from `f(&x)` (spec §3.8, §7.1).
 
     struct Cursor { pos: i64 }
 
