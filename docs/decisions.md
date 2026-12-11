@@ -1301,6 +1301,43 @@ as above against the 128 KB limit alone: h2 271.2 K to 273.7 K against 265.3 K t
 TLS 153.9 K to 154.2 K against 151.1 K to 151.9 K, at 96.0 K to 96.4 K against 97.7 K
 to 98.3 K.
 
+On Linux, an inotify watch stands in for the stats (2026-12-11, on the branch
+`enkidu-inotify`, not on `main`). Each worker that calls `serve_cached` has an inotify
+instance of its own (`net_file_changes` and `net_file_watch` in `shim/net.c`), which
+watches each file the cache has stated, and every directory on the way to it from `/` or
+the working directory, for entries made, removed, renamed, or changed in attributes,
+and the file for writes and attribute changes. `file_stat` keeps what the last stat of a
+path found, and each request first reads the instance without blocking: any change
+makes every kept answer stale, and the request stats again. The kernel queues the
+change before the write or rename returns, and the request that follows it is
+received after that, so the next response after a change carries the new bytes, as
+with a stat a request. A request costs one `read` that finds nothing in place of two
+stats with their path walks. The worker stops watching, and stats each request as
+before, where a path runs through a symbolic link, whose target's directories would go
+unwatched, lies on a filesystem whose changes the kernel may not see (anything but
+ext2-4, XFS, Btrfs, tmpfs, overlayfs, F2FS, and ZFS: NFS, 9P, FUSE, and WSL's `/mnt/c`
+among them), or where the watches or instances run out (`fs.inotify.max_user_watches`,
+`max_user_instances`, 128 by default, one a worker). macOS and Windows stat as before.
+What a watch misses and a stat sees: a write through `mmap`, which inotify doesn't
+report, and a filesystem mounted over a directory on the way. A rewrite in place
+within one tick of the file system's clock, which a stat misses, is seen. valk's
+static files (`lib/src/http/file-cache.valk`, valk 0.10.8 on) keep one inotify instance
+for the server and a generation the workers compare, which a watcher coroutine moves
+on: a request that arrives before it runs is served stale, and symbolic links turn its
+watch off too.
+
+Measured on Enkidu (AMD Zen, 16 logical CPUs, WSL2, Ubuntu 26.04) with the server above
+(`examples/h3` with `/static/` through `serve_cached`, 1 MiB budget, 4 workers on
+io_uring on CPUs 0-3) and h2load in Docker on CPUs 4-15 as HttpArena runs it, 8 s after
+a 3 s warm-up, 5 rounds alternating `main` (0dd5671b), the watch, and valk 0.10.8 (its
+HttpArena entry, run natively on CPUs 0-3): static-h2 (`-c 256 -m 32 -t 4`) answered
+196.3 K to 202.9 K requests a second against 167.6 K to 178.1 K, and valk 176.2 K to
+191.9 K, at 58.1 K server cycles a request against 69.7 K and 1.04 syscalls against
+1.79 (valk 60.0 K, 0.72); static-h3 (`-c 64 -m 64`) 88.2 K to 91.8 K against 83.5 K to
+88.7 K, ahead in every round, and valk 104.4 K to 108.6 K, at 135.7 K cycles a request
+against 139.3 K (valk 81.9 K). The first round of goose-http's h2 runs, cold, is left out
+of their ranges: 173.6 K with the watch, 130.6 K without.
+
 Costs: each worker holds its own copy, since workers share nothing. HttpArena's
 requests reach 19 files, 258 KB, so 16.5 MB at 64 workers, and its entry's budget of
 1 MiB bounds that at 64 MiB. A stat per file tried still costs a path walk: 2 a

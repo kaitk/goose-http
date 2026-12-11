@@ -236,7 +236,9 @@ releases it at `CLOSED`.
 
 `http::serve_cached` keeps files of up to 128 KB (64 KB over plain HTTP/1.1, where the
 loop sends larger files without a copy) in the worker's memory, within a budget
-the program gives, and checks each against the disk with a stat per request
+the program gives, and checks each against the disk with a stat per request; on Linux,
+a worker's inotify watch stands in for the stats until a file or a directory on its way
+changes
 ([decision](decisions.md#a-program-can-keep-small-files-in-a-workers-cache-that-follows-the-disk)).
 
 Precompressed files need no codec. Dynamic gzip, deflate, and zstd come from the

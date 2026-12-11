@@ -37,3 +37,12 @@ workers on io_uring on CPUs 0-3, and h2load on CPUs 4-15 with HttpArena's
 - [ ] The stats: 23% of the server's cycles on static-h2 after the 128 KB limit.
   Freshness rules out stating less often than once per request (per-pass or
   per-millisecond memos), so what stays open is how to make each stat cheaper.
+  On the branch `enkidu-inotify` (2026-12-11), a worker's inotify watch stands in for
+  the stats on Linux, with one `read` a request that finds nothing: static-h2 answers
+  15% more requests a second on Enkidu (196.3 K to 202.9 K against 167.6 K to 178.1 K,
+  58.1 K cycles a request against 69.7 K), ahead of valk's 176.2 K to 191.9 K, and
+  static-h3 5% more (88.2 K to 91.8 K against 83.5 K to 88.7 K), where valk answers
+  104.4 K to 108.6 K
+  ([decision](../docs/decisions.md#a-program-can-keep-small-files-in-a-workers-cache-that-follows-the-disk)).
+  `test/http/file_watch` checks an edit in place, a replacement by rename, a delete, a
+  copy's edit and delete, and a directory renamed away. Merging waits for a decision.
