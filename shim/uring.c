@@ -122,6 +122,10 @@ struct ur_arm {
    rate, and at 64 KB nothing (task 021); HttpArena's async lost 17% (task
    075). */
 #define UR_INLINE 65536
+/* After a wait that brought at most this many completions, a send of any
+   size that finds nothing queued goes out inline: a pass that small has
+   little to batch. */
+#define UR_SPARSE 4
 struct ur_send {
     struct ur_send *next;   /* behind it on its fd, or on a free list */
     uint64_t tag;
@@ -244,6 +248,7 @@ struct ur {
     /* Sends ur_send finished itself, for the next ur_wait to report. */
     ur_completion *sent;
     int32_t nsent, capsent;
+    int sparse;             /* the last ur_wait brought at most UR_SPARSE completions */
     /* The waker (ur_waker), its eventfd, and its completions' tag. */
     int64_t waker;
     int32_t wfd;
@@ -628,7 +633,7 @@ int32_t ur_send(int64_t h, int32_t fd, uint64_t tag, ur_bytes data) {
     uint32_t pre = 0;
     /* send(2) needs a descriptor in the process's table, which a direct
        one isn't. */
-    if (!f->head && data.len >= UR_INLINE && !UR_FD_DIRECT(fd)) {
+    if (!f->head && (data.len >= UR_INLINE || u->sparse) && !UR_FD_DIRECT(fd)) {
         /* The completion's slot comes first: once every byte has gone out,
            the send can't fail. */
         if (u->nsent == u->capsent) {
@@ -1278,7 +1283,10 @@ int32_t ur_wait(int64_t h, ur_completions out, int32_t timeout_us, int32_t batch
             if (left_us == 0) goto take;
         }
     }
-    if (busy) {
+    if (busy && io_uring_sq_ready(ring) == 0 && u->nrs == 1) {
+        /* Only sends finished inline to report: no enter. */
+        r = 0;
+    } else if (busy) {
         r = io_uring_submit_and_get_events(ring);
     } else if (left_us < 0) {
         r = io_uring_submit_and_wait(ring, 1);
@@ -1300,6 +1308,7 @@ take:;
         if (i > 0 && !busy) io_uring_get_events(&u->rs[i].ring);
         n = ur_reap(u, i, out, n);
     }
+    u->sparse = n <= UR_SPARSE;
     return n;
 }
 
