@@ -41,7 +41,9 @@ fn main() {
     get("a", a, "");
     get("a, again", a, "");
 
-    // The same length, in place: the same inode.
+    // The same length, in place: the same inode. Where nothing watches, a stat sees
+    // it only once the modification time has moved on a clock tick.
+    if !file_exists("/proc/version") { sleep_ms(50); }
     assert(write_file(a, "abcde"));
     get("a, edited in place", a, "");
     get("a, again", a, "");
