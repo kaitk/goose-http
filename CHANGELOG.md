@@ -2,7 +2,11 @@
 
 What each tag adds. Each release names the Goose compiler it was built and tested with.
 
-## Unreleased
+## v0.6.1 (2026-12-11)
+
+h2 and HTTP/3 trailers, h2c on HTTP/1.1 ports, and `later` waits to the microsecond.
+Goose `v2026.6`, goose-hash `v0.0.5`, goose-tls `v0.0.8`, and goose-compress `v0.1.5`.
+No breaking changes.
 
 Added:
 
@@ -15,6 +19,8 @@ Added:
 
 Changed:
 
+- goose-tls `v0.0.8`, from `v0.0.7`: a QUIC call on a connection whose `quic_accept`
+  failed fails rather than crashes, and a QUIC key update that fails drops both keys.
 - h2 copies a request body held while it gathers, or while its exchange waits, with
   `memmove`: a 4,000-byte h2c upload costs 47% fewer instructions.
 - Each worker remembers the last HTTP/1.1 field block of up to 256 bytes that `parse`
