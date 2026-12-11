@@ -27,7 +27,14 @@ image=crossbario/autobahn-testsuite@sha256:519915fb568b04c9383f70a1c405ae3ff44ab
 cases=${CASES:-'["*"]'}
 dir=$root/build/autobahn
 case $(uname -s) in
-Linux) host=127.0.0.1 network="--network host" ;;
+Linux)
+    host=127.0.0.1 network="--network host"
+    # Docker Desktop's host network is its VM's, so on WSL the server is at
+    # WSL's own address.
+    if docker info --format '{{.OperatingSystem}}' | grep -q 'Docker Desktop'; then
+        host=$(hostname -I | cut -d' ' -f1)
+    fi
+    ;;
 *) host=host.docker.internal network= ;;
 esac
 mkdir -p "$dir/reports"
