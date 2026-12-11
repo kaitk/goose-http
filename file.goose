@@ -240,6 +240,11 @@ reusable[] var file_bytes: u8[>..] = [];
 var file_cached: CachedFile[>..] = [];
 var file_by_path: dictionary<u64, i32>;
 var file_held: i64 = 0;
+// What send_file reads a piece into: apart from the write buffer, which
+// can't shrink back past a failed read, since out holds slices of bytes, as
+// common, that for all the checker knows point into it (spec §5.1); and
+// the worker's own, so a read needs no buffer zeroed first.
+var file_piece: u8[FILE_PIECE] = [0; FILE_PIECE];
 
 inline fn copy_bit(ext: const u8[:]) -> i64 { if ext == ".br" { 1 } else if ext == ".zst" { 2 } else { 4 } }
 
@@ -373,11 +378,7 @@ fn send_file(out: Reply, b: FileBody&) -> bool {
         return false;
     }
     let n = if left >= 0 { min(min(b.left, FILE_PIECE), left) } else { min(b.left, FILE_PIECE) };
-    // Read apart from the write buffer, which can't shrink back past a failed
-    // read: out holds slices of bytes, as common, that for all the checker
-    // knows point into it (spec §5.1).
-    var piece: u8[>..] = [];
-    push_n(piece, 0, n);
+    let piece = file_piece[..n];
     guard n > 0 && net_file_read(b.fd, piece, b.off) == n else {
         s.open = false;
         out.keep_alive = false;
