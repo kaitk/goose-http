@@ -630,14 +630,18 @@ var h3stopping: bool = false;
 var h3fds: i32[..MAX_LISTENERS + 1] = [];
 // The most connections, as Config.max_conns.
 var h3max_conns: i64 = 0;
-// The last response head h3_head_block encoded, as the handler wrote it, and
-// its field section: a route's heads repeat within a second, and the
-// Huffman coding of their values is most of the encoding's cost.
+// The last H3_MEMOS response heads h3_head_block encoded, as the handler
+// wrote them, and their field sections, which name the static table alone,
+// so any connection may take them: a route's heads repeat within a second,
+// and the Huffman coding of their values is most of the encoding's cost.
+// Enough for a page's files taken in turn; the oldest goes first.
 let H3_MEMO = 512;
-var h3memo_head: u8[H3_MEMO] = [0; H3_MEMO];
-var h3memo_head_len: i64 = 0;
-var h3memo_block: u8[H3_MEMO] = [0; H3_MEMO];
-var h3memo_block_len: i64 = 0;
+let H3_MEMOS = 32;
+var h3memo_head: u8[H3_MEMOS * H3_MEMO] = [0; H3_MEMOS * H3_MEMO];
+var h3memo_head_len: i64[H3_MEMOS] = [0; H3_MEMOS];
+var h3memo_block: u8[H3_MEMOS * H3_MEMO] = [0; H3_MEMOS * H3_MEMO];
+var h3memo_block_len: i64[H3_MEMOS] = [0; H3_MEMOS];
+var h3memo_next: i64 = 0;
 
 // The keys its UDP sockets are armed with, below the listeners' tags on
 // either loop, and above any later's key (later_n).
@@ -2350,13 +2354,22 @@ fn h3_head_block(fb: u8[>..]&, text: u8[:]) -> i64 {
     }
     let size = at;
     let memo = size <= H3_MEMO;
-    if memo && size == h3memo_head_len && text[..size] == h3memo_head[..size] {
-        fb.append(h3memo_block[..h3memo_block_len]);
-        return size;
+    if memo {
+        for k in H3_MEMOS {
+            let m = k * H3_MEMO;
+            if size == h3memo_head_len[k] && text[..size] == h3memo_head[m..m + size] {
+                fb.append(h3memo_block[m..m + h3memo_block_len[k]]);
+                return size;
+            }
+        }
     }
+    let slot = h3memo_next;
+    let m = slot * H3_MEMO;
     // Before the names are lowercased in text.
-    if memo { h3memo_head[..size].move_from(text[..size]); }
-    h3memo_head_len = 0;
+    if memo {
+        h3memo_head[m..m + size].move_from(text[..size]);
+        h3memo_head_len[slot] = 0;
+    }
     let base = fb.len;
     qpack_begin(fb);
     let line = if line_end > 0 { text[..line_end] } else { text[..0] };
@@ -2371,9 +2384,10 @@ fn h3_head_block(fb: u8[>..]&, text: u8[:]) -> i64 {
     h3_field_lines(fb, text, line.len + 2, size);
     let n = fb.len - base;
     if memo && n <= H3_MEMO {
-        h3memo_block[..n].move_from(fb[base..]);
-        h3memo_block_len = n;
-        h3memo_head_len = size;
+        h3memo_block[m..m + n].move_from(fb[base..]);
+        h3memo_block_len[slot] = n;
+        h3memo_head_len[slot] = size;
+        h3memo_next = (slot + 1) % H3_MEMOS;
     }
     return size;
 }

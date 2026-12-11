@@ -1,0 +1,13 @@
+20 heads, first: 0 kept, 20 encoded
+the 20 again: 20 kept, 0 encoded
+the 20 again: 20 kept, 0 encoded
+12 more, filling the memo: 0 kept, 12 encoded
+the 32 again: 32 kept, 0 encoded
+one more, past the memo: 0 kept, 1 encoded
+the first, pushed out by it: 0 kept, 1 encoded
+the second, pushed out by the first: 0 kept, 1 encoded
+the fourth, still kept: 1 kept, 0 encoded
+a head too long to keep: encoded
+a head too long to keep: encoded
+a head not yet whole: -1, 0 bytes
+the fourth again: 1 kept, 0 encoded
