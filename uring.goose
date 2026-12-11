@@ -70,6 +70,7 @@ fn serve<S, H>(cfg: Config, fresh: S) -> Error {
 // ring, in order with the connection's other sends.
 fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     net_worker_start();
+    defer net_file_unwatch();
     guard is_field_value(cfg.server) else { return Error { call: "server", code: EINVAL }; }
     guard cfg.listeners.len == 0 || !starts_with(cfg.address, "unix:") else {
         return Error { call: "listeners", code: EINVAL };

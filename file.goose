@@ -55,9 +55,11 @@ extern fn net_file_stat(path: const u8[:], info: i64[:]) -> i64;
 extern fn net_file_read(fd: i64, buf: u8[:], off: i64) -> i64;
 extern fn net_file_close(fd: i64);
 // The calling thread's watch of files, for file_stat: Linux's inotify, and -1
-// elsewhere. The C keeps the thread's inotify descriptor.
+// elsewhere. The C keeps the thread's inotify descriptor, until the loop
+// returns and closes it with net_file_unwatch.
 extern fn net_file_changes() -> i64;
 extern fn net_file_watch(path: const u8[:]) -> i64;
+extern fn net_file_unwatch();
 // Sends up to len bytes of file fd from off on socket s: the bytes sent, 0 at
 // the file's end, or -code: EBADF for fd -1, and ENOSYS on Windows, where
 // serve_epoll doesn't run.

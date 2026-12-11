@@ -874,6 +874,14 @@ static int64_t file_watch_off(void) {
     return -1;
 }
 
+/* Closes the calling thread's instance, and has its next net_file_changes
+   open another. A loop calls it as it returns: a thread outlives the loop,
+   or ends without closing it. */
+void net_file_unwatch(void) {
+    if (file_watch_fd >= 0) close(file_watch_fd);
+    file_watch_fd = -2;
+}
+
 /* Whether what this thread watches may have changed since its last call: 1
    where a change came, and on its first call, 0 where none did, and -1 where
    the thread doesn't watch, from then on. Reads the changes: which file

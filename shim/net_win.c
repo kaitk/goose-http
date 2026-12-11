@@ -634,6 +634,7 @@ int64_t net_file_watch(net_bytes path) {
     (void)path;
     return -1;
 }
+void net_file_unwatch(void) {}
 
 /* Reads buf.len bytes of the file at off into buf, fewer only at the file's
    end. Returns how many, or -code. The handle isn't opened for overlapped

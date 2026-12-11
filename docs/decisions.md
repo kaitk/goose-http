@@ -1320,6 +1320,9 @@ own since a container may bind-mount one file from such a filesystem into a loca
 tree; where a directory on the way can't be read, which `inotify_add_watch` needs, or
 is removed between the stat and the watch; or where the watches or instances run out
 (`fs.inotify.max_user_watches`, `max_user_instances`, 128 by default, one a worker).
+A loop closes its worker's instance as it returns (`net_file_unwatch`, 2026-12-11), so
+a program that stops its loops with `http::stop()` and runs them again doesn't keep
+an instance a worker for each run, until the instances run out.
 macOS and Windows stat as before. The stats ask with `statx`'s `AT_STATX_FORCE_SYNC`,
 so that on NFS or CIFS they go to the server rather than answer from attributes the
 client cached for up to a minute; local filesystems ignore the flag. What a watch
