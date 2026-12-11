@@ -107,7 +107,9 @@ into its own buffers, and the loop copies receives out of provided buffers, beca
 an `extern fn` cannot retain a Goose argument (§7.10). A send of at least 64 KB with
 nothing queued on its socket first tries synchronous `send(2)`; only unsent bytes
 need a retained copy. Smaller sends stay asynchronous because a syscall per response
-cost small REST responses throughput.
+cost small REST responses throughput. Sent inline at every size, HttpArena's baseline,
+async, and echo-ws lost 16-18% on 2026-12-11, and latency-1m's CPU per request didn't
+fall (task 075).
 
 ## Files of 64 KB or more go to the loop
 

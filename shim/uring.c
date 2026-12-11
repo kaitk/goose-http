@@ -119,7 +119,8 @@ struct ur_arm {
 #define UR_KEEP (4u << 20)
 /* Below this, a syscall per send costs more than the copy it saves: sent
    inline at every size, tier B's responses of 0.3-13 KB lost 6-10% of their
-   rate, and at 64 KB nothing (task 021). */
+   rate, and at 64 KB nothing (task 021); HttpArena's async lost 17% (task
+   075). */
 #define UR_INLINE 65536
 struct ur_send {
     struct ur_send *next;   /* behind it on its fd, or on a free list */
