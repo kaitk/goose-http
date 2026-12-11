@@ -96,8 +96,9 @@ extern fn ring_disarm(r: i64, key: u64, mask: u64) = "ur_disarm";
 // completion port's memory: it completes the cancels of closed sockets'
 // requests later (shim/iocp.c).
 extern fn ring_destroy(r: i64) = "ur_destroy";
-// Submits what's queued, waits up to timeout_ms (-1: no limit) for a
-// completion, and writes up to out.len completions into out. On io_uring,
-// batch_us above 0 first waits up to that long, within timeout_ms, for
-// out.len completions (Config.ring_batch_us).
-extern fn ring_wait(r: i64, out: Completion[:], timeout_ms: i32, batch_us: i32) -> i32 = "ur_wait";
+// Submits what's queued, waits up to timeout_us (-1: no limit) for a
+// completion, and writes up to out.len completions into out. io_uring waits
+// to the microsecond, and the emulation and IOCP round up to milliseconds.
+// On io_uring, batch_us above 0 first waits up to that long, within
+// timeout_us, for out.len completions (Config.ring_batch_us).
+extern fn ring_wait(r: i64, out: Completion[:], timeout_us: i32, batch_us: i32) -> i32 = "ur_wait";

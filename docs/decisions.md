@@ -1076,7 +1076,8 @@ anyway.
 Rejected: a second, precise clock for the timers alone, beside the coarse one for
 deadlines, which would read two clocks a pass to save 17 ns; and nanosecond waits
 (`epoll_pwait2`, as viltrum v1.5.1 uses), which help only deadlines finer than a
-millisecond, and `later` takes milliseconds.
+millisecond, and `later` takes milliseconds. Waits finer than a millisecond were
+taken up on 2026-12-11, below: whole milliseconds made waits end in waves.
 
 Since 2026-12-10 a wait's timer is armed from a reading of the clock taken as the
 handler returns, plus one millisecond, not from the pass's reading: that one is older
@@ -1094,6 +1095,31 @@ and from 154,000 to 150,000. HttpArena's async profile on the same machine (32,0
 connections, 4 CPUs, three alternating rounds of one run) gave 223,000 to 234,000
 requests a second after, against 233,000 to 249,000 before. On Windows, whose tick
 advances every 15.6 ms, a wait can still end early.
+
+Since 2026-12-11 a wait's timer counts microseconds of std's `clock_ns`, armed at the
+reading as the handler returns plus the wait and one microsecond, and falls due by a
+reading taken after the pass's events. The loop's wait for the next timer is worked
+out from a fresh reading too, and io_uring waits for it to the microsecond
+(`ring_wait` takes microseconds); epoll, the emulated ring, and IOCP round it up to a
+millisecond. The loops' other deadlines keep `net_clock_ms`. Whole milliseconds cost
+more than their rounding: a wait ended up to a millisecond past its time, plus the
+pass's work before the loop slept, so the waits of requests that came in over a few
+milliseconds ended in the same pass, and their responses went out together, as one
+submission of a few hundred sends on io_uring. The requests those brought back came
+in together and waited together again: on io_uring the waves held 200 to 230
+responses, and a response waited 3 ms on average from its TIMEOUT to its send's
+completion. Counted to the microsecond, the waits end in the order their requests came
+in, and the waves break up. A pass with timers armed reads the clock once more, about
+20 ns, and none without. On the Ryzen 7 5800X3D (WSL2, kernel 6.18.58.1), the server
+with 4 workers on CPUs 0-3, wrk on 4-15 with 8 threads and 2,000 connections on
+`/delay/10`, two alternating 10 s runs each: io_uring's mean latency went from 14.9 ms
+to 11.0 ms (p50 14.8 to 10.4, p99 20.0 to 14.2-16.1), its rate from 132,500 to
+180,800 a second; epoll's from 13.1 to 12.2 ms, and from 150,900 to 162,200.
+HttpArena's async profile (Plod's entry, 32,000 connections, server on CPUs 0-3,
+gcannon on 4-15 with 4 threads, the VM's port range at 1024-65535, `RUNS=3`) went
+from 193,500-195,400 requests a second, p99 187-198 ms, to 262,200-274,800, p99
+135-148 ms, at the same 355-367% server CPU. `bench/gate.sh` counts the same
+instructions within 0.32%.
 
 ## 64 provided buffers a ring
 

@@ -27,11 +27,16 @@ Changed:
 - `http::serve_cached` doesn't look again for a `.br`, `.zst`, or `.gz` copy found
   missing until its original changes, which saves a stat or two a request for files
   without copies: h2 answers 2% more requests a second on HttpArena's static files.
+- A `later` wait's timer counts microseconds, and the io_uring loop waits for the next
+  one to the microsecond, where both counted whole milliseconds and many waits ended
+  together, late: on `/delay/10` at 2,000 connections, io_uring answers at a mean of
+  11.0 ms against 14.9 ms, and 36% more requests a second; HttpArena's async profile
+  serves 38% more ([decisions](docs/decisions.md#timers-fall-due-by-the-precise-monotonic-clock)).
 
 Fixed:
 
 - A `later` wait never ends before its time on Linux and macOS: its timer counts from
-  when the handler returns, plus a millisecond. It counted from the loop pass's start,
+  when the handler returns. It counted from the loop pass's start,
   so on a busy worker most waits ended up to a millisecond early
   ([decisions](docs/decisions.md#timers-fall-due-by-the-precise-monotonic-clock)).
 - A QUIC packet without frames closes the connection with `PROTOCOL_VIOLATION`. It was

@@ -624,13 +624,13 @@ static void rp_work(struct rp *u, rp_completions out, int32_t *n) {
     u->nready = 0;
 }
 
-/* Makes what's queued, collects events, waiting up to timeout_ms (-1: no
-   limit) only if that made no completion, and writes up to out.len
-   completions into out. Events are collected on every call: a few busy
-   connections that always make completions would otherwise keep the ones
-   waiting for an edge from ever seeing it. batch_us is io_uring's; the
-   emulation takes what epoll has. */
-int32_t RP(wait)(int64_t h, rp_completions out, int32_t timeout_ms, int32_t batch_us) {
+/* Makes what's queued, collects events, waiting up to timeout_us (-1: no
+   limit), rounded up to whole milliseconds, only if that made no
+   completion, and writes up to out.len completions into out. Events are
+   collected on every call: a few busy connections that always make
+   completions would otherwise keep the ones waiting for an edge from ever
+   seeing it. batch_us is io_uring's; the emulation takes what epoll has. */
+int32_t RP(wait)(int64_t h, rp_completions out, int32_t timeout_us, int32_t batch_us) {
     (void)batch_us;
     struct rp *u = (struct rp *)(intptr_t)h;
     if (u->err) return u->err;
@@ -641,7 +641,7 @@ int32_t RP(wait)(int64_t h, rp_completions out, int32_t timeout_ms, int32_t batc
     rp_work(u, out, &n);
     rp_event evs[256];
     rp_events in = { evs, 256 };
-    int32_t got = net_epoll_wait(u->ep, in, n > 0 ? 0 : timeout_ms);
+    int32_t got = net_epoll_wait(u->ep, in, n > 0 ? 0 : timeout_us < 0 ? -1 : (timeout_us + 999) / 1000);
     if (got < 0) return got;
     for (int32_t i = 0; i < got; i++) {
         if (evs[i].tag > RP_WAKER) {

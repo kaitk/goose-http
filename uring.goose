@@ -780,9 +780,9 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             // A wait ends within a second, for the sweep and a stopped
             // accept's retry, or at the next timer; the waker ends it for
             // mail and a stop.
-            var timeout: i32 = if overdue.len > 0 || woken_n > 0 { 0 } else { wait_for(timers, now) };
-            if h3_serves(tls) { timeout = h3_wait(tls, now, timeout); }
-            let n = ring_wait(r, done, timeout, cfg.ring_batch_us);
+            var timeout = if overdue.len > 0 || woken_n > 0 { 0 } else { wait_for(timers) };
+            if h3_serves(tls) { timeout = min(timeout, h3_wait(tls, now, 1000) as i64 * 1000); }
+            let n = ring_wait(r, done, timeout as i32, cfg.ring_batch_us);
             if n == -EINTR { continue; }
             guard n >= 0 else { return Error { call: "wait", code: -n }; }
             now = net_clock_ms();
@@ -830,7 +830,7 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
                 if ok { touch(c); } else { close_conn(i); }
             }
             if h3_serves(tls) { h3_tick(tls, cfg, fresh, common, now, H); }
-            if waiting { expire(timers, now) { key => timed_out(key, true); }; }
+            if waiting && timers.count > 0 { expire(timers, timer_clock()) { key => timed_out(key, true); }; }
             // With or without a box: without one, every later is owed its TIMEOUT.
             let owed = overdue.len;
             for k in owed { timed_out(overdue[k], false); }

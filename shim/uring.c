@@ -285,7 +285,7 @@ void urp_cancel(int64_t h, uint64_t tag);
 void urp_close(int64_t h, int32_t fd, uint64_t tag, uint8_t reading);
 void urp_take(int64_t h, int32_t buf, int64_t off, ur_bytes dst);
 void urp_give(int64_t h, int32_t buf);
-int32_t urp_wait(int64_t h, ur_completions out, int32_t timeout_ms, int32_t batch_us);
+int32_t urp_wait(int64_t h, ur_completions out, int32_t timeout_us, int32_t batch_us);
 void urp_destroy(int64_t h);
 int64_t urp_waker(int64_t h, uint64_t tag);
 int32_t urp_listeners(void);
@@ -1236,18 +1236,18 @@ static int32_t ur_reap(struct ur *u, int32_t ri, ur_completions out, int32_t n) 
     return n;
 }
 
-/* Submits what's queued, waits up to timeout_ms (-1: no limit) for at least
+/* Submits what's queued, waits up to timeout_us (-1: no limit) for at least
    one completion, and writes up to out.len of them into out. Leaves any
    others for the next call. With batch_us above 0, a wait that may block
    first waits for out.len completions, up to batch_us and never past
-   timeout_ms, and only with none by then for the first as before: one wake
+   timeout_us, and only with none by then for the first as before: one wake
    for many completions under load, two enters when idle. Linux 6.12's
    min_wait does it in one, but the kernels this serves include 6.8.
    Extra rings submit first and collect without waiting: one with
    completions already keeps ring 0 from blocking, and one that gets work
    while ring 0 blocks wakes it through their eventfd. */
-int32_t ur_wait(int64_t h, ur_completions out, int32_t timeout_ms, int32_t batch_us) {
-    if (UR_EMULATED(h)) return urp_wait(UR_POLL(h), out, timeout_ms, batch_us);
+int32_t ur_wait(int64_t h, ur_completions out, int32_t timeout_us, int32_t batch_us) {
+    if (UR_EMULATED(h)) return urp_wait(UR_POLL(h), out, timeout_us, batch_us);
     struct ur *u = (struct ur *)(intptr_t)h;
     int busy = u->nsent > 0;
     for (int32_t i = 0; i < u->nrs; i++) {
@@ -1265,7 +1265,7 @@ int32_t ur_wait(int64_t h, ur_completions out, int32_t timeout_ms, int32_t batch
     struct io_uring *ring = &u->rs[0].ring;
     struct io_uring_cqe *cqe;
     int r;
-    long long left_us = timeout_ms < 0 ? -1 : (long long)timeout_ms * 1000;
+    long long left_us = timeout_us;
     if (!busy && batch_us > 0 && left_us != 0) {
         long long us = left_us > 0 && left_us < batch_us ? left_us : batch_us;
         struct __kernel_timespec ts = { us / 1000000, (us % 1000000) * 1000 };
@@ -1274,16 +1274,15 @@ int32_t ur_wait(int64_t h, ur_completions out, int32_t timeout_ms, int32_t batch
         if (io_uring_cq_ready(ring) > 0) goto take;
         if (left_us > 0) {
             left_us -= us;
-            timeout_ms = (int32_t)((left_us + 999) / 1000);
             if (left_us == 0) goto take;
         }
     }
     if (busy) {
         r = io_uring_submit_and_get_events(ring);
-    } else if (timeout_ms < 0) {
+    } else if (left_us < 0) {
         r = io_uring_submit_and_wait(ring, 1);
     } else {
-        struct __kernel_timespec ts = { timeout_ms / 1000, (long long)(timeout_ms % 1000) * 1000000 };
+        struct __kernel_timespec ts = { left_us / 1000000, (left_us % 1000000) * 1000 };
         r = io_uring_submit_and_wait_timeout(ring, &cqe, 1, &ts, NULL);
     }
     if (r < 0 && r != -ETIME) return r;

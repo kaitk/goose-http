@@ -494,17 +494,22 @@ fn start_wait(c, timers: Timers&) -> bool {
     s.rearm = false;
     cancel(timers, c.x.timer);
     // The clock is read now, not at the pass's start, and counts whole
-    // milliseconds down: the extra one keeps the wait from ending early.
-    c.x.timer = arm(timers, s.later.key, net_clock_ms() + 1 + s.wait_ms);
+    // microseconds down: the extra one keeps the wait from ending early.
+    c.x.timer = arm(timers, s.later.key, timer_clock() + 1 + s.wait_ms * 1000);
     return c.x.timer.slot < 0;
 }
 
-// The wait for the loop's next pass: up to a second, and no later than the
-// next timer.
-fn wait_for(timers: const Timers&, now: i64) -> i32 {
+// The clock the waits' timers fall due by: the precise monotonic one, in
+// microseconds.
+fn timer_clock() -> i64 { clock_ns() / 1000 }
+
+// The wait for the loop's next pass, in microseconds: up to a second, and no
+// later than the next timer, by the clock read now, so that the pass's work
+// so far doesn't make the wait overshoot.
+fn wait_for(timers: const Timers&) -> i64 {
     let due, any = next_due(timers);
-    guard any else { return 1000; }
-    return min(max(due - now, 0), 1000) as i32;
+    guard any else { return 1000000; }
+    return min(max(due - timer_clock(), 0), 1000000);
 }
 
 // A request whose exchange outlasts the handler's REQUEST call: what of its

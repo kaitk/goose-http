@@ -895,12 +895,13 @@ static int ur_finish(struct ur *u, struct ur_req *q, int from_port, ur_completio
                                 : from_port ? -UR_ECANCELED : q->res, c);
 }
 
-/* Waits up to timeout_ms (-1: no limit) for completions, and writes up to
-   out.len of them into out. Requests that failed when posted come first.
-   Each completion the port gives makes at most one in out, and some make
-   none: a short send posted again, or a receive that found no data.
-   batch_us is io_uring's; the port gives what it has. */
-int32_t ur_wait(int64_t h, ur_completions out, int32_t timeout_ms, int32_t batch_us) {
+/* Waits up to timeout_us (-1: no limit), rounded up to whole milliseconds,
+   for completions, and writes up to out.len of them into out. Requests that
+   failed when posted come first. Each completion the port gives makes at
+   most one in out, and some make none: a short send posted again, or a
+   receive that found no data. batch_us is io_uring's; the port gives what
+   it has. */
+int32_t ur_wait(int64_t h, ur_completions out, int32_t timeout_us, int32_t batch_us) {
     (void)batch_us;
     struct ur *u = (struct ur *)(intptr_t)h;
     if (u->err) return u->err;
@@ -914,7 +915,7 @@ int32_t ur_wait(int64_t h, ur_completions out, int32_t timeout_ms, int32_t batch
     if (n == out.len) return n;
     OVERLAPPED_ENTRY ents[UR_MAX_EVENTS];
     ULONG want = out.len - n < UR_MAX_EVENTS ? (ULONG)(out.len - n) : UR_MAX_EVENTS, got = 0;
-    DWORD wait = n > 0 || u->ready ? 0 : timeout_ms < 0 ? INFINITE : (DWORD)timeout_ms;
+    DWORD wait = n > 0 || u->ready ? 0 : timeout_us < 0 ? INFINITE : (DWORD)((timeout_us + 999) / 1000);
     if (!GetQueuedCompletionStatusEx(u->port, ents, want, &got, wait, FALSE)) {
         DWORD err = GetLastError();
         if (err != WAIT_TIMEOUT) return n > 0 ? n : -net_win_err((int)err);
