@@ -1330,6 +1330,12 @@ for the server and a generation the workers compare, which a watcher coroutine m
 on: a request that arrives before it runs is served stale, and symbolic links turn its
 watch off too.
 
+Overlayfs stays on the list (2026-12-11). Files served from a container image lie on
+overlayfs, so leaving it off would bring back the stats a request in containers. A
+change made through the overlay is reported. A change to its lower layers under a
+live mount isn't, but the kernel's documentation calls the overlay's behavior after
+one undefined anyway.
+
 Measured on Enkidu (AMD Zen, 16 logical CPUs, WSL2, Ubuntu 26.04) with the server above
 (`examples/h3` with `/static/` through `serve_cached`, 1 MiB budget, 4 workers on
 io_uring on CPUs 0-3) and h2load in Docker on CPUs 4-15 as HttpArena runs it, 8 s after
