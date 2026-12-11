@@ -2043,6 +2043,11 @@ fn h3_packet_out(h3tx: u8[>..]&, h3refs_now: H3Ref[>..]&, ci: i64, s: i64, room:
             }
             while c.sending.len > w { c.sending.pop(); }
         }
+        // A packet a few bytes short with more to send goes full, so that
+        // the flush's datagrams stay one GSO run, which a shorter one ends.
+        if c.sending.len > 0 && h3tx.len < eliciting_end && eliciting_end - h3tx.len < 32 {
+            while h3tx.len < eliciting_end { h3tx.push(QF_PADDING); }
+        }
     }
     var eliciting = h3tx.len > ack_end;
     if !eliciting && sp.probes > 0 && h3tx.len < end {
