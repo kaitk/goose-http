@@ -1340,7 +1340,10 @@ HttpArena entry, run natively on CPUs 0-3): static-h2 (`-c 256 -m 32 -t 4`) answ
 1.79 (valk 60.0 K, 0.72); static-h3 (`-c 64 -m 64`) 88.2 K to 91.8 K against 83.5 K to
 88.7 K, ahead in every round, and valk 104.4 K to 108.6 K, at 135.7 K cycles a request
 against 139.3 K (valk 81.9 K). The first round of goose-http's h2 runs, cold, is left out
-of their ranges: 173.6 K with the watch, 130.6 K without.
+of their ranges: 173.6 K with the watch, 130.6 K without. Rechecked after the file's
+own filesystem check, `statx`, and the budget check before the watch, the same way
+with 3 rounds against `main` at `fb145fc9` (`v0.6.2`): static-h2 209.3 K to 213.4 K
+against 175.4 K to 182.1 K.
 
 The watch's costs, which the benchmark doesn't exercise:
 
