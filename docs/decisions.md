@@ -1301,8 +1301,7 @@ as above against the 128 KB limit alone: h2 271.2 K to 273.7 K against 265.3 K t
 TLS 153.9 K to 154.2 K against 151.1 K to 151.9 K, at 96.0 K to 96.4 K against 97.7 K
 to 98.3 K.
 
-On Linux, an inotify watch stands in for the stats (2026-12-11, on the branch
-`enkidu-inotify`, not on `main`). Each worker that calls `serve_cached` has an inotify
+On Linux, an inotify watch stands in for the stats (2026-12-11). Each worker that calls `serve_cached` has an inotify
 instance of its own (`net_file_changes` and `net_file_watch` in `shim/net.c`), which
 watches each file the cache has stated, and every directory on the way to it from `/` or
 the working directory, for entries made, removed, renamed, or changed in attributes,
@@ -1314,13 +1313,18 @@ received after that, so the next response after a change carries the new bytes, 
 with a stat a request. A request costs one `read` that finds nothing in place of two
 stats with their path walks. The worker stops watching, and stats each request as
 before, where a path runs through a symbolic link, whose target's directories would go
-unwatched, lies on a filesystem whose changes the kernel may not see (anything but
-ext2-4, XFS, Btrfs, tmpfs, overlayfs, F2FS, and ZFS: NFS, 9P, FUSE, and WSL's `/mnt/c`
-among them), or where the watches or instances run out (`fs.inotify.max_user_watches`,
-`max_user_instances`, 128 by default, one a worker). macOS and Windows stat as before.
-What a watch misses and a stat sees: a write through `mmap`, which inotify doesn't
-report, and a filesystem mounted over a directory on the way. A rewrite in place
-within one tick of the file system's clock, which a stat misses, is seen. valk's
+unwatched; where the file or its directory lies on a filesystem whose changes the
+kernel may not see (anything but ext2-4, XFS, Btrfs, tmpfs, overlayfs, F2FS, and ZFS:
+NFS, CIFS, 9P, FUSE, virtiofs, and WSL's `/mnt/c` among them), the file checked on its
+own since a container may bind-mount one file from such a filesystem into a local
+tree; where a directory on the way can't be read, which `inotify_add_watch` needs, or
+is removed between the stat and the watch; or where the watches or instances run out
+(`fs.inotify.max_user_watches`, `max_user_instances`, 128 by default, one a worker).
+macOS and Windows stat as before. The stats ask with `statx`'s `AT_STATX_FORCE_SYNC`,
+so that on NFS or CIFS they go to the server rather than answer from attributes the
+client cached for up to a minute; local filesystems ignore the flag. What a watch
+misses and a stat sees: a write through `mmap`, which inotify doesn't report, and a
+filesystem mounted over a directory on the way. valk's
 static files (`lib/src/http/file-cache.valk`, valk 0.10.8 on) keep one inotify instance
 for the server and a generation the workers compare, which a watcher coroutine moves
 on: a request that arrives before it runs is served stale, and symbolic links turn its
@@ -1338,21 +1342,40 @@ HttpArena entry, run natively on CPUs 0-3): static-h2 (`-c 256 -m 32 -t 4`) answ
 against 139.3 K (valk 81.9 K). The first round of goose-http's h2 runs, cold, is left out
 of their ranges: 173.6 K with the watch, 130.6 K without.
 
+The watch's costs, which the benchmark doesn't exercise:
+
+- Any change in a watched directory, `.` and `/` included, makes every kept answer
+  stale, and each file's next request stats it twice and adds the watches on its path
+  again. A server whose working directory changes often, as an SQLite database's
+  `-journal` made and deleted at each write, or a served directory that takes uploads,
+  then pays more a request than one stat, at churn near the request rate.
+- A worker that stops watching stats from then on, even when its reason passed, such as
+  a directory removed during a deploy. Workers can then differ in cost, with nothing
+  reported.
+- Watches stay on directories and files renamed out of the path, as with
+  `mv static static.old` at each deploy, and their changes keep making answers stale.
+  They count toward `max_user_watches`. Closing the instance at a change would drop
+  them, but closing an inotify instance waits for the kernel to free its marks, which
+  can take milliseconds in the request's turn.
+- What `file_stat` keeps, its paths among them, is held apart from the files and bounded
+  by the same `budget`, so the two together can reach twice `budget`.
+
 Costs: each worker holds its own copy, since workers share nothing. HttpArena's
 requests reach 19 files, 258 KB, so 16.5 MB at 64 workers, and its entry's budget of
-1 MiB bounds that at 64 MiB. A stat per file tried still costs a path walk: 2 a
-request on HttpArena's files, 6 K to 17 K kernel cycles a request more than serving
-from memory with no check. A copy added beside an original that doesn't change isn't
-served until the original changes. An in-place rewrite at the same size, within one tick of
-the file system's clock, isn't seen; a replacement by `rename` is.
+1 MiB bounds that at 64 MiB. Where nothing watches, a stat per file tried still costs
+a path walk: 2 a request on HttpArena's files, 6 K to 17 K kernel cycles a request
+more than serving from memory with no check. A copy added beside an original that
+doesn't change isn't served until the original changes. An in-place rewrite at the
+same size, within one tick of the file system's clock, isn't seen, watched or not; a
+replacement by `rename` is.
 
 Rejected: a cache filled once and never checked, which HttpArena's rules and its
 staleness probe refuse; checking only the chosen copy, which would keep serving a
 stale `.br` after its original is replaced; sending a cached file over several turns,
 which needs a count of the responses still reading it, since Goose frees memory only
 at scope exit, and so caching files too large to copy whole in one turn;
-`inotify`, which is Linux only and adds a descriptor and events to each worker's
-loop; and stating relative to a descriptor held on the root (2026-12-11), which keeps
+`inotify` as a source of events in each worker's loop, which would add a descriptor
+to every loop (the watch above is read in `serve_cached` instead); and stating relative to a descriptor held on the root (2026-12-11), which keeps
 serving the old tree once the root is replaced or a symlink above it is swapped, with no
 check cheaper than the walk it saves.
 

@@ -449,10 +449,11 @@ so does `/static/NAME`, as HttpArena's static profiles ask.
   once, while the cache holds at most `budget` bytes, and sent whole in the request's
   turn. Each request stats the files it tries, and reads a file again when its size,
   modification time, or inode changed. On Linux, the worker watches those files and
-  their directories with inotify, and a request stats again only after a change. A copy found missing isn't looked for again
-  until its original changes. Larger files, and files past the
-  budget, come from the disk, with `send_file` at each `MORE` as above. Returns 200, or
-  404, 403, or 500 with nothing answered
+  their directories with inotify, and a request stats again only after a change; the
+  paths it watches take up to another `budget` bytes. A copy found
+  missing isn't looked for again until its original changes. Larger files, and files
+  past the budget, come from the disk, with `send_file` at each `MORE` as above.
+  Returns 200, or 404, 403, or 500 with nothing answered
   ([decision](decisions.md#a-program-can-keep-small-files-in-a-workers-cache-that-follows-the-disk)).
 - `http::file_path(dir, name, path)`: appends to `path` the file in `dir` that `name`
   names, such as a route's `*name` parameter, decoded. False for a bad escape or a

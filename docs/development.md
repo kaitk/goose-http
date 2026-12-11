@@ -417,7 +417,8 @@ Ubuntu-26.04` made it the default, without a restart; its socket then needs the 
 in the `docker` group (`groupadd docker; usermod -aG docker USER` as root, and a new
 WSL session). Set it up as the Linux section describes, in a WSL shell. Run
 `scripts/test.sh` for the Linux loops in a clone on WSL's own filesystem, and in Git
-Bash for IOCP in the Windows checkout. The clone takes the Windows checkout as a
+Bash for IOCP in the Windows checkout. From `/mnt/c`, `test/http/file_watch` fails:
+`serve_cached`'s inotify watch doesn't watch WSL's 9P mounts. The clone takes the Windows checkout as a
 remote, so a branch reaches Linux without a push:
 
 ```sh

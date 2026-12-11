@@ -842,14 +842,22 @@ int64_t net_file_open(net_bytes path, net_i64s info) {
 }
 
 /* What net_file_open would answer for path, without opening it: 0 and info,
-   or -code. */
+   or -code. AT_STATX_FORCE_SYNC has a network filesystem, such as NFS or
+   CIFS, ask its server, where a stat may answer from attributes cached for up
+   to a minute; a local filesystem ignores it. */
 int64_t net_file_stat(net_bytes path, net_i64s info) {
     char p[4096];
     int64_t e0 = file_cpath(path, p);
     if (e0 < 0) return e0;
-    struct stat st;
-    if (stat(p, &st) < 0) return -ERR(errno);
-    if (!S_ISREG(st.st_mode)) return S_ISDIR(st.st_mode) ? -ERR(EISDIR) : -ERR(EINVAL);
+    struct statx sx;
+    if (statx(AT_FDCWD, p, AT_STATX_FORCE_SYNC, STATX_TYPE | STATX_MODE | STATX_INO | STATX_SIZE | STATX_MTIME, &sx) < 0)
+        return -ERR(errno);
+    if (!S_ISREG(sx.stx_mode)) return S_ISDIR(sx.stx_mode) ? -ERR(EISDIR) : -ERR(EINVAL);
+    struct stat st = {0};
+    st.st_size = (off_t)sx.stx_size;
+    st.st_mtim.tv_sec = (time_t)sx.stx_mtime.tv_sec;
+    st.st_mtim.tv_nsec = (long)sx.stx_mtime.tv_nsec;
+    st.st_ino = (ino_t)sx.stx_ino;
     file_info(&st, info);
     return 0;
 }
@@ -892,9 +900,9 @@ int64_t net_file_changes(void) {
 
 /* Filesystems whose every change the kernel makes itself, so inotify reports
    it; one shared over a network, or through FUSE or 9P, changes without. */
-static int file_watch_local(const char *dir) {
+static int file_watch_local(const char *path) {
     struct statfs s;
-    if (statfs(dir, &s) < 0) return 0;
+    if (statfs(path, &s) < 0) return 0;
     switch ((uint32_t)s.f_type) {
     case 0xEF53u:     /* ext2, ext3, ext4 */
     case 0x58465342u: /* XFS */
@@ -913,9 +921,11 @@ static int file_watch_local(const char *dir) {
    made, removed, renamed, or changed in its attributes in any directory on
    the way to it, from "/" or the working directory: 0 once they're watched,
    the file included or found missing. Returns -1, and the thread stops
-   watching, where they can't be watched: a directory on the way missing, on a
-   filesystem file_watch_local doesn't know, past the watches the user may
-   have, or a symbolic link, whose target's directories would go unwatched.
+   watching, where they can't be watched: a directory on the way missing or
+   not readable, the directory or the file on a filesystem file_watch_local
+   doesn't know (a file can be a mount of its own, as a container's bind mount
+   of one file), past the watches the user may have, or a symbolic link,
+   whose target's directories would go unwatched.
    The directories are watched from the top, so a directory renamed meanwhile
    is seen in the one above it. */
 int64_t net_file_watch(net_bytes path) {
@@ -946,7 +956,7 @@ int64_t net_file_watch(net_bytes path) {
     if (inotify_add_watch(file_watch_fd, p, IN_MODIFY | IN_ATTRIB | IN_DELETE_SELF | IN_MOVE_SELF | IN_DONT_FOLLOW) < 0)
         return errno == ENOENT ? 0 : file_watch_off();
     struct stat st;
-    if (lstat(p, &st) == 0 && S_ISLNK(st.st_mode)) return file_watch_off();
+    if (lstat(p, &st) == 0 && (S_ISLNK(st.st_mode) || !file_watch_local(p))) return file_watch_off();
     return 0;
 }
 

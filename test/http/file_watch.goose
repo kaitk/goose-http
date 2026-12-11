@@ -3,10 +3,15 @@
 // its directory changes, answers as the disk is then. On Linux the worker's
 // inotify watch, in place of a stat a request, is what sees each change; the
 // answers are the same everywhere. Writes files and a directory into the
-// working directory, and deletes them.
+// working directory, and deletes them. On Linux it fails where the watch
+// turned itself off, as from a filesystem it doesn't watch such as WSL's
+// /mnt/c: run it from a local one.
 import std;
 import http from "../../";
 import check from "../";
+
+// The worker's watch, in shim/net.c: -1 once it's off.
+extern fn net_file_changes() -> i64;
 
 // Prints the status and the body serve_cached answers GET name with.
 fn get(label: const u8[:], name: const u8[:], fields: const u8[:]) {
@@ -77,4 +82,9 @@ fn main() {
 
     for n in [a, f, str(old, "/f.tmp")] { assert(delete_file(n)); }
     for n in [d, old] { assert(delete_dir(n)); }
+
+    // Last, since it reads the changes serve_cached would have.
+    if file_exists("/proc/version") && net_file_changes() < 0 {
+        abort("the inotify watch is off: run the tests from a local filesystem");
+    }
 }

@@ -182,9 +182,10 @@ fn file_head(req: const Request&, out: Reply, f: File, content_type: const u8[:]
 // budget bytes, and sent from there whole, with no MORE. Each request checks
 // the file it chose by its stat's size, modification time, and inode, and
 // reads it again where they changed; on Linux, file_stat answers from the
-// last stat while the worker's inotify watch reports no change. The cache isn't freed; a file it can't
-// hold is served from the disk, with body for send_file. Returns 200, or
-// open_file's 404, 403, or 500 with nothing answered.
+// last stat while the worker's inotify watch reports no change. The cache
+// isn't freed; a file it can't hold is served from the disk, with body for
+// send_file. Returns 200, or open_file's 404, 403, or 500 with nothing
+// answered.
 fn serve_cached(req: const Request&, out: Reply, path: const u8[:], content_type: const u8[:], budget: i64,
                 body: FileBody&) -> i32 {
     if file_gen >= 0 {
@@ -294,6 +295,7 @@ fn file_stat(name: const u8[:], info: i64[:], missing: bool, budget: i64) -> i64
         }
         k = i;
     }
+    guard k >= 0 || file_seen_held + name.len <= budget else { return net_file_stat(name, info); }
     // The watch comes before the stat it vouches for, and only for a name
     // that is remembered: a request for a missing file costs a stat alone.
     let e0 = net_file_stat(name, info);
@@ -302,7 +304,6 @@ fn file_stat(name: const u8[:], info: i64[:], missing: bool, budget: i64) -> i64
     let e = net_file_stat(name, info);
     guard e == 0 || (missing && e == -ENOENT) else { return e; }
     if k < 0 {
-        guard file_seen_held + name.len <= budget else { return e; }
         let p = file_bytes.alloc_slice(name.len);
         p.move_from(name);
         k = file_seen.len;
