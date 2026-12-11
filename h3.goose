@@ -2305,7 +2305,7 @@ fn h3_flush(ci: i64, now: i64) {
         else if c3.sending.len > 0 { dg_stop_full++; }
         else { dg_stop_idle++; }
         if c3.queued > H3_QUEUED { dg_waits++; }
-        if dg_flushes % 100000 == 0 {
+        if dg_flushes % 5000 == 0 {
             print("diag flushes=", dg_flushes, " dg/flush=", dg_dgs * 100 / dg_flushes, "/100 hist1,2-4,5-8,9-16,17-32,33-43,44+=",
                   dg_hist[1], ",", dg_hist[2], ",", dg_hist[3], ",", dg_hist[4], ",", dg_hist[5], ",", dg_hist[6], ",", dg_hist[7],
                   " stop full/cwnd/credit/idle=", dg_stop_full, "/", dg_stop_cwnd, "/", dg_stop_credit, "/", dg_stop_idle,
