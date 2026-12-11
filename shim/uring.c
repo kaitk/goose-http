@@ -1283,10 +1283,7 @@ int32_t ur_wait(int64_t h, ur_completions out, int32_t timeout_us, int32_t batch
             if (left_us == 0) goto take;
         }
     }
-    if (busy && io_uring_sq_ready(ring) == 0 && u->nrs == 1) {
-        /* Only sends finished inline to report: no enter. */
-        r = 0;
-    } else if (busy) {
+    if (busy) {
         r = io_uring_submit_and_get_events(ring);
     } else if (left_us < 0) {
         r = io_uring_submit_and_wait(ring, 1);
