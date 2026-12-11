@@ -442,7 +442,8 @@ shows the translation matters.
 The measurement did (2026-10-19): on HttpArena's baseline-h2c, the translation took
 16-17% of the server's samples beyond HPACK's own encoding, so it was made cheaper
 instead, and a cache of the last head's block per connection followed (2026-12-10:
-half the instructions of an h2c request on one connection). The writers
+half the instructions of an h2c request on one connection; 2026-12-11: eight heads a
+connection, for routes taken in turn). The writers
 stay an option, looked at only if a large share remains after the cache: each writer
 would gain an h2 branch, and a head that `begin` holds open can't be encoded as it's
 written (task 014.01, answers 10 and 11).
@@ -1606,7 +1607,7 @@ stream's framing, `Framing.Trailers { at }`, which takes no more room than
 HEADERS went, and sends them as a HEADERS frame with END_STREAM where END_STREAM would
 otherwise go, on the last DATA or on the response's HEADERS. It encodes the block as it
 writes the frame, so the client reads the HPACK table's changes in the order they were
-made, and a change invalidates the kept head block as any other does. HTTP/3 queues
+made, and a change invalidates the kept head blocks as any other does. HTTP/3 queues
 the trailers' HEADERS frame after the DATA; its QPACK has no dynamic table, so there
 the order can't matter. gRPC needs this: it sends `grpc-status` in trailers after the
 response's DATA, and a client takes a response without it for a failure.
