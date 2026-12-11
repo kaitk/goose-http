@@ -5,7 +5,7 @@
 // its root file declares at the reference this file names:
 //
 //   import http from "github.com/kaitk/goose-http@<tag>";
-//   import tls from "github.com/kaitk/goose-tls@v0.0.7";
+//   import tls from "github.com/kaitk/goose-tls@v0.0.8";
 //   import http.client;
 //
 //   var session = http::session();
@@ -22,7 +22,7 @@
 namespace http;
 
 import std;
-import tls from "github.com/kaitk/goose-tls@v0.0.7";
+import tls from "github.com/kaitk/goose-tls@v0.0.8";
 import sys;
 import message;
 import socket;

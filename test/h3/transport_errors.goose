@@ -5,7 +5,7 @@
 // STREAMS_BLOCKED past 2^60 a FRAME_ENCODING_ERROR (0x07, section 19.14).
 import std;
 import http from "../../";
-import tls from "github.com/kaitk/goose-tls@v0.0.7";
+import tls from "github.com/kaitk/goose-tls@v0.0.8";
 import http.tls;
 import http.h3;
 

@@ -4,7 +4,7 @@
 // response doesn't need, as h2 ends such a stream with RST_STREAM NO_ERROR.
 import std;
 import http from "../../";
-import tls from "github.com/kaitk/goose-tls@v0.0.7";
+import tls from "github.com/kaitk/goose-tls@v0.0.8";
 import http.qpack;
 import http.tls;
 import http.h3;

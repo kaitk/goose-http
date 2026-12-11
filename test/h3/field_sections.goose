@@ -6,7 +6,7 @@
 // malformed request's stream is reset with H3_MESSAGE_ERROR (0x10e).
 import std;
 import http from "../../";
-import tls from "github.com/kaitk/goose-tls@v0.0.7";
+import tls from "github.com/kaitk/goose-tls@v0.0.8";
 import http.qpack;
 import http.tls;
 import http.h3;

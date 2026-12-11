@@ -8,7 +8,7 @@
 // its root file declares at the references this file names:
 //
 //   import http from "github.com/kaitk/goose-http@<tag>";
-//   import tls from "github.com/kaitk/goose-tls@v0.0.7";
+//   import tls from "github.com/kaitk/goose-tls@v0.0.8";
 //   import hash from "github.com/kaitk/goose-hash@v0.0.5";
 //   import http.wsclient;
 //
@@ -24,7 +24,7 @@ import std;
 import os;
 import base64;
 import hash from "github.com/kaitk/goose-hash@v0.0.5";
-import tls from "github.com/kaitk/goose-tls@v0.0.7";
+import tls from "github.com/kaitk/goose-tls@v0.0.8";
 import sys;
 import message;
 import socket;

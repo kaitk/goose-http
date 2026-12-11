@@ -6,7 +6,7 @@
 // overflow and the process aborts.
 import std;
 import http from "../../";
-import tls from "github.com/kaitk/goose-tls@v0.0.7";
+import tls from "github.com/kaitk/goose-tls@v0.0.8";
 import http.tls;
 import http.h3;
 
