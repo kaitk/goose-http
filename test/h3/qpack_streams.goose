@@ -7,7 +7,7 @@
 // is H3_CLOSED_CRITICAL_STREAM (0x104, section 4.2).
 import std;
 import http from "../../";
-import tls from "github.com/kaitk/goose-tls@v0.0.8";
+import tls from "github.com/kaitk/goose-tls@9e88ffc50a7eee6148d6434f3d368e8fe2644bef";
 import http.tls;
 import http.h3;
 

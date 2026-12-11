@@ -9,7 +9,7 @@ import std;
 import os;
 import http from "../../";
 import hash from "github.com/kaitk/goose-hash@v0.0.6";
-import tls from "github.com/kaitk/goose-tls@v0.0.8";
+import tls from "github.com/kaitk/goose-tls@9e88ffc50a7eee6148d6434f3d368e8fe2644bef";
 import http.tls;
 import http.websocket;
 import http.wsclient;

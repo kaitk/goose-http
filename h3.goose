@@ -35,7 +35,7 @@ namespace http;
 import std;
 import os;
 import dictionary;
-import tls from "github.com/kaitk/goose-tls@v0.0.8";
+import tls from "github.com/kaitk/goose-tls@9e88ffc50a7eee6148d6434f3d368e8fe2644bef";
 import sys;
 import message;
 import quic;
@@ -622,6 +622,13 @@ var h3q_len: i64 = 0;
 var h3tx_sizes: i32[H3_TX_MAX] = [0; H3_TX_MAX];
 var h3tx_peers: UdpPeer[H3_TX_MAX] = [UdpPeer { len: 0, addr: [0; 28] }; H3_TX_MAX];
 var h3tx_count: i64 = 0;
+// The packets of the datagrams queued unsealed, h3seal_conn's, and where
+// the queue stood before them (h3_seal_queued).
+var h3seal: tls::QuicPacket[H3_TX_MAX * 3] = [tls::QuicPacket { .. }; H3_TX_MAX * 3];
+var h3seal_n: i64 = 0;
+var h3seal_conn = tls::Conn { .. };
+var h3seal_q: i64 = 0;
+var h3seal_count: i64 = 0;
 var h3tx_fd: i32 = -1;
 var h3gso: bool = true;
 var h3rng = rng { 0 };
@@ -1779,6 +1786,7 @@ fn h3_datagram<S>(h3tx: u8[>..]&, srv: H3ServerOf<S>&, k: i64, d: u8[:], peer: c
 // another reason, such as its destination, goes, as if lost: it would hold
 // back every connection's behind it for good.
 fn h3_send_now() {
+    h3_seal_queued();
     while h3tx_count > 0 {
         var r = net_udp_send(h3tx_fd, h3q[..h3q_len], h3tx_sizes[..h3tx_count], h3tx_peers[..h3tx_count], h3gso);
         if (r == -EINVAL || r == -EIO) && h3gso {
@@ -2076,14 +2084,35 @@ fn h3_packet_out(h3tx: u8[>..]&, h3refs_now: H3Ref[>..]&, ci: i64, s: i64, room:
 // when one didn't seal, and the datagram mustn't go. Its packets are recorded
 // even so, and loss detection finds them lost.
 fn h3_seal(h3tx: u8[>..]&, ci: i64, built: H3Built[..3]&, refs: const H3Ref[:], now: i64) -> bool {
+    h3_record(h3tx, ci, built, refs, now);
+    var sealed = true;
+    for b in built {
+        sealed = tls::quic_seal(h3conns[ci].t, h3_space_key(b.space), h3tx[b.at..b.end + 16], b.pn_at - b.at + b.pn_len,
+                                b.pn_len, b.pn) && sealed;
+    }
+    return sealed;
+}
+
+// Seals the packets queued since the last call, all of one connection's
+// flush, in one call; when they don't seal, takes their datagrams off the
+// queue, which must not have sent any of them.
+fn h3_seal_queued() {
+    guard h3seal_n > 0 else { return; }
+    if !tls::quic_seal_all(h3seal_conn, h3q[..h3q_len], h3seal[..h3seal_n]) {
+        h3q_len = h3seal_q;
+        h3tx_count = h3seal_count;
+    }
+    h3seal_n = 0;
+}
+
+// Fills in the Length fields of the packets laid out in a datagram, and
+// records them as sent.
+fn h3_record(h3tx: u8[>..]&, ci: i64, built: H3Built[..3]&, refs: const H3Ref[:], now: i64) {
     let c .= h3conns[ci];
     var used = 0;
-    var sealed = true;
     for b in built {
         let size = b.end + 16 - b.at;
         if b.len_at >= 0 { qv_put2_at(h3tx, b.len_at, b.end + 16 - b.pn_at); }
-        let key = h3_space_key(b.space);
-        sealed = tls::quic_seal(c.t, key, h3tx[b.at..b.end + 16], b.pn_at - b.at + b.pn_len, b.pn_len, b.pn) && sealed;
         let sp .= c.sp[b.space];
         sp.largest_sent = b.pn;
         if b.space == 2 { c.sealed++; }
@@ -2107,7 +2136,6 @@ fn h3_seal(h3tx: u8[>..]&, ci: i64, built: H3Built[..3]&, refs: const H3Ref[:], 
         }
         if in_flight { c.in_flight += size; }
     }
-    return sealed;
 }
 
 // Lays out, seals, and queues one datagram of connection ci, in h3tx, with
@@ -2147,10 +2175,22 @@ fn h3_datagram_out(h3tx: u8[>..]&, h3refs_now: H3Ref[>..]&, refs: H3Ref[>..]&, c
         last.end += extra;
         last.padded = true;
     }
-    if h3_seal(h3tx, ci, built, refs, now) {
-        h3conns[ci].tx_bytes += h3tx.len;
-        h3_tx_end(c.listener, c.peer, h3tx);
+    // Queued unsealed: h3_seal_queued seals the flush's packets together,
+    // before anything is sent.
+    h3_record(h3tx, ci, built, refs, now);
+    if h3seal_n == 0 {
+        h3seal_conn = c.t;
+        h3seal_q = h3q_len;
+        h3seal_count = h3tx_count;
     }
+    for b in built {
+        h3seal[h3seal_n] = tls::QuicPacket { at: h3q_len + b.at, len: b.end + 16 - b.at,
+                                             hdr_len: b.pn_at - b.at + b.pn_len, pn_len: b.pn_len, pn: b.pn,
+                                             key: h3_space_key(b.space) };
+        h3seal_n++;
+    }
+    h3conns[ci].tx_bytes += h3tx.len;
+    h3_tx_end(c.listener, c.peer, h3tx);
     // The AEAD's limit closes the connection rather than wait on a key
     // update (RFC 9001, section 6.6).
     if h3conns[ci].sealed >= H3_AEAD_PACKETS { h3_close_conn(ci, false, QE_AEAD_LIMIT_REACHED, 0, now); }
@@ -2272,6 +2312,7 @@ fn h3_flush(ci: i64, now: i64) {
             break;
         }
     }
+    h3_seal_queued();
     let c2 .= h3conns[ci];
     if c2.live && c2.state == H3_CLOSING && c2.owe_close {
         c2.owe_close = false;
