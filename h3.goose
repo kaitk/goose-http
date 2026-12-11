@@ -2311,6 +2311,7 @@ fn h3_flush(ci: i64, now: i64) {
                   " stop full/cwnd/credit/idle=", dg_stop_full, "/", dg_stop_cwnd, "/", dg_stop_credit, "/", dg_stop_idle,
                   " qfull_sends=", dg_qfull_sends, " short_mid=", dg_short, " losses=", dg_losses, " queued>max=", dg_waits,
                   " avg_cwnd=", dg_cwnd_sum / dg_flushes);
+            os::flush_stdout();
         }
     }
     let c2 .= h3conns[ci];
