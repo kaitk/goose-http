@@ -42,6 +42,11 @@ let FILE_PIECE = 65536;
 // read and a send beat sendfile and io_uring's splices through a pipe: at
 // 4 KB by 1.3 to 1.8 times, and they cross between 32 and 64 KB (task 020).
 let DIRECT_MIN = FILE_PIECE;
+// The largest file serve_cached keeps where the loop copies a response's
+// bytes (TLS, h2, h3): sent whole in its turn, it holds no more than this
+// past it. Where the loop sends files itself, FILE_PIECE, past which the
+// loop's send without a copy is the faster.
+let FILE_CACHED_MAX = 2 * FILE_PIECE;
 
 // Write info[0..2], and with room info[2..4]: the size, the modification
 // time in seconds, that time's nanoseconds, and the inode.
@@ -166,8 +171,9 @@ fn file_head(req: const Request&, out: Reply, f: File, content_type: const u8[:]
 
 // Answers as serve_file does for path, or for the copy of it that
 // open_precompressed would open, choosing the copy with a stat of each file
-// it tries in place of an open. A file of at most FILE_PIECE bytes is read
-// once into the worker's cache, while what the cache holds stays within
+// it tries in place of an open. A file of at most FILE_CACHED_MAX bytes, or
+// FILE_PIECE where the loop sends files itself, is read once into the
+// worker's cache, while what the cache holds stays within
 // budget bytes, and sent from there whole, with no MORE. Each request checks
 // the file it chose by its stat's size, modification time, and inode, and
 // reads it again where they changed. The cache isn't freed; a file it can't
@@ -191,7 +197,7 @@ fn serve_cached(req: const Request&, out: Reply, path: const u8[:], content_type
         }
     };
     let name = str(path, ext);
-    let k = cached_file(name, info, budget);
+    let k = cached_file(name, info, budget, if out.stream.direct { FILE_PIECE } else { FILE_CACHED_MAX });
     if k < 0 {
         let d, s = open_file(name);
         guard s == 200 else { return s; }
@@ -221,9 +227,9 @@ var file_held: i64 = 0;
 
 // The entry of file_cached that holds the file at name as info describes it,
 // read in where the entry holds another version or none, if it fits in
-// budget; or -1, for the disk.
-fn cached_file(name: const u8[:], info: const i64[:], budget: i64) -> i64 {
-    guard info[0] <= FILE_PIECE else { return -1; }
+// budget and is at most most bytes; or -1, for the disk.
+fn cached_file(name: const u8[:], info: const i64[:], budget: i64, most: i64) -> i64 {
+    guard info[0] <= most else { return -1; }
     let h = hash(name);
     var k: i64 = -1;
     // ::get: the client's http::get would hide the dictionary's (spec §11.1).
@@ -252,7 +258,7 @@ fn cached_file(name: const u8[:], info: const i64[:], budget: i64) -> i64 {
     var got: i64[4] = [0; 4];
     let fd = net_file_open(name, got);
     guard fd >= 0 else { return -1; }
-    guard got[0] <= FILE_PIECE && file_held + got[0] <= budget else {
+    guard got[0] <= most && file_held + got[0] <= budget else {
         net_file_close(fd);
         return -1;
     }

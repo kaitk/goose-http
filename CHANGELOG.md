@@ -20,6 +20,10 @@ Changed:
 - Each worker remembers the last HTTP/1.1 field block of up to 256 bytes that `parse`
   accepted, and a request whose block has the same bytes reuses what was found in it:
   a keep-alive `/plaintext` request costs 28% fewer instructions, a pipelined one 47%.
+- `http::serve_cached` keeps files of up to 128 KB over TLS, h2, and HTTP/3, where it
+  kept 64 KB: on HttpArena's static files, h2 answers 15% more requests a second, and
+  HTTP/1.1 over TLS 6% more. Plain HTTP/1.1 keeps 64 KB, past which the loop sends a
+  file without a copy.
 
 Fixed:
 

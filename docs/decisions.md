@@ -1208,10 +1208,13 @@ cache that each worker keeps:
 - The program chooses it at the call that serves a route, with a byte budget. A
   program that never calls it has no cache: the cache is the worker's globals in
   `file.goose`, which only the workers that use them copy.
-- It holds files of at most `FILE_PIECE` (64 KB), and sends a cached file whole in the
-  request's turn. A response then holds nothing of the cache after its turn, so a file
-  replaced meanwhile needs no count of readers, and a response holds no more than
-  `send_file`'s one piece. Larger files are read from the disk as before.
+- It holds files of at most `FILE_CACHED_MAX` (128 KB) where the loop copies a
+  response's bytes (TLS, h2, HTTP/3), and of at most `FILE_PIECE` (64 KB) where the loop
+  sends files itself (plain HTTP/1.1, as `Stream.direct` says), which sends larger
+  ones without a copy. It sends a cached file whole in the request's turn. A response
+  then holds nothing of the cache after its turn, so a file replaced meanwhile needs no
+  count of readers, and a response holds a copy of at most 128 KB, two of `send_file`'s
+  pieces. Larger files are read from the disk as before.
 - It follows the disk. Each request stats the file, and each copy it tries, in place of
   opening them, and compares the chosen file's size, modification time to the
   nanosecond, and inode with what the cache read. A change reads the file again. The
@@ -1228,6 +1231,17 @@ kernel time than the response's sends (Plod's task 062). The cache cuts the kern
 cycles a request from 57 K to 29 K, and answers 60% more requests a second. On
 HTTP/1.1 over TLS and on HTTP/3 it gains 18% and 13%, where the sends cost more.
 
+The 128 KB limit followed on 2026-12-11. With 64 KB, `vendor.js.br` (67 KB), one of
+HttpArena's 20 static requests, was opened, read in two pieces over two turns, and
+closed on every request. On Tiamat (Ryzen 7 5800X3D, WSL2 kernel 6.18.58.1, Ubuntu
+26.04), with a server of 4 workers on io_uring on CPUs 0-3 serving `serve_cached` with
+a 1 MiB budget, and h2load on CPUs 4-15 requesting HttpArena's 20 static URLs with
+`Accept-Encoding: br;q=1, gzip;q=0.8`, 256 connections, 10 s, 3 runs each, alternated:
+h2 (`-m 32`) answered 260.6 K to 264.3 K requests a second against 223.5 K to 230.7 K,
+at 61.2 K to 61.6 K server cycles a request against 68.7 K to 70.5 K; HTTP/1.1 over
+TLS (`--h1`) 148.4 K to 151.0 K against 140.6 K to 142.9 K, at 98.2 K to 99.6 K
+cycles against 103.3 K to 105.0 K.
+
 Costs: each worker holds its own copy, since workers share nothing. HttpArena's
 requests reach 19 files, 258 KB, so 16.5 MB at 64 workers, and its entry's budget of
 1 MiB bounds that at 64 MiB. A stat per file tried still costs a path walk: about 2.25
@@ -1237,8 +1251,9 @@ the file system's clock, isn't seen; a replacement by `rename` is.
 
 Rejected: a cache filled once and never checked, which HttpArena's rules and its
 staleness probe refuse; checking only the chosen copy, which would keep serving a
-stale `.br` after its original is replaced; caching larger files, which needs a count
-of the responses still reading a file, since Goose frees memory only at scope exit;
+stale `.br` after its original is replaced; sending a cached file over several turns,
+which needs a count of the responses still reading it, since Goose frees memory only
+at scope exit, and so caching files too large to copy whole in one turn;
 and `inotify`, which is Linux only and adds a descriptor and events to each worker's
 loop.
 

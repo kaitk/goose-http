@@ -444,8 +444,8 @@ so does `/static/NAME`, as HttpArena's static profiles ask.
   faster, and a chunked response read up to 64 KB with `pread` per call.
 - `http::close_body(st.file)` at `CLOSED`.
 - `http::serve_cached(req, out, path, content_type, budget, st.file)`: answers as
-  `open_precompressed` and `serve_file` do, from the worker's cache: files of up to 64 KB
-  are read in once, while the cache holds at most `budget` bytes, and sent whole in the
+  `open_precompressed` and `serve_file` do, from the worker's cache: files of up to
+  128 KB over TLS, h2, and HTTP/3, and up to 64 KB over plain HTTP/1.1, are read in once, while the cache holds at most `budget` bytes, and sent whole in the
   request's turn. Each request stats the files it tries, and reads a file again when
   its size, modification time, or inode changed. Larger files, and files past the
   budget, come from the disk, with `send_file` at each `MORE` as above. Returns 200, or
