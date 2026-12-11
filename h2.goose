@@ -994,7 +994,7 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
         if web && a0 < 0 && !host { bad = true; }
         if m0 < 0 || (connect && (a0 < 0 || scheme || p0 >= 0)) || (!connect && (!scheme || p0 < 0 || p1 == p0)) {
             bad = true;
-        } else if !h2_request_ok(bpseudo[m0..m1], if connect { bpseudo[..0] } else { bpseudo[p0..p1] }, connect) {
+        } else if !seen && !h2_request_ok(bpseudo[m0..m1], if connect { bpseudo[..0] } else { bpseudo[p0..p1] }, connect) {
             bad = true;
         }
         // A head past max_head was kept only in part, and gets 431 below.
