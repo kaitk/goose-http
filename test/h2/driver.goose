@@ -30,7 +30,9 @@ struct Conn { fd: i32 = -1, state: u8 = 0, x: http::Exchange<St> }
 reusable[] var spill: u8[>..] = [];
 reusable var conns: http::H2Conn[>..] = [];
 reusable var streams: http::H2Stream<St>[>..] = [];
-var conn = Conn { x: http::Exchange<St> { state: St { .. }, .. }, .. };
+let fresh = St { .. };
+let blank = http::h2_blank(fresh);
+var conn =Conn { x: http::Exchange<St> { state: St { .. }, .. }, .. };
 var h = 0;
 var rbuf: u8[>..] = [];
 var rlen = 0;
@@ -193,7 +195,6 @@ fn feed(bytes: const u8[:], ev_kind: u8 = http::NO_EVENT, at: i64 = -1) {
     var fbuf: u8[>..] = [];
     let nothing = http::Request { .. };
     var ev = http::Event { kind: ev_kind, req: nothing, data: "", whole: false, trailers: "" };
-    let fresh = St { .. };
     var pos = 0;
     moved = false;
     loop {
@@ -203,7 +204,7 @@ fn feed(bytes: const u8[:], ev_kind: u8 = http::NO_EVENT, at: i64 = -1) {
         pos += n;
         guard conn.state == http::OPEN else { break; }
         let rest, full, m = http::h2_answer(conn, 0, conns[h], streams, spill, rbuf, rlen, wbuf, cfg.write_buffer, o, f, p, ck,
-                                            hf, fbuf, check::COMMON, cfg, fresh, false, 0, ev, at, timers, overdue, handle);
+                                            hf, fbuf, check::COMMON, cfg, blank, false, 0, ev, at, timers, overdue, handle);
         if m { moved = true; }
         ev.kind = http::NO_EVENT;
         rlen = rest;

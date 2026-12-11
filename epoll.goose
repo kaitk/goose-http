@@ -192,6 +192,7 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     // for, while go hands it on.
     reusable var h2conns: H2Conn[>..] = [];
     reusable var h2streams: H2Stream<S>[>..] = [];
+    let h2blank = h2_blank(fresh);
     var h2out: u8[>..] = [];
     var h2fields: u8[>..] = [];
     var h2pseudo: u8[>..] = [];
@@ -337,7 +338,7 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             advance(c, hup, wake) { c, ev =>
                 let rest, full, moved = h2_answer(c, driving, h2conns[c.h2], h2streams, spill, rbuf, rlen, wbuf,
                                                   cfg.write_buffer, h2out, h2fields, h2pseudo, h2cookie, h2huff, h2fb, common,
-                                                  cfg, fresh, stopping, now, ev, wake_at, timers, overdue, H);
+                                                  cfg, h2blank, stopping, now, ev, wake_at, timers, overdue, H);
                 if moved { streamed = true; }
                 rlen = rest;
                 EpollTurn { moved: moved, full: full }

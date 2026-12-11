@@ -183,6 +183,7 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     // for, while resume hands it on.
     reusable var h2conns: H2Conn[>..] = [];
     reusable var h2streams: H2Stream<S>[>..] = [];
+    let h2blank = h2_blank(fresh);
     var h2out: u8[>..] = [];
     var h2fields: u8[>..] = [];
     var h2pseudo: u8[>..] = [];
@@ -440,7 +441,7 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             }
             let rest, full, moved = h2_answer(c, slot, h2conns[c.h2], h2streams, spill, rbuf, rlen, wbuf,
                                               max(cfg.max_queued - c.queued, 0), h2out, h2fields, h2pseudo, h2cookie,
-                                              h2huff, h2fb, common, cfg, fresh, stopping, now, ev, wake_at, timers,
+                                              h2huff, h2fb, common, cfg, h2blank, stopping, now, ev, wake_at, timers,
                                               overdue, H);
             ev.kind = NO_EVENT;
             if moved { streamed = true; }

@@ -183,6 +183,13 @@ fn h2_conn(cfg: const Config&, now: i64) -> H2Conn {
     return H2Conn { ours: h2_settings_of(cfg), recv_window: H2_INITIAL_WINDOW, refilled: now, .. };
 }
 
+// A new stream's state, which the loop makes once and h2_answer copies for
+// each stream: a literal made for each stream costs several copies of its
+// bytes, about 5% of a single small response's cycles on h2c.
+fn h2_blank<S>(fresh: const S&) -> H2Stream<S> {
+    return H2Stream<S> { x: Exchange<S> { state: fresh, .. }, .. };
+}
+
 // The key of a stream's later: in place of a connection's slot, its index in
 // the stream pool, past every slot and the worker's, so each stream has a
 // live entry in the box of its own, and a number of its own (decisions, "An
@@ -449,12 +456,13 @@ fn h2_head(h: H2Conn&, fb: u8[>..]&, text: u8[:]) -> i64 {
 // this reuses: bout, the handler's
 // response; bfields and bpseudo, the request's field lines and its
 // pseudo-fields' values; bcookie, its cookies joined; bhuff, HPACK's
-// Huffman-decoded strings; and bfb, a field block to send.
+// Huffman-decoded strings; and bfb, a field block to send. A new stream
+// starts as a copy of blank, the loop's h2_blank.
 fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, spill: u8[>..]&,
                       rbuf: u8[:], rlen: i64, wbuf: u8[>..]&, limit: i64, bout: u8[>..]&, bfields: u8[>..]&,
                       bpseudo: u8[>..]&, bcookie: u8[>..]&, bhuff: u8[>..]&, bfb: u8[>..]&,
                       common: const u8[:],
-                      cfg: const Config&, fresh: const S&, stopping: bool, now: i64, wake: const Event&,
+                      cfg: const Config&, blank: const H2Stream<S>&, stopping: bool, now: i64, wake: const Event&,
                       wake_at: i64, timers: Timers&, overdue: u64[>..]&) -> i64, bool, bool {
     var off = 0;
     var dead = false;
@@ -1056,7 +1064,7 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
             h.seen_changes = changes;
         }
 
-        let k2 = streams.alloc_index(H2Stream<S> { x: Exchange<S> { state: fresh, .. }, .. });
+        let k2 = streams.alloc_index(blank);
         if !h2_keyed(cfg.max_conns, k2) {
             streams.free(k2);
             h2_write_rst_stream(wbuf, id, H2_REFUSED_STREAM);
