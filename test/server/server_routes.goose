@@ -3,7 +3,7 @@
 // directory.
 import std;
 import http from "../../";
-import compress from "github.com/kaitk/goose-compress@v0.1.5";
+import compress from "github.com/kaitk/goose-compress@v0.1.6";
 import hash from "github.com/kaitk/goose-hash@v0.0.6";
 import routes from "../../server";
 import check from "../";

@@ -1,8 +1,8 @@
-gzip: 2015 bytes to 67, as compress gives
+gzip: 2015 bytes to 72, as compress gives
 min_size: 256 bytes compressed, 255 not
 deflate and zstd: their magic bytes
 left alone: no Accept-Encoding, 206, HEAD, 304, a short body, an image
 streamed gzip: flushed pieces, chunked
 the pool: slots 0 and 1, then 0 again
 streamed zstd, and identity: plain
-take_compressed under a head of the program's own: 81 bytes, as begin_compressed's
+take_compressed under a head of the program's own: 85 bytes, as begin_compressed's

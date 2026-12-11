@@ -3,7 +3,7 @@
 // OpenSSL; server_tls.goose adds the TLS listener, with LOOP=uring on this
 // loop.
 import http from "../";
-import compress from "github.com/kaitk/goose-compress@v0.1.5";
+import compress from "github.com/kaitk/goose-compress@v0.1.6";
 import hash from "github.com/kaitk/goose-hash@v0.0.6";
 import app;
 
