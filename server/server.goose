@@ -4,7 +4,7 @@
 // loop.
 import http from "../";
 import compress from "github.com/kaitk/goose-compress@v0.1.5";
-import hash from "github.com/kaitk/goose-hash@v0.0.5";
+import hash from "github.com/kaitk/goose-hash@v0.0.6";
 import app;
 
 fn main() { run("uring", no_tls, workers); }

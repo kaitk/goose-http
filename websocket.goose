@@ -4,7 +4,7 @@
 // file names:
 //
 //   import http from "github.com/kaitk/goose-http@<tag>";
-//   import hash from "github.com/kaitk/goose-hash@v0.0.5";
+//   import hash from "github.com/kaitk/goose-hash@v0.0.6";
 //   import http.websocket;
 //
 // An echo, with a WebSocket in the handler's state:
@@ -25,7 +25,7 @@ namespace http;
 
 import std;
 import base64;
-import hash from "github.com/kaitk/goose-hash@v0.0.5";
+import hash from "github.com/kaitk/goose-hash@v0.0.6";
 import message;
 import sys;
 

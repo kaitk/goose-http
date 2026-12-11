@@ -6,7 +6,7 @@
 import http from "../";
 import compress from "github.com/kaitk/goose-compress@v0.1.5";
 import tls from "github.com/kaitk/goose-tls@v0.0.8";
-import hash from "github.com/kaitk/goose-hash@v0.0.5";
+import hash from "github.com/kaitk/goose-hash@v0.0.6";
 import app;
 import https;
 
