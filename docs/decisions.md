@@ -1749,6 +1749,21 @@ slope (4,779 B to 4,361 B).
 Rejected: shrinking the fd-indexed table's record, which keeps its growth with the
 process's fd numbers and the worker count.
 
+## A route's literal segment is compared as the path is read
+
+Decided 2026-12-11.
+
+`matches` compares a pattern's literal segment with the path byte by byte, decoding an
+escaped unreserved byte as `same_segment` does, and stops at the first byte that
+differs. It finds the end of the path's segment only for `:name` and `*name`. It
+found that end first for every segment, so every route a request tried scanned the
+path's segment before comparing a byte. A program's routes are tried in order, so
+the routes before the one that matches are rejected for every request: Plod's gRPC
+entry tries 18 routes before `GetSum`, whose first segment is 26 bytes. On HttpArena's
+unary-grpc profile the change cut 26% of the server's cycles a request and added 30%
+to its rate ([results](results.md#2026-12-11-the-routers-literal-segments-on-httparenas-unary-grpc)).
+What a route matches is unchanged.
+
 ## Not yet decided
 
 ### Compression in an optional module

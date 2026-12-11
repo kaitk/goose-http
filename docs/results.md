@@ -17,6 +17,37 @@ WSL2 loopback runs through a VM; its kernel cost differs from bare metal. Runs t
 2026-10-12 use kernel 6.18.40.1-microsoft-standard-WSL2. The 2026-10-14 runs use
 6.18.54.1-microsoft-standard-WSL2. Each run's `env.txt` records the environment.
 
+## 2026-12-11: the router's literal segments, on HttpArena's unary-grpc
+
+Whether comparing a route's literal segment while reading the path
+([decision](decisions.md#a-routes-literal-segment-is-compared-as-the-path-is-read))
+pays where a program tries many routes before the one that matches. Plod's HttpArena
+entry (Plod `38798f98`, v0.5.17) answers `GetSum` from its 19th route, whose first
+segment is the 26-byte `benchmark.BenchmarkService`; every request scanned about 500
+bytes to reject the routes before it. The entry on goose-http `v0.6.1` against the
+same entry on `e2932d03` (`v0.6.1` plus this change), with mojo-http (`a070ddc`), the
+profile's leader, for scale.
+
+Machine: a laptop, AMD Ryzen 7 PRO 6850U (Zen 3+, 8 cores, 16 logical CPUs), WSL2
+kernel 6.18.58.1-microsoft-standard-WSL2, Ubuntu 26.04, Docker 29 in the distribution.
+HttpArena `58f6174`, driven as Plod's `bench/httparena.sh` drives it, with
+`LOADGEN_DOCKER=true`, `SKIP_TUNE=true`, and 5 s runs. Server on CPUs 0-3, h2load on
+4-15 with `H2THREADS=12`: with 4 h2load threads both servers were capped near 2 CPUs.
+3 runs of each build, one build after another, with nothing else running. Cycles and
+instructions are `perf stat` on the server's cgroup over a 5 s window, divided by that
+run's requests.
+
+| Build | 256 conns | 1,024 conns | Spread | Server CPU | Cycles a request | Instructions a request |
+|---|---:|---:|---|---:|---:|---:|
+| mojo-http | 1.65 M | 1.63 M | 1.59–1.69 M | 333% | 8,139 | 13,603 |
+| Plod on `v0.6.1` | 1.42 M | 1.39 M | 1.35–1.44 M | 333% | 9,284 | 16,815 |
+| Plod on `e2932d03` | 1.84 M | 1.81 M | 1.82–1.87 M | 335% | 6,860 | 10,889 |
+
+26% fewer cycles a request and 30% more requests a second; the ranges don't overlap.
+Before the change, 36% of the server's cycles were in `plod_on`, `http::on` inlined,
+and 44% of those on the loop that found the end of the path's segment. After it, the
+router is 9% of the cycles.
+
 ## 2026-11-14: the re-arm against v0.5.19, below capacity
 
 Whether queueing a receive that found no buffer only once its ring has one
