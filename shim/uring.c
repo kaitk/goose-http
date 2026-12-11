@@ -333,8 +333,18 @@ int32_t ur_probe(void) {
 int32_t ur_listeners(void) { return urp_listeners(); }
 
 /* An SQE on ring r, submitting what's queued first if its submission queue
-   is full. */
+   is full or holds UR_BATCH: a pass's first sends then go out while it
+   prepares the rest. The buffers given back go to the kernel first, as
+   ur_wait gives them. */
+#define UR_BATCH 16
 static struct io_uring_sqe *ur_sqe_on(struct ur_ring *r) {
+    if (io_uring_sq_ready(&r->ring) >= UR_BATCH) {
+        if (r->given) {
+            io_uring_buf_ring_advance(r->br, r->given);
+            r->given = 0;
+        }
+        io_uring_submit(&r->ring);
+    }
     struct io_uring_sqe *sqe = io_uring_get_sqe(&r->ring);
     if (!sqe) {
         io_uring_submit(&r->ring);

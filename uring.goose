@@ -832,7 +832,11 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
                 if ok { touch(c); } else { close_conn(i); }
             }
             if h3_serves(tls) { h3_tick(tls, cfg, fresh, common, now, H); }
-            if waiting && timers.count > 0 { expire(timers, timer_clock()) { key => timed_out(key, true); }; }
+            // At most 8 a pass, so that their sends go out with the next
+            // wait rather than all at once behind the rest, and the
+            // receives that came meanwhile come between. Those left due
+            // make the next wait not block (wait_for).
+            if waiting && timers.count > 0 { expire(timers, timer_clock(), 8) { key => timed_out(key, true); }; }
             // With or without a box: without one, every later is owed its TIMEOUT.
             let owed = overdue.len;
             for k in owed { timed_out(overdue[k], false); }
