@@ -1658,6 +1658,49 @@ because a worker's clients mostly send one block, request after request.
 
 Rejected: a memo per connection, which every connection would carry.
 
+## io_uring keeps a connection's sends by its slot
+
+Decided 2026-12-11, task 073.
+
+`shim/uring.c` keeps each connection's queued sends and generation in a record
+indexed by the connection's slot in the loop, the low 32 bits of its tag, which
+`ring_send` and `ring_close` take. It indexed them by fd number. fd numbers are the
+process's, so each worker's table grew to the highest fd any worker held: every
+connection cost 24 bytes in every worker's table, 1.5 KB at 64 workers. A worker's
+slots are its own and dense, so its table now grows only with the connections it
+holds. HttpArena's connections-1m profile scores memory per connection.
+
+`ring_close` takes the connection's tag and whether its receive is queued, since the
+shim needs the slot on every close and still cancels the receive only when one is
+queued. A stale send's completion after the slot's next connection takes it sees
+another generation and touches nothing, as a reused fd's did. A direct descriptor's
+shutdowns in flight, which hold its close back, are counted with its peer address,
+per ring and direct slot, since `net_shutdown` and `net_close` have only the fd.
+`net_close` on a direct fd, which the loop uses only once it stops, leaves the
+connection's sends to `ring_destroy`, as it always has for a plain fd.
+
+Measured on Tiamat (Ryzen 7 5800X3D, WSL2 kernel 6.18.58.1, Ubuntu 26.04): Plod's
+HttpArena entry (Plod `b6dbb845`) built natively against goose-http `a558e9e4` and
+this change, 16 workers on CPUs 0-15, each N a fresh server in its own cgroup. A
+Python client opened N keep-alive connections, sent one GET on each, read the
+answer, and held them idle; the numbers are the cgroup's `anon` growth from the
+idle server to N held. Plain is two passes each, which agreed within 0.5%; TLS
+(TLS 1.3, ALPN http/1.1) is one.
+
+| | Before | After |
+|---|---|---|
+| Plain, 10,000 connections | 1,733 B a connection | 941 B |
+| Plain, 100,000 | 988 B | 517 B |
+| Plain, slope from 10,000 to 100,000 | 905 B | 470 B |
+| TLS, 20,000 | 4,564 B | 3,966 B |
+| TLS, 60,000 | 4,092 B | 3,695 B |
+
+The cgroup's total, kernel memory included, fell by 418 B a connection on the plain
+slope (4,779 B to 4,361 B).
+
+Rejected: shrinking the fd-indexed table's record, which keeps its growth with the
+process's fd numbers and the worker count.
+
 ## Not yet decided
 
 ### Compression in an optional module
