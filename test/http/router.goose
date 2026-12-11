@@ -58,11 +58,16 @@ fn main() {
     routes_to("GET /users/1/posts HTTP/1.1\r\nHost: x\r\n\r\n", missing);
     routes_to("GET /files HTTP/1.1\r\nHost: x\r\n\r\n", missing);
     routes_to("GET //users/1 HTTP/1.1\r\nHost: x\r\n\r\n", missing);
+    routes_to("GET /user HTTP/1.1\r\nHost: x\r\n\r\n", missing);
+    routes_to("GET /usersx/1 HTTP/1.1\r\nHost: x\r\n\r\n", missing);
+    routes_to("GET /users/1/ HTTP/1.1\r\nHost: x\r\n\r\n", missing);
     print("405, OPTIONS, and 404: ", routed);
     // An escaped unreserved byte matches a literal; an escaped '/' doesn't
     // split a segment, and parameters stay as sent.
     routes_to("GET /%75sers/4%32 HTTP/1.1\r\nHost: x\r\n\r\n", "user 4%32");
     routes_to("GET /users%2F42 HTTP/1.1\r\nHost: x\r\n\r\n", missing);
+    routes_to("GET /uploa%64 HTTP/1.1\r\nHost: x\r\n\r\n",
+              "HTTP/1.1 405 Method Not Allowed\r\nServer: goose\r\nDate: Sat, 10 Oct 2026 12:00:00 GMT\r\nAllow: POST\r\nContent-Length: 0\r\n\r\n");
     // Dot-segments, escaped or not, and escaped control bytes: 400.
     let bad = "HTTP/1.1 400 Bad Request\r\nServer: goose\r\nDate: Sat, 10 Oct 2026 12:00:00 GMT\r\nContent-Length: 0\r\n\r\n";
     routes_to("GET /files/../secret HTTP/1.1\r\nHost: x\r\n\r\n", bad);
