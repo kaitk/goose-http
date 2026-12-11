@@ -2,6 +2,17 @@
 
 What each tag adds. Each release names the Goose compiler it was built and tested with.
 
+## v0.6.2 (2026-12-11)
+
+Newer goose-hash and goose-compress. Goose `v2026.6`, goose-hash `v0.0.6`, goose-tls
+`v0.0.8`, and goose-compress `v0.1.6`. No breaking changes.
+
+Changed:
+
+- goose-hash `v0.0.6`, from `v0.0.5`, and goose-compress `v0.1.6`, from `v0.1.5`: its
+  level 1 matches greedily, so a body compressed at level 1 may differ in size by a few
+  bytes.
+
 ## v0.6.1 (2026-12-11)
 
 h2 and HTTP/3 trailers, h2c on HTTP/1.1 ports, and `later` waits to the microsecond.
