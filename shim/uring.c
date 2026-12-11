@@ -91,6 +91,9 @@ _Static_assert(sizeof(ur_bytes) == sizeof(void *) + 8 && sizeof(ur_completion) =
 #define UR_FD_SLOT(fd) ((fd) & ((1 << UR_SLOT_BITS) - 1))
 #define UR_RINGS 16
 #define UR_ACCEPTS 32
+/* The longest a wait holds for its pass's own sends' completions and one
+   more (ur_wait). */
+#define UR_BACKSTOP_US 1000
 
 /* A socket net_arm armed on the ring (ur_arm): a one-shot poll for the key of
    the exchange that waits for it. A key takes 64 bits, so it stays here, and
@@ -200,6 +203,7 @@ struct ur_ring {
     unsigned char *bufs;
     int given;              /* buffers given back since the last ur_wait */
     int recvs;              /* receives queued since the last ur_wait */
+    unsigned sends;         /* sends queued since the last ur_wait */
     uint32_t open;          /* direct: slots in use, or an accept's to fill */
     struct ur_peer *peers;  /* direct: each slot's */
 };
@@ -558,7 +562,9 @@ uint8_t ur_recv_spare(int64_t h, int32_t fd, uint64_t tag) {
    of the file into the pipe while it's empty, else of the pipe into the
    socket, or a no-op to report err. */
 static void ur_prep_send(struct ur *u, struct ur_send *s) {
-    struct io_uring_sqe *sqe = ur_sqe_on(ur_ring_of(u, s->fd));
+    struct ur_ring *r = ur_ring_of(u, s->fd);
+    r->sends++;
+    struct io_uring_sqe *sqe = ur_sqe_on(r);
     if (s->claim) {
         struct ur_gather *g = ur_gather_of(s);
         g->m = (struct msghdr){ .msg_iov = g->v, .msg_iovlen = (size_t)shared_claim_iov(s->claim, s->off, g->v, UR_IOV) };
@@ -1251,6 +1257,12 @@ int32_t ur_wait(int64_t h, ur_completions out, int32_t timeout_us, int32_t batch
     if (UR_EMULATED(h)) return urp_wait(UR_POLL(h), out, timeout_us, batch_us);
     struct ur *u = (struct ur *)(intptr_t)h;
     int busy = u->nsent > 0;
+    /* A send to a socket with room completes as it's submitted, so a wait
+       for one completion would end at once on the pass's own sends. It waits
+       for them and one more instead, up to UR_BACKSTOP_US for a send that
+       doesn't complete: a drain or a stalled connection waits that long. */
+    unsigned sends = u->rs[0].sends;
+    unsigned want = 1 + (sends < (unsigned)out.len ? sends : (unsigned)out.len - 1);
     for (int32_t i = 0; i < u->nrs; i++) {
         struct ur_ring *x = &u->rs[i];
         if (x->given) {
@@ -1258,6 +1270,7 @@ int32_t ur_wait(int64_t h, ur_completions out, int32_t timeout_us, int32_t batch
             x->given = 0;
         }
         x->recvs = 0;
+        x->sends = 0;
         if (i == 0) continue;
         int e = io_uring_submit_and_get_events(&x->ring);
         if (e < 0 && e != -EINTR && e != -EBUSY && e != -EAGAIN) return e;
@@ -1280,11 +1293,12 @@ int32_t ur_wait(int64_t h, ur_completions out, int32_t timeout_us, int32_t batch
     }
     if (busy) {
         r = io_uring_submit_and_get_events(ring);
-    } else if (left_us < 0) {
+    } else if (left_us < 0 && want == 1) {
         r = io_uring_submit_and_wait(ring, 1);
     } else {
-        struct __kernel_timespec ts = { left_us / 1000000, (left_us % 1000000) * 1000 };
-        r = io_uring_submit_and_wait_timeout(ring, &cqe, 1, &ts, NULL);
+        long long us = left_us >= 0 && (want == 1 || left_us < UR_BACKSTOP_US) ? left_us : UR_BACKSTOP_US;
+        struct __kernel_timespec ts = { us / 1000000, (us % 1000000) * 1000 };
+        r = io_uring_submit_and_wait_timeout(ring, &cqe, want, &ts, NULL);
     }
     if (r < 0 && r != -ETIME) return r;
 take:;
