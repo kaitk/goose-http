@@ -623,6 +623,18 @@ var h3tx_peers: UdpPeer[H3_TX_MAX] = [UdpPeer { len: 0, addr: [0; 28] }; H3_TX_M
 var h3tx_count: i64 = 0;
 var h3tx_fd: i32 = -1;
 var h3gso: bool = true;
+var dg_flushes: i64 = 0;
+var dg_dgs: i64 = 0;
+var dg_stop_full: i64 = 0;
+var dg_stop_cwnd: i64 = 0;
+var dg_stop_credit: i64 = 0;
+var dg_stop_idle: i64 = 0;
+var dg_qfull_sends: i64 = 0;
+var dg_short: i64 = 0;
+var dg_losses: i64 = 0;
+var dg_waits: i64 = 0;
+var dg_cwnd_sum: i64 = 0;
+var dg_hist: i64[8] = [0; 8];
 var h3rng = rng { 0 };
 var h3open: i64 = 0;
 var h3stopping: bool = false;
@@ -1078,6 +1090,7 @@ fn detect_lost(ci: i64, s: i64, now: i64) {
     }
     guard any else { return; }
     if newest_lost > c.recovery_start {
+        dg_losses++;
         c.recovery_start = now;
         c.ssthresh = max(c.cwnd / 2, H3_MIN_WINDOW);
         c.cwnd = c.ssthresh;
@@ -1812,7 +1825,7 @@ fn h3_send_now() {
 fn h3_tx_begin(k: i64, peer: const UdpPeer&) -> bool {
     let fd = h3fds[k];
     if h3tx_count > 0 && h3tx_fd != fd { h3_send_now(); }
-    if h3tx_count == H3_TX_MAX { h3_send_now(); }
+    if h3tx_count == H3_TX_MAX { dg_qfull_sends++; h3_send_now(); }
     guard h3tx_count < H3_TX_MAX && (h3tx_count == 0 || h3tx_fd == fd) else { return false; }
     h3tx_fd = fd;
     return true;
@@ -2266,9 +2279,38 @@ fn h3_flush(ci: i64, now: i64) {
         return;
     }
     h3_probe_out(dg, ci, now);
+    var n = 0;
+    var last = 0;
     for i in 256 {
+        let before = h3tx_count;
         guard h3conns[ci].live && h3conns[ci].state == H3_OPEN && h3_datagram_out(dg, refs_now, refs, ci, now) else {
             break;
+        }
+        if h3tx_count > 0 {
+            n++;
+            if last > 0 && last < h3conns[ci].dg_max { dg_short++; }
+            last = h3tx_sizes[h3tx_count - 1];
+        }
+    }
+    if h3conns[ci].live && n > 0 {
+        let c3 .= h3conns[ci];
+        dg_flushes++;
+        dg_dgs += n;
+        dg_cwnd_sum += c3.cwnd;
+        let b = if n >= 44 { 7 } else if n >= 33 { 6 } else if n >= 17 { 5 } else if n >= 9 { 4 } else if n >= 5 { 3 } else if n >= 2 { 2 } else { 1 };
+        dg_hist[b]++;
+        if h3tx_count == H3_TX_MAX { dg_stop_full++; }
+        else if c3.sending.len > 0 && c3.cwnd - c3.in_flight < H3_DATAGRAM / 2 { dg_stop_cwnd++; }
+        else if c3.sending.len > 0 && c3.tx_max - c3.tx_total < 1500 { dg_stop_credit++; }
+        else if c3.sending.len > 0 { dg_stop_full++; }
+        else { dg_stop_idle++; }
+        if c3.queued > H3_QUEUED { dg_waits++; }
+        if dg_flushes % 100000 == 0 {
+            print("diag flushes=", dg_flushes, " dg/flush=", dg_dgs * 100 / dg_flushes, "/100 hist1,2-4,5-8,9-16,17-32,33-43,44+=",
+                  dg_hist[1], ",", dg_hist[2], ",", dg_hist[3], ",", dg_hist[4], ",", dg_hist[5], ",", dg_hist[6], ",", dg_hist[7],
+                  " stop full/cwnd/credit/idle=", dg_stop_full, "/", dg_stop_cwnd, "/", dg_stop_credit, "/", dg_stop_idle,
+                  " qfull_sends=", dg_qfull_sends, " short_mid=", dg_short, " losses=", dg_losses, " queued>max=", dg_waits,
+                  " avg_cwnd=", dg_cwnd_sum / dg_flushes);
         }
     }
     let c2 .= h3conns[ci];
