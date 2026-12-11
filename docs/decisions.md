@@ -1285,8 +1285,10 @@ staleness probe refuse; checking only the chosen copy, which would keep serving 
 stale `.br` after its original is replaced; sending a cached file over several turns,
 which needs a count of the responses still reading it, since Goose frees memory only
 at scope exit, and so caching files too large to copy whole in one turn;
-and `inotify`, which is Linux only and adds a descriptor and events to each worker's
-loop.
+`inotify`, which is Linux only and adds a descriptor and events to each worker's
+loop; and stating relative to a descriptor held on the root (2026-12-11), which keeps
+serving the old tree once the root is replaced or a symlink above it is swapped, with no
+check cheaper than the walk it saves.
 
 ## Shared blobs carry one message to many workers
 
