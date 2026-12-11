@@ -2,6 +2,35 @@
 
 What each tag adds. Each release names the Goose compiler it was built and tested with.
 
+## v0.6.3 (2026-12-11)
+
+A faster router, and an inotify watch for `serve_cached` on Linux. Goose `v2026.6`,
+goose-hash `v0.0.6`, goose-tls `v0.0.8`, and goose-compress `v0.1.6`. No breaking
+changes.
+
+Changed:
+
+- The router compares a route's literal segment as it reads the path, and stops at the
+  first byte that differs, where it scanned the path's segment for every route it tried.
+  What a route matches is unchanged. On HttpArena's unary-grpc profile it cut 26% of the
+  server's cycles a request and added 30% to its rate.
+- On Linux, `http::serve_cached` watches its files and their directories with inotify,
+  and a request stats again only after a change, in place of two stats a request. The
+  worker stats each request as before where it can't watch: a path through a symbolic
+  link, a filesystem whose changes the kernel may not report (NFS, CIFS, 9P, FUSE,
+  virtiofs, and WSL's `/mnt/c`), or watches that ran out. On HttpArena's static-h2
+  profile it added 19% to the rate. macOS and Windows stat as before.
+- The stats ask `statx` for `AT_STATX_FORCE_SYNC`, so that on NFS or CIFS they go to the
+  server rather than answer from attributes the client cached.
+- The h3 send queue holds 256 datagrams, from 64, so a flush isn't split in the middle of a
+  GSO run: 10% fewer kernel instructions a request.
+
+Fixed:
+
+- A worker closes its inotify instance when its loop returns, so a program that stops
+  its loops with `http::stop()` and runs them again no longer keeps one instance a
+  worker for each run.
+
 ## v0.6.2 (2026-12-11)
 
 Newer goose-hash and goose-compress. Goose `v2026.6`, goose-hash `v0.0.6`, goose-tls
