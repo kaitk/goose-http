@@ -140,8 +140,69 @@ struct ur_send {
     /* A gathered send (ur_send_shared) has its bytes in claim, and data
        holds its sendmsg's header and vector (ur_gather_of). */
     struct shared_claim *claim;
+    uint64_t t_q;           /* wave instrumentation: when queued, ns */
     unsigned char data[];
 };
+
+/* Wave instrumentation, per worker, printed to stderr every 5 s: sends
+   queued a pass, a send's time from ur_send to its completion's reap, the
+   enter of a pass with sends, and how late a timed wait that brought
+   nothing woke. */
+#include <stdio.h>
+#include <time.h>
+#define WV_PASS 2048
+#define WV_US 4000      /* 10 us buckets, to 40 ms */
+struct wv {
+    uint64_t next_print;
+    uint64_t passes, spasses, sends;
+    uint64_t per_pass[WV_PASS];
+    uint64_t lat[WV_US], nlat, sumlat;
+    uint64_t ent[WV_US], nent, sument;
+    uint64_t late[WV_US], nlate, sumlate;
+    unsigned queued;
+};
+static _Thread_local struct wv *wv;
+static uint64_t wv_now(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000000000u + (uint64_t)ts.tv_nsec;
+}
+static void wv_add(uint64_t *h, uint64_t *n, uint64_t *sum, uint64_t ns) {
+    uint64_t us = ns / 1000, b = us / 10;
+    h[b < WV_US ? b : WV_US - 1]++;
+    (*n)++;
+    *sum += us;
+}
+static uint64_t wv_pct(const uint64_t *h, int nb, uint64_t n, double p, int scale) {
+    uint64_t want = (uint64_t)(n * p), acc = 0;
+    for (int i = 0; i < nb; i++) {
+        acc += h[i];
+        if (acc > want) return (uint64_t)i * (uint64_t)scale;
+    }
+    return (uint64_t)(nb - 1) * (uint64_t)scale;
+}
+static void wv_print(void) {
+    struct wv *w = wv;
+    uint64_t mx = 0;
+    for (int i = 0; i < WV_PASS; i++) if (w->per_pass[i]) mx = (uint64_t)i;
+    fprintf(stderr,
+            "wave tid=%ld passes=%lu with_sends=%lu sends=%lu | sends/pass mean=%.1f p50=%lu p90=%lu p99=%lu max=%lu"
+            " | queue->cqe us mean=%.0f p50=%lu p99=%lu | enter us mean=%.0f p50=%lu p99=%lu"
+            " | timed wake late us n=%lu mean=%.0f p50=%lu p99=%lu\n",
+            (long)gettid(), w->passes, w->spasses, w->sends,
+            w->spasses ? (double)w->sends / (double)w->spasses : 0.0,
+            wv_pct(w->per_pass, WV_PASS, w->spasses, 0.5, 1), wv_pct(w->per_pass, WV_PASS, w->spasses, 0.9, 1),
+            wv_pct(w->per_pass, WV_PASS, w->spasses, 0.99, 1), mx,
+            w->nlat ? (double)w->sumlat / (double)w->nlat : 0.0,
+            wv_pct(w->lat, WV_US, w->nlat, 0.5, 10), wv_pct(w->lat, WV_US, w->nlat, 0.99, 10),
+            w->nent ? (double)w->sument / (double)w->nent : 0.0,
+            wv_pct(w->ent, WV_US, w->nent, 0.5, 10), wv_pct(w->ent, WV_US, w->nent, 0.99, 10),
+            w->nlate, w->nlate ? (double)w->sumlate / (double)w->nlate : 0.0,
+            wv_pct(w->late, WV_US, w->nlate, 0.5, 10), wv_pct(w->late, WV_US, w->nlate, 0.99, 10));
+    uint64_t np = w->next_print;
+    memset(w, 0, sizeof *w);
+    w->next_print = np;
+}
 
 /* A gathered send's sendmsg: up to UR_IOV of its claim's runs at a time,
    in its record's data, which stays put until the send's last completion. */
@@ -679,6 +740,8 @@ int32_t ur_send(int64_t h, int32_t fd, uint64_t tag, ur_bytes data) {
     s->pre = pre;
     s->file = -1;
     s->claim = NULL;
+    s->t_q = wv_now();
+    if (wv) wv->queued++;
     memcpy(s->data, data.data, (size_t)data.len);
     ur_enqueue(u, f, s);
     return 0;
@@ -715,6 +778,8 @@ int32_t ur_send_shared(int64_t h, int32_t fd, uint64_t tag, ur_bytes data) {
     s->off = s->pre = 0;
     s->file = -1;
     s->claim = c;
+    s->t_q = wv_now();
+    if (wv) wv->queued++;
     ur_enqueue(u, f, s);
     return 0;
 }
@@ -787,6 +852,7 @@ int32_t ur_send_file(int64_t h, int32_t fd, uint64_t tag, int64_t file, int64_t 
     s->fd = fd;
     s->len = s->off = s->pre = 0;
     s->claim = NULL;
+    s->t_q = 0;
     s->file = (int32_t)file;
     s->foff = off;
     s->fleft = len;
@@ -1207,6 +1273,7 @@ static int32_t ur_reap(struct ur *u, int32_t ri, ur_completions out, int32_t n) 
             c->buf = -1;
             c->more = 0;
             c->send = 1;
+            if (wv && s->t_q) wv_add(wv->lat, &wv->nlat, &wv->sumlat, wv_now() - s->t_q);
             if (live) {
                 f->head = s->next;
                 if (f->head) ur_prep_send(u, f->head);
@@ -1250,6 +1317,21 @@ static int32_t ur_reap(struct ur *u, int32_t ri, ur_completions out, int32_t n) 
 int32_t ur_wait(int64_t h, ur_completions out, int32_t timeout_us, int32_t batch_us) {
     if (UR_EMULATED(h)) return urp_wait(UR_POLL(h), out, timeout_us, batch_us);
     struct ur *u = (struct ur *)(intptr_t)h;
+    if (!wv) wv = calloc(1, sizeof *wv);
+    uint64_t wv_t0 = wv_now();
+    unsigned wv_q = wv->queued;
+    wv->queued = 0;
+    wv->passes++;
+    if (wv_q) {
+        wv->spasses++;
+        wv->sends += wv_q;
+        wv->per_pass[wv_q < WV_PASS ? wv_q : WV_PASS - 1]++;
+    }
+    if (!wv->next_print) wv->next_print = wv_t0 + 5000000000u;
+    if (wv_t0 >= wv->next_print) {
+        wv_print();
+        wv->next_print = wv_t0 + 5000000000u;
+    }
     int busy = u->nsent > 0;
     for (int32_t i = 0; i < u->nrs; i++) {
         struct ur_ring *x = &u->rs[i];
@@ -1285,7 +1367,12 @@ int32_t ur_wait(int64_t h, ur_completions out, int32_t timeout_us, int32_t batch
     } else {
         struct __kernel_timespec ts = { left_us / 1000000, (left_us % 1000000) * 1000 };
         r = io_uring_submit_and_wait_timeout(ring, &cqe, 1, &ts, NULL);
+        if (left_us > 0 && io_uring_cq_ready(ring) == 0) {
+            uint64_t due = wv_t0 + (uint64_t)left_us * 1000u, t = wv_now();
+            wv_add(wv->late, &wv->nlate, &wv->sumlate, t > due ? t - due : 0);
+        }
     }
+    if (wv_q) wv_add(wv->ent, &wv->nent, &wv->sument, wv_now() - wv_t0);
     if (r < 0 && r != -ETIME) return r;
 take:;
     int32_t n = u->nsent < out.len ? u->nsent : (int32_t)out.len;
