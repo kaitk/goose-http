@@ -58,10 +58,11 @@ let H3_DATAGRAM_MAX = 1452;
 let H3_PROBE_TRIES = 3;
 let H3_PROBE_AGAIN_MS = 600000;
 // A datagram's room in the receive buffer, the datagrams taken per receive,
-// and the datagrams a worker queues before it sends them.
+// and the datagrams a worker queues before it sends them: several flushes'
+// worth, since a full queue sent mid-flush splits that connection's GSO run.
 let H3_SLOT = 2048;
 let H3_BATCH = 32;
-let H3_TX_MAX = 64;
+let H3_TX_MAX = 256;
 // The transport parameters this side sends: the request streams a client
 // may have open at once, its unidirectional streams, and what it may send on
 // each stream and on the connection before more credit comes.
