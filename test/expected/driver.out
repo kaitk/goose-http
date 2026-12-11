@@ -19,34 +19,34 @@ trailers among reused heads, each changing the HPACK table:
   SETTINGS 0 4 values
   WINDOW_UPDATE 0 +983041
   SETTINGS 0 ACK 0 values
-  reuse: no
+  reuse: 0
   HEADERS 1 :status=200 server=goose content-type=text/plain content-length=18
   DATA 1 18 'hello example.test' END_STREAM
-  reuse: no
+  reuse: 0
   HEADERS 3 :status=200 server=goose content-type=text/plain content-length=18
   DATA 3 18 'hello example.test' END_STREAM
-  reuse: yes
+  reuse: 1
   HEADERS 5 :status=200 server=goose content-type=text/plain content-length=18
   DATA 5 18 'hello example.test' END_STREAM
-  reuse: yes
+  reuse: 1
   HEADERS 7 :status=200 server=goose content-type=application/grpc
   DATA 7 4 'body'
   HEADERS 7 grpc-status=2 grpc-message=ok END_STREAM
-  reuse: no
+  reuse: 0
   HEADERS 9 :status=200 server=goose content-type=text/plain content-length=18
   DATA 9 18 'hello example.test' END_STREAM
-  reuse: yes
+  reuse: 1
   HEADERS 11 :status=200 server=goose content-type=text/plain content-length=18
   DATA 11 18 'hello example.test' END_STREAM
-  reuse: yes
+  reuse: 1
   HEADERS 13 :status=200 server=goose content-type=application/grpc
   DATA 13 4 'body'
   HEADERS 13 grpc-status=3 grpc-message=ok END_STREAM
-  reuse: no
+  reuse: 0
   HEADERS 15 :status=200 server=goose content-type=application/grpc
   DATA 15 4 'body'
   HEADERS 15 grpc-status=4 grpc-message=ok END_STREAM
-  reuse: no
+  reuse: 0
   HEADERS 17 :status=200 server=goose content-type=text/plain content-length=18
   DATA 17 18 'hello example.test' END_STREAM
 trailers held behind a stream window of 10, while another stream's go first:
@@ -256,30 +256,106 @@ a request repeated, kept once its block leaves the table as it was, until the ta
   SETTINGS 0 4 values
   WINDOW_UPDATE 0 +983041
   SETTINGS 0 ACK 0 values
-  kept: no
+  kept: 0
   (handler: GET /seen | user-agent: t cookie: a=1; b=2 host: example.test)
   HEADERS 1 :status=200 server=goose content-type=text/plain content-length=4
   DATA 1 4 'seen' END_STREAM
-  kept: no
+  kept: 0
   (handler: GET /seen | user-agent: t cookie: a=1; b=2 host: example.test)
   HEADERS 3 :status=200 server=goose content-type=text/plain content-length=4
   DATA 3 4 'seen' END_STREAM
-  kept: yes
+  kept: 1
   (handler: GET /seen | user-agent: t cookie: a=1; b=2 host: example.test)
   HEADERS 5 :status=200 server=goose content-type=text/plain content-length=4
   DATA 5 4 'seen' END_STREAM
-  kept: yes
+  kept: 1
   (handler: GET /seen?b | user-agent: t cookie: a=1; b=2 host: example.test)
   HEADERS 7 :status=200 server=goose content-type=text/plain content-length=4
   DATA 7 4 'seen' END_STREAM
-  kept: no
+  kept: 0
   (handler: GET /seen | user-agent: t cookie: a=1; b=2 host: example.test)
   HEADERS 9 :status=200 server=goose content-type=text/plain content-length=4
   DATA 9 4 'seen' END_STREAM
-  kept: yes
+  kept: 1
   (handler: GET /seen | user-agent: t cookie: a=1; b=2 host: example.test)
   HEADERS 11 :status=200 server=goose content-type=text/plain content-length=4
   DATA 11 4 'seen' END_STREAM
+requests taken in turn, :path unindexed, kept up to the most, until the table changes:
+  SETTINGS 0 4 values
+  WINDOW_UPDATE 0 +983041
+  SETTINGS 0 ACK 0 values
+  kept: 0
+  (handler: GET /seen?1 | user-agent: t host: example.test)
+  HEADERS 1 :status=200 server=goose content-type=text/plain content-length=4
+  DATA 1 4 'seen' END_STREAM
+  kept: 0
+  (handler: GET /seen?2 | user-agent: t host: example.test)
+  HEADERS 3 :status=200 server=goose content-type=text/plain content-length=4
+  DATA 3 4 'seen' END_STREAM
+  kept: 1
+  (handler: GET /seen?3 | user-agent: t host: example.test)
+  HEADERS 5 :status=200 server=goose content-type=text/plain content-length=4
+  DATA 5 4 'seen' END_STREAM
+  kept: 2
+  (handler: GET /seen?4 | user-agent: t host: example.test)
+  HEADERS 7 :status=200 server=goose content-type=text/plain content-length=4
+  DATA 7 4 'seen' END_STREAM
+  kept: 3
+  (handler: GET /seen?5 | user-agent: t host: example.test)
+  HEADERS 9 :status=200 server=goose content-type=text/plain content-length=4
+  DATA 9 4 'seen' END_STREAM
+  kept: 4
+  (handler: GET /seen?6 | user-agent: t host: example.test)
+  HEADERS 11 :status=200 server=goose content-type=text/plain content-length=4
+  DATA 11 4 'seen' END_STREAM
+  kept: 5
+  (handler: GET /seen?7 | user-agent: t host: example.test)
+  HEADERS 13 :status=200 server=goose content-type=text/plain content-length=4
+  DATA 13 4 'seen' END_STREAM
+  kept: 6
+  (handler: GET /seen?8 | user-agent: t host: example.test)
+  HEADERS 15 :status=200 server=goose content-type=text/plain content-length=4
+  DATA 15 4 'seen' END_STREAM
+  kept: 7
+  (handler: GET /seen?1 | user-agent: t host: example.test)
+  HEADERS 17 :status=200 server=goose content-type=text/plain content-length=4
+  DATA 17 4 'seen' END_STREAM
+  kept: 8
+  (handler: GET /seen?2 | user-agent: t host: example.test)
+  HEADERS 19 :status=200 server=goose content-type=text/plain content-length=4
+  DATA 19 4 'seen' END_STREAM
+  kept: 8
+  (handler: GET /seen?8 | user-agent: t host: example.test)
+  HEADERS 21 :status=200 server=goose content-type=text/plain content-length=4
+  DATA 21 4 'seen' END_STREAM
+  kept: 8
+  (handler: GET /seen?9 | user-agent: t host: example.test)
+  HEADERS 23 :status=200 server=goose content-type=text/plain content-length=4
+  DATA 23 4 'seen' END_STREAM
+  kept: 8
+  (handler: GET /seen?1 | user-agent: t host: example.test)
+  HEADERS 25 :status=200 server=goose content-type=text/plain content-length=4
+  DATA 25 4 'seen' END_STREAM
+  kept: 8
+  (handler: GET /seen?3 | user-agent: t host: example.test)
+  HEADERS 27 :status=200 server=goose content-type=text/plain content-length=4
+  DATA 27 4 'seen' END_STREAM
+  kept: 8
+  (handler: GET /seen?2 | user-agent: t host: example.test)
+  HEADERS 29 :status=200 server=goose content-type=text/plain content-length=4
+  DATA 29 4 'seen' END_STREAM
+  kept: 8
+  (handler: GET /seen?0 | user-agent: u host: example.test)
+  HEADERS 31 :status=200 server=goose content-type=text/plain content-length=4
+  DATA 31 4 'seen' END_STREAM
+  kept: 0
+  (handler: GET /seen?4 | user-agent: t host: example.test)
+  HEADERS 33 :status=200 server=goose content-type=text/plain content-length=4
+  DATA 33 4 'seen' END_STREAM
+  kept: 1
+  (handler: GET /seen?4 | user-agent: t host: example.test)
+  HEADERS 35 :status=200 server=goose content-type=text/plain content-length=4
+  DATA 35 4 'seen' END_STREAM
 what moves a stream: the preface, HEADERS, DATA in and out; not PING, SETTINGS, CONTINUATION, or output a closed window holds:
   SETTINGS 0 4 values
   WINDOW_UPDATE 0 +983041

@@ -35,8 +35,11 @@ let H2_RESET_RATE = 32;
 // Streams this side reset lately, whose frames in flight are ignored
 // rather than taken for a closed stream's (§5.1).
 let H2_RECENT_RESETS = 16;
-// The longest response head, and its block, that h2_head keeps for reuse.
+// The longest response head, or request, and its block, that h2_head and
+// field_block keep for reuse; and how many they keep besides the last:
+// with it, enough for HttpArena's seven JSON URIs taken in turn.
 let H2_REPLAY_HEAD = 256;
+let H2_OLDER = 7;
 let H2_REPLAY_BLOCK = 64;
 
 // An h2c connection: its pool element, which the loop's slot points to
@@ -90,6 +93,16 @@ struct H2Conn {
     replay_head: u8[..H2_REPLAY_HEAD] = [],
     replay_block: u8[..H2_REPLAY_BLOCK] = [],
     replay_changes: i64 = -1,
+    // The heads kept before it, while the count holds, and their blocks,
+    // H2_REPLAY_HEAD and H2_REPLAY_BLOCK bytes apart: older_count of them,
+    // the newest in the entry before older_next, which the oldest leaves
+    // first.
+    older_heads: u8[H2_OLDER * H2_REPLAY_HEAD] = [0; H2_OLDER * H2_REPLAY_HEAD],
+    older_head_lens: i32[H2_OLDER] = [0; H2_OLDER],
+    older_blocks: u8[H2_OLDER * H2_REPLAY_BLOCK] = [0; H2_OLDER * H2_REPLAY_BLOCK],
+    older_block_lens: i32[H2_OLDER] = [0; H2_OLDER],
+    older_count: i64 = 0,
+    older_next: i64 = 0,
     // The same for the last request whose block left dec as it found it: the
     // block, the request's method, path, and field lines, the lengths of the
     // first two, its content-length, and dec.changes then (field_block).
@@ -99,6 +112,17 @@ struct H2Conn {
     seen_path: i64 = 0,
     seen_length: i64 = -1,
     seen_changes: i64 = -1,
+    // And for those kept before it: the blocks, the requests, their parts'
+    // lengths, method, path, and all, and their content-lengths.
+    before_blocks: u8[H2_OLDER * H2_REPLAY_BLOCK] = [0; H2_OLDER * H2_REPLAY_BLOCK],
+    before_block_lens: i32[H2_OLDER] = [0; H2_OLDER],
+    before_requests: u8[H2_OLDER * H2_REPLAY_HEAD] = [0; H2_OLDER * H2_REPLAY_HEAD],
+    before_methods: i32[H2_OLDER] = [0; H2_OLDER],
+    before_paths: i32[H2_OLDER] = [0; H2_OLDER],
+    before_ends: i32[H2_OLDER] = [0; H2_OLDER],
+    before_lengths: i64[H2_OLDER] = [0; H2_OLDER],
+    before_count: i64 = 0,
+    before_next: i64 = 0,
 }
 
 // A stream, in the stream pool: its exchange, and what its frames left.
@@ -358,25 +382,52 @@ fn h2_write_trailers(h: H2Conn&, out: u8[>..]&, fb: u8[>..]&, id: i64, lines: u8
     h2_write_headers(out, id, fb, true, h.peer.max_frame_size);
 }
 
-// h2_head_block through h.enc, but a head of the same bytes as the one h
-// kept takes the kept block, while enc is as that block left it.
+// h2_head_block through h.enc, but a head of the same bytes as one h kept
+// takes its kept block, while enc is as the blocks left it: the last head
+// first, as cheaply as when it was the only one kept, then the older.
 fn h2_head(h: H2Conn&, fb: u8[>..]&, text: u8[:]) -> i64 {
     let n = h.replay_head.len;
-    if n > 0 && h.enc.changes == h.replay_changes && text.len >= n && text[..n] == h.replay_head {
+    let valid = h.enc.changes == h.replay_changes;
+    if n > 0 && valid && text.len >= n && text[..n] == h.replay_head {
         fb.append(h.replay_block);
         return n;
     }
+    if valid {
+        for i in 1..h.older_count + 1 {
+            var k = h.older_next - i;
+            if k < 0 { k += H2_OLDER; }
+            let o: i64 = h.older_head_lens[k];
+            let m = k * H2_REPLAY_HEAD;
+            if text.len >= o && text[..o] == h.older_heads[m..m + o] {
+                let b = k * H2_REPLAY_BLOCK;
+                fb.append(h.older_blocks[b..b + h.older_block_lens[k]]);
+                return o;
+            }
+        }
+    }
     // Copied before h2_head_block lowercases the names in text.
-    h.replay_head.clear();
-    h.replay_head.append(text[..min(text.len, H2_REPLAY_HEAD)]);
+    var held: u8[..H2_REPLAY_HEAD] = [];
+    held.append(text[..min(text.len, H2_REPLAY_HEAD)]);
     let changes = h.enc.changes;
     let mark = fb.len;
     let size = h2_head_block(h.enc, fb, text);
-    if size < 0 || size > H2_REPLAY_HEAD || h.enc.changes != changes || fb.len - mark > H2_REPLAY_BLOCK {
-        h.replay_head.clear();
+    guard size >= 0 && size <= H2_REPLAY_HEAD && h.enc.changes == changes && fb.len - mark <= H2_REPLAY_BLOCK else {
         return size;
     }
-    h.replay_head.resize(size);
+    if !valid {
+        h.older_count = 0;
+    } else if n > 0 {
+        let k = h.older_next;
+        h.older_next = if k + 1 == H2_OLDER { 0 } else { k + 1 };
+        h.older_count = min(h.older_count + 1, H2_OLDER);
+        h.older_heads[k * H2_REPLAY_HEAD..k * H2_REPLAY_HEAD + n].move_from(h.replay_head[..]);
+        h.older_head_lens[k] = n as i32;
+        let b = h.replay_block.len;
+        h.older_blocks[k * H2_REPLAY_BLOCK..k * H2_REPLAY_BLOCK + b].move_from(h.replay_block[..]);
+        h.older_block_lens[k] = b as i32;
+    }
+    h.replay_head.clear();
+    h.replay_head.append(held[..size]);
     h.replay_block.clear();
     h.replay_block.append(fb[mark..]);
     h.replay_changes = changes;
@@ -827,11 +878,13 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
         var unmet = false;
         let trailers = k >= 0;
         let changes = h.dec.changes;
-        // A block of the same bytes as the request h kept, while dec is as
-        // that block left it, is that request again: its parts go where the
+        let valid = !trailers && changes == h.seen_changes;
+        // A block of the same bytes as a request h kept, while dec is as the
+        // blocks left it, is that request again: its parts go where the
         // decoding puts them, its host line among the fields, and the checks
-        // below pass as they did for it.
-        let seen = !trailers && h.seen_block.len > 0 && changes == h.seen_changes && fb == h.seen_block;
+        // below pass as they did for it. The last request first, then the
+        // older, the newest first.
+        var seen = valid && h.seen_block.len > 0 && fb == h.seen_block;
         if seen {
             let mp = h.seen_method + h.seen_path;
             bpseudo.append(h.seen_request[..mp]);
@@ -839,6 +892,23 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
             m0 = 0; m1 = h.seen_method; p0 = m1; p1 = mp;
             scheme = true;
             length = h.seen_length;
+        } else if valid {
+            for i in 1..h.before_count + 1 {
+                var j = h.before_next - i;
+                if j < 0 { j += H2_OLDER; }
+                let b = j * H2_REPLAY_BLOCK;
+                guard h.before_block_lens[j] == fb.len && fb == h.before_blocks[b..b + fb.len] else { continue; }
+                let r = j * H2_REPLAY_HEAD;
+                let mn: i64 = h.before_methods[j];
+                let mp = mn + h.before_paths[j];
+                bpseudo.append(h.before_requests[r..r + mp]);
+                bfields.append(h.before_requests[r + mp..r + h.before_ends[j]]);
+                m0 = 0; m1 = mn; p0 = mn; p1 = mp;
+                scheme = true;
+                length = h.before_lengths[j];
+                seen = true;
+                break;
+            }
         }
         // One byte of the block can stand for a table entry of 4 KB, so
         // nothing is kept past max_head.
@@ -958,6 +1028,22 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
         let target = if connect { bpseudo[a0..a1] } else { bpseudo[p0..p1] };
         if !seen && !connect && !expect && h.dec.changes == changes && fb.len <= H2_REPLAY_BLOCK &&
            method.len + target.len + bfields.len <= H2_REPLAY_HEAD {
+            if changes != h.seen_changes {
+                h.before_count = 0;
+            } else if h.seen_block.len > 0 {
+                let j = h.before_next;
+                h.before_next = if j + 1 == H2_OLDER { 0 } else { j + 1 };
+                h.before_count = min(h.before_count + 1, H2_OLDER);
+                let b = j * H2_REPLAY_BLOCK;
+                h.before_blocks[b..b + h.seen_block.len].move_from(h.seen_block[..]);
+                h.before_block_lens[j] = h.seen_block.len as i32;
+                let r = j * H2_REPLAY_HEAD;
+                h.before_requests[r..r + h.seen_request.len].move_from(h.seen_request[..]);
+                h.before_methods[j] = h.seen_method as i32;
+                h.before_paths[j] = h.seen_path as i32;
+                h.before_ends[j] = h.seen_request.len as i32;
+                h.before_lengths[j] = h.seen_length;
+            }
             h.seen_block.clear();
             h.seen_block.append(fb);
             h.seen_request.clear();

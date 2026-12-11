@@ -2,11 +2,11 @@ A, first: encoded, 44 bytes, :status=200 content-type=text/plain content-length=
 A, all indexed: encoded, 9 bytes, :status=200 content-type=text/plain content-length=13
 A again: reused, 9 bytes, :status=200 content-type=text/plain content-length=13
 A again: reused, 9 bytes, :status=200 content-type=text/plain content-length=13
-B, a new length: encoded, 8 bytes, :status=200 content-type=text/plain content-length=2
-A, after B's entry: encoded, 9 bytes, :status=200 content-type=text/plain content-length=13
+B, another length, unindexed: encoded, 8 bytes, :status=200 content-type=text/plain content-length=2
+A, after B: reused, 9 bytes, :status=200 content-type=text/plain content-length=13
 A again: reused, 9 bytes, :status=200 content-type=text/plain content-length=13
 A not yet whole: not whole
-A again: encoded, 9 bytes, :status=200 content-type=text/plain content-length=13
+A again: reused, 9 bytes, :status=200 content-type=text/plain content-length=13
 A, the peer's table now 100 bytes: encoded, 46 bytes, :status=200 content-type=text/plain content-length=13
 A again: encoded, 44 bytes, :status=200 content-type=text/plain content-length=13
 A again: encoded, 44 bytes, :status=200 content-type=text/plain content-length=13
@@ -16,3 +16,26 @@ A long head again: encoded, 2 bytes, :status=200 x-long=(300 bytes)
 A again: encoded, 22 bytes, :status=200 content-type=text/plain content-length=13
 A again: encoded, 9 bytes, :status=200 content-type=text/plain content-length=13
 A again: reused, 9 bytes, :status=200 content-type=text/plain content-length=13
+C, in turn: encoded, 9 bytes, :status=200 content-type=text/plain content-length=100
+C, in turn: encoded, 9 bytes, :status=200 content-type=text/plain content-length=101
+C, in turn: encoded, 9 bytes, :status=200 content-type=text/plain content-length=102
+C, in turn: encoded, 9 bytes, :status=200 content-type=text/plain content-length=103
+C, in turn: encoded, 9 bytes, :status=200 content-type=text/plain content-length=104
+C, in turn: encoded, 9 bytes, :status=200 content-type=text/plain content-length=105
+C, in turn: encoded, 9 bytes, :status=200 content-type=text/plain content-length=106
+C, in turn: encoded, 9 bytes, :status=200 content-type=text/plain content-length=107
+C, in turn: reused, 9 bytes, :status=200 content-type=text/plain content-length=100
+C, in turn: reused, 9 bytes, :status=200 content-type=text/plain content-length=101
+C, in turn: reused, 9 bytes, :status=200 content-type=text/plain content-length=102
+C, in turn: reused, 9 bytes, :status=200 content-type=text/plain content-length=103
+C, in turn: reused, 9 bytes, :status=200 content-type=text/plain content-length=104
+C, in turn: reused, 9 bytes, :status=200 content-type=text/plain content-length=105
+C, in turn: reused, 9 bytes, :status=200 content-type=text/plain content-length=106
+C, in turn: reused, 9 bytes, :status=200 content-type=text/plain content-length=107
+C, a ninth: encoded, 9 bytes, :status=200 content-type=text/plain content-length=108
+C, the first, pushed out: encoded, 9 bytes, :status=200 content-type=text/plain content-length=100
+C, the second, pushed out by the first: encoded, 9 bytes, :status=200 content-type=text/plain content-length=101
+C, the fourth: reused, 9 bytes, :status=200 content-type=text/plain content-length=103
+X, a new entry: encoded, 15 bytes, :status=200 x-new=1 content-length=0
+C, the fourth: encoded, 9 bytes, :status=200 content-type=text/plain content-length=103
+C, the fourth again: reused, 9 bytes, :status=200 content-type=text/plain content-length=103

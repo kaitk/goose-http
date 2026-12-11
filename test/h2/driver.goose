@@ -37,6 +37,8 @@ var rlen = 0;
 var timers = http::timer_table(0);
 var overdue: u64[>..] = [];
 var cenc = http::hpack_table();
+// How request writes :path.
+var path_how = http::HPACK_INDEX;
 var cdec = http::hpack_table();
 var cfg = http::Config { .. };
 // What the client hasn't parsed yet of the server's output, and PINGs it
@@ -128,7 +130,7 @@ fn handle(ev: http::Event, st: St&, out: http::Reply) {
         for i in 34 { http::field(out, str("X-F", i), "v"); }
         http::field(out, "Connection", "close");
         http::finish(out, http::NO_TYPE, "long");
-    } else if path == "/seen" || path == "/seen?b" {
+    } else if starts_with(path, "/seen") {
         var line: u8[>..] = [];
         format(line, "  (handler: ", ev.req.method, " ", path, " |");
         each_split(ev.req.fields, '\n') { if it.len > 1 { format(line, " ", it[..it.len - 1]); } };
@@ -273,7 +275,7 @@ fn request(out: u8[>..]&, id: i64, method: const u8[:], path: const u8[:], extra
     var fb: u8[>..] = [];
     http::hpack_encode(cenc, fb, ":method", method);
     http::hpack_encode(cenc, fb, ":scheme", "http");
-    http::hpack_encode(cenc, fb, ":path", path);
+    http::hpack_encode(cenc, fb, ":path", path, path_how);
     http::hpack_encode(cenc, fb, ":authority", "example.test");
     each_split(extra, '\n') {
         let colon = find(it, ": ");
@@ -342,11 +344,39 @@ fn repeats() {
     let paths = ["/seen", "/seen", "/seen", "/seen?b", "/seen", "/seen"];
     for i in paths.len {
         let c = conns[h];
-        print("  kept: ", if c.seen_block.len > 0 && c.seen_changes == c.dec.changes { "yes" } else { "no" });
+        print("  kept: ", kept(c.seen_block.len, c.before_count, c.seen_changes, c.dec.changes));
         input.clear();
         request(input, 2 * i + 1, "GET", paths[i], "user-agent: t\ncookie: a=1\ncookie: b=2", true);
         feed(input);
     }
+
+    // As a client sends them, with :path unindexed: each request after the
+    // first is kept, the ninth pushes out the oldest, which is then decoded
+    // and kept again, and a new entry in the table drops them all.
+    print("requests taken in turn, :path unindexed, kept up to the most, until the table changes:");
+    session(http::Config { .. });
+    input.clear();
+    opening(input, http::H2Settings { .. });
+    feed(input);
+    path_how = http::HPACK_NO_INDEX;
+    let turns = [1, 2, 3, 4, 5, 6, 7, 8, 1, 2, 8, 9, 1, 3, 2, 0, 4, 4];
+    for i in turns.len {
+        let c = conns[h];
+        print("  kept: ", kept(c.seen_block.len, c.before_count, c.seen_changes, c.dec.changes));
+        var path: u8[>..] = [];
+        format(path, "/seen?", turns[i]);
+        input.clear();
+        request(input, 2 * i + 1, "GET", path, if turns[i] == 0 { "user-agent: u" } else { "user-agent: t" }, true);
+        feed(input);
+    }
+    path_how = http::HPACK_INDEX;
+}
+
+// How many of a connection's kept heads or requests are in step with its
+// table.
+fn kept(last: i64, older: i64, changes: i64, now: i64) -> i64 {
+    guard changes == now && last > 0 else { return 0; }
+    return 1 + older;
 }
 
 fn flow_control() {
@@ -730,7 +760,7 @@ fn trailers() {
     let paths = ["/", "/", "/", "/trailers", "/", "/", "/trailers", "/trailers", "/"];
     for i in paths.len {
         let c = conns[h];
-        print("  reuse: ", if c.replay_head.len > 0 && c.replay_changes == c.enc.changes { "yes" } else { "no" });
+        print("  reuse: ", kept(c.replay_head.len, c.older_count, c.replay_changes, c.enc.changes));
         input.clear();
         request(input, 2 * i + 1, "GET", paths[i], "", true);
         feed(input);

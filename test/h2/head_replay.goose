@@ -2,7 +2,8 @@
 // connection's h2_head and, beside it, through h2_head_block on an encoder
 // table of its own, and the two blocks must be the same bytes, before and
 // after the table changes: a new entry, the peer's smaller table, a head too
-// long to keep, and a head not yet whole.
+// long to keep, a head not yet whole, and heads taken in turn, more than
+// are kept.
 import std;
 import http from "../../";
 import http.hpack;
@@ -53,8 +54,8 @@ fn main() {
     step("A, all indexed", A);
     step("A again", A);
     step("A again", A);
-    step("B, a new length", B);
-    step("A, after B's entry", A);
+    step("B, another length, unindexed", B);
+    step("A, after B", A);
     step("A again", A);
     step("A not yet whole", A[..30]);
     step("A again", A);
@@ -75,4 +76,27 @@ fn main() {
     step("A again", A);
     step("A again", A);
     step("A again", A);
+    // Heads that differ in their length alone, taken in turn: each is kept
+    // until a ninth pushes out the oldest, and a new entry in the table
+    // drops them all.
+    for round in 2 {
+        for i in 8 { step("C, in turn", C(i)); }
+    }
+    step("C, a ninth", C(8));
+    step("C, the first, pushed out", C(0));
+    step("C, the second, pushed out by the first", C(1));
+    step("C, the fourth", C(3));
+    var X: u8[>..] = [];
+    format(X, "HTTP/1.1 200 OK\r\nX-New: 1\r\nContent-Length: 0\r\n", check::COMMON, "\r\n");
+    step("X, a new entry", X);
+    step("C, the fourth", C(3));
+    step("C, the fourth again", C(3));
+}
+
+// A head of a body of 100 + i bytes.
+fn C(i: i64) -> u8[>..] {
+    var t: u8[>..] = [];
+    format(t, "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: ", 100 + i, "\r\n", check::COMMON,
+           "\r\nbody");
+    return t;
 }
