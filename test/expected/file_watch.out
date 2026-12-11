@@ -1,0 +1,15 @@
+a: '12345'
+a, again: '12345'
+a, edited in place: 'abcde'
+a, again: 'abcde'
+a, replaced by a rename: 'fghij'
+a, deleted: 404
+a, made again: 'klmno'
+a as br: 'b1'
+a as br, again: 'b1'
+a as br, the br edited: 'b2'
+a as br, the br deleted: 'pqrst'
+d/f: 'one'
+d/f, again: 'one'
+d/f, its directory moved away: 404
+d/f, in a new directory: 'two'

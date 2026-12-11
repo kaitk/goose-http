@@ -54,6 +54,10 @@ extern fn net_file_open(path: const u8[:], info: i64[:]) -> i64;
 extern fn net_file_stat(path: const u8[:], info: i64[:]) -> i64;
 extern fn net_file_read(fd: i64, buf: u8[:], off: i64) -> i64;
 extern fn net_file_close(fd: i64);
+// The calling thread's watch of files, for file_stat: Linux's inotify, and -1
+// elsewhere. The C keeps the thread's inotify descriptor.
+extern fn net_file_changes() -> i64;
+extern fn net_file_watch(path: const u8[:]) -> i64;
 // Sends up to len bytes of file fd from off on socket s: the bytes sent, 0 at
 // the file's end, or -code: EBADF for fd -1, and ENOSYS on Windows, where
 // serve_epoll doesn't run.
@@ -177,13 +181,18 @@ fn file_head(req: const Request&, out: Reply, f: File, content_type: const u8[:]
 // worker's cache, while what the cache holds stays within
 // budget bytes, and sent from there whole, with no MORE. Each request checks
 // the file it chose by its stat's size, modification time, and inode, and
-// reads it again where they changed. The cache isn't freed; a file it can't
+// reads it again where they changed; on Linux, file_stat answers from the
+// last stat while the worker's inotify watch reports no change. The cache isn't freed; a file it can't
 // hold is served from the disk, with body for send_file. Returns 200, or
 // open_file's 404, 403, or 500 with nothing answered.
 fn serve_cached(req: const Request&, out: Reply, path: const u8[:], content_type: const u8[:], budget: i64,
                 body: FileBody&) -> i32 {
+    if file_gen >= 0 {
+        let w = net_file_changes();
+        if w < 0 { file_gen = -1; } else if w > 0 { file_gen += 1; }
+    }
     var info: i64[4] = [0; 4];
-    let e = net_file_stat(path, info);
+    let e = file_stat(path, info, false, budget);
     guard e == 0 else { return file_status(-e); }
     var coding = "";
     var ext = "";
@@ -195,7 +204,7 @@ fn serve_cached(req: const Request&, out: Reply, path: const u8[:], content_type
         let bit = copy_bit(x);
         if coding.len == 0 && (none & bit) == 0 {
             var copy: i64[4] = [0; 4];
-            let r = net_file_stat(str(path, x), copy);
+            let r = file_stat(str(path, x), copy, true, budget);
             if r == 0 && copy[1] >= info[1] {
                 info = copy;
                 coding = c;
@@ -245,6 +254,73 @@ var file_held: i64 = 0;
 // common, that for all the checker knows point into it (spec §5.1); and
 // the worker's own, so a read needs no buffer zeroed first.
 var file_piece: u8[FILE_PIECE] = [0; FILE_PIECE];
+
+// What file_stat found for a path at generation gen of file_gen: e, and info
+// where e is 0. Its path is a run of file_bytes, counted in file_seen_held,
+// which budget bounds as it bounds file_held.
+struct FileSeen { path: i64 = 0, path_len: i64 = 0, gen: i64 = -1, e: i64 = 0, size: i64 = 0, modified: i64 = 0,
+                  ns: i64 = 0, ino: i64 = 0 }
+var file_seen: FileSeen[>..] = [];
+var file_seen_by: dictionary<u64, i32>;
+var file_seen_held: i64 = 0;
+// Moves on with each change net_file_changes reports, which makes every
+// FileSeen stale; -1 where the worker doesn't watch, so each stat is made.
+var file_gen: i64 = 0;
+
+// net_file_stat's answer for name, or, where the worker watched name and the
+// directories on the way to it before its last stat of name, and they haven't
+// changed since, what that stat found. A change reaches file_gen at the
+// request's net_file_changes, before this, so the next request after a
+// change stats again. missing remembers a name found missing too: a copy,
+// beside an original that exists, so they're as many as the files. A name
+// past budget is checked with a stat each time.
+fn file_stat(name: const u8[:], info: i64[:], missing: bool, budget: i64) -> i64 {
+    guard file_gen >= 0 else { return net_file_stat(name, info); }
+    let h = hash(name);
+    var k: i64 = -1;
+    let found = ::get(file_seen_by, h);
+    if found {
+        let i: i64 = found;
+        let s = file_seen[i];
+        guard file_bytes[s.path..s.path + s.path_len] == name else { return net_file_stat(name, info); }
+        if s.gen == file_gen {
+            if s.e == 0 {
+                info[0] = s.size;
+                info[1] = s.modified;
+                info[2] = s.ns;
+                info[3] = s.ino;
+            }
+            return s.e;
+        }
+        k = i;
+    }
+    // The watch comes before the stat it vouches for, and only for a name
+    // that is remembered: a request for a missing file costs a stat alone.
+    let e0 = net_file_stat(name, info);
+    guard e0 == 0 || (missing && e0 == -ENOENT) else { return e0; }
+    guard net_file_watch(name) == 0 else { return e0; }
+    let e = net_file_stat(name, info);
+    guard e == 0 || (missing && e == -ENOENT) else { return e; }
+    if k < 0 {
+        guard file_seen_held + name.len <= budget else { return e; }
+        let p = file_bytes.alloc_slice(name.len);
+        p.move_from(name);
+        k = file_seen.len;
+        file_seen.push(FileSeen { path: file_bytes.index_of(p[0]), path_len: name.len });
+        file_seen_by.insert(h, k as i32);
+        file_seen_held += name.len;
+    }
+    let s .= file_seen[k];
+    s.gen = file_gen;
+    s.e = e;
+    if e == 0 {
+        s.size = info[0];
+        s.modified = info[1];
+        s.ns = info[2];
+        s.ino = info[3];
+    }
+    return e;
+}
 
 inline fn copy_bit(ext: const u8[:]) -> i64 { if ext == ".br" { 1 } else if ext == ".zst" { 2 } else { 4 } }
 

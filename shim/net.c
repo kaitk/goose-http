@@ -21,10 +21,12 @@
 #include <string.h>
 #include <sys/epoll.h>
 #include <sys/eventfd.h>
+#include <sys/inotify.h>
 #include <sys/sendfile.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
+#include <sys/vfs.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -849,6 +851,102 @@ int64_t net_file_stat(net_bytes path, net_i64s info) {
     if (stat(p, &st) < 0) return -ERR(errno);
     if (!S_ISREG(st.st_mode)) return S_ISDIR(st.st_mode) ? -ERR(EISDIR) : -ERR(EINVAL);
     file_info(&st, info);
+    return 0;
+}
+
+/* The calling thread's inotify instance, for net_file_changes and
+   net_file_watch: -2 before their first call, and -1 where the thread
+   doesn't watch. One for each thread, so that no worker reads the changes
+   another hasn't seen. */
+static _Thread_local int file_watch_fd = -2;
+
+static int64_t file_watch_off(void) {
+    if (file_watch_fd >= 0) close(file_watch_fd);
+    file_watch_fd = -1;
+    return -1;
+}
+
+/* Whether what this thread watches may have changed since its last call: 1
+   where a change came, and on its first call, 0 where none did, and -1 where
+   the thread doesn't watch, from then on. Reads the changes: which file
+   changed doesn't matter, since serve_cached stats every file again. */
+int64_t net_file_changes(void) {
+    if (file_watch_fd == -2) {
+        file_watch_fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+        return file_watch_fd < 0 ? -1 : 1;
+    }
+    if (file_watch_fd < 0) return -1;
+    int64_t changed = 0;
+    char buf[4096] __attribute__((aligned(__alignof__(struct inotify_event))));
+    for (;;) {
+        ssize_t n = read(file_watch_fd, buf, sizeof buf);
+        if (n > 0) {
+            changed = 1;
+        } else if (n < 0 && errno == EAGAIN) {
+            return changed;
+        } else if (n == 0 || errno != EINTR) {
+            return file_watch_off();
+        }
+    }
+}
+
+/* Filesystems whose every change the kernel makes itself, so inotify reports
+   it; one shared over a network, or through FUSE or 9P, changes without. */
+static int file_watch_local(const char *dir) {
+    struct statfs s;
+    if (statfs(dir, &s) < 0) return 0;
+    switch ((uint32_t)s.f_type) {
+    case 0xEF53u:     /* ext2, ext3, ext4 */
+    case 0x58465342u: /* XFS */
+    case 0x9123683Eu: /* Btrfs */
+    case 0x01021994u: /* tmpfs */
+    case 0x794C7630u: /* overlayfs, as containers' */
+    case 0xF2F52010u: /* F2FS */
+    case 0x2FC12FC1u: /* ZFS */
+        return 1;
+    default:
+        return 0;
+    }
+}
+
+/* Has net_file_changes report a change to the file at path, and an entry
+   made, removed, renamed, or changed in its attributes in any directory on
+   the way to it, from "/" or the working directory: 0 once they're watched,
+   the file included or found missing. Returns -1, and the thread stops
+   watching, where they can't be watched: a directory on the way missing, on a
+   filesystem file_watch_local doesn't know, past the watches the user may
+   have, or a symbolic link, whose target's directories would go unwatched.
+   The directories are watched from the top, so a directory renamed meanwhile
+   is seen in the one above it. */
+int64_t net_file_watch(net_bytes path) {
+    if (file_watch_fd < 0) return -1;
+    char p[4096];
+    if (file_cpath(path, p) < 0) return file_watch_off();
+    const uint32_t dir = IN_ATTRIB | IN_CREATE | IN_DELETE | IN_MOVED_FROM | IN_MOVED_TO | IN_DELETE_SELF |
+                         IN_MOVE_SELF | IN_ONLYDIR | IN_DONT_FOLLOW;
+    const char *top = p[0] == '/' ? "/" : ".";
+    char *name = strrchr(p, '/');
+    if (name) {
+        char c = name[1];
+        name[1] = 0;
+        int local = file_watch_local(p);
+        name[1] = c;
+        if (!local) return file_watch_off();
+    } else if (!file_watch_local(top)) {
+        return file_watch_off();
+    }
+    if (inotify_add_watch(file_watch_fd, top, dir) < 0) return file_watch_off();
+    for (size_t i = 1; p[i]; i++) {
+        if (p[i] != '/' || p[i - 1] == '/') continue;
+        p[i] = 0;
+        int w = inotify_add_watch(file_watch_fd, p, dir);
+        p[i] = '/';
+        if (w < 0) return file_watch_off();
+    }
+    if (inotify_add_watch(file_watch_fd, p, IN_MODIFY | IN_ATTRIB | IN_DELETE_SELF | IN_MOVE_SELF | IN_DONT_FOLLOW) < 0)
+        return errno == ENOENT ? 0 : file_watch_off();
+    struct stat st;
+    if (lstat(p, &st) == 0 && S_ISLNK(st.st_mode)) return file_watch_off();
     return 0;
 }
 

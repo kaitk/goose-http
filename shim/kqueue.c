@@ -999,6 +999,13 @@ int64_t net_file_stat(net_bytes path, net_i64s info) {
     return 0;
 }
 
+/* macOS doesn't watch serve_cached's files: each request stats them. */
+int64_t net_file_changes(void) { return -1; }
+int64_t net_file_watch(net_bytes path) {
+    (void)path;
+    return -1;
+}
+
 /* Reads buf.len bytes of fd at off into buf, fewer only at the file's end.
    Returns how many, or -code. */
 int64_t net_file_read(int64_t fd, net_bytes buf, int64_t off) {
