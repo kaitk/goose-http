@@ -22,8 +22,10 @@ tag ([decision](../docs/decisions.md#io_uring-keeps-a-connections-sends-by-its-s
 - [x] Memory per idle connection before and after, at 16 workers, plain and TLS: the
   decision has the table and how it was measured. Plain fell from 988 B to 517 B a
   connection at 100,000 connections, TLS from 4,092 B to 3,695 B at 60,000.
-- [ ] `bench/gate.sh` at `a558e9e4` against this change: instructions per request
-  don't rise. The gate builds the epoll loop, which doesn't use the ring, so it
-  checks only that nothing else moved.
+- [x] `bench/gate.sh` at `a558e9e4` against this change (`d672fe6f`), N 1000, RUNS 3,
+  on Tiamat, 2026-12-11: instructions per request moved by -0.20% (pipelined),
+  +0.23% (keepalive), -0.01% (json), -0.00% (gzip), and +0.01% (h2c). The gate
+  builds the epoll loop, which doesn't use the ring, so it checks only that nothing
+  else moved.
 - [ ] HttpArena's connections-1m with Plod's entry on a goose-http release that has
   this, against its runs on the release before.
