@@ -111,6 +111,10 @@ into a local buffer and sent once saves 38 on 5 bytes. A frame is unmasked whole
 its first byte, so there is no offset case. `test/websocket/ws_words.goose` covers
 lengths, keys, alignments, fragments, and UTF-8.
 
+Autobahn 25.10.1, as above, on the epoll loop with 2 workers on the same machine
+(WSL2, Docker Desktop, 2026-12-11): 301 cases, 296 OK, 2 NON-STRICT, and 3
+INFORMATIONAL, the results of the run on the M1 Pro.
+
 Still to run, on the desktop: HttpArena's `echo-ws`, `echo-ws-pipeline`, and
 `echo-ws-limited` before and after these three commits. A profile that shows a cost is
 reverted with an inverse commit.
