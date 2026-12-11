@@ -183,7 +183,10 @@ fn allow(r: Router&, method: const u8[:]) {
     r.allow.append(method);
 }
 
-// Whether r's path matches pattern, with the parameters in r.params.
+// Whether r's path matches pattern, with the parameters in r.params. A
+// literal segment is compared as the path is read, so that a route whose
+// pattern differs early costs a few bytes rather than a scan of the segment:
+// a router tries every route before the one that matches.
 fn matches(r: Router&, pattern: const u8[:]) -> bool {
     r.params.clear();
     let path = r.path;
@@ -194,23 +197,39 @@ fn matches(r: Router&, pattern: const u8[:]) -> bool {
         guard q < path.len && pattern[p] == '/' && path[q] == '/' else { return false; }
         p++;
         q++;
-        var pe = p;
-        while pe < pattern.len && pattern[pe] != '/' { pe++; }
-        var qe = q;
-        while qe < path.len && path[qe] != '/' { qe++; }
-        let seg = pattern[p..pe];
-        if seg.len > 0 && seg[0] == '*' {
+        if p < pattern.len && (pattern[p] == '*' || pattern[p] == ':') {
+            var pe = p;
+            while pe < pattern.len && pattern[pe] != '/' { pe++; }
+            let name = pattern[p + 1..pe];
             guard r.params.len < MAX_PARAMS else { return false; }
-            r.params.push(Param { name: seg[1..], value: path[q..] });
-            return pe == pattern.len;
+            if pattern[p] == '*' {
+                r.params.push(Param { name: name, value: path[q..] });
+                return pe == pattern.len;
+            }
+            var qe = q;
+            while qe < path.len && path[qe] != '/' { qe++; }
+            guard qe > q else { return false; }
+            r.params.push(Param { name: name, value: path[q..qe] });
+            p = pe;
+            q = qe;
+            continue;
         }
-        if seg.len > 0 && seg[0] == ':' {
-            guard qe > q && r.params.len < MAX_PARAMS else { return false; }
-            r.params.push(Param { name: seg[1..], value: path[q..qe] });
-        } else {
-            guard same_segment(seg, path[q..qe]) else { return false; }
+        // A literal, as same_segment compares one.
+        while p < pattern.len && pattern[p] != '/' {
+            guard q < path.len && path[q] != '/' else { return false; }
+            var b = path[q];
+            var step = 1;
+            if b == '%' {
+                let c, n = unescaped(path, q);
+                if n == 3 && is_unreserved(c) {
+                    b = c;
+                    step = 3;
+                }
+            }
+            guard pattern[p] == b else { return false; }
+            p++;
+            q += step;
         }
-        p = pe;
-        q = qe;
+        guard q == path.len || path[q] == '/' else { return false; }
     }
 }
