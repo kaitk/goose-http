@@ -90,6 +90,19 @@ fn expire<F>(t: Timers&, now: i64) {
     }
 }
 
+// expire(t, now) for at most most timers; those past them stay due.
+fn expire<F>(t: Timers&, now: i64, most: i64) {
+    var n = min(t.count, most);
+    while n > 0 && t.count > 0 {
+        let i = t.cells[0].heap;
+        guard t.cells[i].at <= now else { break; }
+        let key = t.cells[i].key;
+        take_out(t, i);
+        F(key);
+        n--;
+    }
+}
+
 // Takes cell i out of the heap and frees it, advancing its generation.
 fn take_out(t: Timers&, i: i64) {
     let p = t.cells[i].pos;
