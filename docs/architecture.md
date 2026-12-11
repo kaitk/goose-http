@@ -150,8 +150,10 @@ runs ([decisions](decisions.md#direct-descriptors-and-rings-past-the-first-behin
 A connection has one send in flight, and later sends queue behind it, which keeps
 order and batches pipelined responses. Past `Config.max_queued` bytes queued, the loop
 stops receiving until the client reads. A completion carries the connection's slot
-and generation, and the shim tracks each fd's generation, so a send left from a closed
-connection never goes to a new one that reuses the fd. A close cancels the
+and generation, and the shim keeps sends by that slot and tracks each slot's
+generation, so a send left from a closed connection never goes to a new one in its
+slot ([decisions](decisions.md#io_uring-keeps-a-connections-sends-by-its-slot)). A
+close cancels the
 connection's receive, while one is queued, and its send in flight, each by its tag,
 which the kernel finds by hash
 ([decisions](decisions.md#io_uring-cancels-a-closing-connections-requests-by-their-tags)).

@@ -66,11 +66,13 @@ extern fn ring_send_shared(r: i64, fd: i32, tag: u64, data: const u8[:]) -> i32 
 // when this fails. A file that ends early fails the send with EIO.
 extern fn ring_send_file(r: i64, fd: i32, tag: u64, file: i64, off: i64, len: i64) -> i32 = "ur_send_file";
 extern fn ring_cancel(r: i64, tag: u64) = "ur_cancel";
-// Cancels every request on fd, then closes it. recv is the tag of fd's
-// receive while one is queued, until its completion without more, and 0
-// otherwise: io_uring cancels the receive by it. Sends not yet started are
-// dropped, with no completion.
-extern fn ring_close(r: i64, fd: i32, recv: u64) = "ur_close";
+// Cancels every request on fd, then closes it. tag is the connection's, as
+// its sends and receive carry it: its low 32 bits are the connection's slot
+// index, dense among the ring's connections, by which io_uring keeps a
+// connection's sends. reading says whether its receive is queued, until its
+// completion without more: io_uring cancels the receive by tag. Sends not
+// yet started are dropped, with no completion.
+extern fn ring_close(r: i64, fd: i32, tag: u64, reading: bool) = "ur_close";
 // Writes dst.len bytes of provided buffer buf, from off, into dst.
 extern fn ring_take(r: i64, buf: i32, off: i64, dst: u8[:]) = "ur_take";
 extern fn ring_give(r: i64, buf: i32) = "ur_give";

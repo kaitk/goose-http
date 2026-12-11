@@ -78,7 +78,7 @@ _Static_assert(sizeof(ur_bytes) == sizeof(void *) + 8 && sizeof(ur_completion) =
 #define UR_ARMED 3
 /* Under UR_ARMED, past any armed socket's index: a direct accept, with its
    listener and record below, ring 0's poll of the extra rings' eventfd, and
-   a direct shutdown, with its fd's record below. */
+   a direct shutdown, with its ring and slot below. */
 #define UR_ACCEPTED ((uint64_t)1 << 56)
 #define UR_XRINGS ((uint64_t)1 << 57)
 #define UR_SHUT ((uint64_t)1 << 58)
@@ -164,28 +164,31 @@ struct ur_pipe {
 #define UR_PIPES 64
 #define UR_PIPE_SIZE (1 << 20)
 
-/* Per fd, its sends in order, the first in flight, and the number of times
-   this ring closed it. One send at a time keeps a connection's bytes in
-   order. A send's rest, or the next send, goes out only while its fd's
-   generation is the send's: once the ring closes fd, the next accept, on any
-   ring, may reuse the number.
-
-   A direct fd's shutdowns in flight hold its close back (shut, closing):
-   the kernel always runs a shutdown from io-wq, which finds a fixed file
-   by its slot only then, so a close and an accept before it would give it
-   the next connection in that slot. */
+/* Per connection slot, the low 32 bits of its tag (ring.goose's
+   ring_close), its sends in order, the first in flight, and the number of
+   times this ring closed the slot's connection. Indexing by slot rather
+   than fd keeps each worker's table as small as the connections it holds.
+   One send at a time keeps a connection's bytes in order. A send's rest,
+   or the next send, goes out only while its slot's generation is the
+   send's: once the ring closes the connection, the next one may take the
+   slot. */
 struct ur_fd {
     struct ur_send *head, *last;
     uint32_t gen;
-    uint16_t shut;
-    uint16_t closing;
 };
 
 /* A direct slot's peer, as net_peer gives it: the address IPv6 or
-   IPv4-mapped, and the port, or -EAFNOSUPPORT. */
+   IPv4-mapped, and the port, or -EAFNOSUPPORT.
+
+   Its shutdowns in flight hold its close back (shut, closing): the kernel
+   always runs a shutdown from io-wq, which finds a fixed file by its slot
+   only then, so a close and an accept before it would give it the next
+   connection in that slot. */
 struct ur_peer {
     uint8_t addr[16];
     int32_t port;
+    uint16_t shut;
+    uint16_t closing;
 };
 
 /* A ring and its provided buffers, which its receives' completions number
@@ -279,7 +282,7 @@ int32_t urp_send(int64_t h, int32_t fd, uint64_t tag, ur_bytes data);
 int32_t urp_send_file(int64_t h, int32_t fd, uint64_t tag, int64_t file, int64_t off, int64_t len);
 int32_t urp_send_shared(int64_t h, int32_t fd, uint64_t tag, ur_bytes data);
 void urp_cancel(int64_t h, uint64_t tag);
-void urp_close(int64_t h, int32_t fd, uint64_t recv);
+void urp_close(int64_t h, int32_t fd, uint64_t tag, uint8_t reading);
 void urp_take(int64_t h, int32_t buf, int64_t off, ur_bytes dst);
 void urp_give(int64_t h, int32_t buf);
 int32_t urp_wait(int64_t h, ur_completions out, int32_t timeout_ms, int32_t batch_us);
@@ -577,14 +580,8 @@ static void ur_prep_send(struct ur *u, struct ur_send *s) {
     io_uring_sqe_set_data64(sqe, (uint64_t)(uintptr_t)s | UR_SEND);
 }
 
-/* fd's place among the records: a direct one's by its ring and slot. */
-static uint32_t ur_fdx(struct ur *u, int32_t fd) {
-    return UR_FD_DIRECT(fd) ? (uint32_t)UR_FD_RING(fd) * u->slots + (uint32_t)UR_FD_SLOT(fd) : (uint32_t)fd;
-}
-
-/* fd's record, or NULL when out of memory. */
-static struct ur_fd *ur_fd_of(struct ur *u, int32_t fd) {
-    uint32_t x = ur_fdx(u, fd);
+/* Connection slot x's record, or NULL when out of memory. */
+static struct ur_fd *ur_fd_of(struct ur *u, uint32_t x) {
     if (x >= u->nfds) {
         uint32_t n = u->nfds ? u->nfds : 1024;
         while (n <= x) n *= 2;
@@ -618,7 +615,7 @@ int32_t ur_send(int64_t h, int32_t fd, uint64_t tag, ur_bytes data) {
     if (UR_EMULATED(h)) return urp_send(UR_POLL(h), fd, tag, data);
     struct ur *u = (struct ur *)(intptr_t)h;
     struct ur_send *s;
-    struct ur_fd *f = ur_fd_of(u, fd);
+    struct ur_fd *f = ur_fd_of(u, (uint32_t)tag);
     if (!f) return -ENOMEM;
     s = f->last;
     if (s && s != f->head && s->file < 0 && !s->claim && s->cap - s->len >= data.len) {
@@ -696,7 +693,7 @@ int32_t ur_send_shared(int64_t h, int32_t fd, uint64_t tag, ur_bytes data) {
     struct ur *u = (struct ur *)(intptr_t)h;
     struct shared_claim *c = shared_claim_take(data.data, data.len);
     if (!c) return -ENOMEM;
-    struct ur_fd *f = ur_fd_of(u, fd);
+    struct ur_fd *f = ur_fd_of(u, (uint32_t)tag);
     int k = 0;
     while ((UR_MIN << k) < (int64_t)UR_GATHER_CAP) k++;
     struct ur_send *s = NULL;
@@ -772,7 +769,7 @@ static void ur_file_end(struct ur *u, struct ur_send *s) {
 int32_t ur_send_file(int64_t h, int32_t fd, uint64_t tag, int64_t file, int64_t off, int64_t len) {
     if (UR_EMULATED(h)) return urp_send_file(UR_POLL(h), fd, tag, file, off, len);
     struct ur *u = (struct ur *)(intptr_t)h;
-    struct ur_fd *f = ur_fd_of(u, fd);
+    struct ur_fd *f = ur_fd_of(u, (uint32_t)tag);
     struct ur_send *s = NULL;
     if (f && u->free[0]) {
         s = u->free[0];
@@ -805,7 +802,7 @@ static void ur_send_free(struct ur *u, struct ur_send *s);
    send. Returns whether it wrote a completion into c: one for each piece
    that went out, and one for an error. */
 static int ur_file_step(struct ur *u, struct ur_send *s, int32_t res, ur_completion *c) {
-    struct ur_fd *f = &u->fds[ur_fdx(u, s->fd)];
+    struct ur_fd *f = &u->fds[(uint32_t)s->tag];
     int live = s->gen == f->gen;
     int32_t err = live ? s->err : -ECANCELED;
     int more = 0;
@@ -891,23 +888,23 @@ void ur_cancel(int64_t h, uint64_t tag) {
     for (int32_t i = 0; i < u->nrs; i++) ur_cancel_on(&u->rs[i], tag << 2 | UR_TAGGED);
 }
 
-/* Queues a cancel of the receive queued on fd with tag recv, unless recv is
-   0, and of the send in flight on fd, then fd's close. A queued request
-   holds a reference to the socket, so closing fd alone would leave the
-   connection open until the request ended. The sends waiting behind the one
-   in flight are dropped, with no completion. */
+/* Queues a cancel of the receive queued on fd with tag, while reading, and
+   of the send in flight in tag's connection slot, then fd's close. A queued
+   request holds a reference to the socket, so closing fd alone would leave
+   the connection open until the request ended. The sends waiting behind the
+   one in flight are dropped, with no completion. */
 static void ur_close_now(struct ur_ring *r, int32_t fd);
-void ur_close(int64_t h, int32_t fd, uint64_t recv) {
+void ur_close(int64_t h, int32_t fd, uint64_t tag, uint8_t reading) {
     if (UR_EMULATED(h)) {
-        urp_close(UR_POLL(h), fd, recv);
+        urp_close(UR_POLL(h), fd, tag, reading);
         return;
     }
     struct ur *u = (struct ur *)(intptr_t)h;
     struct ur_ring *r = ur_ring_of(u, fd);
     /* By user_data, which the kernel finds by hash, and only what's there: a
        cancel by fd walks every bucket of the ring's poll table. */
-    if (recv) ur_cancel_on(r, recv << 2 | UR_TAGGED);
-    uint32_t x = ur_fdx(u, fd);
+    if (reading) ur_cancel_on(r, tag << 2 | UR_TAGGED);
+    uint32_t x = (uint32_t)tag;
     if (x < u->nfds) {
         struct ur_fd *f = &u->fds[x];
         if (f->head) {
@@ -923,16 +920,17 @@ void ur_close(int64_t h, int32_t fd, uint64_t recv) {
         }
         f->head = f->last = NULL;
         f->gen++;
-        if (f->shut) {
-            f->closing = 1;
-            return;
-        }
     }
     ur_close_now(r, fd);
 }
 
-/* Queues fd's close on its ring r. */
+/* Queues fd's close on its ring r, or, while a direct fd's shutdowns are in
+   flight, leaves it to the last one's completion. */
 static void ur_close_now(struct ur_ring *r, int32_t fd) {
+    if (UR_FD_DIRECT(fd) && r->peers[UR_FD_SLOT(fd)].shut) {
+        r->peers[UR_FD_SLOT(fd)].closing = 1;
+        return;
+    }
     struct io_uring_sqe *sqe = ur_sqe_on(r);
     if (UR_FD_DIRECT(fd)) {
         io_uring_prep_close_direct(sqe, (unsigned)UR_FD_SLOT(fd));
@@ -944,20 +942,21 @@ static void ur_close_now(struct ur_ring *r, int32_t fd) {
     sqe->flags |= IOSQE_CQE_SKIP_SUCCESS;
 }
 
-/* A direct shutdown's completion, for the fd with record x: the close it
-   held back goes out once it was the last. */
+/* A direct shutdown's completion, for ring x / slots's slot x % slots: the
+   close it held back goes out once it was the last. */
 static void ur_shut_done(struct ur *u, uint32_t x) {
-    struct ur_fd *f = &u->fds[x];
-    if (--f->shut > 0 || !f->closing) return;
-    f->closing = 0;
     uint32_t ri = x / u->slots;
+    struct ur_peer *p = &u->rs[ri].peers[x % u->slots];
+    if (--p->shut > 0 || !p->closing) return;
+    p->closing = 0;
     ur_close_now(&u->rs[ri], UR_DIRECT_FD | (int32_t)(ri << UR_SLOT_BITS) | (int32_t)(x % u->slots));
 }
 
 /* net_close, net_peer, and net_shutdown on a direct fd of the calling
-   thread's ring (shim/net.c's net_direct_ring). */
+   thread's ring (shim/net.c's net_direct_ring). net_close has no tag to
+   find the connection's sends by: they end with the ring. */
 static int32_t ur_direct_close(int32_t fd) {
-    ur_close((int64_t)(intptr_t)ur_direct, fd, 0);
+    ur_close_now(ur_ring_of(ur_direct, fd), fd);
     return 0;
 }
 
@@ -968,13 +967,13 @@ static int32_t ur_direct_peer(int32_t fd, uint8_t *out) {
 }
 
 static int32_t ur_direct_shutdown(int32_t fd, int32_t how) {
-    struct ur_fd *f = ur_fd_of(ur_direct, fd);
-    if (!f) return -ENOMEM;
-    f->shut++;
-    struct io_uring_sqe *sqe = ur_sqe_on(ur_ring_of(ur_direct, fd));
+    struct ur_ring *r = ur_ring_of(ur_direct, fd);
+    r->peers[UR_FD_SLOT(fd)].shut++;
+    struct io_uring_sqe *sqe = ur_sqe_on(r);
     io_uring_prep_shutdown(sqe, fd, how);
     ur_target(sqe, fd);
-    io_uring_sqe_set_data64(sqe, (UR_SHUT | ur_fdx(ur_direct, fd)) << 2 | UR_ARMED);
+    uint64_t x = (uint64_t)UR_FD_RING(fd) * ur_direct->slots + (uint64_t)UR_FD_SLOT(fd);
+    io_uring_sqe_set_data64(sqe, (UR_SHUT | x) << 2 | UR_ARMED);
     return 0;
 }
 
@@ -1194,7 +1193,7 @@ static int32_t ur_reap(struct ur *u, int32_t ri, ur_completions out, int32_t n) 
                 n += ur_file_step(u, s, cqe->res, c);
                 continue;
             }
-            struct ur_fd *f = &u->fds[ur_fdx(u, s->fd)];
+            struct ur_fd *f = &u->fds[(uint32_t)s->tag];
             int live = s->gen == f->gen;
             int rest = cqe->res > 0 && s->off + (uint32_t)cqe->res < s->len;
             if (rest && live) {

@@ -1002,18 +1002,20 @@ the io_uring loop has queued since it was added, unrecorded.
 
 A connection's socket can have two requests in the kernel when it closes: its
 multishot receive, while the loop's `reading` says one is queued, and the one send in
-flight, whose record the shim keeps as its fd's first. Its other requests, a TLS
+flight, whose record the shim keeps as its slot's first. Its other requests, a TLS
 connection's and an upgraded one's included, are sends queued behind that one, which
 the shim drops. Sockets that `wait_socket` armed are other fds, which
 `ring_disarm` cancels ([io_uring cancels a socket's poll when its wait
 ends](#io_uring-cancels-a-sockets-poll-when-its-wait-ends)). `ring_close` now takes the
-receive's tag, or 0 for none, and cancels the receive by it and the send by its
-record's address, then closes the socket.
+connection's tag and whether its receive is queued, and cancels the receive by the tag
+and the send by its record's address, then closes the socket. (It took the receive's
+tag, or 0 for none, until [io_uring keeps a connection's sends by its
+slot](#io_uring-keeps-a-connections-sends-by-its-slot).)
 
 The cancels are still needed: a queued request holds the socket, so a connection the
 server closes, with its receive armed or a send that its client doesn't take, would
 otherwise stay open, and its client would never see the close (`http_client.py`'s
-`slow`). Stale completions don't need them: the tag's generation and the fd's
+`slow`). Stale completions don't need them: the tag's generation and the slot's
 generation in the shim already drop those.
 
 The kernel serves a cancel by fd by walking every bucket of the ring's poll table,

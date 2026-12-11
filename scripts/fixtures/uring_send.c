@@ -53,24 +53,25 @@ int main(void) {
     int64_t h = ur_create(8, 8, 4096, UR_REQUIRE);
     assert(h > 0 && !UR_EMULATED(h));
 
-    /* A small send, which queues, takes fd's record, so that the inline
-       send's realloc is the slot's. */
+    /* A small send, which queues, takes connection slot 0's record, so
+       that the inline send's realloc is the completion's. Each send's tag
+       is slot 0's at another generation. */
     unsigned char small[] = "abc", data[UR_INLINE];
     memset(data, 'a', sizeof data);
-    assert(ur_send(h, sv[0], 1, (ur_bytes){small, 3}) == 0);
-    assert(complete(h, 1) == 3);
+    assert(ur_send(h, sv[0], 1ull << 32, (ur_bytes){small, 3}) == 0);
+    assert(complete(h, 1ull << 32) == 3);
     assert(drain(sv[1]) == 3);
     assert(((struct ur *)(intptr_t)h)->capsent == 0);
 
     fail_realloc = 1;
-    assert(ur_send(h, sv[0], 2, (ur_bytes){data, sizeof data}) == -ENOMEM);
+    assert(ur_send(h, sv[0], 2ull << 32, (ur_bytes){data, sizeof data}) == -ENOMEM);
     assert(!fail_realloc && drain(sv[1]) == 0);
     ur_completion c;
     assert(ur_wait(h, (ur_completions){&c, 1}, 0, 0) == 0);
 
-    assert(ur_send(h, sv[0], 3, (ur_bytes){data, sizeof data}) == 0);
+    assert(ur_send(h, sv[0], 3ull << 32, (ur_bytes){data, sizeof data}) == 0);
     assert(drain(sv[1]) == (int64_t)sizeof data);
-    assert(complete(h, 3) == (int32_t)sizeof data);
+    assert(complete(h, 3ull << 32) == (int32_t)sizeof data);
     assert(ur_wait(h, (ur_completions){&c, 1}, 0, 0) == 0);
 
     ur_destroy(h);

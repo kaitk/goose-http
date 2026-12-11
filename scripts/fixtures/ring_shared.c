@@ -27,7 +27,7 @@ int64_t ur_create(int32_t entries, int32_t nbufs, int32_t buflen, int32_t flags)
 int32_t ur_probe(void);
 int32_t ur_send_shared(int64_t h, int32_t fd, uint64_t tag, bytes data);
 int32_t ur_wait(int64_t h, completions out, int32_t timeout_ms, int32_t batch_us);
-void ur_close(int64_t h, int32_t fd, uint64_t recv);
+void ur_close(int64_t h, int32_t fd, uint64_t tag, uint8_t reading);
 void ur_destroy(int64_t h);
 int64_t shared_put(bytes data, int64_t refs);
 int32_t shared_retain(int64_t h, int64_t n);
@@ -77,7 +77,8 @@ static void run(int64_t h, const char *name) {
     whdr.len = 2;
     assert(shared_defer(b, 1000, N, w) == 1);
     assert(shared_pending() == N && refs(b) == 3);
-    assert(ur_send_shared(h, sv[0], 7, (bytes){ wbuf, 2 }) == 0);
+    /* Each send's tag is connection slot 0's, at another generation. */
+    assert(ur_send_shared(h, sv[0], 7ull << 32, (bytes){ wbuf, 2 }) == 0);
     assert(shared_pending() == 0 && refs(b) == 3);
     int64_t n = 0, deadline = ms() + 10000;
     int done = 0;
@@ -86,7 +87,7 @@ static void run(int64_t h, const char *name) {
         completion c[4];
         int32_t k = ur_wait(h, (completions){ c, 4 }, 1, 0);
         for (int32_t i = 0; i < k; i++) {
-            assert(c[i].tag == 7 && c[i].send && !done);
+            assert(c[i].tag == 7ull << 32 && c[i].send && !done);
             assert(c[i].res == N + 2);
             done = 1;
         }
@@ -100,19 +101,19 @@ static void run(int64_t h, const char *name) {
        second waits behind it. A close releases both. */
     whdr.len = 0;
     assert(shared_defer(b, 0, N, w) == 1);
-    assert(ur_send_shared(h, sv[0], 8, (bytes){ wbuf, 0 }) == 0);
+    assert(ur_send_shared(h, sv[0], 8ull << 32, (bytes){ wbuf, 0 }) == 0);
     assert(shared_defer(b, 0, N, w) == 1);
-    assert(ur_send_shared(h, sv[0], 9, (bytes){ wbuf, 0 }) == 0);
+    assert(ur_send_shared(h, sv[0], 9ull << 32, (bytes){ wbuf, 0 }) == 0);
     shared_gather(0, w);
     assert(refs(b) == 3);
     completion c[4];
     assert(ur_wait(h, (completions){ c, 4 }, 50, 0) == 0);
-    ur_close(h, sv[0], 0);
+    ur_close(h, sv[0], 9ull << 32, 0);
     deadline = ms() + 5000;
     while (refs(b) > 1) {
         assert(ms() < deadline);
         int32_t k = ur_wait(h, (completions){ c, 4 }, 10, 0);
-        for (int32_t i = 0; i < k; i++) assert(c[i].tag == 8 && c[i].send);
+        for (int32_t i = 0; i < k; i++) assert(c[i].tag == 8ull << 32 && c[i].send);
     }
     assert(shared_release(b) == 0);
     close(sv[1]);
