@@ -11,3 +11,6 @@ b without: '12345', from the disk: false
 c, past FILE_PIECE: 65537 bytes, from the disk: false
 c, past FILE_PIECE, the loop sending files: from the disk: true
 c, past FILE_CACHED_MAX: 131073 bytes, from the disk: true
+a, no br beside it: 'abcde', from the disk: false
+a, its br made later: 'abcde', from the disk: false
+a replaced, with its br: 'br', from the disk: false

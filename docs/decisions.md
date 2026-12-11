@@ -1219,7 +1219,10 @@ cache that each worker keeps:
   opening them, and compares the chosen file's size, modification time to the
   nanosecond, and inode with what the cache read. A change reads the file again. The
   inode catches a file replaced by `rename` at the same length and second, and one put
-  back with its old time, as HttpArena's staleness probe does both.
+  back with its old time, as HttpArena's staleness probe does both. A copy found
+  missing isn't looked for again while the cache holds the same version of its
+  original (2026-12-11): the original, served in its place, is current, and a copy made
+  later is found once the original changes.
 - `.br`, `.zst`, and `.gz` copies are files of their own in the cache, chosen as
   `open_precompressed` chooses them.
 - A file that doesn't fit what is left of the budget is served from the disk. Nothing
@@ -1242,11 +1245,20 @@ at 61.2 K to 61.6 K server cycles a request against 68.7 K to 70.5 K; HTTP/1.1 o
 TLS (`--h1`) 148.4 K to 151.0 K against 140.6 K to 142.9 K, at 98.2 K to 99.6 K
 cycles against 103.3 K to 105.0 K.
 
+Remembering missing copies followed the same day. With it, HttpArena's 2.25 stats a
+request fall to 2: its fonts and images have no copies, and their `.br` and `.gz` were
+looked for on each request. The stats took 23% of the server's cycles on h2. Measured
+as above against the 128 KB limit alone: h2 271.2 K to 273.7 K against 265.3 K to
+266.9 K, at 59.0 K to 59.5 K cycles a request against 60.6 K to 61.1 K; HTTP/1.1 over
+TLS 153.9 K to 154.2 K against 151.1 K to 151.9 K, at 96.0 K to 96.4 K against 97.7 K
+to 98.3 K.
+
 Costs: each worker holds its own copy, since workers share nothing. HttpArena's
 requests reach 19 files, 258 KB, so 16.5 MB at 64 workers, and its entry's budget of
-1 MiB bounds that at 64 MiB. A stat per file tried still costs a path walk: about 2.25
-a request on HttpArena's files, 6 K to 17 K kernel cycles a request more than serving
-from memory with no check. An in-place rewrite at the same size, within one tick of
+1 MiB bounds that at 64 MiB. A stat per file tried still costs a path walk: 2 a
+request on HttpArena's files, 6 K to 17 K kernel cycles a request more than serving
+from memory with no check. A copy added beside an original that doesn't change isn't
+served until the original changes. An in-place rewrite at the same size, within one tick of
 the file system's clock, isn't seen; a replacement by `rename` is.
 
 Rejected: a cache filled once and never checked, which HttpArena's rules and its

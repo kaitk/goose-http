@@ -171,7 +171,8 @@ fn file_head(req: const Request&, out: Reply, f: File, content_type: const u8[:]
 
 // Answers as serve_file does for path, or for the copy of it that
 // open_precompressed would open, choosing the copy with a stat of each file
-// it tries in place of an open. A file of at most FILE_CACHED_MAX bytes, or
+// it tries in place of an open, but for a copy found missing beside the
+// version of path the cache holds, until path changes. A file of at most FILE_CACHED_MAX bytes, or
 // FILE_PIECE where the loop sends files itself, is read once into the
 // worker's cache, while what the cache holds stays within
 // budget bytes, and sent from there whole, with no MORE. Each request checks
@@ -186,18 +187,30 @@ fn serve_cached(req: const Request&, out: Reply, path: const u8[:], content_type
     guard e == 0 else { return file_status(-e); }
     var coding = "";
     var ext = "";
+    // The copies already found missing beside this version of path, and
+    // those found missing now.
+    let none = copies_none(path, info);
+    var gone: i64 = 0;
     each_copy(req) { c, x =>
-        if coding.len == 0 {
+        let bit = copy_bit(x);
+        if coding.len == 0 && (none & bit) == 0 {
             var copy: i64[4] = [0; 4];
-            if net_file_stat(str(path, x), copy) == 0 && copy[1] >= info[1] {
+            let r = net_file_stat(str(path, x), copy);
+            if r == 0 && copy[1] >= info[1] {
                 info = copy;
                 coding = c;
                 ext = x;
+            } else if r == -ENOENT {
+                gone |= bit;
             }
         }
     };
     let name = str(path, ext);
     let k = cached_file(name, info, budget, if out.stream.direct { FILE_PIECE } else { FILE_CACHED_MAX });
+    if k >= 0 && ext.len == 0 && same_file(file_cached[k], info) {
+        let held .= file_cached[k];
+        held.none |= gone;
+    }
     if k < 0 {
         let d, s = open_file(name);
         guard s == 200 else { return s; }
@@ -218,12 +231,35 @@ fn serve_cached(req: const Request&, out: Reply, path: const u8[:], content_type
 // which hold no references (spec §11.2), so its files' paths and bytes are
 // runs of file_bytes, by place. A file's entry stays once made, keeping its
 // path, and is read into again when the file changes; size is -1 while it
-// holds none. held counts the paths and the bytes held.
-struct CachedFile { path: i64 = 0, path_len: i64 = 0, at: i64 = 0, size: i64 = -1, modified: i64 = 0, ns: i64 = 0, ino: i64 = 0 }
+// holds none. none has copy_bit's bits of the copies serve_cached found
+// missing beside the version it holds. held counts the paths and the bytes
+// held.
+struct CachedFile { path: i64 = 0, path_len: i64 = 0, at: i64 = 0, size: i64 = -1, modified: i64 = 0, ns: i64 = 0, ino: i64 = 0,
+                    none: i64 = 0 }
 reusable[] var file_bytes: u8[>..] = [];
 var file_cached: CachedFile[>..] = [];
 var file_by_path: dictionary<u64, i32>;
 var file_held: i64 = 0;
+
+inline fn copy_bit(ext: const u8[:]) -> i64 { if ext == ".br" { 1 } else if ext == ".zst" { 2 } else { 4 } }
+
+// Whether c holds the version of its file that info describes.
+inline fn same_file(c: const CachedFile&, info: const i64[:]) -> bool {
+    return c.size == info[0] && c.modified == info[1] && c.ns == info[2] && c.ino == info[3];
+}
+
+// The copies found missing beside the file at path, while the cache holds
+// the version of it that info describes; none otherwise. A copy made later
+// beside an unchanged file isn't seen: the file itself, which is served in
+// its place, is what's current.
+fn copies_none(path: const u8[:], info: const i64[:]) -> i64 {
+    let found = ::get(file_by_path, hash(path));
+    guard found else { return 0; }
+    let i: i64 = found;
+    let c = file_cached[i];
+    guard c.size >= 0 && same_file(c, info) && file_bytes[c.path..c.path + c.path_len] == path else { return 0; }
+    return c.none;
+}
 
 // The entry of file_cached that holds the file at name as info describes it,
 // read in where the entry holds another version or none, if it fits in
@@ -240,7 +276,7 @@ fn cached_file(name: const u8[:], info: const i64[:], budget: i64, most: i64) ->
         let c = file_cached[k];
         // A path of the same hash as another's goes to the disk.
         guard file_bytes[c.path..c.path + c.path_len] == name else { return -1; }
-        if c.size == info[0] && c.modified == info[1] && c.ns == info[2] && c.ino == info[3] { return k; }
+        if same_file(c, info) { return k; }
     } else {
         guard file_held + name.len + info[0] <= budget else { return -1; }
         let p = file_bytes.alloc_slice(name.len);
@@ -254,6 +290,7 @@ fn cached_file(name: const u8[:], info: const i64[:], budget: i64, most: i64) ->
     if c.size > 0 { file_bytes.free_slice(file_bytes[c.at..c.at + c.size]); }
     if c.size >= 0 { file_held -= c.size; }
     c.size = -1;
+    c.none = 0;
     // The open's size and times, which may be newer than info's.
     var got: i64[4] = [0; 4];
     let fd = net_file_open(name, got);

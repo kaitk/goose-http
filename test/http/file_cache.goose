@@ -70,5 +70,14 @@ fn main() {
     assert(write_file(c, big));
     get("c, past FILE_CACHED_MAX", c, "", 1 << 20);
 
-    for n in [a, b, c, str(b, ".br")] { assert(delete_file(n)); }
+    // A copy found missing isn't looked for again until its original changes.
+    get("a, no br beside it", a, "Accept-Encoding: br\r\n", 1 << 20);
+    assert(write_file(str(a, ".br"), "br"));
+    get("a, its br made later", a, "Accept-Encoding: br\r\n", 1 << 20);
+    assert(write_file("test_cache.new", "fghij"));
+    assert(rename_file("test_cache.new", a));
+    assert(write_file(str(a, ".br"), "br"));
+    get("a replaced, with its br", a, "Accept-Encoding: br\r\n", 1 << 20);
+
+    for n in [a, b, c, str(b, ".br"), str(a, ".br")] { assert(delete_file(n)); }
 }

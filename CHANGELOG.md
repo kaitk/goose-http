@@ -24,6 +24,9 @@ Changed:
   kept 64 KB: on HttpArena's static files, h2 answers 15% more requests a second, and
   HTTP/1.1 over TLS 6% more. Plain HTTP/1.1 keeps 64 KB, past which the loop sends a
   file without a copy.
+- `http::serve_cached` doesn't look again for a `.br`, `.zst`, or `.gz` copy found
+  missing until its original changes, which saves a stat or two a request for files
+  without copies: h2 answers 2% more requests a second on HttpArena's static files.
 
 Fixed:
 

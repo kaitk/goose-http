@@ -29,9 +29,11 @@ workers on io_uring on CPUs 0-3, and h2load on CPUs 4-15 with HttpArena's
   `vendor.js.br` (67 KB) comes from memory: h2 answers 15% more requests a second, and
   HTTP/1.1 over TLS 6% more
   ([decision](../docs/decisions.md#a-program-can-keep-small-files-in-a-workers-cache-that-follows-the-disk)).
+- [x] Don't look again for a copy found missing until its original changes: 2.25 stats
+  a request become 2, and h2 answers 2% more requests a second, HTTP/1.1 over TLS 1.6%
+  more (the decision has the runs).
 - [ ] HttpArena's static-tls, static-h2, and static-h3 with Plod's entry on a
-  goose-http release that has the 128 KB limit, against its runs on v0.5.23.
-- [ ] The stats: a fifth of the server's cycles on static-h2. Freshness rules out
-  stating less often than once per request (per-pass or per-millisecond memos), so
-  what stays open is how to make each stat cheaper or skip the ones whose answer
-  can't change what's served.
+  goose-http release that has both, against its runs on v0.5.23.
+- [ ] The stats: 23% of the server's cycles on static-h2 after the 128 KB limit.
+  Freshness rules out stating less often than once per request (per-pass or
+  per-millisecond memos), so what stays open is how to make each stat cheaper.

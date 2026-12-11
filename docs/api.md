@@ -445,9 +445,11 @@ so does `/static/NAME`, as HttpArena's static profiles ask.
 - `http::close_body(st.file)` at `CLOSED`.
 - `http::serve_cached(req, out, path, content_type, budget, st.file)`: answers as
   `open_precompressed` and `serve_file` do, from the worker's cache: files of up to
-  128 KB over TLS, h2, and HTTP/3, and up to 64 KB over plain HTTP/1.1, are read in once, while the cache holds at most `budget` bytes, and sent whole in the
-  request's turn. Each request stats the files it tries, and reads a file again when
-  its size, modification time, or inode changed. Larger files, and files past the
+  128 KB over TLS, h2, and HTTP/3, and up to 64 KB over plain HTTP/1.1, are read in
+  once, while the cache holds at most `budget` bytes, and sent whole in the request's
+  turn. Each request stats the files it tries, and reads a file again when its size,
+  modification time, or inode changed. A copy found missing isn't looked for again
+  until its original changes. Larger files, and files past the
   budget, come from the disk, with `send_file` at each `MORE` as above. Returns 200, or
   404, 403, or 500 with nothing answered
   ([decision](decisions.md#a-program-can-keep-small-files-in-a-workers-cache-that-follows-the-disk)).
