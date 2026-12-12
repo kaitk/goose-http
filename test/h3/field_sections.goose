@@ -8,7 +8,7 @@
 // what was found in it where max_head still holds it; trailers never do.
 import std;
 import http from "../../";
-import tls from "github.com/kaitk/goose-tls@v0.0.8";
+import tls from "github.com/kaitk/goose-tls@seal-out";
 import http.qpack;
 import http.tls;
 import http.h3;

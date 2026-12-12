@@ -5,7 +5,7 @@
 // which doesn't map it.
 import http from "../";
 import compress from "github.com/kaitk/goose-compress@v0.1.6";
-import tls from "github.com/kaitk/goose-tls@v0.0.8";
+import tls from "github.com/kaitk/goose-tls@seal-out";
 import hash from "github.com/kaitk/goose-hash@v0.0.6";
 import app;
 import https;

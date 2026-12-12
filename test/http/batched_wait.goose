@@ -4,7 +4,7 @@
 // ring is emulated the setting does nothing, and the same holds.
 import std;
 import http from "../../";
-import tls from "github.com/kaitk/goose-tls@v0.0.8";
+import tls from "github.com/kaitk/goose-tls@seal-out";
 import http.client;
 
 thread_fn worker(cfg: http::Config) {
