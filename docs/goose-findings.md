@@ -31,6 +31,26 @@ Workaround: ...
 
 ## Bugs
 
+### A branch's C stays built from its old commit after `fetch --update`
+
+Found on `052dc6f` (`v2026.6`), task 067. Status: open
+
+A package imported at a branch, `import tls from "github.com/kaitk/goose-tls@seal-out";`,
+has its C built under `~/.goose/build/pkg/<host>/<path>/<branch>/`, a directory named
+for the ref, not the commit. `goose fetch --update program.goose` moves the sources in
+`~/.goose/pkg` to the branch's new commit, but the next build links the library made
+from the old one, without an error. Here the new commit changed an `extern` struct's
+layout, so the program passed the new layout to the old C: the queue sealed nothing at
+-O0 and crashed at -O2 (`test/h3/ack_records`, 2026-12-12). Expected: the build is keyed
+by the commit the ref resolves to, or `fetch --update` drops it.
+
+    git push origin <branch>          # a change to the package's C
+    goose fetch --update app.goose    # the sources move to the new commit
+    goose build app.goose             # links the C of the old commit
+
+Workaround: delete the branch's directory under `~/.goose/build/pkg` after
+`fetch --update`, or import at a commit.
+
 ### A block given a local struct writes to a copy of it
 
 Found on `5c83a5a`, task 021. Status: open (unchanged at `46356c2`)
