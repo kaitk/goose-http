@@ -17,6 +17,11 @@ migrate connections, with a design. Building it is a separate task.
 
 ## Questions
 
+- **First, survey other servers' approaches** to uneven load, before any design: those
+  that move connections or work between threads, and thread-per-core ones that don't.
+  The survey's findings stay outside the repository; the repo records only
+  goose-http's own design and decision, and their reasons.
+
 - **Is the skew real for goose-http's users?** Proxies and load balancers in front of
   the server, HTTP/1.1 keep-alive pools, and h2 and h3 connections that carry many
   streams each. `SO_REUSEPORT` spreads connections, not requests; macOS and Windows
@@ -58,6 +63,8 @@ migrate connections, with a design. Building it is a separate task.
 
 ## Acceptance criteria
 
+- [ ] A survey of other servers' approaches to uneven load, done before the design and
+  kept outside the repository
 - [ ] An answer to each question above, with the evidence for it: deployments,
   measurements, or the code that settles it
 - [ ] If connections should move: a design covering detection, eligibility, each loop's
