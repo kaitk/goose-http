@@ -87,9 +87,9 @@ struct H2Conn {
     // scheduler's turn starts.
     streams: i32[..H2_STREAM_CAP] = [],
     turn: i64 = 0,
-    // The last response head whose block left enc as it found it, with the
-    // block and enc.changes then: a head of the same bytes takes the block
-    // while the count holds (h2_head).
+    // The last response head or trailers whose block left enc as it found
+    // it, with the block and enc.changes then: a head or trailers of the
+    // same bytes take the block while the count holds (h2_head).
     replay_head: u8[..H2_REPLAY_HEAD] = [],
     replay_block: u8[..H2_REPLAY_BLOCK] = [],
     replay_changes: i64 = -1,
@@ -384,15 +384,25 @@ inline fn h2_per_response(name: const u8[:]) -> bool {
 // HEADERS with END_STREAM on stream id, their block in fb.
 fn h2_write_trailers(h: H2Conn&, out: u8[>..]&, fb: u8[>..]&, id: i64, lines: u8[:]) {
     fb.clear();
-    hpack_begin(h.enc, fb);
-    h2_field_lines(h.enc, fb, lines, 0, lines.len, [], 0);
+    // Lines that start as a head does could take a kept head's block.
+    if starts_with(lines, "HTTP/") { h2_trailer_block(h.enc, fb, lines); } else { h2_head(h, fb, lines, true); }
     h2_write_headers(out, id, fb, true, h.peer.max_frame_size);
 }
 
-// h2_head_block through h.enc, but a head of the same bytes as one h kept
-// takes its kept block, while enc is as the blocks left it: the last head
-// first, as cheaply as when it was the only one kept, then the older.
-fn h2_head(h: H2Conn&, fb: u8[>..]&, text: u8[:]) -> i64 {
+// Appends the HPACK of trailer lines, which end with a blank line, through
+// enc, as h2_head_block does a head's field lines. Returns lines.len.
+fn h2_trailer_block(enc: HpackTable&, fb: u8[>..]&, lines: u8[:]) -> i64 {
+    hpack_begin(enc, fb);
+    h2_field_lines(enc, fb, lines, 0, lines.len, [], 0);
+    return lines.len;
+}
+
+// h2_head_block through h.enc, or h2_trailer_block for trailers that don't
+// start with "HTTP/", as every head does; but a head or trailers of the same
+// bytes as ones h kept take their kept block, while enc is as the blocks
+// left it: the last first, as cheaply as when it was the only one kept, then
+// the older.
+fn h2_head(h: H2Conn&, fb: u8[>..]&, text: u8[:], trailers: bool = false) -> i64 {
     let n = h.replay_head.len;
     let valid = h.enc.changes == h.replay_changes;
     if n > 0 && valid && text.len >= n && text[..n] == h.replay_head {
@@ -417,7 +427,7 @@ fn h2_head(h: H2Conn&, fb: u8[>..]&, text: u8[:]) -> i64 {
     held.append(text[..min(text.len, H2_REPLAY_HEAD)]);
     let changes = h.enc.changes;
     let mark = fb.len;
-    let size = h2_head_block(h.enc, fb, text);
+    let size = if trailers { h2_trailer_block(h.enc, fb, text) } else { h2_head_block(h.enc, fb, text) };
     guard size >= 0 && size <= H2_REPLAY_HEAD && h.enc.changes == changes && fb.len - mark <= H2_REPLAY_BLOCK else {
         return size;
     }

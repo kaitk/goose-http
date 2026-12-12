@@ -144,6 +144,16 @@ fn handle(ev: http::Event, st: St&, out: http::Reply) {
         http::send(out, "body");
         http::end(out, str("Grpc-Status: ", status_count, "\r\nGrpc-Message: ok\r\nConnection: x\r\n"));
         status_count++;
+    } else if path == "/trailers-ok" {
+        http::begin(out, 200, -1);
+        http::field(out, "Content-Type", "application/grpc");
+        http::send(out, "body");
+        http::end(out, "Grpc-Status: 0\r\n");
+    } else if path == "/trailers-as-head" {
+        http::begin(out, 200, -1);
+        http::field(out, "Content-Type", "application/grpc");
+        http::send(out, "body");
+        http::end(out, "HTTP/1.1 200 OK\r\nGrpc-Status: 0\r\n");
     } else if path == "/trailers-empty" {
         http::begin(out, 200, -1);
         http::end(out, "Grpc-Status: 5\r\n");
@@ -764,6 +774,20 @@ fn trailers() {
         print("  reuse: ", kept(c.replay_head.len, c.older_count, c.replay_changes, c.enc.changes));
         input.clear();
         request(input, 2 * i + 1, "GET", paths[i], "", true);
+        feed(input);
+    }
+
+    print("the same trailers again, kept beside the head, and lines that start as a head does, not kept:");
+    session(http::Config { .. });
+    input.clear();
+    opening(input, http::H2Settings { .. });
+    feed(input);
+    let same = ["/trailers-ok", "/trailers-ok", "/trailers-ok", "/trailers-as-head", "/trailers-as-head"];
+    for i in same.len {
+        let c = conns[h];
+        print("  reuse: ", kept(c.replay_head.len, c.older_count, c.replay_changes, c.enc.changes));
+        input.clear();
+        request(input, 2 * i + 1, "GET", same[i], "", true);
         feed(input);
     }
 

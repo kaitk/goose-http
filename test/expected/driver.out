@@ -49,6 +49,30 @@ trailers among reused heads, each changing the HPACK table:
   reuse: 0
   HEADERS 17 :status=200 server=goose content-type=text/plain content-length=18
   DATA 17 18 'hello example.test' END_STREAM
+the same trailers again, kept beside the head, and lines that start as a head does, not kept:
+  SETTINGS 0 4 values
+  WINDOW_UPDATE 0 +983041
+  SETTINGS 0 ACK 0 values
+  reuse: 0
+  HEADERS 1 :status=200 server=goose content-type=application/grpc
+  DATA 1 4 'body'
+  HEADERS 1 grpc-status=0 END_STREAM
+  reuse: 0
+  HEADERS 3 :status=200 server=goose content-type=application/grpc
+  DATA 3 4 'body'
+  HEADERS 3 grpc-status=0 END_STREAM
+  reuse: 2
+  HEADERS 5 :status=200 server=goose content-type=application/grpc
+  DATA 5 4 'body'
+  HEADERS 5 grpc-status=0 END_STREAM
+  reuse: 2
+  HEADERS 7 :status=200 server=goose content-type=application/grpc
+  DATA 7 4 'body'
+  HEADERS 7 grpc-status=0 END_STREAM
+  reuse: 2
+  HEADERS 9 :status=200 server=goose content-type=application/grpc
+  DATA 9 4 'body'
+  HEADERS 9 grpc-status=0 END_STREAM
 trailers held behind a stream window of 10, while another stream's go first:
   SETTINGS 0 4 values
   WINDOW_UPDATE 0 +983041
