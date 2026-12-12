@@ -23,6 +23,27 @@ workers on io_uring on CPUs 0-3, and h2load on CPUs 4-15 with HttpArena's
 | `serve_cached` itself | 2.5% |
 | `pread`, `openat`, `close` (`vendor.js.br`, past the cache's 64 KB) | 2.7% |
 
+### HTTP/1.1 over TLS, and sealing from the response's parts (2026-12-12)
+
+Plod's HttpArena entry at Plod `v0.5.19` (this package at `v0.6.4`) on static-tls: wrk
+`-t4 -c1024` with HttpArena's `static-rotate.lua` on CPUs 4-15, the server on CPUs 0-3 as
+in task 067's round 6, with the same symbol build and `perf record -a -C 0-3 -g`. About
+155 K requests a second: per request 36-37 K user cycles and 50-51 K kernel cycles, so the
+kernel is 57% of the server's cycles. Of the user cycles: AES-GCM 47.7%, memmove 12.9%
+(the file into the reply in `serve_cached`, 2.85 K instructions; the sealed records
+drained back into the write buffer, `tls.goose:230`, 1.66 K; the plaintext into
+goose-tls's queue, 1.6 K; the queue's growth), EVP's per-call glue 4.8%, memset 4.4%
+(`http_pump`'s and `ring_loop`'s buffer growth), allocation 0.7%.
+
+Sealing records from the response's parts into a buffer the loop keeps, rather than
+into goose-tls's queue and back, would remove the drain, the queue's growth and its
+allocation per response: about a third of the copies and fills, some 5% of user cycles,
+about 2% of the server's, less one more EVP update per part. It needs a second public
+sealing call in goose-tls. Not proposed (2026-12-12): 2% doesn't justify the API, and on
+Tiamat this server already serves static-tls at less CPU a request than the fastest one
+measured beside it. Revisit if a profile on a machine where static-tls is the limit shows
+the copies far above this.
+
 ## Acceptance criteria
 
 - [x] Cache files of up to 128 KB where the loop copies a response's bytes, so
