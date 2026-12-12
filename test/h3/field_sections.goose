@@ -3,7 +3,9 @@
 // HTTP/1.1's request line, a token and visible ASCII from '/'. A
 // content-length is digits only, and :authority and Host are a Host field's
 // value, as HTTP/1.1 takes them; an https request has one of the two. A
-// malformed request's stream is reset with H3_MESSAGE_ERROR (0x10e).
+// malformed request's stream is reset with H3_MESSAGE_ERROR (0x10e). The
+// last request section accepted is remembered, and the same bytes again take
+// what was found in it where max_head still holds it; trailers never do.
 import std;
 import http from "../../";
 import tls from "github.com/kaitk/goose-tls@v0.0.8";
@@ -24,11 +26,12 @@ fn headers(out: u8[>..]&, fields: const u8[:][:]) {
 var next_id: i64 = 0;
 
 // A request of the frames, with FIN, on the next stream: what the handler
-// got, and how the stream was answered.
-fn request(label: const u8[:], frames: const u8[:]) {
+// got, and how the stream was answered; with fields, the fields it got.
+fn request(label: const u8[:], frames: const u8[:], fields: bool = false,
+           max_head: i64 = http::Config { .. }.max_head) {
     let ci = http::h3conns.alloc_index(http::H3Conn { live: true, .. });
     var q = http::H3ServerOf<bool> { ctx: tls::Context { .. }, .. };
-    let cfg = http::Config { .. };
+    let cfg = http::Config { max_head: max_head, .. };
     let fresh = false;
     var b: u8[>..] = [];
     http::qv_put(b, 0x0b);
@@ -37,9 +40,15 @@ fn request(label: const u8[:], frames: const u8[:]) {
     b.append(frames);
     http::h3_frames(ci, 2, b, 0);
     var got: u8[>..] = [];
+    var fs: u8[>..] = [];
     http::h3_serve_conn(q, ci, cfg, fresh, "", 0) { ev, st, out =>
         if ev.kind == http::REQUEST {
             format(got, "REQUEST ", ev.req.method, " ", ev.req.target, ", trailers ", ev.trailers.len, " bytes");
+            for c in ev.req.fields {
+                if c == '\r' { fs.append("\\r"); }
+                else if c == '\n' { fs.append("\\n"); }
+                else { fs.push(c); }
+            }
             http::respond(out, 204, "text/plain", "");
         }
     };
@@ -58,6 +67,7 @@ fn request(label: const u8[:], frames: const u8[:]) {
         if name == ":status" { format(got, if got.len > 0 { ", " } else { "" }, "status ", value); }
     };
     print(label, ": ", got);
+    if fields { print("  fields: ", fs); }
 }
 
 fn hex(v: i64) -> u8[>..] {
@@ -113,4 +123,31 @@ fn main() {
     f.clear();
     headers(f, [":method", "GET", ":scheme", "https", ":path", "/a"]);
     request("neither :authority nor Host", f);
+
+    // The last request section decoded is remembered. Its fields are marked
+    // in the memo, which only a reuse gives back.
+    f.clear();
+    headers(f, [":method", "GET", ":scheme", "https", ":path", "/m", ":authority", "x", "cookie", "a=1",
+                "content-length", "0"]);
+    request("a section to remember", f, true);
+    http::h3fields_memo.fields.clear();
+    http::h3fields_memo.fields.append("x-marked: 1\r\n");
+    request("the same section", f, true);
+    var g: u8[>..] = [];
+    headers(g, [":method", "GET", ":scheme", "https", ":path", "/n", ":authority", "x", "cookie", "a=1",
+                "content-length", "0"]);
+    assert(g.len == f.len);
+    request("one as long that differs", g, true);
+    http::h3fields_memo.fields.clear();
+    http::h3fields_memo.fields.append("x-marked: 1\r\n");
+    // Its fields take 256 bytes of max_head.
+    request("the same under a max_head of 256", g, true, 256);
+    request("the same under a max_head of 255", g, false, 255);
+    g.clear();
+    headers(g, [":method", "GET", ":scheme", "https", ":path", "/a", ":authority", "x"]);
+    request("a section to remember", g);
+    var t: u8[>..] = [];
+    t.append(g);
+    t.append(g);
+    request("trailers the same as the memo's head", t);
 }

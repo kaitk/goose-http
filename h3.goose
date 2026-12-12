@@ -644,6 +644,27 @@ var h3memo_block: u8[H3_MEMOS * H3_MEMO] = [0; H3_MEMOS * H3_MEMO];
 var h3memo_block_len: i64[H3_MEMOS] = [0; H3_MEMOS];
 var h3memo_next: i64 = 0;
 
+// The last request field section h3_field_section decoded and accepted, and
+// what it found there: a client sends the same section request after
+// request. The decoding names the static table alone, so it depends on the
+// bytes and max_head, which a reuse checks again.
+let H3_FIELDS_MEMO = 256;
+struct H3FieldsMemo {
+    section: u8[..H3_FIELDS_MEMO] = [],
+    fields: u8[..2 * H3_FIELDS_MEMO] = [],
+    pseudo: u8[..2 * H3_FIELDS_MEMO] = [],
+    size: i64 = 0,
+    m0: i64 = -1, m1: i64 = -1,
+    p0: i64 = -1, p1: i64 = -1,
+    a0: i64 = -1, a1: i64 = -1,
+    scheme: bool = false,
+    web: bool = false,
+    host: bool = false,
+    length: i64 = -1,
+    unmet: bool = false,
+}
+var h3fields_memo = H3FieldsMemo { .. };
+
 // The keys its UDP sockets are armed with, below the listeners' tags on
 // either loop, and above any later's key (later_n).
 let H3_KEY_BASE: u64 = 0xFFFFFFFFFFFFFFF0;
@@ -2621,61 +2642,94 @@ fn h3_field_section<S, H>(q: H3ServerOf<S>&, ci: i64, k: i64, fb: const u8[:], e
     var length = -1;
     var expect = false;
     var unmet = false;
-    // One byte of the section can stand for a static entry's 70, so nothing
-    // is kept past max_head.
-    let ok = qpack_decode(fb, huff) { name, value =>
-        size += name.len + value.len + 32;
-        if !bad && size <= cfg.max_head {
-            if name.len > 0 && name[0] == ':' {
-                if regular || trailers { bad = true; }
-                else if name == ":method" && m0 < 0 {
-                    m0 = pseudo.len; pseudo.append(value); m1 = pseudo.len;
-                } else if name == ":path" && p0 < 0 {
-                    p0 = pseudo.len; pseudo.append(value); p1 = pseudo.len;
-                } else if name == ":authority" && a0 < 0 {
-                    a0 = pseudo.len; pseudo.append(value); a1 = pseudo.len;
-                    if !is_host(value) { bad = true; }
-                } else if name == ":scheme" && !scheme {
-                    scheme = true;
-                    web = value == "https" || value == "http";
-                } else { bad = true; }
-                if !h2_value_ok(value) { bad = true; }
-            } else {
-                regular = true;
-                if !h2_name_ok(name) || !h2_value_ok(value) { bad = true; }
-                else if name == "te" && value != "trailers" { bad = true; }
-                else if name == "cookie" {
-                    if cookie.len > 0 { cookie.append("; "); }
-                    cookie.append(value);
-                } else {
-                    if name == "host" {
-                        host = true;
+    let mo .= h3fields_memo;
+    if !trailers && mo.section.len > 0 && fb.len == mo.section.len && mo.size <= cfg.max_head && fb == mo.section {
+        fields.append(mo.fields);
+        pseudo.append(mo.pseudo);
+        size = mo.size;
+        m0 = mo.m0; m1 = mo.m1;
+        p0 = mo.p0; p1 = mo.p1;
+        a0 = mo.a0; a1 = mo.a1;
+        scheme = mo.scheme;
+        web = mo.web;
+        host = mo.host;
+        length = mo.length;
+        unmet = mo.unmet;
+    } else {
+        // One byte of the section can stand for a static entry's 70, so
+        // nothing is kept past max_head.
+        let ok = qpack_decode(fb, huff) { name, value =>
+            size += name.len + value.len + 32;
+            if !bad && size <= cfg.max_head {
+                if name.len > 0 && name[0] == ':' {
+                    if regular || trailers { bad = true; }
+                    else if name == ":method" && m0 < 0 {
+                        m0 = pseudo.len; pseudo.append(value); m1 = pseudo.len;
+                    } else if name == ":path" && p0 < 0 {
+                        p0 = pseudo.len; pseudo.append(value); p1 = pseudo.len;
+                    } else if name == ":authority" && a0 < 0 {
+                        a0 = pseudo.len; pseudo.append(value); a1 = pseudo.len;
                         if !is_host(value) { bad = true; }
+                    } else if name == ":scheme" && !scheme {
+                        scheme = true;
+                        web = value == "https" || value == "http";
+                    } else { bad = true; }
+                    if !h2_value_ok(value) { bad = true; }
+                } else {
+                    regular = true;
+                    if !h2_name_ok(name) || !h2_value_ok(value) { bad = true; }
+                    else if name == "te" && value != "trailers" { bad = true; }
+                    else if name == "cookie" {
+                        if cookie.len > 0 { cookie.append("; "); }
+                        cookie.append(value);
+                    } else {
+                        if name == "host" {
+                            host = true;
+                            if !is_host(value) { bad = true; }
+                        }
+                        if name == "expect" {
+                            if eq_fold(value, "100-continue") { expect = true; } else { unmet = true; }
+                        }
+                        if name == "content-length" {
+                            let n, nok = parse_int(value);
+                            if !nok || !digits_only(value) || (length >= 0 && n != length) { bad = true; }
+                            length = n;
+                        }
+                        fields.append(name);
+                        fields.append(": ");
+                        fields.append(value);
+                        fields.append("\r\n");
                     }
-                    if name == "expect" {
-                        if eq_fold(value, "100-continue") { expect = true; } else { unmet = true; }
-                    }
-                    if name == "content-length" {
-                        let n, nok = parse_int(value);
-                        if !nok || !digits_only(value) || (length >= 0 && n != length) { bad = true; }
-                        length = n;
-                    }
-                    fields.append(name);
-                    fields.append(": ");
-                    fields.append(value);
-                    fields.append("\r\n");
                 }
             }
+        };
+        guard ok else {
+            h3_close_conn(ci, true, QPACK_DECOMPRESSION_FAILED, 0, now);
+            return;
         }
-    };
-    guard ok else {
-        h3_close_conn(ci, true, QPACK_DECOMPRESSION_FAILED, 0, now);
-        return;
-    }
-    if cookie.len > 0 {
-        fields.append("cookie: ");
-        fields.append(cookie);
-        fields.append("\r\n");
+        if cookie.len > 0 {
+            fields.append("cookie: ");
+            fields.append(cookie);
+            fields.append("\r\n");
+        }
+        if !trailers && !bad && size <= cfg.max_head && fb.len <= H3_FIELDS_MEMO &&
+           fields.len <= 2 * H3_FIELDS_MEMO && pseudo.len <= 2 * H3_FIELDS_MEMO {
+            mo.section.clear();
+            mo.section.append(fb);
+            mo.fields.clear();
+            mo.fields.append(fields);
+            mo.pseudo.clear();
+            mo.pseudo.append(pseudo);
+            mo.size = size;
+            mo.m0 = m0; mo.m1 = m1;
+            mo.p0 = p0; mo.p1 = p1;
+            mo.a0 = a0; mo.a1 = a1;
+            mo.scheme = scheme;
+            mo.web = web;
+            mo.host = host;
+            mo.length = length;
+            mo.unmet = unmet;
+        }
     }
     if trailers {
         guard !bad && ended && size <= cfg.max_head else {
