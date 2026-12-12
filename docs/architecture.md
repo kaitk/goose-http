@@ -418,7 +418,9 @@ Two layers:
   are a run of the worker's byte pool by its place, not a slice. A connection is found
   by the 8-byte Connection ID this side gave it, or by the client's first one until
   the client uses it. Its packets go through goose-tls, which removes and applies
-  header protection and opens and seals each packet in place. ACKs, loss detection,
+  header protection and opens and seals each packet in place; a flush's datagrams
+  are queued unsealed and sealed in one `tls::quic_seal_all` before any is sent, at
+  the flush's end or when the queue is sent mid-flush. ACKs, loss detection,
   the PTO, and NewReno are RFC 9002's, each connection's timer in a heap. Datagrams
   are at most 1,200 bytes until the connection's path MTU probe (RFC 8899), a PING
   padded to 1,452 bytes or the client's `max_udp_payload_size`, is acknowledged; the

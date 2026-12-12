@@ -47,6 +47,10 @@ the copies far above this.
 On static-h3, building each datagram in the send queue removes one of the body's four
 copies, but saves 1.4% of user instructions, with no change in cycles or rate. It's not
 kept (2026-12-12, [task 067's round 8](067-http3.md#round-8-datagrams-built-in-the-send-queue-2026-12-12)).
+Sealing a flush's packets in one call, with goose-tls `v0.0.9`, cuts static-h3's user
+cycles a request by 8.2% and adds 6.2% requests a second; sealing the body from where
+it lies, rather than copying it into the datagram, cost more instructions than the copy
+(2026-12-12, [task 067's round 11](067-http3.md#round-11-one-sealing-call-a-flush-kept-2026-12-12)).
 
 ## Acceptance criteria
 
