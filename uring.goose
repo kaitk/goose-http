@@ -787,6 +787,7 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             let n = ring_wait(r, done, timeout as i32, cfg.ring_batch_us);
             if n == -EINTR { continue; }
             guard n >= 0 else { return Error { call: "wait", code: -n }; }
+            file_pass();
             now = net_clock_ms();
             let t = net_time_s();
             if t != date_s {

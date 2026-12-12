@@ -736,6 +736,7 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             break;
         }
         hot = n > 0;
+        file_pass();
         now = net_clock_ms();
         let t = net_time_s();
         if t != date_s {

@@ -184,15 +184,15 @@ fn file_head(req: const Request&, out: Reply, f: File, content_type: const u8[:]
 // budget bytes, and sent from there whole, with no MORE. Each request checks
 // the file it chose by its stat's size, modification time, and inode, and
 // reads it again where they changed; on Linux, file_stat answers from the
-// last stat while the worker's inotify watch reports no change. The cache
-// isn't freed; a file it can't hold is served from the disk, with body for
-// send_file. Returns 200, or open_file's 404, 403, or 500 with nothing
-// answered.
+// last stat while the worker's inotify watch reports no change, which the
+// loop reads once a pass (file_pass). The cache isn't freed; a file it can't
+// hold is served from the disk, with body for send_file. Returns 200, or
+// open_file's 404, 403, or 500 with nothing answered.
 fn serve_cached(req: const Request&, out: Reply, path: const u8[:], content_type: const u8[:], budget: i64,
                 body: FileBody&) -> i32 {
-    if file_gen >= 0 {
-        let w = net_file_changes();
-        if w < 0 { file_gen = -1; } else if w > 0 { file_gen += 1; }
+    if file_gen == -2 {
+        file_gen = 0;
+        file_pass();
     }
     var info: i64[4] = [0; 4];
     let e = file_stat(path, info, false, budget);
@@ -267,16 +267,27 @@ var file_seen: FileSeen[>..] = [];
 var file_seen_by: dictionary<u64, i32>;
 var file_seen_held: i64 = 0;
 // Moves on with each change net_file_changes reports, which makes every
-// FileSeen stale; -1 where the worker doesn't watch, so each stat is made.
-var file_gen: i64 = 0;
+// FileSeen stale; -1 where the worker doesn't watch, so each stat is made,
+// and -2 before its first serve_cached, which opens the watch.
+var file_gen: i64 = -2;
+
+// Reads the changes the worker's watch saw. A loop calls it after each wait,
+// before that pass's events, so the pass's responses carry every change the
+// kernel queued before the wait returned; one queued later reaches the next
+// pass's. Costs nothing a pass in a worker that hasn't watched.
+fn file_pass() {
+    guard file_gen >= 0 else { return; }
+    let w = net_file_changes();
+    if w < 0 { file_gen = -1; } else if w > 0 { file_gen += 1; }
+}
 
 // net_file_stat's answer for name, or, where the worker watched name and the
 // directories on the way to it before its last stat of name, and they haven't
 // changed since, what that stat found. A change reaches file_gen at the
-// request's net_file_changes, before this, so the next request after a
-// change stats again. missing remembers a name found missing too: a copy,
-// beside an original that exists, so they're as many as the files. A name
-// past budget is checked with a stat each time.
+// pass's file_pass, before this, so a pass after a change stats again.
+// missing remembers a name found missing too: a copy, beside an original
+// that exists, so they're as many as the files. A name past budget is
+// checked with a stat each time.
 fn file_stat(name: const u8[:], info: i64[:], missing: bool, budget: i64) -> i64 {
     guard file_gen >= 0 else { return net_file_stat(name, info); }
     let h = hash(name);

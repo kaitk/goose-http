@@ -1,8 +1,10 @@
 // A loop that stop ends closes the inotify instance its worker opened for
 // serve_cached: a program that stops its loops and runs them again keeps no
 // descriptor from each run. On Linux the process has as many descriptors open
-// after the runs as before them; the output is the same everywhere. Writes a
-// file into the working directory, and deletes it.
+// after the runs as before them; the output is the same everywhere. Each run
+// also checks, on Linux's epoll and ring loops in turn, that the file changed
+// between two requests reaches the second. Writes a file into the working
+// directory, and deletes it.
 import std;
 import http from "../../";
 import tls from "github.com/kaitk/goose-tls@v0.0.8";
@@ -51,6 +53,12 @@ fn run(port: i32, epoll: bool) {
     var session = http::session(5000);
     let r, e = http::get(session, str("http://127.0.0.1:", port, "/"));
     assert(e.code == 0 && r.status == 200 && r.body == "12345");
+    // A change before the next request reaches its response through the
+    // loop's pass.
+    assert(write_file(NAME, "123456"));
+    let r2, e2 = http::get(session, str("http://127.0.0.1:", port, "/"));
+    assert(e2.code == 0 && r2.status == 200 && r2.body == "123456");
+    assert(write_file(NAME, "12345"));
     http::free(session);
     http::stop();
     thread_wait(w);

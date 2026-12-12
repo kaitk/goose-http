@@ -1,8 +1,9 @@
-// serve_cached after a change on the disk: the next request after a file is
-// edited in place, replaced by a rename, or deleted, and after its copy or
-// its directory changes, answers as the disk is then. On Linux the worker's
-// inotify watch, in place of a stat a request, is what sees each change; the
-// answers are the same everywhere. Writes files and a directory into the
+// serve_cached after a change on the disk: a request in the loop's next pass
+// after a file is edited in place, replaced by a rename, or deleted, and
+// after its copy or its directory changes, answers as the disk is then. On
+// Linux the worker's inotify watch, which the loop reads once a pass, in
+// place of a stat a request, is what sees each change; the answers are the
+// same everywhere. Writes files and a directory into the
 // working directory, and deletes them. On Linux it fails where the watch
 // turned itself off, as from a filesystem it doesn't watch such as WSL's
 // /mnt/c: run it from a local one.
@@ -13,8 +14,10 @@ import check from "../";
 // The worker's watch, in shim/net.c: -1 once it's off.
 extern fn net_file_changes() -> i64;
 
-// Prints the status and the body serve_cached answers GET name with.
+// Prints the status and the body serve_cached answers GET name with, in a
+// pass of its own: file_pass is what a loop calls after each wait.
 fn get(label: const u8[:], name: const u8[:], fields: const u8[:]) {
+    http::file_pass();
     var rb: u8[>..] = [];
     let req = check::request("GET", fields, rb);
     var out: u8[>..] = [];
