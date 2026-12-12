@@ -457,6 +457,9 @@ so does `/static/NAME`, as HttpArena's static profiles ask.
   past the budget, come from the disk, with `send_file` at each `MORE` as above.
   Returns 200, or 404, 403, or 500 with nothing answered
   ([decision](decisions.md#a-program-can-keep-small-files-in-a-workers-cache-that-follows-the-disk)).
+- `http::file_pass()`: reads the worker's inotify watch, as the loop does after each
+  wait. A program that calls `serve_cached` without a loop, such as a test, calls it
+  between requests so the next one sees a file changed before it.
 - `http::file_path(dir, name, path)`: appends to `path` the file in `dir` that `name`
   names, such as a route's `*name` parameter, decoded. False for a bad escape or a
   path that would leave `dir`, which `http::is_safe_path` checks: it rejects `.` and
