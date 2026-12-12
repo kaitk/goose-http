@@ -9,8 +9,10 @@ import check from "../";
 
 // Prints the body serve_cached answers GET name with, with fields and a
 // cache of budget bytes, and whether it came from the disk. With direct, a
-// loop that sends files itself, it prints only that.
+// loop that sends files itself, it prints only that. Each in a pass of its
+// own: file_pass is what a loop calls after each wait.
 fn get(label: const u8[:], name: const u8[:], fields: const u8[:], budget: i64, direct: bool = false) {
+    http::file_pass();
     var rb: u8[>..] = [];
     let req = check::request("GET", fields, rb);
     var out: u8[>..] = [];
