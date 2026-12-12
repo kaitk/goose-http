@@ -63,10 +63,6 @@ let H3_PROBE_AGAIN_MS = 600000;
 let H3_SLOT = 2048;
 let H3_BATCH = 32;
 let H3_TX_MAX = 256;
-// A stream's bytes in a packet, from which the sealing reads them where they
-// lie rather than copied into the datagram, at least: fewer cost less to
-// copy than the AEAD's added call.
-let H3_PIECE_MIN = 512;
 // The transport parameters this side sends: the request streams a client
 // may have open at once, its unidirectional streams, and what it may send on
 // each stream and on the connection before more credit comes.
@@ -631,19 +627,13 @@ var h3q_len: i64 = 0;
 var h3tx_sizes: i32[H3_TX_MAX] = [0; H3_TX_MAX];
 var h3tx_peers: UdpPeer[H3_TX_MAX] = [UdpPeer { len: 0, addr: [0; 28] }; H3_TX_MAX];
 var h3tx_count: i64 = 0;
-// The packets of the datagrams queued unsealed, h3seal_conn's, with the
-// stream bytes they take from h3bytes, and where the queue stood before them
-// (h3_seal_queued).
+// The packets of the datagrams queued unsealed, h3seal_conn's, and where
+// the queue stood before them (h3_seal_queued).
 var h3seal: tls::QuicPacket[H3_TX_MAX * 3] = [tls::QuicPacket { .. }; H3_TX_MAX * 3];
 var h3seal_n: i64 = 0;
-var h3pieces: tls::QuicPiece[>..] = [];
-var h3pieces_n: i64 = 0;
 var h3seal_conn = tls::Conn { .. };
 var h3seal_q: i64 = 0;
 var h3seal_count: i64 = 0;
-// The bytes of the datagram being laid out that h3pieces holds, not its
-// buffer, which is that much shorter.
-var h3gap: i64 = 0;
 var h3tx_fd: i32 = -1;
 var h3gso: bool = true;
 var h3rng = rng { 0 };
@@ -1787,7 +1777,7 @@ fn h3_version_negotiation(h3tx: u8[>..]&, k: i64, h: const QHeader&, peer: const
     h3tx.append(h.dcid);
     for i in 3 { h3tx.push(0); }
     h3tx.push(1);
-    h3_tx_end(k, peer, h3tx, h3pieces_n);
+    h3_tx_end(k, peer, h3tx);
 }
 
 // A datagram received on listener k from peer: each packet it coalesces
@@ -1879,32 +1869,18 @@ fn h3_tx_begin(k: i64, peer: const UdpPeer&) -> bool {
 }
 
 // Queues datagram dg, at most H3_DATAGRAM_MAX bytes, for peer, once
-// h3_tx_begin made room. The pieces from h3pieces[first] on are its, at
-// their places in the datagram, which dg leaves out: they become places in
-// the queue, left for the sealing to fill.
-fn h3_tx_end(k: i64, peer: const UdpPeer&, dg: const u8[:], first: i64) {
-    let base = h3q_len;
-    var from = 0;
-    var to = base;
-    for i in h3pieces_n - first {
-        let p .= h3pieces[first + i];
-        let n = base + p.at - to;
-        h3q[to..to + n].move_from(dg[from..from + n]);
-        from += n;
-        p.at += base;
-        to = p.at + p.len;
-    }
-    let n = dg.len - from;
-    h3q[to..to + n].move_from(dg[from..]);
-    h3q_len = to + n;
-    h3tx_sizes[h3tx_count] = (h3q_len - base) as i32;
+// h3_tx_begin made room.
+fn h3_tx_end(k: i64, peer: const UdpPeer&, dg: const u8[:]) {
+    h3q[h3q_len..h3q_len + dg.len].move_from(dg);
+    h3q_len += dg.len;
+    h3tx_sizes[h3tx_count] = dg.len as i32;
     h3tx_peers[h3tx_count] = peer;
     h3tx_count++;
 }
 
 // A packet laid out in a datagram before it's sealed: its space, where it
-// starts, where its Length and packet number are, the number, where its
-// payload ends, before the tag's 16 bytes, and its pieces (h3pieces).
+// starts, where its Length and packet number are, the number, and where its
+// payload ends, before the tag's 16 bytes.
 struct H3Built {
     space: i64,
     at: i64,
@@ -1917,7 +1893,6 @@ struct H3Built {
     padded: bool,
     refs_at: i64,
     refs_len: i64,
-    pieces: i64,
 }
 
 // Appends n as a big-endian number of k bytes.
@@ -1927,22 +1902,6 @@ fn put_be(w: u8[>..]&, n: i64, k: i64) {
 
 fn h3_ref(h3refs_now: H3Ref[>..]&, kind: u8, stream: i64, gen: u32, off: i64, len: i64, fin: bool) {
     h3refs_now.push(H3Ref { kind: kind, fin: fin, stream: stream as i32, gen: gen, off: off, len: len });
-}
-
-// Puts t's bytes [lo, lo + n) in the packet: a stream's, when there are
-// H3_PIECE_MIN of them, as a piece the sealing reads from h3bytes, past
-// h3tx's end; otherwise copied. Only 1-RTT packets, the last in a datagram,
-// have pieces, so every packet's header is at the same place in h3tx as in
-// the datagram.
-fn h3_put_data(h3tx: u8[>..]&, t: const H3Tx&, id: i64, lo: i64, n: i64) {
-    if id < 0 || n < H3_PIECE_MIN {
-        h3tx.append(tx_bytes(t, lo, lo + n));
-        return;
-    }
-    let p = tls::QuicPiece { at: h3tx.len + h3gap, from: t.data.at + lo - t.start, len: n };
-    if h3pieces_n < h3pieces.len { h3pieces[h3pieces_n] = p; } else { h3pieces.push(p); }
-    h3pieces_n++;
-    h3gap += n;
 }
 
 // Writes CRYPTO or STREAM frames for t into the packet, up to end: what was
@@ -1955,13 +1914,13 @@ fn h3_data_frames(h3tx: u8[>..]&, h3refs_now: H3Ref[>..]&, t: H3Tx&, id: i64, k:
     // Lost ranges first.
     while t.lost.s.len > 0 {
         let g = t.lost.s[0];
-        let room = end - h3tx.len - h3gap;
+        let room = end - h3tx.len;
         let head = if id < 0 { 1 + qv_len(g.lo) + qv_len(room) } else { quic_stream_head_len(id, g.lo, room) };
         guard room > head else { return 0, wrote; }
         let n = min(g.hi - g.lo, room - head);
         let fin = id >= 0 && t.fin && g.lo + n == t.end;
         if id < 0 { quic_write_crypto_head(h3tx, g.lo, n); } else { quic_write_stream_head(h3tx, id, g.lo, n, fin); }
-        h3_put_data(h3tx, t, id, g.lo, n);
+        h3tx.append(tx_bytes(t, g.lo, g.lo + n));
         h3_ref(h3refs_now,if id < 0 { R_CRYPTO } else { R_STREAM }, k, gen, g.lo, n, fin);
         if fin { t.fin_sent = true; }
         spans_remove(t.lost, g.lo, g.lo + n);
@@ -1970,13 +1929,13 @@ fn h3_data_frames(h3tx: u8[>..]&, h3refs_now: H3Ref[>..]&, t: H3Tx&, id: i64, k:
     var fresh = 0;
     let limit = if id < 0 { t.end } else { min(min(t.end, t.max), t.next + credit) };
     while t.next < limit || (id >= 0 && t.fin && !t.fin_sent && t.next == t.end) {
-        let room = end - h3tx.len - h3gap;
+        let room = end - h3tx.len;
         let head = if id < 0 { 1 + qv_len(t.next) + qv_len(room) } else { quic_stream_head_len(id, t.next, room) };
         guard room > head || (room == head && t.next == t.end) else { break; }
         let n = min(limit - t.next, room - head);
         let fin = id >= 0 && t.fin && t.next + n == t.end;
         if id < 0 { quic_write_crypto_head(h3tx, t.next, n); } else { quic_write_stream_head(h3tx, id, t.next, n, fin); }
-        h3_put_data(h3tx, t, id, t.next, n);
+        h3tx.append(tx_bytes(t, t.next, t.next + n));
         h3_ref(h3refs_now,if id < 0 { R_CRYPTO } else { R_STREAM }, k, gen, t.next, n, fin);
         if fin { t.fin_sent = true; }
         t.next += n;
@@ -1996,7 +1955,6 @@ fn h3_packet_out(h3tx: u8[>..]&, h3refs_now: H3Ref[>..]&, ci: i64, s: i64, room:
     let c .= h3conns[ci];
     let sp .= c.sp[s];
     let at = h3tx.len;
-    let pieces = h3pieces_n;
     let pn = sp.next_pn;
     let pn_len = quic_pn_len(pn, sp.largest_acked);
     var len_at: i64 = -1;
@@ -2109,7 +2067,7 @@ fn h3_packet_out(h3tx: u8[>..]&, h3refs_now: H3Ref[>..]&, ci: i64, s: i64, room:
         let n = c.sending.len;
         var j = 0;
         var done = false;
-        while j < n && h3tx.len + h3gap < eliciting_end - 16 {
+        while j < n && h3tx.len < eliciting_end - 16 {
             let k: i64 = c.sending[(c.turn + j) % n];
             j++;
             let st .= h3strms[k];
@@ -2156,8 +2114,8 @@ fn h3_packet_out(h3tx: u8[>..]&, h3refs_now: H3Ref[>..]&, ci: i64, s: i64, room:
     }
     // The header protection's sample needs the packet number and payload to
     // make 4 bytes (RFC 9001, section 5.4.2).
-    while h3tx.len + h3gap - pn_at < 4 { h3tx.push(QF_PADDING); }
-    let payload_end = h3tx.len + h3gap;
+    while h3tx.len - pn_at < 4 { h3tx.push(QF_PADDING); }
+    let payload_end = h3tx.len;
     for i in 16 { h3tx.push(0); }
     if acked {
         sp.unacked = 0;
@@ -2167,8 +2125,7 @@ fn h3_packet_out(h3tx: u8[>..]&, h3refs_now: H3Ref[>..]&, ci: i64, s: i64, room:
     sp.next_pn++;
     let refs_at = h3refs_now.len;
     built.push(H3Built { space: s, at: at, len_at: len_at, pn_at: pn_at, pn_len: pn_len, pn: pn, end: payload_end,
-                         eliciting: eliciting, padded: false, refs_at: 0, refs_len: refs_at,
-                         pieces: h3pieces_n - pieces });
+                         eliciting: eliciting, padded: false, refs_at: 0, refs_len: refs_at });
     return true;
 }
 
@@ -2190,12 +2147,11 @@ fn h3_seal(h3tx: u8[>..]&, ci: i64, built: H3Built[..3]&, refs: const H3Ref[:], 
 // queue, which must not have sent any of them.
 fn h3_seal_queued() {
     guard h3seal_n > 0 else { return; }
-    if !tls::quic_seal_all(h3seal_conn, h3q[..h3q_len], h3bytes, h3seal[..h3seal_n], h3pieces[..h3pieces_n]) {
+    if !tls::quic_seal_all(h3seal_conn, h3q[..h3q_len], h3seal[..h3seal_n]) {
         h3q_len = h3seal_q;
         h3tx_count = h3seal_count;
     }
     h3seal_n = 0;
-    h3pieces_n = 0;
 }
 
 // Fills in the Length fields of the packets laid out in a datagram, and
@@ -2231,15 +2187,13 @@ fn h3_record(h3tx: u8[>..]&, ci: i64, built: H3Built[..3]&, refs: const H3Ref[:]
     }
 }
 
-// Lays out and queues one datagram of connection ci, in h3tx and h3pieces,
-// with its packets' frames in refs: false when it has nothing to send now.
+// Lays out and queues one datagram of connection ci, in h3tx, with its
+// packets' frames in refs: false when it has nothing to send now.
 fn h3_datagram_out(h3tx: u8[>..]&, h3refs_now: H3Ref[>..]&, refs: H3Ref[>..]&, ci: i64, now: i64) -> bool {
     let c .= h3conns[ci];
     guard h3_tx_begin(c.listener, c.peer) else { return false; }
     h3tx.clear();
     refs.clear();
-    h3gap = 0;
-    let first = h3pieces_n;
     let start = 0;
     var room = c.dg_max;
     // Until the client's address is validated, at most three times what it
@@ -2248,7 +2202,7 @@ fn h3_datagram_out(h3tx: u8[>..]&, h3refs_now: H3Ref[>..]&, refs: H3Ref[>..]&, c
     guard room >= 64 else { return false; }
     var built: H3Built[..3] = [];
     for s in 3 {
-        let used = h3tx.len + h3gap - start;
+        let used = h3tx.len - start;
         if room - used < 64 { break; }
         if !tls::quic_can_seal(c.t, h3_space_key(s)) { continue; }
         let before = built.len;
@@ -2262,7 +2216,7 @@ fn h3_datagram_out(h3tx: u8[>..]&, h3refs_now: H3Ref[>..]&, refs: H3Ref[>..]&, c
     // (RFC 9000, section 14.1), in its last packet before the tag.
     var initial = false;
     for b in built { initial = initial || (b.space == 0 && b.eliciting); }
-    let size = h3tx.len + h3gap - start;
+    let size = h3tx.len - start;
     if initial && size < H3_DATAGRAM {
         let extra = H3_DATAGRAM - size;
         let last .= built[built.len - 1];
@@ -2281,11 +2235,11 @@ fn h3_datagram_out(h3tx: u8[>..]&, h3refs_now: H3Ref[>..]&, refs: H3Ref[>..]&, c
     for b in built {
         h3seal[h3seal_n] = tls::QuicPacket { at: h3q_len + b.at, len: b.end + 16 - b.at,
                                              hdr_len: b.pn_at - b.at + b.pn_len, pn_len: b.pn_len, pn: b.pn,
-                                             key: h3_space_key(b.space), pieces: b.pieces };
+                                             key: h3_space_key(b.space) };
         h3seal_n++;
     }
-    h3conns[ci].tx_bytes += h3tx.len + h3gap;
-    h3_tx_end(c.listener, c.peer, h3tx, first);
+    h3conns[ci].tx_bytes += h3tx.len;
+    h3_tx_end(c.listener, c.peer, h3tx);
     // The AEAD's limit closes the connection rather than wait on a key
     // update (RFC 9001, section 6.6).
     if h3conns[ci].sealed >= H3_AEAD_PACKETS { h3_close_conn(ci, false, QE_AEAD_LIMIT_REACHED, 0, now); }
@@ -2333,7 +2287,7 @@ fn h3_close_out(h3tx: u8[>..]&, ci: i64, now: i64) {
         for i in 16 { h3tx.push(0); }
         sp.next_pn++;
         built.push(H3Built { space: s, at: at, len_at: len_at, pn_at: pn_at, pn_len: pn_len, pn: pn, end: payload_end,
-                             eliciting: false, padded: false, refs_at: 0, refs_len: 0, pieces: 0 });
+                             eliciting: false, padded: false, refs_at: 0, refs_len: 0 });
     }
     guard built.len > 0 else { return; }
     for b in built {
@@ -2341,7 +2295,7 @@ fn h3_close_out(h3tx: u8[>..]&, ci: i64, now: i64) {
         guard tls::quic_seal(c.t, h3_space_key(b.space), h3tx[b.at..b.end + 16], b.pn_at - b.at + b.pn_len, b.pn_len,
                              b.pn) else { return; }
     }
-    h3_tx_end(c.listener, c.peer, h3tx, h3pieces_n);
+    h3_tx_end(c.listener, c.peer, h3tx);
 }
 
 // Sends connection ci's path MTU probe, if one is due: a datagram of the
@@ -2374,7 +2328,7 @@ fn h3_probe_out(h3tx: u8[>..]&, ci: i64, now: i64) {
     sp.next_pn++;
     var built: H3Built[..3] = [];
     built.push(H3Built { space: 2, at: 0, len_at: -1, pn_at: pn_at, pn_len: pn_len, pn: pn, end: end,
-                         eliciting: true, padded: false, refs_at: 0, refs_len: 0, pieces: 0 });
+                         eliciting: true, padded: false, refs_at: 0, refs_len: 0 });
     var refs: H3Ref[>..] = [];
     let sealed = h3_seal(h3tx, ci, built, refs, now);
     h3sent[c.sp[2].tail].probe = true;
