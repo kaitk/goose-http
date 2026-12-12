@@ -78,6 +78,7 @@ goose-rest's first benchmark run on the desktop. The HTTP changes it needs are o
 | 068: buffers that drop input | QUIC's received ranges are fixed after `v0.5.13`; check the other limited arrays peer input fills. |
 | 070: Goose `v2026.6` | Migrated, with OS random bytes for WebSocket masks and QUIC CIDs; passes on macOS and arm64 Linux, and Linux x86-64 and Windows runs remain. |
 | 071: HTTP/1.1's parse cost | The field block memo is on `main`; HttpArena's before and after runs remain, and the joined status line waits for a decision. |
+| 078: moving connections | Backlog: a design study ending in a decision to keep thread-per-core or migrate connections under uneven load. |
 
 Tasks 013 and 018 have completed acceptance criteria and are archived with the other
 completed work. Compression subtasks stay with their open parent. Completed platform
