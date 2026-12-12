@@ -157,6 +157,22 @@ server's listener still in `/proc/net/tcp`, for 2 to 6 ms (2026-10-23).
 whose epoll half failed with `ECONNRESET` once in WSL2 before the fixture called
 `stop_on_signals` too (2026-10-25).
 
+### Two test runs on one machine share the default ports
+
+Every server the test scripts start sets `SO_REUSEPORT`, so a second checkout's test
+run binds 29080 and 29443 beside the first one's server instead of failing, and the
+kernel spreads the first run's connections over both. On 2026-12-12 in WSL2,
+`scripts/test.sh` failed in `test-http.sh` with `absolute-form: 404` and then with a
+slow `h2load`, while another checkout's `scripts/test-h3.sh` ran `examples/h3` on the
+same ports. `ss -ltnp '( sport = :29080 )'` shows every process listening there. Run
+one test suite at a time, or give one a network namespace of its own, which needs no
+root: `unshare -rn sh -c 'ip link set lo up && exec scripts/test.sh'`. The namespace
+has no internet, so run once outside it first, for what the scripts download, such as
+h2spec. `PORT` moves most
+scripts, but not `test-examples.sh`, which needs 8080. `scripts/test-h3.sh` can't run in
+the namespace, since its client runs in Docker on the host's network, so give it `PORT`
+and `TLS_PORT` instead.
+
 ### A ring torn down with a gathered send in flight keeps its blobs' references
 
 `ur_destroy` (`shim/uring.c`) doesn't free the sends io_uring still has in flight: only a
