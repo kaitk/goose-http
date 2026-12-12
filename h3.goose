@@ -430,6 +430,8 @@ struct H3Strm {
     tx: H3Tx,
     // The handler's layer has bytes or the end to read here.
     readable: bool = false,
+    // In its connection's ready list.
+    due: bool = false,
     // In its connection's sending list.
     listed: bool = false,
     // This side sent STOP_SENDING, or the client RESET_STREAM: the rest of
@@ -444,6 +446,8 @@ struct H3Strm {
     reset_code: i64 = 0,
     stop_code: i64 = 0,
     next_free: i32 = -1,
+    // Its place in its connection's streams.
+    at: i32 = -1,
 }
 
 reusable var h3strms: H3Strm[>..] = [];
@@ -557,8 +561,9 @@ struct H3Conn {
     goaway_sent: bool = false,
     goaway_owed: bool = false,
     streams: i32[..512] = [],
-    // The streams made readable since the connection's last turn, so that a
-    // turn doesn't visit every stream.
+    // The streams with work for the connection's next turn, so that a turn
+    // doesn't visit every stream: readable, or a request that may close or
+    // take MORE since its bytes went out or were acknowledged (strm_due).
     ready: i32[..512] = [],
     // The streams that may have bytes or their end to send, in the order
     // they're served in turn; a packet visits these, not every stream.
@@ -679,6 +684,7 @@ fn strm_alloc(ci: i64, id: i64, kind: u8) -> i64 {
     let k = h3strms.alloc_index(s);
     h3strms[k].gen = h3_next_gen();
     let c .= h3conns[ci];
+    h3strms[k].at = c.streams.len as i32;
     c.streams.push(k as i32);
     return k;
 }
@@ -692,14 +698,22 @@ fn strm_sends(k: i64) {
     h3conns[st.conn].sending.push(k as i32);
 }
 
-fn strm_readable(ci: i64, k: i64) {
+fn strm_due(ci: i64, k: i64) {
     let st .= h3strms[k];
-    guard !st.readable else { return; }
-    st.readable = true;
+    guard !st.due else { return; }
+    st.due = true;
     h3conns[ci].ready.push(k as i32);
 }
 
+fn strm_readable(ci: i64, k: i64) {
+    h3strms[k].readable = true;
+    strm_due(ci, k);
+}
+
 fn strm_find(c: const H3Conn&, id: i64) -> i64 {
+    // The client's streams open in order: one at or past the next isn't open
+    // yet, the usual case for a request's first frame.
+    if id & 1 == 0 && id >> 2 >= (if id & 2 != 0 { c.uni_next } else { c.bidi_next }) { return -1; }
     for k in c.streams { if h3strms[k].id == id { return k; } }
     return -1;
 }
@@ -719,20 +733,23 @@ fn strm_close(ci: i64, k: i64) {
     tx_free(s.tx);
     s.conn = -1;
     s.id = -1;
-    var at = 0;
-    while at < c.streams.len && c.streams[at] != k { at++; }
-    if at < c.streams.len { c.streams.remove_at(at); }
+    // The streams' order doesn't matter: the last takes k's place.
+    let last: i64 = c.streams[c.streams.len - 1];
+    c.streams[s.at] = last as i32;
+    h3strms[last].at = s.at;
+    c.streams.pop();
     if s.listed {
         s.listed = false;
-        at = 0;
+        var at = 0;
         while at < c.sending.len && c.sending[at] != k { at++; }
         if at < c.sending.len { c.sending.remove_at(at); }
     }
-    // A request waiting on a full queue (H3_QUEUED) can close readable: its
-    // slot's next stream mustn't find it listed.
-    if s.readable {
-        s.readable = false;
-        at = 0;
+    // Closed outside its connection's turn, or readable while it waits on a
+    // full queue (H3_QUEUED): its slot's next stream mustn't find it listed.
+    s.readable = false;
+    if s.due {
+        s.due = false;
+        var at = 0;
         while at < c.ready.len && c.ready[at] != k { at++; }
         if at < c.ready.len { c.ready.remove_at(at); }
     }
@@ -1019,7 +1036,10 @@ fn refs_acked(ci: i64, s: i64, refs: const H3Ref[:]) -> bool {
             if st.conn == ci && st.gen == r.gen {
                 if !tx_ack(st.tx, r.off, r.off + r.len) { strm_sends(r.stream); }
                 if r.fin { st.tx.fin_acked = true; }
-                if st.kind == K_REQUEST && (r.len > 0 || r.fin) { moved = true; }
+                if st.kind == K_REQUEST && (r.len > 0 || r.fin) {
+                    moved = true;
+                    if tx_done(st.tx) { strm_due(ci, r.stream); }
+                }
             }
         }
     }
@@ -2003,15 +2023,18 @@ fn h3_packet_out(h3tx: u8[>..]&, h3refs_now: H3Ref[>..]&, ci: i64, s: i64, room:
                     c.owe_streams = true;
                     break;
                 }
+                var paid = false;
                 if st.owe_max {
                     quic_write_frame2(h3tx, QF_MAX_STREAM_DATA, st.id, st.rx.max);
                     h3_ref(h3refs_now,R_MAX_STREAM_DATA, k, st.gen, 0, 0, false);
                     st.owe_max = false;
+                    paid = true;
                 }
                 if st.owe_stop {
                     quic_write_frame2(h3tx, QF_STOP_SENDING, st.id, st.stop_code);
                     h3_ref(h3refs_now,R_STOP, k, st.gen, 0, 0, false);
                     st.owe_stop = false;
+                    paid = true;
                 }
                 if st.owe_reset {
                     h3tx.push(QF_RESET_STREAM);
@@ -2020,7 +2043,10 @@ fn h3_packet_out(h3tx: u8[>..]&, h3refs_now: H3Ref[>..]&, ci: i64, s: i64, room:
                     qv_put(h3tx, st.tx.next);
                     h3_ref(h3refs_now,R_RESET, k, st.gen, 0, 0, false);
                     st.owe_reset = false;
+                    paid = true;
                 }
+                // A request owed nothing more may close.
+                if paid { strm_due(ci, k); }
             }
         }
     }
@@ -2045,6 +2071,8 @@ fn h3_packet_out(h3tx: u8[>..]&, h3refs_now: H3Ref[>..]&, ci: i64, s: i64, room:
                                               c.tx_max - c.tx_total);
             c.tx_total += fresh;
             c.queued -= fresh;
+            // Room for MORE.
+            if fresh > 0 && !st.tx.fin && st.kind == K_REQUEST { strm_due(ci, k); }
             if !tx_pending(st.tx) { done = true; }
         }
         if n > 0 { c.turn = (c.turn + 1) % n; }
@@ -3143,14 +3171,23 @@ fn h3_finished<S>(q: H3ServerOf<S>&, k: i64) -> bool {
     return rx_done && tx_over && !open && !st.owe_stop && !st.owe_max;
 }
 
-// The HTTP/3 layer's turn on connection ci, after its datagrams: each stream
-// read, MORE for each response begun with begin while its stream has room,
-// and the streams done closed.
+// Whether request stream k's response, begun with begin, takes MORE: its
+// request read, and room on its stream.
+fn h3_wants_more<S>(q: H3ServerOf<S>&, k: i64) -> bool {
+    guard q.ex.len > k else { return false; }
+    let e .= q.ex[k];
+    let st .= h3strms[k];
+    return e.called && e.x.stream.open && !e.ended && !st.tx_stopped && st.tx.end - st.tx.next < H3_SEND_AHEAD &&
+           st.rx.fin >= 0 && st.rx.read >= st.rx.fin;
+}
+
+// The HTTP/3 layer's turn on connection ci, after its datagrams, over its
+// ready list: each stream read, then MORE for each response begun with begin
+// while its stream has room, and the streams done closed.
 fn h3_serve_conn<S, H>(q: H3ServerOf<S>&, ci: i64, cfg: const Config&, fresh: const S&,
                        common: const u8[:], now: i64) {
     let gone = Request { .. };
     var r = 0;
-    var waits = 0;
     while r < h3conns[ci].ready.len {
         guard h3conns[ci].live && h3conns[ci].state == H3_OPEN else { return; }
         let k: i64 = h3conns[ci].ready[r];
@@ -3159,31 +3196,25 @@ fn h3_serve_conn<S, H>(q: H3ServerOf<S>&, ci: i64, cfg: const Config&, fresh: co
         if st.conn != ci || !st.readable { continue; }
         // A new request waits, readable, while the connection's queue is
         // full; a turn after its bytes go out takes it.
-        if st.kind == K_REQUEST && h3conns[ci].queued > H3_QUEUED && (q.ex.len <= k || !q.ex[k].called) {
-            h3conns[ci].ready[waits] = k as i32;
-            waits++;
-            continue;
-        }
+        if st.kind == K_REQUEST && h3conns[ci].queued > H3_QUEUED && (q.ex.len <= k || !q.ex[k].called) { continue; }
         st.readable = false;
         if st.kind == K_REQUEST { h3_request_in(q, ci, k, cfg, fresh, common, now, H); }
         else if st.kind != K_CONTROL_OUT { h3_uni_in(ci, k, now); }
     }
-    while h3conns[ci].ready.len > waits { h3conns[ci].ready.pop(); }
     guard h3conns[ci].live && h3conns[ci].state == H3_OPEN else { return; }
-    // MORE for each stream with room, and the streams done closed, in one
-    // pass; from the end, since strm_close takes a stream out of the list.
-    var requests = 0;
-    var i = h3conns[ci].streams.len - 1;
-    while i >= 0 {
-        guard i < h3conns[ci].streams.len else { i--; continue; }
-        let k: i64 = h3conns[ci].streams[i];
-        i--;
+    // A stream stays listed while it waits to be read, or would take MORE
+    // again: the next turn calls it again, as one with room is called at
+    // every turn.
+    r = 0;
+    var w = 0;
+    while r < h3conns[ci].ready.len {
+        let k: i64 = h3conns[ci].ready[r];
+        r++;
         let st .= h3strms[k];
-        if st.kind != K_REQUEST { continue; }
-        if q.ex.len > k {
-            let e .= q.ex[k];
-            if e.called && e.x.stream.open && !e.ended && !st.tx_stopped && st.tx.end - st.tx.next < H3_SEND_AHEAD &&
-               st.rx.fin >= 0 && st.rx.read >= st.rx.fin {
+        if st.conn != ci { continue; }
+        st.due = false;
+        if st.kind == K_REQUEST {
+            if h3_wants_more(q, k) {
                 let wrote = h3_call(q, ci, k, Event { kind: MORE, req: gone, data: "", whole: false, trailers: "" },
                                     common, H);
                 let e2 .= q.ex[k];
@@ -3191,21 +3222,28 @@ fn h3_serve_conn<S, H>(q: H3ServerOf<S>&, ci: i64, cfg: const Config&, fresh: co
                 // forever.
                 if !wrote && !e2.x.stream.moved && e2.x.stream.open { h3_reset(q, k, H3_INTERNAL_ERROR, H); }
             }
-        }
-        if h3_finished(q, k) {
-            if q.ex.len > k {
-                run_free(q.ex[k].rq);
-                run_free(q.ex[k].held);
-                run_free(q.ex[k].trailers);
-                run_free(q.ex[k].head);
-                q.ex[k] = H3Ex<S> { .. };
+            if h3_finished(q, k) {
+                if q.ex.len > k {
+                    run_free(q.ex[k].rq);
+                    run_free(q.ex[k].held);
+                    run_free(q.ex[k].trailers);
+                    run_free(q.ex[k].head);
+                    q.ex[k] = H3Ex<S> { .. };
+                }
+                strm_close(ci, k);
+                continue;
             }
-            strm_close(ci, k);
-        } else {
-            requests++;
+        }
+        let st2 .= h3strms[k];
+        if !st2.due && (st2.readable || (st2.kind == K_REQUEST && h3_wants_more(q, k))) {
+            st2.due = true;
+            h3conns[ci].ready[w] = k as i32;
+            w++;
         }
     }
+    while h3conns[ci].ready.len > w { h3conns[ci].ready.pop(); }
     let c .= h3conns[ci];
+    let requests = c.bidi_next - c.bidi_closed;
     // GOAWAY, once a handler ended its connection or the worker stops
     // (section 5.2): the streams already opened finish.
     if (c.goaway_owed || h3stopping) && !c.goaway_sent && c.control_out >= 0 {

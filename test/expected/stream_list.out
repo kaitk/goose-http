@@ -1,0 +1,5 @@
+opened: 103 streams, next request 100, next unidirectional 3
+request 100 found before it opens: false
+unidirectional 3 found before it opens: false
+100 closed out of order: consistent after each true, left 3, closed 100
+a closed request's late bytes dropped: true

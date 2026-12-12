@@ -1,4 +1,4 @@
-// A connection's list of readable streams holds each open stream once. A
+// A connection's ready list holds each open stream once. A
 // client whose response fills the connection's queue (it gives no stream
 // credit) opens request streams and resets and stops each in the same packet:
 // each waits in the list while the queue is full, and closes there. Its
@@ -17,7 +17,12 @@ fn sent_owed(ci: i64) {
         c.bidi_max = c.bidi_closed + http::H3_STREAMS;
         c.owe_max_streams = false;
     }
-    for k in c.streams { http::h3strms[k].owe_reset = false; }
+    for k in c.streams {
+        if http::h3strms[k].owe_reset {
+            http::h3strms[k].owe_reset = false;
+            http::strm_due(ci, k);
+        }
+    }
 }
 
 fn main() {
