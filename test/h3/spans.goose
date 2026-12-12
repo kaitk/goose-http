@@ -67,7 +67,7 @@ fn main() {
     // MORE's bytes move what's held to the front of the run.
     push_n(bytes, 'm', 100);
     http::tx_put(t, bytes[..100]);
-    var out: u8[>..] = [];
+    var out: u8[>..<] = [];
     var refs: http::H3Ref[>..] = [];
     http::h3_data_frames(out, refs, t, 0, 0, 0, 1200, 1 << 30);
     print("the lost bytes sent: ", count(out, 's'), " of the stream's, ", count(out, '#'), " of another run's");

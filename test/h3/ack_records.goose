@@ -45,7 +45,7 @@ fn deliver(ci: i64, payload: const u8[:], now: i64) {
 // Sends what connection ci has, to no socket: the datagrams queued.
 fn flush(ci: i64, now: i64) -> i64 {
     http::h3tx_count = 0;
-    http::h3q_len = 0;
+    http::h3q.clear();
     http::h3_flush(ci, now);
     return http::h3tx_count;
 }

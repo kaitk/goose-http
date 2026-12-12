@@ -43,11 +43,10 @@ fn main() {
     http::h3max_conns = 1;
     let ci = http::h3_accept(ctx, 0, h, peer, 0);
     assert(ci >= 0);
-    var tx: u8[>..] = [];
     var short = initial(dcid, 600);
-    http::h3_datagram(tx, srv, 0, short, peer, 0);
+    http::h3_datagram(srv, 0, short, peer, 0);
     print("an Initial in 600 bytes: ", http::h3conns[ci].rx_bytes, " bytes counted");
     var full = initial(dcid, 1200);
-    http::h3_datagram(tx, srv, 0, full, peer, 0);
+    http::h3_datagram(srv, 0, full, peer, 0);
     print("an Initial in 1,200 bytes: ", http::h3conns[ci].rx_bytes, " bytes counted");
 }

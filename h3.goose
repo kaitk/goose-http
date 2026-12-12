@@ -607,7 +607,9 @@ struct H3Timer { at: i64, conn: i32, gen: u32 }
 // datagrams received, and queued to send. A global that shrank could leave
 // a reference the layers were handed dangling (spec §5.1), so these only
 // grow, with the counts in use beside them, and the layers' scratch is the
-// loop hooks' locals, handed down.
+// loop hooks' locals, handed down. The send queue is the exception, a
+// grow-shrink array, whose views are never stored: each datagram is built
+// and sealed at its end, and it shrinks as the kernel takes them.
 var h3by_cid: dictionary<u64, i32>;
 var h3by_odcid: dictionary<u64, i32>;
 var h3timers: H3Timer[>..] = [];
@@ -617,8 +619,7 @@ var h3touched_n: i64 = 0;
 var h3rx: u8[>..] = [];
 var h3rx_sizes: i32[H3_BATCH] = [0; H3_BATCH];
 var h3rx_peers: UdpPeer[H3_BATCH] = [UdpPeer { len: 0, addr: [0; 28] }; H3_BATCH];
-var h3q: u8[H3_TX_MAX * H3_DATAGRAM_MAX] = [0; H3_TX_MAX * H3_DATAGRAM_MAX];
-var h3q_len: i64 = 0;
+var h3q: u8[>..<] = [];
 var h3tx_sizes: i32[H3_TX_MAX] = [0; H3_TX_MAX];
 var h3tx_peers: UdpPeer[H3_TX_MAX] = [UdpPeer { len: 0, addr: [0; 28] }; H3_TX_MAX];
 var h3tx_count: i64 = 0;
@@ -1718,31 +1719,30 @@ fn h3_packet(ci: i64, h: const QHeader&, pkt: u8[:], pn_at: i64, now: i64) {
 
 // Answers a client that offers another version with the one this side
 // speaks (RFC 9000, section 6).
-fn h3_version_negotiation(h3tx: u8[>..]&, k: i64, h: const QHeader&, peer: const UdpPeer&) {
+fn h3_version_negotiation(k: i64, h: const QHeader&, peer: const UdpPeer&) {
     guard h3_tx_begin(k, peer) else { return; }
-    h3tx.clear();
-    h3tx.push((0x80 | (rand_u64(h3rng) & 0x7f)) as! u8);
-    for i in 4 { h3tx.push(0); }
-    h3tx.push(h.scid.len as! u8);
-    h3tx.append(h.scid);
-    h3tx.push(h.dcid.len as! u8);
-    h3tx.append(h.dcid);
-    for i in 3 { h3tx.push(0); }
-    h3tx.push(1);
-    h3_tx_end(k, peer, h3tx);
+    let start = h3q.len;
+    h3q.push((0x80 | (rand_u64(h3rng) & 0x7f)) as! u8);
+    for i in 4 { h3q.push(0); }
+    h3q.push(h.scid.len as! u8);
+    h3q.append(h.scid);
+    h3q.push(h.dcid.len as! u8);
+    h3q.append(h.dcid);
+    for i in 3 { h3q.push(0); }
+    h3q.push(1);
+    h3_tx_end(peer, start);
 }
 
 // A datagram received on listener k from peer: each packet it coalesces
 // (RFC 9000, section 12.2), the first Initial of a new connection accepted.
-// h3tx is scratch for an answer to another version.
-fn h3_datagram<S>(h3tx: u8[>..]&, srv: H3ServerOf<S>&, k: i64, d: u8[:], peer: const UdpPeer&, now: i64) {
+fn h3_datagram<S>(srv: H3ServerOf<S>&, k: i64, d: u8[:], peer: const UdpPeer&, now: i64) {
     var at = 0;
     var ci: i64 = -1;
     while at < d.len {
         let h, ok = quic_header(d, at, H3_CID_LEN);
         guard ok else { break; }
         if h.long && h.version != QUIC_V1 {
-            if at == 0 && d.len >= 1200 && h.version != 0 { h3_version_negotiation(h3tx, k, h, peer); }
+            if at == 0 && d.len >= 1200 && h.version != 0 { h3_version_negotiation(k, h, peer); }
             break;
         }
         // A client's Initial comes in a datagram of at least 1,200 bytes
@@ -1780,24 +1780,24 @@ fn h3_datagram<S>(h3tx: u8[>..]&, srv: H3ServerOf<S>&, k: i64, d: u8[:], peer: c
 // back every connection's behind it for good.
 fn h3_send_now() {
     while h3tx_count > 0 {
-        var r = net_udp_send(h3tx_fd, h3q[..h3q_len], h3tx_sizes[..h3tx_count], h3tx_peers[..h3tx_count], h3gso);
+        var r = net_udp_send(h3tx_fd, h3q, h3tx_sizes[..h3tx_count], h3tx_peers[..h3tx_count], h3gso);
         if (r == -EINVAL || r == -EIO) && h3gso {
-            r = net_udp_send(h3tx_fd, h3q[..h3q_len], h3tx_sizes[..h3tx_count], h3tx_peers[..h3tx_count], false);
+            r = net_udp_send(h3tx_fd, h3q, h3tx_sizes[..h3tx_count], h3tx_peers[..h3tx_count], false);
             if r > 0 { h3gso = false; }
         }
         guard r != 0 && r != -EAGAIN && r != -EINTR && r != -ENOBUFS else { return; }
         let taken: i64 = if r > 0 { r } else { 1 };
         if taken >= h3tx_count {
-            h3q_len = 0;
+            h3q.clear();
             h3tx_count = 0;
             return;
         }
         // Keep the rest, at the front.
         var sent = 0;
         for i in taken { sent += h3tx_sizes[i]; }
-        let rest = h3q_len - sent;
+        let rest = h3q.len - sent;
         for i in rest { h3q[i] = h3q[sent + i]; }
-        h3q_len = rest;
+        h3q.resize(rest, 0);
         for i in h3tx_count - taken {
             h3tx_sizes[i] = h3tx_sizes[taken + i];
             h3tx_peers[i] = h3tx_peers[taken + i];
@@ -1819,12 +1819,10 @@ fn h3_tx_begin(k: i64, peer: const UdpPeer&) -> bool {
     return true;
 }
 
-// Queues datagram dg, at most H3_DATAGRAM_MAX bytes, for peer, once
-// h3_tx_begin made room.
-fn h3_tx_end(k: i64, peer: const UdpPeer&, dg: const u8[:]) {
-    h3q[h3q_len..h3q_len + dg.len].move_from(dg);
-    h3q_len += dg.len;
-    h3tx_sizes[h3tx_count] = dg.len as i32;
+// Queues for peer the datagram built at h3q's end from start, at most
+// H3_DATAGRAM_MAX bytes, once h3_tx_begin made room.
+fn h3_tx_end(peer: const UdpPeer&, start: i64) {
+    h3tx_sizes[h3tx_count] = (h3q.len - start) as i32;
     h3tx_peers[h3tx_count] = peer;
     h3tx_count++;
 }
@@ -1847,7 +1845,7 @@ struct H3Built {
 }
 
 // Appends n as a big-endian number of k bytes.
-fn put_be(w: u8[>..]&, n: i64, k: i64) {
+fn put_be(w: u8[>..<]&, n: i64, k: i64) {
     for i in k { w.push((n >> (8 * (k - 1 - i))) as! u8); }
 }
 
@@ -1859,7 +1857,7 @@ fn h3_ref(h3refs_now: H3Ref[>..]&, kind: u8, stream: i64, gen: u32, off: i64, le
 // lost first, then what's never been sent. For a stream, id is its ID and
 // credit what the connection's flow control lets it send new; for CRYPTO,
 // id is -1. Returns the new bytes sent, and whether it wrote any frame.
-fn h3_data_frames(h3tx: u8[>..]&, h3refs_now: H3Ref[>..]&, t: H3Tx&, id: i64, k: i64, gen: u32, end: i64,
+fn h3_data_frames(h3tx: u8[>..<]&, h3refs_now: H3Ref[>..]&, t: H3Tx&, id: i64, k: i64, gen: u32, end: i64,
                   credit: i64) -> i64, bool {
     var wrote = false;
     // Lost ranges first.
@@ -1901,7 +1899,7 @@ fn h3_data_frames(h3tx: u8[>..]&, h3refs_now: H3Ref[>..]&, t: H3Tx&, id: i64, k:
 // most room bytes: an ACK, when one is owed, and what it has to send that
 // its flow control, its congestion window, and the anti-amplification limit
 // allow. False, with nothing written, when there's nothing to send.
-fn h3_packet_out(h3tx: u8[>..]&, h3refs_now: H3Ref[>..]&, ci: i64, s: i64, room: i64, now: i64,
+fn h3_packet_out(h3tx: u8[>..<]&, h3refs_now: H3Ref[>..]&, ci: i64, s: i64, room: i64, now: i64,
                  built: H3Built[..3]&) -> bool {
     let c .= h3conns[ci];
     let sp .= c.sp[s];
@@ -2075,7 +2073,7 @@ fn h3_packet_out(h3tx: u8[>..]&, h3refs_now: H3Ref[>..]&, ci: i64, s: i64, room:
 // Seals the packets laid out in a datagram and records them as sent: false
 // when one didn't seal, and the datagram mustn't go. Its packets are recorded
 // even so, and loss detection finds them lost.
-fn h3_seal(h3tx: u8[>..]&, ci: i64, built: H3Built[..3]&, refs: const H3Ref[:], now: i64) -> bool {
+fn h3_seal(h3tx: u8[>..<]&, ci: i64, built: H3Built[..3]&, refs: const H3Ref[:], now: i64) -> bool {
     let c .= h3conns[ci];
     var used = 0;
     var sealed = true;
@@ -2110,14 +2108,14 @@ fn h3_seal(h3tx: u8[>..]&, ci: i64, built: H3Built[..3]&, refs: const H3Ref[:], 
     return sealed;
 }
 
-// Lays out, seals, and queues one datagram of connection ci, in h3tx, with
-// its packets' frames in refs: false when it has nothing to send now.
-fn h3_datagram_out(h3tx: u8[>..]&, h3refs_now: H3Ref[>..]&, refs: H3Ref[>..]&, ci: i64, now: i64) -> bool {
+// Lays out and seals one datagram of connection ci at the send queue's end,
+// with its packets' frames in refs, and queues it: false when it has nothing
+// to send now.
+fn h3_datagram_out(h3refs_now: H3Ref[>..]&, refs: H3Ref[>..]&, ci: i64, now: i64) -> bool {
     let c .= h3conns[ci];
     guard h3_tx_begin(c.listener, c.peer) else { return false; }
-    h3tx.clear();
     refs.clear();
-    let start = 0;
+    let start = h3q.len;
     var room = c.dg_max;
     // Until the client's address is validated, at most three times what it
     // sent (RFC 9000, section 8.1).
@@ -2125,11 +2123,11 @@ fn h3_datagram_out(h3tx: u8[>..]&, h3refs_now: H3Ref[>..]&, refs: H3Ref[>..]&, c
     guard room >= 64 else { return false; }
     var built: H3Built[..3] = [];
     for s in 3 {
-        let used = h3tx.len - start;
+        let used = h3q.len - start;
         if room - used < 64 { break; }
         if !tls::quic_can_seal(c.t, h3_space_key(s)) { continue; }
         let before = built.len;
-        if h3_packet_out(h3tx, h3refs_now, ci, s, room - used, now, built) {
+        if h3_packet_out(h3q, h3refs_now, ci, s, room - used, now, built) {
             built[before].refs_at = refs.len;
             refs.append(h3refs_now);
         }
@@ -2139,17 +2137,19 @@ fn h3_datagram_out(h3tx: u8[>..]&, h3refs_now: H3Ref[>..]&, refs: H3Ref[>..]&, c
     // (RFC 9000, section 14.1), in its last packet before the tag.
     var initial = false;
     for b in built { initial = initial || (b.space == 0 && b.eliciting); }
-    let size = h3tx.len - start;
+    let size = h3q.len - start;
     if initial && size < H3_DATAGRAM {
         let extra = H3_DATAGRAM - size;
         let last .= built[built.len - 1];
-        for i in extra { h3tx.push(0); }
+        for i in extra { h3q.push(0); }
         last.end += extra;
         last.padded = true;
     }
-    if h3_seal(h3tx, ci, built, refs, now) {
-        h3conns[ci].tx_bytes += h3tx.len;
-        h3_tx_end(c.listener, c.peer, h3tx);
+    if h3_seal(h3q, ci, built, refs, now) {
+        h3conns[ci].tx_bytes += h3q.len - start;
+        h3_tx_end(c.peer, start);
+    } else {
+        h3q.resize(start, 0);
     }
     // The AEAD's limit closes the connection rather than wait on a key
     // update (RFC 9001, section 6.6).
@@ -2160,53 +2160,56 @@ fn h3_datagram_out(h3tx: u8[>..]&, h3refs_now: H3Ref[>..]&, refs: H3Ref[>..]&, c
 // The CONNECTION_CLOSE of a connection that's closing, at each level it has
 // keys for: an application's close goes as a transport APPLICATION_ERROR
 // (0x0c) outside 1-RTT (RFC 9000, section 10.2.3).
-fn h3_close_out(h3tx: u8[>..]&, ci: i64, now: i64) {
+fn h3_close_out(ci: i64, now: i64) {
     let c .= h3conns[ci];
     guard h3_tx_begin(c.listener, c.peer) else { return; }
-    h3tx.clear();
+    let start = h3q.len;
     var built: H3Built[..3] = [];
     for s in 3 {
         if !tls::quic_can_seal(c.t, h3_space_key(s)) { continue; }
         if s == 2 && !c.shaken { continue; }
         let sp .= c.sp[s];
-        let at = h3tx.len;
+        let at = h3q.len;
         let pn = sp.next_pn;
         let pn_len = quic_pn_len(pn, sp.largest_acked);
         var len_at: i64 = -1;
         if s < 2 {
-            h3tx.push((0xc0 | ((if s == 0 { QP_INITIAL } else { QP_HANDSHAKE }) << 4) | (pn_len - 1)) as! u8);
-            put_be(h3tx, QUIC_V1, 4);
-            h3tx.push(c.dcid.len as! u8);
-            h3tx.append(c.dcid);
-            h3tx.push(H3_CID_LEN);
-            put_be(h3tx, c.cid as! i64, H3_CID_LEN);
-            if s == 0 { h3tx.push(0); }
-            len_at = h3tx.len;
-            h3tx.push(0x40);
-            h3tx.push(0);
+            h3q.push((0xc0 | ((if s == 0 { QP_INITIAL } else { QP_HANDSHAKE }) << 4) | (pn_len - 1)) as! u8);
+            put_be(h3q, QUIC_V1, 4);
+            h3q.push(c.dcid.len as! u8);
+            h3q.append(c.dcid);
+            h3q.push(H3_CID_LEN);
+            put_be(h3q, c.cid as! i64, H3_CID_LEN);
+            if s == 0 { h3q.push(0); }
+            len_at = h3q.len;
+            h3q.push(0x40);
+            h3q.push(0);
         } else {
-            h3tx.push((0x40 | ((c.phase as i64) << 2) | (pn_len - 1)) as! u8);
-            h3tx.append(c.dcid);
+            h3q.push((0x40 | ((c.phase as i64) << 2) | (pn_len - 1)) as! u8);
+            h3q.append(c.dcid);
         }
-        let pn_at = h3tx.len;
-        put_be(h3tx, pn, pn_len);
+        let pn_at = h3q.len;
+        put_be(h3q, pn, pn_len);
         let app = c.close_app && s == 2;
         let code = if c.close_app && s < 2 { 0x0c } else { c.close_code };
-        quic_write_close(h3tx, app, code, c.close_frame);
-        while h3tx.len - pn_at < 4 { h3tx.push(QF_PADDING); }
-        let payload_end = h3tx.len;
-        for i in 16 { h3tx.push(0); }
+        quic_write_close(h3q, app, code, c.close_frame);
+        while h3q.len - pn_at < 4 { h3q.push(QF_PADDING); }
+        let payload_end = h3q.len;
+        for i in 16 { h3q.push(0); }
         sp.next_pn++;
         built.push(H3Built { space: s, at: at, len_at: len_at, pn_at: pn_at, pn_len: pn_len, pn: pn, end: payload_end,
                              eliciting: false, padded: false, refs_at: 0, refs_len: 0 });
     }
     guard built.len > 0 else { return; }
     for b in built {
-        if b.len_at >= 0 { qv_put2_at(h3tx, b.len_at, b.end + 16 - b.pn_at); }
-        guard tls::quic_seal(c.t, h3_space_key(b.space), h3tx[b.at..b.end + 16], b.pn_at - b.at + b.pn_len, b.pn_len,
-                             b.pn) else { return; }
+        if b.len_at >= 0 { qv_put2_at(h3q, b.len_at, b.end + 16 - b.pn_at); }
+        guard tls::quic_seal(c.t, h3_space_key(b.space), h3q[b.at..b.end + 16], b.pn_at - b.at + b.pn_len, b.pn_len,
+                             b.pn) else {
+            h3q.resize(start, 0);
+            return;
+        }
     }
-    h3_tx_end(c.listener, c.peer, h3tx);
+    h3_tx_end(c.peer, start);
 }
 
 // Sends connection ci's path MTU probe, if one is due: a datagram of the
@@ -2215,7 +2218,7 @@ fn h3_close_out(h3tx: u8[>..]&, ci: i64, now: i64) {
 // DF (IP_PMTUDISC_PROBE), so the kernel refuses it on a path with a smaller
 // MTU, and a GSO run with it would fail whole. Refused or not, it counts as
 // sent, and loss detection finds it lost.
-fn h3_probe_out(h3tx: u8[>..]&, ci: i64, now: i64) {
+fn h3_probe_out(h3tx: u8[>..<]&, ci: i64, now: i64) {
     let c .= h3conns[ci];
     guard c.shaken && !c.probing && now >= c.probe_at else { return; }
     let size = min(H3_DATAGRAM_MAX, c.peer_params.max_udp_payload_size);
@@ -2251,10 +2254,10 @@ fn h3_probe_out(h3tx: u8[>..]&, ci: i64, now: i64) {
     net_udp_send(h3fds[c.listener], h3tx, sizes, peers, false);
 }
 
-// Sends what connection ci has, as many datagrams as it takes, each laid out
-// in dg, with its packets' frames in refs, and its path MTU probe.
+// Sends what connection ci has, as many datagrams as it takes, each with its
+// packets' frames in refs, and its path MTU probe, laid out in dg.
 fn h3_flush(ci: i64, now: i64) {
-    var dg: u8[>..] = [];
+    var dg: u8[>..<] = [];
     var refs_now: H3Ref[>..] = [];
     var refs: H3Ref[>..] = [];
     let c .= h3conns[ci];
@@ -2262,20 +2265,20 @@ fn h3_flush(ci: i64, now: i64) {
     if c.state == H3_CLOSING {
         if c.owe_close {
             c.owe_close = false;
-            h3_close_out(dg, ci, now);
+            h3_close_out(ci, now);
         }
         return;
     }
     h3_probe_out(dg, ci, now);
     for i in 256 {
-        guard h3conns[ci].live && h3conns[ci].state == H3_OPEN && h3_datagram_out(dg, refs_now, refs, ci, now) else {
+        guard h3conns[ci].live && h3conns[ci].state == H3_OPEN && h3_datagram_out(refs_now, refs, ci, now) else {
             break;
         }
     }
     let c2 .= h3conns[ci];
     if c2.live && c2.state == H3_CLOSING && c2.owe_close {
         c2.owe_close = false;
-        h3_close_out(dg, ci, now);
+        h3_close_out(ci, now);
     }
 }
 
@@ -3297,14 +3300,13 @@ fn h3_pass<S, H>(q: H3ServerOf<S>&, cfg: const Config&, fresh: const S&, common:
 fn h3_ready<C, S, H>(p: H3Pair<C, S>&, k: i64, cfg: const Config&, fresh: const S&, common: const u8[:], now: i64) {
     let fd = h3fds[k];
     guard fd >= 0 else { return; }
-    var vn: u8[>..] = [];
     for round in 8 {
         let n = net_udp_recv(fd, h3rx, H3_SLOT, h3rx_sizes, h3rx_peers);
         if n == -EINTR { continue; }
         guard n > 0 else { break; }
         for i in n {
             let size: i64 = h3rx_sizes[i];
-            if size > 0 { h3_datagram(vn, p.h, k, h3rx[i * H3_SLOT..i * H3_SLOT + size], h3rx_peers[i], now); }
+            if size > 0 { h3_datagram(p.h, k, h3rx[i * H3_SLOT..i * H3_SLOT + size], h3rx_peers[i], now); }
         }
         h3_pass(p.h, cfg, fresh, common, now, H);
         if n < H3_BATCH { break; }
@@ -3373,7 +3375,7 @@ fn h3_end<C, S, H>(p: H3Pair<C, S>&) {
             fd = -1;
         }
     }
-    h3q_len = 0;
+    h3q.clear();
     h3tx_count = 0;
     h3timers_n = 0;
     h3touched_n = 0;

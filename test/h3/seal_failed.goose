@@ -30,7 +30,7 @@ fn main() {
     let ci = http::h3_accept(ctx, 0, h, peer, 0);
     assert(ci >= 0);
     http::h3conns[ci].shaken = true;
-    var tx: u8[>..] = [];
+    var tx: u8[>..<] = [];
     http::h3_probe_out(tx, ci, 0);
     let c .= http::h3conns[ci];
     print("a probe without 1-RTT keys: ", c.tx_bytes, " bytes sent, probing ", c.probing, ", ", c.in_flight,

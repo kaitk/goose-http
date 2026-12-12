@@ -106,8 +106,9 @@ fn qv_len(v: i64) -> i64 {
     return if v < 64 { 1 } else if v < 16384 { 2 } else if v < 1 << 30 { 4 } else { 8 };
 }
 
-// Appends v, at most QUIC_VARINT_MAX, as a variable-length integer.
-fn qv_put(w: u8[>..]&, v: i64) {
+// Appends v, at most QUIC_VARINT_MAX, as a variable-length integer. The
+// writers take w untyped: a u8[>..], or h3's send queue, a u8[>..<].
+fn qv_put(w, v: i64) {
     if v < 64 {
         w.push(v as! u8);
     } else if v < 16384 {
@@ -126,7 +127,7 @@ fn qv_put(w: u8[>..]&, v: i64) {
 
 // Writes v as a 2-byte variable-length integer at w[at..at + 2], for a
 // length filled in after what it counts: at most 16383.
-fn qv_put2_at(w: u8[>..]&, at: i64, v: i64) {
+fn qv_put2_at(w, at: i64, v: i64) {
     w[at] = (0x40 | (v >> 8)) as! u8;
     w[at + 1] = v as! u8;
 }
@@ -245,7 +246,7 @@ fn quic_ranges_largest(s: const QRanges&) -> i64 { if s.r.len > 0 { s.r[0].hi } 
 
 // Appends an ACK frame for s, its delay in microseconds scaled by the
 // ack_delay_exponent of 3 this side sends.
-fn quic_write_ack(w: u8[>..]&, s: const QRanges&, delay_us: i64) {
+fn quic_write_ack(w, s: const QRanges&, delay_us: i64) {
     w.push(QF_ACK);
     qv_put(w, s.r[0].hi);
     qv_put(w, max(delay_us, 0) >> 3);
@@ -284,14 +285,14 @@ fn quic_read_ack<F>(b: const u8[:], r: QRd&, ecn: bool) -> i64, i64, bool {
     return largest, delay, !r.bad;
 }
 
-fn quic_write_crypto_head(w: u8[>..]&, off: i64, len: i64) {
+fn quic_write_crypto_head(w, off: i64, len: i64) {
     w.push(QF_CRYPTO);
     qv_put(w, off);
     qv_put(w, len);
 }
 
 // A STREAM frame's head, with its offset where it isn't 0, and its length.
-fn quic_write_stream_head(w: u8[>..]&, id: i64, off: i64, len: i64, fin: bool) {
+fn quic_write_stream_head(w, id: i64, off: i64, len: i64, fin: bool) {
     w.push((QF_STREAM | 0x02 | (if off > 0 { 0x04 } else { 0 }) | (if fin { 0x01 } else { 0 })) as! u8);
     qv_put(w, id);
     if off > 0 { qv_put(w, off); }
@@ -303,12 +304,12 @@ fn quic_stream_head_len(id: i64, off: i64, len: i64) -> i64 {
     return 1 + qv_len(id) + (if off > 0 { qv_len(off) } else { 0 }) + qv_len(len);
 }
 
-fn quic_write_frame1(w: u8[>..]&, kind: i64, v: i64) {
+fn quic_write_frame1(w, kind: i64, v: i64) {
     w.push(kind as! u8);
     qv_put(w, v);
 }
 
-fn quic_write_frame2(w: u8[>..]&, kind: i64, a: i64, b: i64) {
+fn quic_write_frame2(w, kind: i64, a: i64, b: i64) {
     w.push(kind as! u8);
     qv_put(w, a);
     qv_put(w, b);
@@ -316,7 +317,7 @@ fn quic_write_frame2(w: u8[>..]&, kind: i64, a: i64, b: i64) {
 
 // A transport CONNECTION_CLOSE (0x1c), or an application's (0x1d), with no
 // reason phrase.
-fn quic_write_close(w: u8[>..]&, app: bool, code: i64, frame: i64) {
+fn quic_write_close(w, app: bool, code: i64, frame: i64) {
     w.push(if app { QF_CONNECTION_CLOSE_APP } else { QF_CONNECTION_CLOSE });
     qv_put(w, code);
     if !app { qv_put(w, frame); }

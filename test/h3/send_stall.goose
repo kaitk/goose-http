@@ -40,10 +40,13 @@ fn main() {
     let good = loopback(http::net_port(rfd), macos);
     let refused = loopback(0, macos);
     assert(http::h3_tx_begin(0, refused));
-    http::h3_tx_end(0, refused, dg);
+    http::h3q.append(dg);
+    http::h3_tx_end(refused, 0);
     for i in 3 {
         assert(http::h3_tx_begin(0, good));
-        http::h3_tx_end(0, good, dg);
+        let start = http::h3q.len;
+        http::h3q.append(dg);
+        http::h3_tx_end(good, start);
     }
     http::h3_send_now();
     var got = 0;
