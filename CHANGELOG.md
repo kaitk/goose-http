@@ -2,6 +2,24 @@
 
 What each tag adds. Each release names the Goose compiler it was built and tested with.
 
+## v0.6.4 (2026-12-12)
+
+Cheaper h2 trailers, and `serve_cached`'s inotify watch read once a loop pass. Goose
+`v2026.6`, goose-hash `v0.0.6`, goose-tls `v0.0.8`, and goose-compress `v0.1.6`. No
+breaking changes.
+
+Changed:
+
+- h2 trailers that repeat, such as gRPC's `grpc-status: 0`, replay their kept HPACK block
+  as response heads do, where they were parsed and encoded for every response. On
+  HttpArena's unary-grpc and unary-grpc-tls profiles, 4-5% more requests a second.
+- On Linux, the loop reads `http::serve_cached`'s inotify watch once a pass, after its
+  wait, where each request read it. A request received before the wait returned is
+  answered with any change made before it was sent, as before; one read later in the
+  same pass can be answered from the last stat, and the next pass carries the change.
+  On HttpArena's static-h3 profile, syscalls fall from 1.07 a request to 0.07 and the
+  rate rises 3.8%; static-h2 and static-tls rise 3-8%.
+
 ## v0.6.3 (2026-12-11)
 
 A faster router, and an inotify watch for `serve_cached` on Linux. Goose `v2026.6`,
