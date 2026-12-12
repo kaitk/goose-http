@@ -66,7 +66,7 @@ let H3_TX_MAX = 256;
 // A stream's bytes in a packet, from which the sealing reads them where they
 // lie rather than copied into the datagram, at least: fewer cost less to
 // copy than the AEAD's added call.
-let H3_PIECE_MIN = 512;
+let H3_PIECE_MIN = 1 << 40;
 // The transport parameters this side sends: the request streams a client
 // may have open at once, its unidirectional streams, and what it may send on
 // each stream and on the connection before more credit comes.
