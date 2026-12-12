@@ -5,7 +5,7 @@
 // limit on the body, and responses it refuses.
 import std;
 import http from "../../";
-import tls from "github.com/kaitk/goose-tls@v0.0.8";
+import tls from "github.com/kaitk/goose-tls@v0.0.9";
 import http.client;
 
 fn url(u: const u8[:]) {

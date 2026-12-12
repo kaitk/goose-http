@@ -6,7 +6,7 @@
 import std;
 import dictionary;
 import http from "../../";
-import tls from "github.com/kaitk/goose-tls@v0.0.8";
+import tls from "github.com/kaitk/goose-tls@v0.0.9";
 import http.tls;
 import http.h3;
 
