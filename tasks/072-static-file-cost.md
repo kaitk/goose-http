@@ -44,6 +44,10 @@ Tiamat this server already serves static-tls at less CPU a request than the fast
 measured beside it. Revisit if a profile on a machine where static-tls is the limit shows
 the copies far above this.
 
+On static-h3, building each datagram in the send queue removes one of the body's four
+copies, but saves 1.4% of user instructions, with no change in cycles or rate. It's not
+kept (2026-12-12, [task 067's round 8](067-http3.md#round-8-datagrams-built-in-the-send-queue-2026-12-12)).
+
 ## Acceptance criteria
 
 - [x] Cache files of up to 128 KB where the loop copies a response's bytes, so
