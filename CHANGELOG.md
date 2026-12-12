@@ -2,6 +2,29 @@
 
 What each tag adds. Each release names the Goose compiler it was built and tested with.
 
+## v0.6.5 (2026-12-12)
+
+Cheaper HTTP/3 requests. Goose `v2026.6`, goose-hash `v0.0.6`, goose-tls `v0.0.9`, and
+goose-compress `v0.1.6`. No breaking changes.
+
+Changed:
+
+- goose-tls `v0.0.9`, from `v0.0.8`, for `tls::quic_seal_all`. A program that imports
+  `http.tls`, `http.h3`, `http.client`, or `http.wsclient` declares it in its root file.
+- Each worker remembers the last HTTP/3 request field section of up to 256 bytes that it
+  accepted, and a request whose section has the same bytes reuses what was found in it,
+  without QPACK's decoding and the field checks, as HTTP/1.1's field blocks do.
+- HTTP/3 visits only the streams of a connection that have work, where it visited every
+  open stream; a new request's stream is found without a scan, and a stream closes in
+  place.
+- A flush's QUIC packets are sealed in one `tls::quic_seal_all` call before any is sent,
+  where each packet was sealed as it was built.
+- Together, on HttpArena's baseline-h3 profile, 29% fewer user instructions a request and
+  7% more requests a second; on static-h3, 12% fewer user cycles a request and 6% more
+  requests a second.
+- `docs/api.md` documents `http::file_pass`, which a program that calls `serve_cached`
+  without a loop calls between requests so the next one sees a changed file.
+
 ## v0.6.4 (2026-12-12)
 
 Cheaper h2 trailers, and `serve_cached`'s inotify watch read once a loop pass. Goose

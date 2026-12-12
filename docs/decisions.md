@@ -1332,11 +1332,10 @@ macOS and Windows stat as before. The stats ask with `statx`'s `AT_STATX_FORCE_S
 so that on NFS or CIFS they go to the server rather than answer from attributes the
 client cached for up to a minute; local filesystems ignore the flag. What a watch
 misses and a stat sees: a write through `mmap`, which inotify doesn't report, and a
-filesystem mounted over a directory on the way. valk's
-static files (`lib/src/http/file-cache.valk`, valk 0.10.8 on) keep one inotify instance
-for the server and a generation the workers compare, which a watcher coroutine moves
-on: a request that arrives before it runs is served stale, and symbolic links turn its
-watch off too.
+filesystem mounted over a directory on the way. Each worker keeps an instance of its
+own rather than share one for the process: with one instance, a generation the workers
+compare, and a watcher that moves it on, a request that arrives before the watcher runs
+is served stale.
 
 Overlayfs stays on the list (2026-12-11). Files served from a container image lie on
 overlayfs, so leaving it off would bring back the stats a request in containers. A
@@ -1347,17 +1346,15 @@ one undefined anyway.
 Measured on Enkidu (AMD Zen, 16 logical CPUs, WSL2, Ubuntu 26.04) with the server above
 (`examples/h3` with `/static/` through `serve_cached`, 1 MiB budget, 4 workers on
 io_uring on CPUs 0-3) and h2load in Docker on CPUs 4-15 as HttpArena runs it, 8 s after
-a 3 s warm-up, 5 rounds alternating `main` (0dd5671b), the watch, and valk 0.10.8 (its
-HttpArena entry, run natively on CPUs 0-3): static-h2 (`-c 256 -m 32 -t 4`) answered
-196.3 K to 202.9 K requests a second against 167.6 K to 178.1 K, and valk 176.2 K to
-191.9 K, at 58.1 K server cycles a request against 69.7 K and 1.04 syscalls against
-1.79 (valk 60.0 K, 0.72); static-h3 (`-c 64 -m 64`) 88.2 K to 91.8 K against 83.5 K to
-88.7 K, ahead in every round, and valk 104.4 K to 108.6 K, at 135.7 K cycles a request
-against 139.3 K (valk 81.9 K). The first round of goose-http's h2 runs, cold, is left out
-of their ranges: 173.6 K with the watch, 130.6 K without. Rechecked after the file's
-own filesystem check, `statx`, and the budget check before the watch, the same way
-with 3 rounds against `main` at `fb145fc9` (`v0.6.2`): static-h2 209.3 K to 213.4 K
-against 175.4 K to 182.1 K.
+a 3 s warm-up, 5 rounds alternating `main` (0dd5671b) and the watch: static-h2
+(`-c 256 -m 32 -t 4`) answered 196.3 K to 202.9 K requests a second against 167.6 K to
+178.1 K, at 58.1 K server cycles a request against 69.7 K and 1.04 syscalls against
+1.79; static-h3 (`-c 64 -m 64`) 88.2 K to 91.8 K against 83.5 K to 88.7 K, ahead in
+every round, at 135.7 K cycles a request against 139.3 K. The first round of
+goose-http's h2 runs, cold, is left out of their ranges: 173.6 K with the watch, 130.6 K
+without. Rechecked after the file's own filesystem check, `statx`, and the budget check
+before the watch, the same way with 3 rounds against `main` at `fb145fc9` (`v0.6.2`):
+static-h2 209.3 K to 213.4 K against 175.4 K to 182.1 K.
 
 The watch's costs, which the benchmark doesn't exercise:
 
