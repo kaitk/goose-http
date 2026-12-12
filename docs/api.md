@@ -449,7 +449,9 @@ so does `/static/NAME`, as HttpArena's static profiles ask.
   once, while the cache holds at most `budget` bytes, and sent whole in the request's
   turn. Each request stats the files it tries, and reads a file again when its size,
   modification time, or inode changed. On Linux, the worker watches those files and
-  their directories with inotify, and a request stats again only after a change; the
+  their directories with inotify, which the loop reads once a pass, and a request stats
+  again only after a change (one read in the pass after the loop's wait can bring a
+  request answered from the last stat, up to one pass late); the
   paths it watches take up to another `budget` bytes. A copy found
   missing isn't looked for again until its original changes. Larger files, and files
   past the budget, come from the disk, with `send_file` at each `MORE` as above.

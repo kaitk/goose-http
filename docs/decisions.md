@@ -1306,14 +1306,19 @@ instance of its own (`net_file_changes` and `net_file_watch` in `shim/net.c`), w
 watches each file the cache has stated, and every directory on the way to it from `/` or
 the working directory, for entries made, removed, renamed, or changed in attributes,
 and the file for writes and attribute changes. `file_stat` keeps what the last stat of a
-path found, and each request first reads the instance without blocking: any change
-makes every kept answer stale, and the request stats again. The kernel queues the
-change before the write or rename returns, and the request that follows it is
-received after that, so the next response after a change carries the new bytes, as
-with a stat a request. A request costs one `read` that finds nothing in place of two
-stats with their path walks. The worker stops watching, and stats each request as
-before, where a path runs through a symbolic link, whose target's directories would go
-unwatched; where the file or its directory lies on a filesystem whose changes the
+path found, and the loop reads the instance without blocking once a pass, after its
+wait and before the pass's events (`file_pass`, 2026-12-12; at first each request read
+it): any change makes every kept answer stale, and the next request stats again. The
+kernel queues the change before the write or rename returns, so a request received
+before the wait returned is answered with the new bytes. One read within the pass after
+the wait, as h3's `recvmmsg` rounds and the epoll loop's reads do, can bring a request
+sent after a change that the pass's read missed: that response comes from the last
+stat, and the next pass's carry the change. A pass costs one `read` that finds nothing,
+where each request made two stats with their path walks. Read once a pass rather than
+once a request, static-h3 makes 0.07 syscalls a request in place of 1.07, and its kernel
+cycles a request fall about 14% (task 072). The worker stops watching, and stats each
+request as before, where a path runs through a symbolic link, whose target's
+directories would go unwatched; where the file or its directory lies on a filesystem whose changes the
 kernel may not see (anything but ext2-4, XFS, Btrfs, tmpfs, overlayfs, F2FS, and ZFS:
 NFS, CIFS, 9P, FUSE, virtiofs, and WSL's `/mnt/c` among them), the file checked on its
 own since a container may bind-mount one file from such a filesystem into a local

@@ -48,3 +48,25 @@ workers on io_uring on CPUs 0-3, and h2load on CPUs 4-15 with HttpArena's
   `test/http/file_watch` checks an edit in place, a replacement by rename, a delete, a
   copy's edit and delete, and a directory renamed away, and on Linux that the watch
   stayed on.
+- [x] The watch read once a loop pass, not each request (2026-12-12). Plod's
+  HttpArena entry at Plod `main` of 2026-12-12 (on goose-http `v0.6.3`) against the
+  same entry with goose-http at this change, through Plod's `bench/httparena.sh` on
+  HttpArena `98399a03`. Tiamat (Ryzen 7 5800X3D, WSL2 kernel 6.18.58.1): server on CPUs
+  0-3 (4 workers, io_uring; two physical cores), load on 4-15 with 4 threads; one 5 s
+  harness run a measurement, cooldowns 3 s, 5 rounds alternated, no other load. On
+  static-h3, `perf stat -a -C 0-3` for 2 s from 2 s into the load, divided by twice the
+  run's rate. Requests a second, `v0.6.3` against the change, by round:
+
+  | Profile | `v0.6.3` | Change | Paired difference, mean (95%) |
+  |---|---|---|---|
+  | static-h3, 64 | 137.9, 139.9, 131.2, 141.7, 139.0 K | 146.2, 145.7, 135.1, 144.7, 144.0 K | +5.2 K (+2.7 to +7.7 K), +3.8% |
+  | static-h2, 256 | 317.0, 323.6, 279.0, 319.4, 323.1 K | 340.0, 343.6, 271.5, 321.1, 333.5 K | +9.5 K (−6.2 to +25.3 K) |
+  | static-h2, 1,024 | 303.1, 301.7, 273.4, 296.7, 296.9 K | 313.2, 313.0, 296.6, 297.4, 318.0 K | +13.3 K (+2.0 to +24.6 K), +4.5% |
+  | static-tls, 1,024 | 153.4, 144.3, 141.2, 122.2, 156.1 K | 154.9, 159.1, 156.4, 151.2, 156.1 K | +12.1 K (−2.6 to +26.8 K) |
+  | baseline, 4,096 | 560.2, 539.9, 560.0, 544.6, 571.2 K | 561.8, 543.2, 553.0, 529.2, 569.2 K | −3.9 K (−13.3 to +5.5 K); none expected |
+
+  static-h3's syscalls fell from 1.07 a request to 0.07, and its kernel cycles from
+  27.3-28.6 K a request to 22.9-24.5 K (kernel instructions 9.8 K to 8.2-8.5 K); user
+  cycles and instructions didn't move. The change wins every round on static-h3,
+  static-h2 at 1,024, and static-tls (one tie), and loses one of five on static-h2 at
+  256. Logs: WSL `~/work/inotify-per-pass/c3/`.
