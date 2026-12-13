@@ -224,6 +224,84 @@ case is the 4-thread run above. The generator's shape doesn't change a request's
 instructions either. Logs: WSL `~/work/scaling/logs/e1-*`, `e1p-*`, `e1c-*`, and
 `e3-*`.
 
+### Loopback segmentation and the send path (2026-12-13)
+
+Setup: Tiamat (Ryzen 7 5800X3D, WSL2 Ubuntu 26.04, kernel 6.18.58.1), each trial in its
+own network namespace (`unshare -n`), server on CPUs 0-7 (8 workers, io_uring, OpenSSL
+vector mask `OPENSSL_ia32cap=:~0x60000000000`), load on CPUs 8-15 (8 threads), 2 s
+warm-up then 5 s measured; `static-h2` with h2load 1.68 (`-c 128 -m 32 -t 8`, HttpArena's
+URI list and `Accept-Encoding: br;q=1, gzip;q=0.8`), plaintext with gcannon (`-c 512 -t 8
+-p 1`, HttpArena's three mixed GET/POST raw templates). Process CPU µs is `(utime + stime)
+* 10000 / requests`, `perf stat -p <pid>` over the 5 s window, and `/proc/net/dev` +
+`/proc/net/snmp` deltas across the namespace.
+
+**Loopback TSO separating test** (Plod `v0.5.20` on goose-http `v0.6.5`, 3 alternated
+rounds each, 15 runs total; all responses 2xx):
+
+| Condition | CPU µs/req (range) | `lo` pkts/req | `InSegs` | `OutSegs` | User K cyc | Kern K cyc | User K ins | Kern K ins |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| static-h2, MTU 1500, TSO on | 16.28 (15.41-17.04) | 0.38 | 0.38 | 11.44 | 48.3 | 13.7 | 70.7 | 5.0 |
+| static-h2, MTU 1500, TSO off | 30.27 (30.15-30.44) | 11.96 | 11.96 | 11.96 | 45.5 | 80.8 | 70.7 | 53.8 |
+| static-h2, MTU 65536, TSO off | 15.58 (15.54-15.62) | 0.34 | 0.34 | 0.34 | 46.8 | 13.2 | 69.5 | 4.7 |
+| plaintext, MTU 1500, TSO on | 7.47 (7.41-7.52) | 2.03 | 2.03 | 2.03 | 3.6 | 26.7 | 4.7 | 14.7 |
+| plaintext, MTU 1500, TSO off | 7.58 (7.51-7.67) | 2.03 | 2.03 | 2.03 | 3.7 | 26.8 | 4.7 | 14.8 |
+
+Disabling TSO on `lo` at MTU 1500 raises `static-h2` delivered packets from 0.38 to 11.96
+and kernel instructions from 5.0 K to 53.8 K a request while user instructions stay flat
+at 70.7 K and plaintext changes by 1.5%, moving the `static-h2` / plaintext ratio from
+2.18× to 3.99×; at MTU 65536 disabling TSO has no effect (15.58 µs, 0.34 packets).
+HttpArena's harness (`scripts/lib/system.sh` at `6d965a2ec` and upstream `e5ffc4429`) sets
+`ip link set lo mtu 1500` with no `ethtool` offload change, and Linux loopback (verified
+on 6.18.58.1; board runs Ubuntu 24.04.4 / Linux 6.17.0-22-generic with Docker `--network
+host`) keeps TSO, GSO, and GRO enabled across MTU changes, so whether the board loses
+batching remains open until measured on the host. Logs: WSL `~/work/tso/sep/`.
+
+**Send-path telemetry** (`perf stat` + `perf record` of `sock:sock_send_length`,
+`sock:sock_recv_length`, `io_uring:io_uring_submit_req`, and `net:net_dev_xmit` on
+`v0.6.5`, MTU 1500, 8 workers × 16 connections): `h2_answer` processes all 32 pipelined
+`HEADERS` frames from one ~955 B recv before `pump_h2` calls `flush`, which seals 16 KiB
+TLS 1.3 records (`s_write`) and sends all ~524 KB in one inline `send(2)` (`UR_INLINE =
+65536`; `sock_send_length` min 465 KB, p50 537 KB, mean 524 KB, max 585 KB, 0 small
+writes). Per response: 0.0305 `sendto` (1 per 32.8 responses), 0.0069 `io_uring_enter`,
+0.0069 inotify `read`, 0.0444 total syscalls, 0 `io_uring_short_write`, and 0.293
+`net_dev_xmit` skbs with TSO on vs 11.41 with TSO off. `TCP_NODELAY` is set on listeners,
+with no corking needed given user-space batching. The trace also showed that every 524 KB
+inline `send(2)` still incremented `c.queued` (`>= max_queued`), causing `pump_h2` to
+cancel and re-arm the connection's multishot `RECV` (`0.062` `ASYNC_CANCEL` + `RECV` SQEs
+per request, 100% of steady-state SQEs). Logs: WSL `~/work/tso/step3/` and
+`~/work/tso/prof/`.
+
+**Dropped: bounding `h2_answer` frame processing to `limit` (64 KB) per flush.** Built on
+`v0.6.6` (`73400294`) with Plod's entry (`-O3 -march=native`), screened over 2 alternated
+rounds at MTU 1500 (8 workers × 16 connections, TSO on and off, and 8 × 4, TSO on):
+flushing every ~85 KB instead of ~524 KB raised `send(2)` calls 6× (0.031 → 0.192/req),
+loopback packets +49% (0.37 → 0.55), kernel cycles +36% (14.1 K → 19.2 K), and CPU/req
+from 15.20 to 15.96 µs (TSO on, 16c), 13.74 to 16.04 µs (TSO on, 4c), and 30.61 to 32.75
+µs (TSO off, 16c). Dropped. Logs: WSL `~/work/tso/ab/`.
+
+**Dropped: inline `ur_send` returning 1 without queuing a completion.** Removing `u->sent`
+from `shim/uring.c`, returning 1 when `send(2)` finishes all bytes inline, and deferring
+`RawDrain` credits in `uring.goose` eliminated 99.7% of steady-state SQEs (`0.0623 →
+0.0002/req`) and cut `io_uring_enter` by 13% (TSO on) to 43% (TSO off). Passed
+`scripts/test.sh`. 5 alternated rounds on `v0.6.6` (`73400294`) vs the change, Plod's
+entry (`-O3 -march=native`), MTU 1500, 8 workers (same setup as above):
+
+| Workload (MTU 1500) | `v0.6.6` mean | Change mean | Paired diff, mean (95% CI) |
+|---|---:|---:|---|
+| static-h2, TSO on: K req/s | 507.4 | 506.5 | −0.8 (−27.2 to +25.6), −0.16% |
+| static-h2, TSO on: CPU µs/req | 15.26 | 15.26 | −0.00 (−0.83 to +0.83), −0.01% |
+| static-h2, TSO on: kernel K ins / SQEs | 5.1 / 0.0623 | 4.9 / 0.0002 | −0.1 K (−2.3%) / −0.0621 (−99.7%) |
+| static-h2, TSO off: K req/s | 262.5 | 264.4 | +1.8 (−1.6 to +5.3), +0.70% |
+| static-h2, TSO off: CPU µs/req | 29.77 | 29.52 | −0.25 (−0.66 to +0.17), −0.83% |
+| plaintext, TSO on: K req/s | 1,041.0 | 1,059.0 | +18.1 (−27.0 to +63.2), +1.74% |
+| plaintext, TSO on: user K ins/req | 4.7 | 4.7 | +0.57% (+27 ins/req, 95% CI > 0) |
+| plaintext, TSO off: K req/s | 1,049.1 | 1,047.7 | −1.4 (−53.7 to +51.0), −0.13% |
+| plaintext, TSO off: user K ins/req | 4.7 | 4.7 | +0.70% (+33 ins/req, 95% CI > 0) |
+
+Throughput and CPU/req on `static-h2` stayed within the runs' spread (0.0% TSO on, −0.8%
+TSO off), while the `drained` check in `uring.goose` added ~27-33 user instructions a
+request on plaintext. Dropped so it isn't proposed again. Logs: WSL `~/work/tso/ab5/`.
+
 ## Acceptance criteria
 
 - [x] Cache files of up to 128 KB where the loop copies a response's bytes, so
