@@ -24,9 +24,9 @@ parsing where a miss still matters, then the response's status line joined with
 - [x] One worker on one core of the desktop, F `/id`, 64 and 256 connections, four
   alternated rounds against the fastest other server of `docs/benchmarks.md`'s
   comparison: is a core's rate behind? No, within the runs' spread (2026-12-13)
-- [ ] If it is, a profile of one request on io_uring split into parse, the response
+- [x] If it is, a profile of one request on io_uring split into parse, the response
   writer, the ring's enters, and the kernel's send, and the largest share cut, or why
-  it stays recorded here
+  it stays recorded here: not needed, since a core's rate isn't behind (2026-12-13)
 
 ## A core's rate, 2026-12-13
 

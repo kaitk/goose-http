@@ -77,7 +77,7 @@ goose-rest's first benchmark run on the desktop. The HTTP changes it needs are o
 | 067: HTTP/3, off by default | Done (2026-10-24): released in `v0.5.10`, tuned in `v0.5.11`, path MTU probing in `v0.5.12`. Archive once HttpArena's board has its numbers. |
 | 068: buffers that drop input | QUIC's received ranges are fixed after `v0.5.13`; check the other limited arrays peer input fills. |
 | 070: Goose `v2026.6` | Migrated, with OS random bytes for WebSocket masks and QUIC CIDs; passes on macOS and arm64 Linux, and Linux x86-64 and Windows runs remain. |
-| 071: HTTP/1.1's cost per request | Next session's main effort: a core's rate on one worker on the desktop, then a profile of the io_uring request path. The memo's HttpArena runs remain, and the joined status line waits for a decision. |
+| 071: HTTP/1.1's cost per request | A core's rate on one worker isn't behind (2026-12-13). The memo's HttpArena runs remain, and the joined status line waits for a decision. |
 | 078: moving connections | Backlog: a design study ending in a decision to keep thread-per-core or migrate connections under uneven load. |
 | 079: memory per connection | Measure what each connection and worker holds, and pack it with Goose's variable-class layouts, `H2Conn`'s replay first. |
 
