@@ -1860,6 +1860,32 @@ connection's HPACK table, so each connection still keeps its blocks, and the sto
 needs eviction and a generation that each kept block checks; the run is the least
 machinery that makes a connection pay for what it keeps.
 
+## HPACK tables take a run that grows
+
+Decided 2026-12-13, task 079.
+
+An HPACK table keeps its entries in a run of a slice pool, `hpack_runs`, one for each
+thread: a ring of entries, then their names and values. The first run holds 8 entries
+and 256 bytes, what h2load's request fields and this server's response fields take,
+and the run doubles as the table needs, up to 128 entries and 8 KB, twice the
+4,096-byte table. The live bytes move to the front only while they then fill half the
+run or less, so each byte added moves at most once on average, as with the fixed
+buffer. The table's owner gives the run back with `hpack_free`, which `h2_release`
+calls. The fixed tables were 18 KB of every h2 connection's 20.6 KB, though a
+connection's tables held a few hundred bytes. `H2Conn` is now 2.8 KB, and an idle h2c
+connection 3.7 KB
+([task 079](../tasks/079-connection-memory.md#hpack-tables-in-runs-that-grow-2026-12-13)).
+
+The pool belongs to `http.hpack`, so `hpack_decode` and `hpack_encode` keep their
+parameters and the module needs nothing of the package's other files. The spill pool
+that h2's other runs use would have needed a pool parameter on each of them and on h2's
+head encoding.
+
+Rejected: a small inline table that moves to a run when it fills, which needs two
+layouts and a branch on every entry read for a few hundred bytes a connection; and
+advertising a smaller `SETTINGS_HEADER_TABLE_SIZE`, which a client's first block may
+ignore before it sees the settings, and which compresses less.
+
 ## Not yet decided
 
 ### Compression in an optional module

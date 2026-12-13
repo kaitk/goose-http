@@ -145,6 +145,79 @@ rose from 143.2-144.8 MB to 158.7-162.3 MB, for the walk this fixes.
 
 Logs: WSL `~/work/replay-reset/logs`.
 
+### HPACK tables in runs that grow (2026-12-13)
+
+The two `HpackTable`s were 2 × 9,033 bytes of `H2Conn`'s 20,620: each held 8,192
+bytes for names and values and a ring of 128 entries, whatever it held. Each table's
+contents were printed as its connection closed, in Plod's entry with h2load at 64
+connections for 3 s. The decoder, which h2load's encoder fills, held 2 entries and 55
+bytes of names and values on baseline-h2c and json-h2c (`user-agent`, `:authority`),
+and 3 entries and 88 bytes on static-h2 (`accept-encoding` too). The encoder held 6
+entries and 180 bytes on baseline-h2c, 7 and 190 on json-h2c, and 15 and 408 on
+static-h2 (`content-type`s, `server`, `vary`, and a `date` for each second the
+connection lived).
+
+A table now keeps its entries in a run of its thread's `hpack_runs` slice pool: a ring
+of 6-byte entries, then the names and values. The first run holds 8 entries and 256
+bytes, which all of the above but static-h2's encoder fit, and a run doubles as its
+entries or bytes need, up to 128 entries and 8,192 bytes. The live bytes move to the
+front only while they then fill half the run or less, so each byte added still moves
+at most once on average. `hpack_free` gives the run back as the connection closes
+(`h2_release`). `HpackTable` falls to 105 bytes and `H2Conn` from 20,620 to 2,764
+([decision](../docs/decisions.md#hpack-tables-take-a-run-that-grows)).
+
+goose-http's own server, as in "Where the memory goes" (`server/server_tls.goose`,
+`TLS=1 LOOP=epoll` build, run with `LOOP=uring`, 4 workers on CPUs 0-3, h2load 1.68 on
+CPUs 8-15), its parent `1094bf6b` against the change, one run each,
+`Private_Dirty` in MB:
+
+| | `1094bf6b` | Runs that grow |
+|---|---|---|
+| No connections | 3.2 | 3.3 |
+| Idle h2c, 1,024 / 4,096 | 25.9 / 89.0 | 8.4 / 19.8 |
+| Idle h2, 1,024 / 4,096 | 29.5 / 102.2 | 12.3 / 33.2 |
+| Busy h2c, 1,024 / 4,096 | 27.6 / 90.3 | 10.9 / 23.8 |
+| Busy static-h2, 1,024 / 4,096 | 66.8 / 134.6 | 51.1 / 71.3 |
+| Per idle h2c connection | 20.5 KB | 3.7 KB |
+| Per idle h2 connection | 23.7 KB | 6.8 KB |
+
+Plod's entry, as in "The run restarts as the table changes", its goose-http package at
+`1094bf6b` (base) or the change, built with `-O3 -march=native`; 5 rounds alternated,
+base first in odd rounds; 4,096 connections for baseline-h2c and json-h2c, and 256
+for static-h2 (`-i static-h2-uris.txt`, its `Accept-Encoding`, `-m 32`). Every
+request answered 2xx. Requests a second in K:
+
+| Round | baseline-h2c base | change | json-h2c base | change | static-h2 base | change |
+|---|---|---|---|---|---|---|
+| 1 | 5,497.7 | 5,292.2 | 926.0 | 956.1 | 385.7 | 388.7 |
+| 2 | 5,379.4 | 5,512.8 | 1,061.0 | 996.9 | 395.7 | 387.6 |
+| 3 | 5,487.3 | 5,439.4 | 1,058.0 | 954.4 | 388.6 | 387.6 |
+| 4 | 5,440.3 | 5,461.0 | 1,048.1 | 994.2 | 390.2 | 381.9 |
+| 5 | 5,453.9 | 5,461.2 | 1,039.8 | 1,007.3 | 386.0 | 387.5 |
+| Memory, MB | 98.7-99.9 | 31.6-31.8 | 119.3-121.1 | 52.7-54.0 | 29.7-30.5 | 25.9-26.3 |
+
+baseline-h2c's paired mean is -18 K (-0.3%; pairs -206, +133, -48, +21, +7 K) and
+static-h2's -2.6 K (-0.7%; +3.0, -8.1, -1.0, -8.3, +1.5 K), within the runs' spread.
+Memory falls 68% on baseline-h2c, 56% on json-h2c, and 13% on static-h2.
+
+json-h2c's rate fell. 6 more rounds, the change first in odd rounds, gave base 1,069.0,
+1,058.3, 1,064.4, 1,055.7, 1,047.1, 1,066.9 K against 1,005.5, 999.3, 991.3, 995.8,
+1,017.6, 1,014.7 K. Over all 11 rounds the paired mean is -51 K (-4.9%), with the
+change lower in 10. HPACK's work isn't the cost. `perf record` (cycles, 5 s at 4,096
+connections) shows no HPACK function above 0.7%; the time grows in the handler's own
+`gs_fmt_u64` and `plod_field_json`. `perf stat` over 3 s, two runs a side, gives the
+same user instructions a request on both sides (29.7 K) and fewer L1 and dTLB misses on
+the change, but 60% more iTLB misses and 7% more cycles a request (13.0 K against
+12.1 K). An empty `hpack_runs` pool added to base alone cost nothing (4 rounds: base
+1,043.8, 1,023.5, 1,059.9, 1,068.5 K; with the pool 1,069.2, 1,069.4, 1,042.4,
+1,061.1 K). Both sides built with `-falign-functions=64` as well left no gap (4
+rounds: base 1,077.0, 1,051.8, 1,087.2, 1,027.8 K; the change 1,029.5, 1,077.3,
+1,057.2, 1,063.8 K; paired mean -4.0 K, -0.4%). The loss follows where the compiler
+places the handler's code, which the change moved, rather than anything the change
+does.
+
+Logs: WSL `~/work/hpack-mem/logs`.
+
 ## Acceptance criteria
 
 - [x] Memory per idle and per busy connection, by loop and protocol (h1, h1 over TLS,
