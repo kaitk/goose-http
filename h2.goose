@@ -35,12 +35,17 @@ let H2_RESET_RATE = 32;
 // Streams this side reset lately, whose frames in flight are ignored
 // rather than taken for a closed stream's (§5.1).
 let H2_RECENT_RESETS = 16;
-// The longest response head, or request, and its block, that h2_head and
-// field_block keep for reuse; and how many they keep besides the last:
-// with it, enough for HttpArena's seven JSON URIs taken in turn.
+// The longest request, and its block, that field_block keeps for reuse;
+// and how many it keeps besides the last: with it, enough for HttpArena's
+// seven JSON URIs taken in turn.
 let H2_REPLAY_HEAD = 256;
 let H2_OLDER = 7;
 let H2_REPLAY_BLOCK = 64;
+// The same for h2_head's response heads: a file's head, with its ETag and
+// Last-Modified, runs to some 280 bytes, and with the last, enough for
+// HttpArena's 20 static files taken in turn.
+let H2_KEPT_HEAD = 320;
+let H2_KEPT_OLDER = 23;
 
 // An h2c connection: its pool element, which the loop's slot points to
 // (EpollConn.h2).
@@ -90,17 +95,17 @@ struct H2Conn {
     // The last response head or trailers whose block left enc as it found
     // it, with the block and enc.changes then: a head or trailers of the
     // same bytes take the block while the count holds (h2_head).
-    replay_head: u8[..H2_REPLAY_HEAD] = [],
+    replay_head: u8[..H2_KEPT_HEAD] = [],
     replay_block: u8[..H2_REPLAY_BLOCK] = [],
     replay_changes: i64 = -1,
     // The heads kept before it, while the count holds, and their blocks,
-    // H2_REPLAY_HEAD and H2_REPLAY_BLOCK bytes apart: older_count of them,
+    // H2_KEPT_HEAD and H2_REPLAY_BLOCK bytes apart: older_count of them,
     // the newest in the entry before older_next, which the oldest leaves
     // first.
-    older_heads: u8[H2_OLDER * H2_REPLAY_HEAD] = [0; H2_OLDER * H2_REPLAY_HEAD],
-    older_head_lens: i32[H2_OLDER] = [0; H2_OLDER],
-    older_blocks: u8[H2_OLDER * H2_REPLAY_BLOCK] = [0; H2_OLDER * H2_REPLAY_BLOCK],
-    older_block_lens: i32[H2_OLDER] = [0; H2_OLDER],
+    older_heads: u8[H2_KEPT_OLDER * H2_KEPT_HEAD] = [0; H2_KEPT_OLDER * H2_KEPT_HEAD],
+    older_head_lens: i32[H2_KEPT_OLDER] = [0; H2_KEPT_OLDER],
+    older_blocks: u8[H2_KEPT_OLDER * H2_REPLAY_BLOCK] = [0; H2_KEPT_OLDER * H2_REPLAY_BLOCK],
+    older_block_lens: i32[H2_KEPT_OLDER] = [0; H2_KEPT_OLDER],
     older_count: i64 = 0,
     older_next: i64 = 0,
     // The same for the last request whose block left dec as it found it: the
@@ -412,9 +417,9 @@ fn h2_head(h: H2Conn&, fb: u8[>..]&, text: u8[:], trailers: bool = false) -> i64
     if valid {
         for i in 1..h.older_count + 1 {
             var k = h.older_next - i;
-            if k < 0 { k += H2_OLDER; }
+            if k < 0 { k += H2_KEPT_OLDER; }
             let o: i64 = h.older_head_lens[k];
-            let m = k * H2_REPLAY_HEAD;
+            let m = k * H2_KEPT_HEAD;
             if text.len >= o && text[..o] == h.older_heads[m..m + o] {
                 let b = k * H2_REPLAY_BLOCK;
                 fb.append(h.older_blocks[b..b + h.older_block_lens[k]]);
@@ -423,21 +428,21 @@ fn h2_head(h: H2Conn&, fb: u8[>..]&, text: u8[:], trailers: bool = false) -> i64
         }
     }
     // Copied before h2_head_block lowercases the names in text.
-    var held: u8[..H2_REPLAY_HEAD] = [];
-    held.append(text[..min(text.len, H2_REPLAY_HEAD)]);
+    var held: u8[..H2_KEPT_HEAD] = [];
+    held.append(text[..min(text.len, H2_KEPT_HEAD)]);
     let changes = h.enc.changes;
     let mark = fb.len;
     let size = if trailers { h2_trailer_block(h.enc, fb, text) } else { h2_head_block(h.enc, fb, text) };
-    guard size >= 0 && size <= H2_REPLAY_HEAD && h.enc.changes == changes && fb.len - mark <= H2_REPLAY_BLOCK else {
+    guard size >= 0 && size <= H2_KEPT_HEAD && h.enc.changes == changes && fb.len - mark <= H2_REPLAY_BLOCK else {
         return size;
     }
     if !valid {
         h.older_count = 0;
     } else if n > 0 {
         let k = h.older_next;
-        h.older_next = if k + 1 == H2_OLDER { 0 } else { k + 1 };
-        h.older_count = min(h.older_count + 1, H2_OLDER);
-        h.older_heads[k * H2_REPLAY_HEAD..k * H2_REPLAY_HEAD + n].move_from(h.replay_head[..]);
+        h.older_next = if k + 1 == H2_KEPT_OLDER { 0 } else { k + 1 };
+        h.older_count = min(h.older_count + 1, H2_KEPT_OLDER);
+        h.older_heads[k * H2_KEPT_HEAD..k * H2_KEPT_HEAD + n].move_from(h.replay_head[..]);
         h.older_head_lens[k] = n as i32;
         let b = h.replay_block.len;
         h.older_blocks[k * H2_REPLAY_BLOCK..k * H2_REPLAY_BLOCK + b].move_from(h.replay_block[..]);

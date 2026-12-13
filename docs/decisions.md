@@ -445,7 +445,8 @@ The measurement did (2026-10-19): on HttpArena's baseline-h2c, the translation t
 16-17% of the server's samples beyond HPACK's own encoding, so it was made cheaper
 instead, and a cache of the last head's block per connection followed (2026-12-10:
 half the instructions of an h2c request on one connection; 2026-12-11: eight heads a
-connection, for routes taken in turn). The writers
+connection, for routes taken in turn; 2026-12-13: 24 response heads of up to 320
+bytes, for a file's head and 20 files taken in turn, task 072). The writers
 stay an option, looked at only if a large share remains after the cache: each writer
 would gain an h2 branch, and a head that `begin` holds open can't be encoded as it's
 written (task 014.01, answers 10 and 11).

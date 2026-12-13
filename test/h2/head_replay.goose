@@ -77,12 +77,13 @@ fn main() {
     step("A again", A);
     step("A again", A);
     // Heads that differ in their length alone, taken in turn: each is kept
-    // until a ninth pushes out the oldest, and a new entry in the table
-    // drops them all.
+    // until one more than are kept pushes out the oldest, and a new entry in
+    // the table drops them all.
+    let kept = http::H2_KEPT_OLDER + 1;
     for round in 2 {
-        for i in 8 { step("C, in turn", C(i)); }
+        for i in kept { step("C, in turn", C(i)); }
     }
-    step("C, a ninth", C(8));
+    step("C, one more", C(kept));
     step("C, the first, pushed out", C(0));
     step("C, the second, pushed out by the first", C(1));
     step("C, the fourth", C(3));

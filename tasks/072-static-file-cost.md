@@ -73,6 +73,69 @@ By share of user samples, 4 and 8 workers: `h2_head_block` 7.05% and 7.19%,
 1.60%, `file_head` 1.50% and 1.52%. `h2_head` reaches `h2_head_block` only when no
 kept head matches, so many of static-h2's heads miss; how many isn't measured.
 
+### Kept heads for files (2026-12-13)
+
+Setup for this and the next section: Tiamat (Ryzen 7 5800X3D, WSL2 kernel 6.18.58.1,
+Ubuntu 26.04). Plod's entry at Plod `v0.5.20` on goose-http `v0.6.5`, built natively as
+its Dockerfile builds it (`-O3 -march=native`), with `/static/` served from HttpArena's
+`data/static`. h2load 1.69 with HttpArena's `static-h2-uris.txt`,
+`Accept-Encoding: br;q=1, gzip;q=0.8`, `-m 32`, after a 3 s warm-up. `perf stat -a` on
+the server's CPUs for 5 s from 2 s into a 10 s run, divided by five times the run's
+rate. All responses were 2xx.
+
+Counters in a scratch build of `h2_head`, 4 workers on CPUs 0-3, h2load on 8-15 with 8
+threads and 256 connections, one 10 s run (4 M heads): 24.5% took a kept block (4.9%
+the last, 19.6% an older one) and 75.5% were encoded. Of the encoded, nearly all were
+too long to keep: a file's head is 270 to 280 bytes, with its ETag and Last-Modified,
+over the 256-byte limit. Its block, once the table holds the repeated fields, is 55
+bytes; only a connection's first heads ran past 64 (121 bytes). The Date's new entry
+each second ended the kept blocks for 0.7% of heads. Even with the texts kept, eight
+heads can't hold 20 files taken in turn.
+
+Kept: `h2_head` keeps 24 response heads of up to 320 bytes a connection, where it kept 8
+of up to 256; the requests' cache in `field_block` stays at 8 of 256. An h2 connection's
+state grows by about 6.6 KB. 5 rounds, alternated, the same setup as the counters:
+
+| | `v0.6.5` | 24 heads of 320 bytes |
+|---|---|---|
+| Requests a second | 358.0, 334.6, 362.1, 355.9, 363.1 K | 375.1, 387.0, 375.8, 368.3, 377.1 K |
+| User instructions a request | 69.4, 69.0, 70.3, 68.1, 69.0 K | 63.0, 62.8, 63.0, 62.1, 64.1 K |
+| User cycles a request | 34.6, 37.2, 34.7, 35.3, 34.6 K | 32.8, 32.0, 32.9, 33.5, 32.8 K |
+| Kernel cycles a request | 11.0, 11.6, 11.0, 11.1, 11.0 K | 11.3, 11.0, 11.2, 11.3, 11.2 K |
+
+The change wins every round: +21.9 K requests a second, paired mean (95%: +0.6 to +43.2
+K), +6.2%, or +13.3 K (+3.7%) without round 2, where the baseline ran slow; 8.9% fewer
+user instructions a request, and 5.3% fewer cycles in all. Logs: WSL
+`~/work/h2-heads/logs/ab-*`.
+
+### CPU per request at 4 and 8 workers (2026-12-13)
+
+`v0.6.5`, as above, two 10 s runs each. h2load's CPU use from `top` over 3 s of each
+run; with 8 threads on 8 CPUs it is at its limit near 800%.
+
+| Workers (CPUs) | Connections (a worker) | h2load (threads, CPU) | Requests a second | User cycles a request | User instructions a request | Kernel cycles a request | `io_uring_enter` and inotify `read` a request |
+|---|---|---|---|---|---|---|---|
+| 4 (0-3) | 256 (64) | 12, 392-396% | 357.4, 362.8 K | 34.8, 34.3 K | 71.6, 69.7 K | 11.2, 11.0 K | 0.001 |
+| 4 (0-3) | 32 (8) | 12, 392% | 340.0, 360.7 K | 36.1, 34.0 K | 70.1, 70.3 K | 11.7, 11.2 K | 0.010 |
+| 8 (0-7) | 256 (32) | 8, 786-796% | 513.1, 493.6 K | 46.1, 44.5 K | 68.9, 66.3 K | 13.3, 12.9 K | 0.005 |
+| 8 (0-7) | 64 (8) | 8, 743-759% | 474.5, 510.4 K | 47.8, 46.8 K | 71.9, 69.9 K | 13.8, 13.3 K | 0.015 |
+
+Instructions a request stay flat from 4 workers to 8, but cycles a request rise by a
+third, in user and kernel code alike. `perf record` of one run at each shows the same
+profile at both, with no symbol's share growing: AES-GCM in libcrypto 37% and 40%,
+`h2_head_block` 5.1% and 5.8%. A line two workers contend for would show as one
+function's growth; a slower core shows as every function's. On Tiamat the likely cause
+is SMT: CPUs 0-7 are four physical cores, and at 8 workers the server's 8 threads and
+h2load's 8 keep all 16 logical CPUs busy, where at 4 workers about 8 were. `perf c2c`
+isn't available in WSL2, which exposes no memory-sampling PMU, so contention isn't
+ruled out directly; a run on bare metal with spare cores for the load could settle it.
+
+At 8 connections a worker, a loop pass carries about 70 to 100 requests, against about
+1,000 at 64, and CPU a request stays within the runs' spread of the 256-connection
+case: the watch's `read` and the ring's enter, once a pass each, cost little here. On
+a machine where a worker sees fewer requests a pass, they'd weigh more; this doesn't
+measure that. Logs: WSL `~/work/h2-heads/logs/b-*` and `p-*`.
+
 ## Acceptance criteria
 
 - [x] Cache files of up to 128 KB where the loop copies a response's bytes, so
@@ -84,16 +147,17 @@ kept head matches, so many of static-h2's heads miss; how many isn't measured.
   more (the decision has the runs).
 - [ ] HttpArena's static-tls, static-h2, and static-h3 with Plod's entry on a
   goose-http release that has both, against its runs on v0.5.23.
-- [ ] How often static-h2's responses take a kept head's block on the current release,
-  with the board's 20 files and encodings (see "h2's heads and its scaling,
-  2026-12-13"). `h2_head` keeps eight heads a connection, each only if its text fits
-  in 256 bytes, its block in 64, and its encoding left the dynamic table as it was; a
-  change to the table ends every kept block. Find which of these file heads miss on. If
-  they mostly miss, make them hit, for instance by keeping their fields out of the
-  dynamic table so a kept block survives, and measure the change.
-- [ ] The server's CPU per request on static-h2 at 4 and 8 workers, with a load
-  generator that isn't the limit. If it stays flat, the server scales; if it rises,
-  find the cost per worker with `perf c2c`.
+- [x] How often static-h2's responses take a kept head's block on the current release,
+  with the board's 20 files and encodings: 24.5% on `v0.6.5`, the rest missing because a
+  file's head (270 to 280 bytes) is over the 256-byte limit, and 20 files are more than
+  the 8 heads kept. 24 heads of up to 320 bytes: 6.2% more requests a second, 8.9%
+  fewer user instructions a request ("Kept heads for files, 2026-12-13").
+- [x] The server's CPU per request on static-h2 at 4 and 8 workers: instructions a
+  request flat, cycles a request a third higher at 8, with the same profile at both,
+  which points to Tiamat's SMT rather than contention; `perf c2c` isn't available in
+  WSL2 ("CPU per request at 4 and 8 workers, 2026-12-13").
+- [ ] Whether CPU per request rises with workers on bare metal, with the load on cores
+  of its own, and `perf c2c` there if it does.
 - [x] The stats: 23% of the server's cycles on static-h2 after the 128 KB limit.
   Freshness rules out stating less often than once per request (per-pass or
   per-millisecond memos), so what stayed open was how to make each stat cheaper.
