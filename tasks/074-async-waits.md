@@ -15,13 +15,15 @@ time and the requests' latency go, and cut them, without letting a wait end earl
 - [x] Where the latency past the 10 ms wait goes, by loop
 - [x] A change that cuts it, measured with HttpArena's async profile, `RUNS=3`
 - [ ] Plod's entry on a goose-http release with it, and the board's next run
-- [ ] HttpArena's async profile through its harness on the current release, `RUNS=3`, as
+- [x] HttpArena's async profile through its harness on the current release, `RUNS=3`, as
   in the profile above: whether the board's 14.49 ms mean reproduces here, or only the
   10.3 ms that h2load measures (see "The board's run of 2026-12-13"). If it doesn't
   reproduce, the rest of the gap is the board's 64 workers or its load generator.
-- [ ] A slack on the waits' timers: the loop waits until the next deadline plus S and
+  It doesn't reproduce ("The harness here, 2026-12-13").
+- [x] A slack on the waits' timers: the loop waits until the next deadline plus S and
   fires every timer then due, so a wait still never ends early. S at 0, 50, 200, and
-  500 µs, with mean and p99 latency, context switches, and CPU for each.
+  500 µs, with mean and p99 latency, context switches, and CPU for each. Dropped
+  ("Dropped: a slack on the timers' wait").
 - [ ] io_uring's sends submitted as each pass's timers fire them, not at the pass's end,
   so one wave's sends don't delay the next; measured as above.
 
@@ -129,3 +131,47 @@ against 4.39. A strace counted 30,584 `io_uring_enter` calls against 16,898. Tim
 the microsecond, the loop wakes for nearly every deadline, which costs CPU that the
 board's 64 cores have to spare. The board's harness and load generator differ from
 h2load here.
+
+## The harness here, 2026-12-13
+
+Tiamat, as above, Docker Desktop. Plod's entry as HttpArena's `plod-v0.5.18` branch
+has it at `95af92cb9` (Plod v0.5.20 on goose-http v0.6.5), through HttpArena's
+`scripts/benchmark.sh plod async`, `RUNS=3`, `LOADGEN_DOCKER=true`, gcannon's image
+of 2026-12-12, the harness's default cool-downs. The async profile's cpuset and
+connections were set to 500 connections a worker, as the board's 32,000 on 64 are;
+each run is gcannon's 10 s:
+
+| Server CPUs (workers) | gcannon | Mean, a run | p99, a run | Rate, a run | Server CPU |
+|---|---|---|---|---|---|
+| 0-7 (8), 4,000 connections | 8-15, 8 threads | 12.11, 10.98, 10.39 ms | 16.8, 15.2, 12.3 ms | 330 K, 364 K, 385 K | 333%, 396%, 451% |
+| 0-3 (4), 2,000 connections | 4-15, 4 threads | 10.36, 10.40, 10.27 ms | 12.1, 12.8, 10.5 ms | 193 K, 192 K, 195 K | 147%, 148%, 153% |
+
+The harness keeps the best run, as the board does: 10.39 ms and 10.27 ms. The board's
+14.49 ms doesn't reproduce here; its harness gives what h2load gave. The rest of the
+gap is the board's machine: its 64 workers, its 64 generator threads, or its hardware.
+The CPU a request costs rises with the workers, 7.8 µs on 4 and 11.7 µs on 8, as each
+worker, less busy, wakes for more of the deadlines on its own.
+
+## Dropped: a slack on the timers' wait
+
+The io_uring loop's `wait_for` waited until the next deadline plus S µs, and the pass's
+`expire` then fired every timer due by then; a wait that was already due didn't wait.
+`test/timers/never_early.goose` passed at S = 500. goose-http's `server/server.goose` at
+`96374add`, `WORKERS=8` on CPUs 0-7, `MAIL_SLOTS=256 MAX_WAITING=16384`; wrk with 8
+threads and 4,000 connections on CPUs 8-15 on `/delay/10`, `wrk-monotonic.so`
+preloaded, 10 s after 3 s of warm-up; three alternating rounds. Context switches are
+the server's threads' voluntary and involuntary, and CPU its user and system time, from
+`/proc` over the 10 s, in the third round:
+
+| S | Mean, a round | p99, a round | Rate, a round | CPU s in 10 s, a round | Context switches in 10 s |
+|---:|---|---|---|---|---:|
+| 0 | 10.44, 10.23, 10.26 ms | 13.3, 10.7, 11.5 ms | 380 K, 385 K, 384 K | 45.8, 46.1, 46.3 | 591,553 |
+| 50 µs | 10.79, 10.35, 10.33 ms | 17.8, 10.8, 10.8 ms | 368 K, 382 K, 381 K | 41.7, 38.6, 38.5 | 336,775 |
+| 200 µs | 12.05, 12.26, 11.90 ms | 14.8, 14.8, 14.6 ms | 327 K, 321 K, 331 K | 29.9, 29.0, 28.9 | 97,837 |
+| 500 µs | 13.60, 13.53, 13.39 ms | 15.6, 15.5, 15.4 ms | 287 K, 289 K, 292 K | 24.0, 23.3, 22.5 | 131,806 |
+
+A slack cuts the CPU, by 16% at 50 µs and half at 500 µs, but never the latency, which
+is what the profile scores: at 50 µs the mean rose 0.07-0.35 ms, and from 200 µs it
+rose 1.6-3.3 ms, several times S, as the waits fired in larger waves and their sends
+held the next. Where the server's cores are spare, as on the board, the CPU it saves
+buys nothing, so the change went, and with it the setting it would have needed.
