@@ -10,7 +10,11 @@
 // One HpackTable per direction of a connection: the decoder's, which the
 // peer's encoder fills, and the encoder's, which this side's fills. A table
 // that took entries holds a run of its thread's hpack_runs, which
-// hpack_free gives back.
+// hpack_free gives back. A copy of a table shares its run, so a table has one
+// owner: it is used on the thread that made it, passed by reference, and
+// freed before its owner is replaced or dropped. The names and values that
+// hpack_entry returns and hpack_decode's block takes may point into the run,
+// and hold only until the table next changes.
 //
 //   var scratch: u8[>..] = [];
 //   let ok = http::hpack_decode(dec, fb, scratch) { name, value => ... };

@@ -98,6 +98,10 @@ fn main() {
     // Date's value does once a second: each change drops the kept heads, and
     // the next starts the run again, which stays the size of what is kept.
     spill.free_slice(h.older);
+    http::hpack_free(h.enc);
+    http::hpack_free(h.dec);
+    http::hpack_free(fresh);
+    http::hpack_free(dec);
     h = http::h2_conn(cfg, 0);
     fresh = http::hpack_table();
     dec = http::hpack_table();
