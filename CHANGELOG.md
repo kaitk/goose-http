@@ -2,6 +2,31 @@
 
 What each tag adds. Each release names the Goose compiler it was built and tested with.
 
+## v0.6.6 (2026-12-13)
+
+Less memory per h2 connection, and more kept heads for static files. Goose `v2026.6`,
+goose-hash `v0.0.6`, goose-tls `v0.0.9`, and goose-compress `v0.1.6`. No breaking
+changes.
+
+Changed:
+
+- An h2 connection keeps up to 24 response heads of up to 320 bytes to replay, where it
+  kept 8 of up to 256, so a file's head, with its ETag and Last-Modified, fits, and so
+  do 20 files taken in turn. On HttpArena's static-h2 profile, 6.2% more requests a
+  second and 8.9% fewer user instructions a request.
+- The heads and requests an h2 connection keeps before the last take a run of the
+  worker's pool, which grows as the connection keeps more and goes back as it closes,
+  where fixed arrays held room for all of them. A change in the HPACK table restarts
+  the run, so the `Date` that changes each second doesn't walk it to its cap.
+- Each HPACK table keeps its entries in a run of its thread's pool, which starts at 8
+  entries and 256 bytes and doubles as the table needs, up to 128 entries and 8 KB,
+  where each table held 8 KB whatever it held.
+- Together, against the 24 heads in fixed arrays, an idle h2c connection takes 3.7 KB
+  where it took 31.3 KB, and an idle h2 connection 6.8 KB where it took 34.4 KB. In
+  Plod's HttpArena entry with 4 workers at 4,096 connections, baseline-h2c's memory
+  falls from about 144 MB to 32 MB and json-h2c's to 53 MB, with requests a second
+  within the runs' spread.
+
 ## v0.6.5 (2026-12-12)
 
 Cheaper HTTP/3 requests. Goose `v2026.6`, goose-hash `v0.0.6`, goose-tls `v0.0.9`, and
