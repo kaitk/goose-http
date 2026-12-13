@@ -46,6 +46,11 @@ let H2_REPLAY_BLOCK = 64;
 // HttpArena's 20 static files taken in turn.
 let H2_KEPT_HEAD = 320;
 let H2_KEPT_OLDER = 23;
+// The older heads and requests are slots of a run of the spill pool, which
+// grows as a connection keeps more of them: one whose heads don't vary keeps
+// none, and one that keeps few holds little.
+let H2_OLDER_HEAD_SLOT = H2_KEPT_HEAD + H2_REPLAY_BLOCK;
+let H2_BEFORE_SLOT = H2_REPLAY_BLOCK + H2_REPLAY_HEAD;
 
 // An h2c connection: its pool element, which the loop's slot points to
 // (EpollConn.h2).
@@ -98,13 +103,12 @@ struct H2Conn {
     replay_head: u8[..H2_KEPT_HEAD] = [],
     replay_block: u8[..H2_REPLAY_BLOCK] = [],
     replay_changes: i64 = -1,
-    // The heads kept before it, while the count holds, and their blocks,
-    // H2_KEPT_HEAD and H2_REPLAY_BLOCK bytes apart: older_count of them,
-    // the newest in the entry before older_next, which the oldest leaves
-    // first.
-    older_heads: u8[H2_KEPT_OLDER * H2_KEPT_HEAD] = [0; H2_KEPT_OLDER * H2_KEPT_HEAD],
+    // The heads kept before it, while the count holds, and their blocks: a
+    // run of the spill pool of up to H2_KEPT_OLDER slots, each a head and
+    // then its block, H2_KEPT_HEAD bytes in. older_count of them, the
+    // newest in the slot before older_next, which the oldest leaves first.
+    older: u8[:],
     older_head_lens: i32[H2_KEPT_OLDER] = [0; H2_KEPT_OLDER],
-    older_blocks: u8[H2_KEPT_OLDER * H2_REPLAY_BLOCK] = [0; H2_KEPT_OLDER * H2_REPLAY_BLOCK],
     older_block_lens: i32[H2_KEPT_OLDER] = [0; H2_KEPT_OLDER],
     older_count: i64 = 0,
     older_next: i64 = 0,
@@ -117,11 +121,12 @@ struct H2Conn {
     seen_path: i64 = 0,
     seen_length: i64 = -1,
     seen_changes: i64 = -1,
-    // And for those kept before it: the blocks, the requests, their parts'
-    // lengths, method, path, and all, and their content-lengths.
-    before_blocks: u8[H2_OLDER * H2_REPLAY_BLOCK] = [0; H2_OLDER * H2_REPLAY_BLOCK],
+    // And for those kept before it: the blocks and the requests, a run of
+    // the spill pool as older is, each slot a block and then its request,
+    // H2_REPLAY_BLOCK bytes in; their lengths, the requests' parts' lengths,
+    // method, path, and all, and their content-lengths.
+    before: u8[:],
     before_block_lens: i32[H2_OLDER] = [0; H2_OLDER],
-    before_requests: u8[H2_OLDER * H2_REPLAY_HEAD] = [0; H2_OLDER * H2_REPLAY_HEAD],
     before_methods: i32[H2_OLDER] = [0; H2_OLDER],
     before_paths: i32[H2_OLDER] = [0; H2_OLDER],
     before_ends: i32[H2_OLDER] = [0; H2_OLDER],
@@ -233,8 +238,19 @@ fn h2_release<S, H>(h: H2Conn&, streams: H2Stream<S>[>..]&, spill: u8[>..]&, tim
     h.streams.clear();
     if h.big.len > 0 { spill.free_slice(h.big); }
     if h.fb.len > 0 { spill.free_slice(h.fb); }
+    if h.older.len > 0 { spill.free_slice(h.older); }
+    if h.before.len > 0 { spill.free_slice(h.before); }
     h.big = h.big[..0];
     h.fb = h.fb[..0];
+    h.older = h.older[..0];
+    h.before = h.before[..0];
+}
+
+// Grows run, a run of spill in slots of size bytes, to hold slot k, at most
+// cap slots: to twice its slots, or k + 1, whichever is more.
+fn h2_slot(spill: u8[>..]&, run: u8[:]&, k: i64, size: i64, cap: i64) {
+    guard (k + 1) * size > run.len else { return; }
+    run = spill.realloc_slice(run, min(max(2 * run.len / size, k + 1), cap) * size);
 }
 
 // Ends a wait that no WAKE or TIMEOUT ends, as its stream closes or its
@@ -387,10 +403,10 @@ inline fn h2_per_response(name: const u8[:]) -> bool {
 
 // Writes a response's trailer lines, which end with a blank line, as
 // HEADERS with END_STREAM on stream id, their block in fb.
-fn h2_write_trailers(h: H2Conn&, out: u8[>..]&, fb: u8[>..]&, id: i64, lines: u8[:]) {
+fn h2_write_trailers(h: H2Conn&, spill: u8[>..]&, out: u8[>..]&, fb: u8[>..]&, id: i64, lines: u8[:]) {
     fb.clear();
     // Lines that start as a head does could take a kept head's block.
-    if starts_with(lines, "HTTP/") { h2_trailer_block(h.enc, fb, lines); } else { h2_head(h, fb, lines, true); }
+    if starts_with(lines, "HTTP/") { h2_trailer_block(h.enc, fb, lines); } else { h2_head(h, spill, fb, lines, true); }
     h2_write_headers(out, id, fb, true, h.peer.max_frame_size);
 }
 
@@ -406,8 +422,8 @@ fn h2_trailer_block(enc: HpackTable&, fb: u8[>..]&, lines: u8[:]) -> i64 {
 // start with "HTTP/", as every head does; but a head or trailers of the same
 // bytes as ones h kept take their kept block, while enc is as the blocks
 // left it: the last first, as cheaply as when it was the only one kept, then
-// the older.
-fn h2_head(h: H2Conn&, fb: u8[>..]&, text: u8[:], trailers: bool = false) -> i64 {
+// the older, which h keeps in a run of spill.
+fn h2_head(h: H2Conn&, spill: u8[>..]&, fb: u8[>..]&, text: u8[:], trailers: bool = false) -> i64 {
     let n = h.replay_head.len;
     let valid = h.enc.changes == h.replay_changes;
     if n > 0 && valid && text.len >= n && text[..n] == h.replay_head {
@@ -419,10 +435,10 @@ fn h2_head(h: H2Conn&, fb: u8[>..]&, text: u8[:], trailers: bool = false) -> i64
             var k = h.older_next - i;
             if k < 0 { k += H2_KEPT_OLDER; }
             let o: i64 = h.older_head_lens[k];
-            let m = k * H2_KEPT_HEAD;
-            if text.len >= o && text[..o] == h.older_heads[m..m + o] {
-                let b = k * H2_REPLAY_BLOCK;
-                fb.append(h.older_blocks[b..b + h.older_block_lens[k]]);
+            let m = k * H2_OLDER_HEAD_SLOT;
+            if text.len >= o && text[..o] == h.older[m..m + o] {
+                let b = m + H2_KEPT_HEAD;
+                fb.append(h.older[b..b + h.older_block_lens[k]]);
                 return o;
             }
         }
@@ -442,10 +458,12 @@ fn h2_head(h: H2Conn&, fb: u8[>..]&, text: u8[:], trailers: bool = false) -> i64
         let k = h.older_next;
         h.older_next = if k + 1 == H2_KEPT_OLDER { 0 } else { k + 1 };
         h.older_count = min(h.older_count + 1, H2_KEPT_OLDER);
-        h.older_heads[k * H2_KEPT_HEAD..k * H2_KEPT_HEAD + n].move_from(h.replay_head[..]);
+        h2_slot(spill, h.older, k, H2_OLDER_HEAD_SLOT, H2_KEPT_OLDER);
+        let m = k * H2_OLDER_HEAD_SLOT;
+        h.older[m..m + n].move_from(h.replay_head[..]);
         h.older_head_lens[k] = n as i32;
         let b = h.replay_block.len;
-        h.older_blocks[k * H2_REPLAY_BLOCK..k * H2_REPLAY_BLOCK + b].move_from(h.replay_block[..]);
+        h.older[m + H2_KEPT_HEAD..m + H2_KEPT_HEAD + b].move_from(h.replay_block[..]);
         h.older_block_lens[k] = b as i32;
     }
     h.replay_head.clear();
@@ -576,7 +594,7 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
     fn local_end(k: i64) {
         let st .= streams[k];
         // close_stream frees them.
-        if st.head.len > 0 { h2_write_trailers(h, wbuf, bfb, st.id, st.head); }
+        if st.head.len > 0 { h2_write_trailers(h, spill, wbuf, bfb, st.id, st.head); }
         st.local_closed = true;
         if st.remote_closed {
             close_stream(k);
@@ -662,7 +680,7 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
         }
         if st.head.len == 0 {
             bfb.clear();
-            let size = h2_head(h, bfb, bytes[..cut]);
+            let size = h2_head(h, spill, bfb, bytes[..cut]);
             if size >= 0 {
                 if cut < bytes.len { hold_trailers(st, bytes[cut..]); }
                 head_done(k, bytes[size..cut], ended);
@@ -919,13 +937,13 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
             for i in 1..h.before_count + 1 {
                 var j = h.before_next - i;
                 if j < 0 { j += H2_OLDER; }
-                let b = j * H2_REPLAY_BLOCK;
-                guard h.before_block_lens[j] == fb.len && fb == h.before_blocks[b..b + fb.len] else { continue; }
-                let r = j * H2_REPLAY_HEAD;
+                let b = j * H2_BEFORE_SLOT;
+                guard h.before_block_lens[j] == fb.len && fb == h.before[b..b + fb.len] else { continue; }
+                let r = b + H2_REPLAY_BLOCK;
                 let mn: i64 = h.before_methods[j];
                 let mp = mn + h.before_paths[j];
-                bpseudo.append(h.before_requests[r..r + mp]);
-                bfields.append(h.before_requests[r + mp..r + h.before_ends[j]]);
+                bpseudo.append(h.before[r..r + mp]);
+                bfields.append(h.before[r + mp..r + h.before_ends[j]]);
                 m0 = 0; m1 = mn; p0 = mn; p1 = mp;
                 scheme = true;
                 length = h.before_lengths[j];
@@ -1057,11 +1075,12 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
                 let j = h.before_next;
                 h.before_next = if j + 1 == H2_OLDER { 0 } else { j + 1 };
                 h.before_count = min(h.before_count + 1, H2_OLDER);
-                let b = j * H2_REPLAY_BLOCK;
-                h.before_blocks[b..b + h.seen_block.len].move_from(h.seen_block[..]);
+                h2_slot(spill, h.before, j, H2_BEFORE_SLOT, H2_OLDER);
+                let b = j * H2_BEFORE_SLOT;
+                h.before[b..b + h.seen_block.len].move_from(h.seen_block[..]);
                 h.before_block_lens[j] = h.seen_block.len as i32;
-                let r = j * H2_REPLAY_HEAD;
-                h.before_requests[r..r + h.seen_request.len].move_from(h.seen_request[..]);
+                let r = b + H2_REPLAY_BLOCK;
+                h.before[r..r + h.seen_request.len].move_from(h.seen_request[..]);
                 h.before_methods[j] = h.seen_method as i32;
                 h.before_paths[j] = h.seen_path as i32;
                 h.before_ends[j] = h.seen_request.len as i32;

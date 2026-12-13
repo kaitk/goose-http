@@ -11,6 +11,7 @@ import check from "../";
 
 var cfg = http::Config { .. };
 var h = http::h2_conn(cfg, 0);
+reusable[] var spill: u8[>..] = [];
 var fresh = http::hpack_table();
 var dec = http::hpack_table();
 
@@ -24,7 +25,7 @@ fn step(label: const u8[:], head: const u8[:]) {
     b.append(head);
     var got: u8[>..] = [];
     var want: u8[>..] = [];
-    let size = http::h2_head(h, got, a);
+    let size = http::h2_head(h, spill, got, a);
     let fsize = http::h2_head_block(fresh, want, b);
     check::same(got, want);
     assert(size == fsize);
