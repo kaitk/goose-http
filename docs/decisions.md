@@ -1839,6 +1839,27 @@ unary-grpc profile the change cut 26% of the server's cycles a request and added
 to its rate ([results](results.md#2026-12-11-the-routers-literal-segments-on-httparenas-unary-grpc)).
 What a route matches is unchanged.
 
+## h2's older heads and requests take a run that grows
+
+Decided 2026-12-13, task 079.
+
+An h2 connection keeps the heads and requests it saw before the last, for
+`h2_head` and `field_block` to reuse their blocks, in a run of the worker's spill pool
+each. The run grows by doubling as the connection keeps more, up to 23 heads of 320
+bytes or 7 requests of 256, and goes back to the pool as the connection closes. The
+last head and the last request, which the common case of one repeated exchange takes,
+stay inline. Fixed arrays for all of them cost 11 KB of every connection's 31 KB,
+whether or not its heads varied: an idle h2c connection now costs 20.6 KB, and
+baseline-h2c at 4,096 connections 31% less memory. A connection that keeps a static
+site's 20 heads holds what it did, and static-h2's rate stayed within its spread
+([task 079](../tasks/079-connection-memory.md#the-replay-in-a-run-that-grows-2026-12-13)).
+
+Rejected: a worker's store of heads that every connection's kept blocks point into.
+A head's text is the same on every connection, but its block depends on the
+connection's HPACK table, so each connection still keeps its blocks, and the store
+needs eviction and a generation that each kept block checks; the run is the least
+machinery that makes a connection pay for what it keeps.
+
 ## Not yet decided
 
 ### Compression in an optional module
