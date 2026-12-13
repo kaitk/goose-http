@@ -214,7 +214,9 @@ the change, but 60% more iTLB misses and 7% more cycles a request (13.0 K agains
 rounds: base 1,077.0, 1,051.8, 1,087.2, 1,027.8 K; the change 1,029.5, 1,077.3,
 1,057.2, 1,063.8 K; paired mean -4.0 K, -0.4%). The loss follows where the compiler
 places the handler's code, which the change moved, rather than anything the change
-does.
+does. The change went to `main` with this loss on record (2026-12-13); whether a
+build flag such as `-falign-functions=64` holds code placement steady across Plod's
+profiles is the next item below.
 
 Logs: WSL `~/work/hpack-mem/logs`.
 
@@ -230,4 +232,9 @@ Logs: WSL `~/work/hpack-mem/logs`.
   connections, static-h2 within its spread ("The replay in a run that grows,
   2026-12-13")
 - [ ] The next largest parts packed with Goose's variable-class layouts, each measured
-  in RSS at 1,024 and 4,096 connections and in requests a second
+  in RSS at 1,024 and 4,096 connections and in requests a second: the HPACK tables
+  done ("HPACK tables in runs that grow", 2026-12-13); `H3Conn`'s three 512-entry
+  stream lists (about 6.1 KB) and OpenSSL's 3.1 KB a TLS connection (goose-tls) left
+- [ ] json-h2c's 4.9% after the HPACK change explained or recovered: Plod's entry
+  built with a function-alignment flag, measured across its h1, h2, and h3 profiles
+  against the build without it
