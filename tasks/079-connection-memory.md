@@ -215,11 +215,11 @@ the change, but 60% more iTLB misses and 7% more cycles a request (13.0 K agains
 1,043.8, 1,023.5, 1,059.9, 1,068.5 K; with the pool 1,069.2, 1,069.4, 1,042.4,
 1,061.1 K). Both sides built with `-falign-functions=64` as well left no gap (4
 rounds: base 1,077.0, 1,051.8, 1,087.2, 1,027.8 K; the change 1,029.5, 1,077.3,
-1,057.2, 1,063.8 K; paired mean -4.0 K, -0.4%). The loss follows where the compiler
-places the handler's code, which the change moved, rather than anything the change
-does. The change went to `main` with this loss on record (2026-12-13); whether a
-build flag such as `-falign-functions=64` holds code placement steady across Plod's
-profiles is the next item below.
+1,057.2, 1,063.8 K; paired mean -4.0 K, -0.4%). The change went to `main` with this
+loss on record (2026-12-13), put down then to where the compiler placed the handler's
+code. A balanced 2×2 later the same day found no loss with or without the flag, from
+builds that place code as these did, so placement doesn't explain it ("Function
+alignment in Plod's build", below).
 
 Logs: WSL `~/work/hpack-mem/logs`.
 
