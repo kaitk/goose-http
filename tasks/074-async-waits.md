@@ -15,6 +15,15 @@ time and the requests' latency go, and cut them, without letting a wait end earl
 - [x] Where the latency past the 10 ms wait goes, by loop
 - [x] A change that cuts it, measured with HttpArena's async profile, `RUNS=3`
 - [ ] Plod's entry on a goose-http release with it, and the board's next run
+- [ ] HttpArena's async profile through its harness on the current release, `RUNS=3`, as
+  in the profile above: whether the board's 14.49 ms mean reproduces here, or only the
+  10.3 ms that h2load measures (see "The board's run of 2026-12-13"). If it doesn't
+  reproduce, the rest of the gap is the board's 64 workers or its load generator.
+- [ ] A slack on the waits' timers: the loop waits until the next deadline plus S and
+  fires every timer then due, so a wait still never ends early. S at 0, 50, 200, and
+  500 µs, with mean and p99 latency, context switches, and CPU for each.
+- [ ] io_uring's sends submitted as each pass's timers fire them, not at the pass's end,
+  so one wave's sends don't delay the next; measured as above.
 
 ## Profile, 2026-12-11
 
@@ -97,3 +106,26 @@ Left: io_uring's waves are smaller but its sends still go out a pass's worth at 
 time; epoll, which sends inline, gained 7%. The board's machine runs the profile on
 64 CPUs, where the server isn't CPU-bound as it is here, so its gain should come
 through the latency.
+
+## The board's run of 2026-12-13
+
+Plod's entry at `v0.5.20` has the change. On the board, its mean fell from 16.27 ms to
+14.49 ms, with the leaders at 10.8-11.2 ms.
+
+Measured on Tiamat (Ryzen 7 5800X3D, WSL2 kernel 6.18.58.1), 2026-12-13: Plod's
+`v0.5.9` and `v0.5.20` servers as native binaries on CPUs 0-7, h2load (HTTP/1.1, 8
+threads) on CPUs 8-15 on `/delay/10`, 5 s once per cell:
+
+| Connections | `v0.5.9` mean | `v0.5.20` mean |
+|---:|---:|---:|
+| 512 | 10.66 ms | 10.15 ms |
+| 4,000 | 13.08 ms | 10.34 ms |
+| 8,000 | 16.52 ms | 15.22 ms |
+
+At 4,000 connections, 500 a worker as on the board, `v0.5.20` served 387 K requests a
+second of the 400 K possible, and `v0.5.9` 305 K. Over the same 1.5 s `perf stat`
+window, `v0.5.20` made 72,297 context switches against 12,242 and used 8.13 CPU seconds
+against 4.39. A strace counted 30,584 `io_uring_enter` calls against 16,898. Timed to
+the microsecond, the loop wakes for nearly every deadline, which costs CPU that the
+board's 64 cores have to spare. The board's harness and load generator differ from
+h2load here.

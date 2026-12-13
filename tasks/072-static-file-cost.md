@@ -52,6 +52,27 @@ cycles a request by 8.2% and adds 6.2% requests a second; sealing the body from 
 it lies, rather than copying it into the datagram, cost more instructions than the copy
 (2026-12-12, [task 067's round 11](067-http3.md#round-11-one-sealing-call-a-flush-kept-2026-12-12)).
 
+### h2's heads and its scaling, 2026-12-13
+
+Plod's entry at `v0.5.20` on Tiamat: the TLS server on CPUs 0-3, then 0-7, and h2load
+1.69 on CPUs 8-15 with 8 threads, 256 connections of 32 streams, HttpArena's encodings
+and URI list, two 10 s runs each. All responses were 2xx:
+
+| Server CPUs | Requests a second |
+|---|---|
+| 0-3 | 347 K, 347 K |
+| 0-7 | 481 K, 479 K |
+
+Twice the CPUs gave 38% more, but h2load's eight threads may have been the limit.
+After warm-up the server read no files: `rchar` in `/proc/<pid>/io` stayed the same
+across 4 s windows. The 20 representations total 325,405 bytes, the largest 67,294
+(`vendor.js.br`), so the cache's capacity isn't the limit either.
+
+By share of user samples, 4 and 8 workers: `h2_head_block` 7.05% and 7.19%,
+`each_field` 3.08% and 3.03%, `hpack_decode` 2.25% and 2.96%, `field_block` 1.54% and
+1.60%, `file_head` 1.50% and 1.52%. `h2_head` reaches `h2_head_block` only when no
+kept head matches, so many of static-h2's heads miss; how many isn't measured.
+
 ## Acceptance criteria
 
 - [x] Cache files of up to 128 KB where the loop copies a response's bytes, so
@@ -63,6 +84,16 @@ it lies, rather than copying it into the datagram, cost more instructions than t
   more (the decision has the runs).
 - [ ] HttpArena's static-tls, static-h2, and static-h3 with Plod's entry on a
   goose-http release that has both, against its runs on v0.5.23.
+- [ ] How often static-h2's responses take a kept head's block on the current release,
+  with the board's 20 files and encodings (see "h2's heads and its scaling,
+  2026-12-13"). `h2_head` keeps eight heads a connection, each only if its text fits
+  in 256 bytes, its block in 64, and its encoding left the dynamic table as it was; a
+  change to the table ends every kept block. Find which of these file heads miss on. If
+  they mostly miss, make them hit, for instance by keeping their fields out of the
+  dynamic table so a kept block survives, and measure the change.
+- [ ] The server's CPU per request on static-h2 at 4 and 8 workers, with a load
+  generator that isn't the limit. If it stays flat, the server scales; if it rises,
+  find the cost per worker with `perf c2c`.
 - [x] The stats: 23% of the server's cycles on static-h2 after the 128 KB limit.
   Freshness rules out stating less often than once per request (per-pass or
   per-millisecond memos), so what stayed open was how to make each stat cheaper.
