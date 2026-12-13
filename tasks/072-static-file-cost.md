@@ -136,6 +136,29 @@ case: the watch's `read` and the ring's enter, once a pass each, cost little her
 a machine where a worker sees fewer requests a pass, they'd weigh more; this doesn't
 measure that. Logs: WSL `~/work/h2-heads/logs/b-*` and `p-*`.
 
+### The board's conditions on fewer cores (plan, 2026-12-13)
+
+On the board, static-h2 costs Plod's entry about 5.6 times the CPU a request it costs
+on Tiamat, where plaintext baseline costs 2.1 times, which is the machines' difference.
+Most of what a board worker sees can be set up on Tiamat without 64 cores: its
+connections (4 at 256, 16 at 1,024), their 32 streams, the files and encodings, and
+so how many requests a loop pass carries. What only a large machine has is many
+workers sharing caches, kernel structures, and memory, and that is what a rise in
+CPU a request with the worker count would show. No `perf c2c` is needed to see it:
+instructions a request show added work, and a `perf record` per worker count shows a
+contended line as one function's growth, where a slower core grows every function.
+
+1. Tiamat, with the server's workers on separate physical cores (CPU 2's sibling is
+   CPU 3, so 0, 2, 4, 6) and the load on 8-15: 1, 2, and 4 workers at 4 and 16
+   connections a worker, h2load's threads scaled with the workers. Cycles and
+   instructions a request, and requests a loop pass. Flat means no cost grows with the
+   workers at this scale; a rise names its function.
+2. The same with the board's load-generator shape, few connections a thread, in case
+   the generator rather than the server sets the per-request cost.
+3. If both stay flat, what is left is the board's machine itself (its many cache
+   domains, kernel, and Docker's networking): look for it in its own runs, such as a
+   run of the plaintext baseline at the same connections a worker as static-h2.
+
 ## Acceptance criteria
 
 - [x] Cache files of up to 128 KB where the loop copies a response's bytes, so
@@ -156,8 +179,9 @@ measure that. Logs: WSL `~/work/h2-heads/logs/b-*` and `p-*`.
   request flat, cycles a request a third higher at 8, with the same profile at both,
   which points to Tiamat's SMT rather than contention; `perf c2c` isn't available in
   WSL2 ("CPU per request at 4 and 8 workers, 2026-12-13").
-- [ ] Whether CPU per request rises with workers on bare metal, with the load on cores
-  of its own, and `perf c2c` there if it does.
+- [ ] Whether CPU per request rises with workers, each on a physical core of its own,
+  at the board's connections a worker, and in which function ("The board's conditions
+  on fewer cores", 2026-12-13): the next session's main effort.
 - [x] The stats: 23% of the server's cycles on static-h2 after the 128 KB limit.
   Freshness rules out stating less often than once per request (per-pass or
   per-millisecond memos), so what stayed open was how to make each stat cheaper.

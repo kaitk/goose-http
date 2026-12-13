@@ -26,6 +26,10 @@ time and the requests' latency go, and cut them, without letting a wait end earl
   ("Dropped: a slack on the timers' wait").
 - [ ] io_uring's sends submitted as each pass's timers fire them, not at the pass's end,
   so one wave's sends don't delay the next; measured as above.
+- [ ] CPU a request and latency at 1, 2, and 4 workers, each on a physical core of its
+  own, at 500 connections a worker, with wakeups and context switches a request: the
+  board's conditions on fewer cores, as task 072 plans them (2026-12-13). The harness
+  here measured 7.8 µs a request at 4 workers and 11.7 µs at 8, where 8 share cores.
 
 ## Profile, 2026-12-11
 
