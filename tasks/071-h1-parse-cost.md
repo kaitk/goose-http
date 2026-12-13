@@ -2,8 +2,8 @@
 
 Status: in-progress (asked for 2026-12-10). The memo is on `main` (2026-12-11), with
 HttpArena's before and after runs pending. Widened 2026-12-13 to the whole HTTP/1.1
-request on io_uring, one worker: the next session's main effort (see "A core's rate,
-2026-12-13").
+request on io_uring, one worker; the desktop's one-core check then found no gap (see
+"A core's rate, 2026-12-13").
 
 Pending: HttpArena's baseline, pipelined, limited-conn, and json-tls profiles, before
 and after the memo, on the desktop in a later run. A cost there reverts the memo on
@@ -21,9 +21,9 @@ parsing where a miss still matters, then the response's status line joined with
 - [x] Word-at-a-time parsing tried, or why not recorded
 - [ ] The joined status line tried, or why not recorded
 - [ ] HttpArena's baseline, pipelined, limited-conn, and json-tls before and after
-- [ ] One worker on one core of the desktop, F `/id`, 64 and 256 connections, four
+- [x] One worker on one core of the desktop, F `/id`, 64 and 256 connections, four
   alternated rounds against the fastest other server of `docs/benchmarks.md`'s
-  comparison: is a core's rate behind?
+  comparison: is a core's rate behind? No, within the runs' spread (2026-12-13)
 - [ ] If it is, a profile of one request on io_uring split into parse, the response
   writer, the ring's enters, and the kernel's send, and the largest share cut, or why
   it stays recorded here
@@ -46,6 +46,27 @@ setup (both use `SINGLE_ISSUER` and `DEFER_TASKRUN`), and the ring's provided bu
 The desktop check above decides it. If the gap holds, it lies in goose-http's HTTP/1.1
 path on io_uring, not in Plod; task 062's extra instructions on io_uring fold into the
 same profile.
+
+On the desktop, 2026-12-13, the gap didn't hold. Tiamat (AMD Ryzen 7 5800X3D, WSL2
+kernel 6.18.58.1, Ubuntu-26.04), Plod's `main` `4dc78e4a` with goose-http at its pin
+`v0.6.5`, built by Plod's `bench/rest.sh build`:
+one worker (`TIER=f JSON=serialize WORKERS=1 LOOP=uring`) under `taskset -c 2`, CPU 2's
+SMT sibling idle, and `wrk -t4` on CPUs 4-11 with `wrk-monotonic.so`, `GET /id/7`, a
+fresh server per run, 2 s of warm-up and then 6 s measured, four rounds alternating
+Plod, the other server, and goose-http's bare server (`BARE=1`). Each server used the
+whole core. CPU per request is the server's user and system time over the measured 6 s,
+divided by its requests:
+
+| Connections | Plod, K req/s | Plod, µs CPU/request | Bare, K req/s | Bare, µs CPU/request |
+|---:|---|---|---|---|
+| 64 | 161.7, 162.3, 161.7, 155.1 | 6.23-6.51 | 164.4, 157.5, 162.6, 162.7 | 6.16-6.42 |
+| 256 | 160.3, 161.4, 162.3, 159.6 | 6.15-6.24 | 160.3, 164.2, 161.2, 159.1 | 6.10-6.29 |
+
+Mean latency was 389-408 µs at 64 connections and 1.55-1.61 ms at 256, with no socket
+errors. Plod's router again costs nothing over the bare server. The other server was
+within the runs' spread of Plod: behind at 64 connections, a little ahead at 256 in
+three rounds, and far behind in the fourth, so it still swings between runs. A core's
+rate on this path isn't behind, so the profile the criteria ask for has no gap to close.
 
 ## The field block memo (2026-12-10)
 
