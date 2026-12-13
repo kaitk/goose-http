@@ -26,10 +26,14 @@ time and the requests' latency go, and cut them, without letting a wait end earl
   ("Dropped: a slack on the timers' wait").
 - [ ] io_uring's sends submitted as each pass's timers fire them, not at the pass's end,
   so one wave's sends don't delay the next; measured as above.
-- [ ] CPU a request and latency at 1, 2, and 4 workers, each on a physical core of its
+- [x] CPU a request and latency at 1, 2, and 4 workers, each on a physical core of its
   own, at 500 connections a worker, with wakeups and context switches a request: the
   board's conditions on fewer cores, as task 072 plans them (2026-12-13). The harness
   here measured 7.8 µs a request at 4 workers and 11.7 µs at 8, where 8 share cores.
+  Instructions a request flat, CPU a request 8.5-9.6 µs at 1 and 2 workers and
+  10.3-10.5 µs at 4, mean latency 10.10-11.37 ms; what rises at 4 is kernel cycles at
+  the same instructions, a slower core as on static-h2 ("Workers on cores of their
+  own, 2026-12-13").
 
 ## Profile, 2026-12-11
 
@@ -179,3 +183,47 @@ is what the profile scores: at 50 µs the mean rose 0.07-0.35 ms, and from 200 �
 rose 1.6-3.3 ms, several times S, as the waits fired in larger waves and their sends
 held the next. Where the server's cores are spare, as on the board, the CPU it saves
 buys nothing, so the change went, and with it the setting it would have needed.
+
+## Workers on cores of their own, 2026-12-13
+
+A request's instructions don't grow with the workers, and its mean latency stays
+within 0.7 ms of 10 ms but for one run. CPU a request is 8.5-9.6 µs at 1 and 2 workers
+and 10.3-10.5 µs at 4: from 2 workers to 4, kernel cycles a request rise 12% at the
+same kernel instructions, as task 072's static-h2 runs show for a slower core ("The
+board's conditions on fewer cores: results"). The 7.8 to 11.7 µs rise from 4 workers
+to 8 was the shared cores, then: no cost here grows with the workers, and nothing was
+changed. What's left of the board's 14.49 ms is its machine.
+
+Tiamat (Ryzen 7 5800X3D, WSL2 kernel 6.18.58.1, Ubuntu 26.04), without Docker:
+goose-http's `server/server.goose` at `08fd186d` (`scripts/build.sh`), io_uring,
+`WORKERS` 1, 2, or 4 on CPU 0, CPUs 0 and 2, or CPUs 0, 2, 4, and 6, with CPUs 1, 3, 5,
+and 7 idle, `MAIL_SLOTS=256 MAX_WAITING=16384`. wrk on CPUs 8-15 with
+`wrk-monotonic.so`, 500 connections a worker on `/delay/10`, 3 s of warm-up, then 10 s
+with `--latency`. CPU is the server's user and system time from `/proc` over the 10 s,
+over its requests; wakeups are its threads' voluntary context switches, since each
+sleep ends in one; `io_uring_enter` and cycles from `perf stat -a` on the server's
+CPUs over the same 10 s. No errors.
+
+wrk with two threads a worker, three rounds, each cell listing the rounds in order:
+
+| Workers | Mean | p99 | Requests a second | CPU a request | Wakeups a request | `io_uring_enter` a request | Kernel cycles a request | Kernel instructions a request |
+|---|---|---|---|---|---|---|---|---|
+| 1 | 10.14, 10.16, 10.16 ms | 10.37, 10.49, 10.46 ms | 49.1, 49.0, 49.0 K | 9.62, 9.18, 9.28 µs | 0.16, 0.14, 0.14 | 0.41, 0.36, 0.36 | 33.2, 31.9, 31.9 K | 18.9, 18.5, 18.5 K |
+| 2 | 10.34, 10.35, 11.37 ms | 10.67, 10.79, 13.72 ms | 96.0, 96.0, 87.2 K | 8.95, 9.15, 8.81 µs | 0.040, 0.040, 0.029 | 0.11, 0.11, 0.09 | 27.3, 27.6, 26.4 K | 16.7, 16.7, 16.5 K |
+| 4 | 10.41, 10.70, 10.57 ms | 10.84, 14.64, 14.09 ms | 190.6, 185.3, 187.4 K | 10.40, 10.40, 10.46 µs | 0.037, 0.034, 0.034 | 0.099, 0.094, 0.093 | 30.6, 30.5, 30.6 K | 16.7, 16.7, 16.7 K |
+
+User instructions were 3.9-4.1 K a request and user cycles 2.3-3.5 K throughout;
+involuntary context switches 0.001 a request. With the board's load shape, one wrk
+thread a worker (500 connections a thread, as its 32,000 on 64 threads), two rounds:
+
+| Workers | Mean | p99 | Requests a second | CPU a request | Wakeups a request | `io_uring_enter` a request | Kernel cycles a request | Kernel instructions a request |
+|---|---|---|---|---|---|---|---|---|
+| 1 | 10.10, 10.10 ms | 10.41, 10.33 ms | 49.1, 49.1 K | 8.93, 8.45 µs | 0.18, 0.16 | 0.63, 0.60 | 34.3, 32.8 K | 19.3, 19.0 K |
+| 4 | 10.15, 10.16 ms | 10.40, 10.41 ms | 195.1, 195.1 K | 10.39, 10.27 µs | 0.18, 0.18 | 0.48, 0.46 | 37.6, 37.1 K | 19.3, 19.2 K |
+
+Fewer, busier wrk threads wake the server more (0.18 a request against 0.03-0.04 at 2
+and 4 workers above), which at 4 workers costs 15% more kernel instructions a request
+(19.2-19.3 K against 16.7 K), but at 1 worker and 4 alike; its latency is the closest
+to 10 ms of any run. The p99s of 13.7-14.6 ms at 2 and 4 workers with two wrk threads
+a worker came in 3 of 6 runs, and in none with the board's shape. Logs: WSL
+`~/work/scaling/logs/e2-*` and `e3a-*`.

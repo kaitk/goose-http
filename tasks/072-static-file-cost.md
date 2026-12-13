@@ -159,6 +159,71 @@ contended line as one function's growth, where a slower core grows every functio
    domains, kernel, and Docker's networking): look for it in its own runs, such as a
    run of the plaintext baseline at the same connections a worker as static-h2.
 
+### The board's conditions on fewer cores: results (2026-12-13)
+
+Instructions a request don't grow with the workers. Cycles a request grow at 4 workers
+only, in every function alike, and less when the load generator keeps fewer CPUs busy:
+a slower core, not a contended line, so nothing here is for the server to fix. Step 3
+is what's left: the board's machine.
+
+Setup: Tiamat (Ryzen 7 5800X3D, WSL2 kernel 6.18.58.1, Ubuntu 26.04). Plod's entry at
+Plod `v0.5.20` with its goose-http package replaced by `origin/main` at `08fd186d`,
+built natively as its Dockerfile builds it (`-O3 -march=native`), `/static/` from
+HttpArena's `data/static`. The server on CPU 0, CPUs 0 and 2, or CPUs 0, 2, 4, and 6,
+one worker each, and CPUs 1, 3, 5, and 7 idle; h2load 1.69 on CPUs 8-15 with
+HttpArena's `static-h2-uris.txt`, `Accept-Encoding: br;q=1, gzip;q=0.8`, `-m 32`, 3 s
+of warm-up, then 10 s. `perf stat -a` on the server's CPUs for 5 s from 2 s into the
+run, divided by five times the run's rate. Every response was 2xx. The server doesn't
+count its loop passes; the inotify watch's `read`, once a pass, stands in for them.
+
+Two rounds, h2load with two threads a worker; each cell lists round 1, then round 2:
+
+| Workers | Connections (a worker) | Requests a second | User cycles a request | User instructions a request | Kernel cycles a request | Requests a pass |
+|---|---|---|---|---|---|---|
+| 1 | 4 (4) | 121.7, 120.4 K | 25.0, 25.2 K | 62.4, 62.9 K | 9.8, 10.1 K | 64 |
+| 2 | 8 (4) | 234.2, 231.2 K | 25.7, 25.9 K | 62.2, 62.5 K | 9.9, 10.0 K | 56 |
+| 4 | 16 (4) | 344.5, 344.6 K | 30.3, 29.3 K | 62.9, 63.0 K | 11.3, 11.2 K | 46-52 |
+| 1 | 16 (16) | 124.5, 121.5 K | 24.8, 25.2 K | 63.0, 62.7 K | 9.5, 9.8 K | 256 |
+| 2 | 32 (16) | 234.2, 239.2 K | 26.2, 25.6 K | 63.9, 63.0 K | 9.8, 9.7 K | 250 |
+| 4 | 64 (16) | 384.8, 382.7 K | 32.1, 32.2 K | 62.4, 63.7 K | 10.9, 11.1 K | 240-250 |
+
+Kernel instructions stayed at 4.7-4.9 K a request in every cell. At 4 workers and 4
+connections a worker the server wasn't saturated (349-359% of 400), so its 0.009
+context switches a request, against 0.0004 elsewhere, are its idle waits.
+
+`perf record -a` on the server's CPUs for 5 s, one run at each worker count, 16
+connections a worker, in cycles a request (samples' periods over the window's
+requests):
+
+| Where | 1 worker | 2 workers | 4 workers |
+|---|---|---|---|
+| All | 34.6 K | 35.2 K | 42.1 K |
+| libcrypto (AES-GCM) | 13.96 K | 14.11 K | 16.86 K |
+| libc (memmove, memset) | 5.07 K | 5.18 K | 5.87 K |
+| `_copy_from_iter` | 1.49 K | 1.49 K | 1.66 K |
+| `each_field` | 0.80 K | 0.79 K | 1.04 K |
+| `hpack_decode` | 0.52 K | 0.50 K | 0.76 K |
+| `serve_cached` | 0.43 K | 0.42 K | 0.54 K |
+
+No function carries the 7.5 K rise: libcrypto's 2.9 K is the largest, and AES-GCM
+touches no state another worker shares. The growth follows the busy CPUs rather than
+the workers. At 4 workers and 16 connections a worker, h2load with 4 threads instead
+of 8, two rounds alternated: 395.2 and 407.7 K requests a second, 29.2 and 28.2 K user
+cycles a request and 10.4 and 10.2 K kernel, against 385.5 and 386.6 K, 31.9 and 31.8
+K, and 10.9 and 11.1 K with 8 threads; user instructions 62.6-63.8 K in all four. One
+worker with 4 threads: 25.3 K user cycles. The guest's topology pairs CPU n with n+1,
+but WSL2's virtual CPUs aren't pinned to the host's, so with 12 of the 16 busy, the
+host likely runs some of them on two threads of a core; this isn't measured.
+
+The board's load shape, one h2load thread a worker (4 connections a thread, as its
+256 connections on 64 threads), two rounds: 1 worker 119.7 and 120.5 K requests a
+second, 24.9 and 25.0 K user cycles a request, 62.5 and 62.9 K instructions, about 32
+requests a pass; 4 workers 382.8 and 360.4 K, 28.6 and 27.5 K cycles, 63.8 and 64.4 K
+instructions, 32 and 44 a pass (the server at 336-370%). The 16 connections a thread
+case is the 4-thread run above. The generator's shape doesn't change a request's
+instructions either. Logs: WSL `~/work/scaling/logs/e1-*`, `e1p-*`, `e1c-*`, and
+`e3-*`.
+
 ## Acceptance criteria
 
 - [x] Cache files of up to 128 KB where the loop copies a response's bytes, so
@@ -179,9 +244,14 @@ contended line as one function's growth, where a slower core grows every functio
   request flat, cycles a request a third higher at 8, with the same profile at both,
   which points to Tiamat's SMT rather than contention; `perf c2c` isn't available in
   WSL2 ("CPU per request at 4 and 8 workers, 2026-12-13").
-- [ ] Whether CPU per request rises with workers, each on a physical core of its own,
-  at the board's connections a worker, and in which function ("The board's conditions
-  on fewer cores", 2026-12-13): the next session's main effort.
+- [x] Whether CPU per request rises with workers, each on a physical core of its own,
+  at the board's connections a worker, and in which function: instructions a request
+  flat at 1, 2, and 4 workers, at 4 and 16 connections a worker and with the board's
+  load shape; user cycles a request up 10-29% at 4 workers only, in every function
+  alike, and less with fewer of the load's CPUs busy, so a slower core, not contention
+  ("The board's conditions on fewer cores: results", 2026-12-13).
+- [ ] The board's machine, the one cause left: static-h2's CPU a request in its own
+  runs, against the plaintext baseline's at the same connections a worker.
 - [x] The stats: 23% of the server's cycles on static-h2 after the 128 KB limit.
   Freshness rules out stating less often than once per request (per-pass or
   per-millisecond memos), so what stayed open was how to make each stat cheaper.
