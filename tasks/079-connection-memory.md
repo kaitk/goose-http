@@ -241,6 +241,71 @@ Logs: WSL `~/work/hpack-mem/logs`.
 - Memory figures so far are one `Private_Dirty` sample 8 s in. Trace it each second
   through warm-up and close instead, which catches the opening peak and later growth.
 
+### Function alignment in Plod's build (2026-12-13)
+
+Plod's entry as its Dockerfile builds it (Plod `v0.5.20`, `server_tls.goose`, gcc
+through a wrapper adding `-O3 -march=native`), its goose-http package at `08fd186d`,
+built as is or with `-falign-functions=64` added. The flag aligns 909 of the
+binary's 919 functions to 64 bytes, against 399 without it, and adds 12 KB. Tiamat
+(Ryzen 7 5800X3D, WSL2 kernel 6.18.58.1); 4 workers on CPUs 0-3, load on CPUs 8-15
+with 8 threads, 3 s warm-up then 10 s, alternated, base first in odd rounds.
+HttpArena's load shapes: baseline (h1, `get.raw`, `post_cl.raw`, `post_chunked.raw`)
+and json (h1, its 4,096-request corpus, seed 2026, `-r 25`) with gcannon 0.16.1 at
+4,096 connections; json-tls (`json-tls-rotate.lua` on 8081) with wrk at 4,096;
+baseline-h2c and json-h2c with h2load 1.68 at 4,096, as above; static-h2 at 256.
+json-h2c had 5 rounds and the rest 3. Every response was 2xx. h3 wasn't measured:
+no h3 client reaches the server in this WSL distribution, as in "Where the memory
+goes". Requests a second in K:
+
+| Profile | Base | `-falign-functions=64` | Paired mean | 95% | Pairs |
+|---|---|---|---|---|---|
+| baseline | 433.4 | 437.6 | +4.2 (+1.0%) | -17.9 to +26.3 | +10.2, -6.0, +8.4 |
+| json | 45.7 | 47.9 | +2.2 (+4.9%) | -2.3 to +6.8 | +4.3, +1.5, +0.9 |
+| json-tls | 227.3 | 228.4 | +1.1 (+0.5%) | -8.1 to +10.3 | +5.0, +0.5, -2.3 |
+| baseline-h2c | 5,416 | 5,281 | -135 (-2.5%) | -769 to +499 | -427, +45, -23 |
+| json-h2c | 1,017.7 | 1,030.1 | +12.4 (+1.2%) | -46.6 to +71.5 | +65.4, -61.7, +20.9, +36.1, +1.4 |
+| static-h2 | 351.6 | 382.4 | +30.8 (+8.8%) | -61.1 to +122.7 | +73.2, +14.3, +5.0 |
+
+All are within the runs' spread. baseline-h2c's mean comes from a single flagged run
+(4,964 K), and static-h2's from a single base run (297 K). Their median pairs are
+-0.4% and +3.8%. `perf stat` of the server over 5 s from 3 s into each json-h2c run
+(requests in the window taken at the run's rate) gives 0.32 iTLB misses a request
+for the base and 0.27 for the flagged build, 29.7 K and 30.0 K user instructions,
+and 12.6 K and 12.3 K cycles.
+
+The HPACK change's own effect, json-h2c as above, as a 2×2: goose-http `1094bf6b`
+(before) and `08fd186d` (after), each built with and without the flag; 5 blocks of
+the 4 builds, the order rotated a step each block; `perf stat` as above:
+
+| Build | Requests a second, K | Mean | Instructions a request | Cycles | iTLB misses |
+|---|---|---|---|---|---|
+| Before | 1,041.4, 1,033.3, 1,036.7, 1,027.0, 1,042.2 | 1,036.1 | 29.70 K | 12.40 K | 0.289 |
+| After | 998.7, 1,050.7, 1,039.8, 1,033.9, 1,034.8 | 1,031.6 | 29.75 K | 12.38 K | 0.345 |
+| Before, aligned | 1,068.8, 1,059.0, 1,022.1, 1,047.6, 1,054.1 | 1,050.3 | 29.52 K | 12.13 K | 0.292 |
+| After, aligned | 1,059.5, 1,044.7, 1,055.8, 1,066.3, 1,051.0 | 1,055.4 | 29.71 K | 12.04 K | 0.273 |
+
+The change's effect is -4.6 K (-0.4%, 95% -33.3 to +24.1; pairs -42.8, +17.4, +3.1,
++6.9, -7.4) without the flag and +5.1 K (+0.5%, 95% -20.2 to +30.3) with it. The
+difference between the two is -9.7 K (95% -42.2 to +22.9). The flag adds +14.2 K
+before the change (95% -7.1 to +35.5) and +23.9 K after it (95% -6.9 to +54.6).
+
+The 4.9% loss didn't recur, and these builds place code as the earlier ones did.
+Each has the same function addresses as its counterpart in `~/work/hpack-mem`, and
+their disassemblies differ in one line once constants are stripped: only the
+package's path differs. `plod_field_json` moves 3.3 KB with the change (`0x361e0` to
+`0x36ee0`, 624 bytes, across a 4 KB page boundary after the change), and
+`gs_fmt_u64` stays at `0x8850`. Aligned, they sit at `0x371c0` and `0x37f80`, and at
+`0x8880`. The `http_hpack_*` functions move by up to 66 KB, as the change rewrote
+them. So the earlier loss came from that session's runs of those binaries, not from
+where the compiler placed the code, which corrects "HPACK tables in runs that grow".
+Running the earlier session's binary files again would tell whether something tied
+to the files, such as their physical pages, carried it.
+
+Plod's build keeps its flags. The flag cost nothing on any profile, but gained
+nothing beyond the runs' spread either, and the loss it was to guard against isn't
+there without it. `-falign-functions=32` wasn't tried, since 64 didn't mix.
+Logs: WSL `~/work/align/logs`.
+
 ## Acceptance criteria
 
 - [x] Memory per idle and per busy connection, by loop and protocol (h1, h1 over TLS,
@@ -256,8 +321,11 @@ Logs: WSL `~/work/hpack-mem/logs`.
   in RSS at 1,024 and 4,096 connections and in requests a second: the HPACK tables
   done ("HPACK tables in runs that grow", 2026-12-13); `H3Conn`'s three 512-entry
   stream lists (about 6.1 KB) and OpenSSL's 3.1 KB a TLS connection (goose-tls) left
-- [ ] json-h2c's 4.9% after the HPACK change explained or recovered: Plod's entry
+- [x] json-h2c's 4.9% after the HPACK change explained or recovered: Plod's entry
   built with a function-alignment flag, measured across its h1, h2, and h3 profiles
-  against the build without it
+  against the build without it: the loss didn't recur with the same code placement
+  (the change -0.4%, 95% -3.2% to +2.3%, over 5 blocks), and `-falign-functions=64`
+  stayed within the spread on six h1 and h2 profiles, so Plod keeps its flags; h3
+  had no client ("Function alignment in Plod's build", 2026-12-13)
 - [ ] Each item "Left, from the 2026-12-13 review" measured, with a per-second memory
   trace through close, and then done or recorded as not worth its cost
