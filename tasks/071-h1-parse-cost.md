@@ -1,7 +1,9 @@
-# 071: HTTP/1.1's parse cost per request
+# 071: HTTP/1.1's cost per request
 
 Status: in-progress (asked for 2026-12-10). The memo is on `main` (2026-12-11), with
-HttpArena's before and after runs pending.
+HttpArena's before and after runs pending. Widened 2026-12-13 to the whole HTTP/1.1
+request on io_uring, one worker: the next session's main effort (see "A core's rate,
+2026-12-13").
 
 Pending: HttpArena's baseline, pipelined, limited-conn, and json-tls profiles, before
 and after the memo, on the desktop in a later run. A cost there reverts the memo on
@@ -19,6 +21,31 @@ parsing where a miss still matters, then the response's status line joined with
 - [x] Word-at-a-time parsing tried, or why not recorded
 - [ ] The joined status line tried, or why not recorded
 - [ ] HttpArena's baseline, pipelined, limited-conn, and json-tls before and after
+- [ ] One worker on one core of the desktop, F `/id`, 64 and 256 connections, four
+  alternated rounds against the fastest other server of `docs/benchmarks.md`'s
+  comparison: is a core's rate behind?
+- [ ] If it is, a profile of one request on io_uring split into parse, the response
+  writer, the ring's enters, and the kernel's send, and the largest share cut, or why
+  it stays recorded here
+
+## A core's rate, 2026-12-13
+
+On Enkidu (Ryzen 7 PRO 6850U, WSL2 kernel 6.18.58.1), one worker on CPU 2 and wrk with
+4 threads on CPUs 4-11, 2026-12-12: goose-http's bare REST server (`goose-uring-bare`,
+no router) served F `/id` at 71.0-71.5 K requests a second, 13.7-13.9 µs mean latency,
+and Plod on it the same, so Plod's router costs nothing there. Another server served
+noticeably more per core in its best runs but swung widely between runs of one binary,
+so the laptop can't say whether the gap is real. In October on the desktop with four
+workers, the two were within about 10% (`docs/benchmarks.md`, "Against other
+frameworks").
+
+Ruled out on the laptop: extra CPU or threads (both servers ran wholly on CPU 2), ring
+setup (both use `SINGLE_ISSUER` and `DEFER_TASKRUN`), and the ring's provided buffers
+(1,024 instead of 64 served the same at 64 and 256 connections).
+
+The desktop check above decides it. If the gap holds, it lies in goose-http's HTTP/1.1
+path on io_uring, not in Plod; task 062's extra instructions on io_uring fold into the
+same profile.
 
 ## The field block memo (2026-12-10)
 

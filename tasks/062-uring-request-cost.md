@@ -18,6 +18,9 @@ Linux"). Two alternatives counted worse under valgrind: `flush` given a ROOM of
 goose-rest on io_uring shows the same kind of change: +6 to +14 on its rows, and
 about +20 on its bare tier F server, where gcc stopped inlining `answer` into `pump`.
 
+Task 071's one-worker profile of a request on io_uring (2026-12-13) covers the same
+path: do this task's count with it.
+
 ## Acceptance criteria
 
 - [ ] `7590b1ff`'s saving counted on Linux with one compiler on both sides
