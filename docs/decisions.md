@@ -1873,7 +1873,7 @@ run or less, so each byte added moves at most once on average, as with the fixed
 buffer. The table's owner gives the run back with `hpack_free`, which `h2_release`
 calls. The fixed tables were 18 KB of every h2 connection's 20.6 KB, though a
 connection's tables held a few hundred bytes. `H2Conn` is now 2.8 KB, and an idle h2c
-connection 3.7 KB
+connection 3.7 KB, from 20.5 KB against `1094bf6b`, this step alone
 ([task 079](../tasks/079-connection-memory.md#hpack-tables-in-runs-that-grow-2026-12-13)).
 
 The pool belongs to `http.hpack`, so `hpack_decode` and `hpack_encode` keep their

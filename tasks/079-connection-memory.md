@@ -198,7 +198,10 @@ request answered 2xx. Requests a second in K:
 
 baseline-h2c's paired mean is -18 K (-0.3%; pairs -206, +133, -48, +21, +7 K) and
 static-h2's -2.6 K (-0.7%; +3.0, -8.1, -1.0, -8.3, +1.5 K), within the runs' spread.
-Memory falls 68% on baseline-h2c, 56% on json-h2c, and 13% on static-h2.
+For the HPACK step alone, against `1094bf6b` with 4 workers, memory falls 68% on
+baseline-h2c and 56% on json-h2c at 4,096 connections, and 13% on static-h2 at 256.
+Against `a921f2fc`, before both runs, the midpoints of separate experiments ("The run
+restarts as the table changes") give about 78% and 63%, an unpaired estimate.
 
 json-h2c's rate fell. 6 more rounds, the change first in odd rounds, gave base 1,069.0,
 1,058.3, 1,064.4, 1,055.7, 1,047.1, 1,066.9 K against 1,005.5, 999.3, 991.3, 995.8,
@@ -220,6 +223,24 @@ profiles is the next item below.
 
 Logs: WSL `~/work/hpack-mem/logs`.
 
+### Left, from the 2026-12-13 review
+
+- Runs keep their capacity after their contents go, until close: a replay run up to
+  11,072 bytes once its heads and requests are dropped, and the two HPACK tables' runs
+  up to 17,920 bytes once evicted or emptied. Before deciding whether to shrink them,
+  measure a diverse phase and then a quiet one on the same connections; don't shrink
+  on every `Date` change, which would allocate once a second.
+- A gathered h2 request (`rq`, `h2.goose:283-296`) and its trailers live until the
+  stream ends, though a stream that waits for an async answer or flow credit has
+  read them for the last time. Free them after their last use, checking the stream
+  ID first, since the call that uses them can close the stream.
+- `H2Conn`'s largest fixed fields left are its 256-index stream list (1,024 bytes,
+  whatever the configured limit) and the older replay's metadata (352 bytes).
+- The loop slots (`RingConn`, `EpollConn`) embed an HTTP/1 exchange beside the h2
+  index. Measure them with the real handler state type before splitting them.
+- Memory figures so far are one `Private_Dirty` sample 8 s in. Trace it each second
+  through warm-up and close instead, which catches the opening peak and later growth.
+
 ## Acceptance criteria
 
 - [x] Memory per idle and per busy connection, by loop and protocol (h1, h1 over TLS,
@@ -238,3 +259,5 @@ Logs: WSL `~/work/hpack-mem/logs`.
 - [ ] json-h2c's 4.9% after the HPACK change explained or recovered: Plod's entry
   built with a function-alignment flag, measured across its h1, h2, and h3 profiles
   against the build without it
+- [ ] Each item "Left, from the 2026-12-13 review" measured, with a per-second memory
+  trace through close, and then done or recorded as not worth its cost
