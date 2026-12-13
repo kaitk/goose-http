@@ -105,6 +105,46 @@ the change, 4 workers on CPUs 0-3, h2load 1.68 on CPUs 8-15 with 8 threads:
 
 Logs: WSL `~/work/memory/logs`.
 
+### The run restarts as the table changes (2026-12-13)
+
+As `3487ad3b` left it, a change in the HPACK encoder's table dropped the kept heads
+(`h2_head` set `older_count` to 0) but not the slot the next one goes to
+(`older_next`), and a change in the decoder's table did the same to the kept requests
+(`before_count`, `before_next`). Every response carries `Date`, which changes the
+encoder's table once a second, so the next slot walked on and the run grew to its cap
+of 23 heads, though a connection kept about 6. Both now restart at slot 0 too.
+`test/h2/head_replay.goose` and `test/h2/driver.goose` keep heads and requests across
+six table changes: the runs hold 2 slots, against 16 and 7 before.
+
+Plod's entry, as above, its goose-http package at `842cf996` (base, the parent) or at
+the change, 4 workers on CPUs 0-3 of Tiamat (Ryzen 7 5800X3D, WSL2 kernel
+6.18.58.1); h2load 1.68 on CPUs 8-15, 8 threads, 4,096 connections, 3 s warm-up then
+10 s, `Private_Dirty` 8 s in; baseline-h2c (`/baseline2?a=1&b=1`, `-p h2c -m 100`)
+and json-h2c (`-i json-h2c-uris.txt -p h2c -m 32`); 5 rounds alternated, base first
+in odd rounds. Every request answered 2xx. Requests a second in K, memory in MB:
+
+| Round | baseline-h2c base | change | json-h2c base | change |
+|---|---|---|---|---|
+| 1 | 5,219 | 5,456 | 1,053.8 | 1,046.7 |
+| 2 | 5,396 | 5,388 | 1,060.8 | 1,021.0 |
+| 3 | 5,467 | 5,449 | 1,065.5 | 1,060.3 |
+| 4 | 5,450 | 5,442 | 1,008.0 | 1,051.8 |
+| 5 | 5,448 | 5,375 | 1,046.7 | 1,062.4 |
+| Memory | 98.5-99.6 | 98.5-99.8 | 158.2-160.3 | 119.7-121.4 |
+
+baseline-h2c's paired mean is +26 K (+0.5%; pairs +237, -8, -18, -8, -73 K), and
+json-h2c's +1.5 K (+0.1%; -7.1, -39.7, -5.2, +43.8, +15.7 K): both within the runs'
+spread. json-h2c's memory falls 38 MB, 24%; baseline-h2c's, whose heads don't vary,
+holds.
+
+For context, the same A/B of `3487ad3b` against its parent `a921f2fc` showed no cost
+in requests a second either: baseline-h2c's paired mean +82 K (+1.6%; pairs +235,
++255, -68, -16, +3 K), json-h2c's +13 K (+1.3%; +16, +17, +7, +39, -12 K), all 2xx.
+baseline-h2c's memory fell from 143.5-145.4 MB to 99.0-100.4 MB, but json-h2c's
+rose from 143.2-144.8 MB to 158.7-162.3 MB, for the walk this fixes.
+
+Logs: WSL `~/work/replay-reset/logs`.
+
 ## Acceptance criteria
 
 - [x] Memory per idle and per busy connection, by loop and protocol (h1, h1 over TLS,
