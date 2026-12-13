@@ -79,6 +79,7 @@ goose-rest's first benchmark run on the desktop. The HTTP changes it needs are o
 | 070: Goose `v2026.6` | Migrated, with OS random bytes for WebSocket masks and QUIC CIDs; passes on macOS and arm64 Linux, and Linux x86-64 and Windows runs remain. |
 | 071: HTTP/1.1's cost per request | Next session's main effort: a core's rate on one worker on the desktop, then a profile of the io_uring request path. The memo's HttpArena runs remain, and the joined status line waits for a decision. |
 | 078: moving connections | Backlog: a design study ending in a decision to keep thread-per-core or migrate connections under uneven load. |
+| 079: memory per connection | Measure what each connection and worker holds, and pack it with Goose's variable-class layouts, `H2Conn`'s replay first. |
 
 Tasks 013 and 018 have completed acceptance criteria and are archived with the other
 completed work. Compression subtasks stay with their open parent. Completed platform
