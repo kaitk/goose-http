@@ -454,6 +454,7 @@ fn h2_head(h: H2Conn&, spill: u8[>..]&, fb: u8[>..]&, text: u8[:], trailers: boo
     }
     if !valid {
         h.older_count = 0;
+        h.older_next = 0;
     } else if n > 0 {
         let k = h.older_next;
         h.older_next = if k + 1 == H2_KEPT_OLDER { 0 } else { k + 1 };
@@ -1071,6 +1072,7 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
            method.len + target.len + bfields.len <= H2_REPLAY_HEAD {
             if changes != h.seen_changes {
                 h.before_count = 0;
+                h.before_next = 0;
             } else if h.seen_block.len > 0 {
                 let j = h.before_next;
                 h.before_next = if j + 1 == H2_OLDER { 0 } else { j + 1 };

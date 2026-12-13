@@ -71,3 +71,28 @@ C, the fourth: reused, 9 bytes, :status=200 content-type=text/plain content-leng
 X, a new entry: encoded, 15 bytes, :status=200 x-new=1 content-length=0
 C, the fourth: encoded, 9 bytes, :status=200 content-type=text/plain content-length=103
 C, the fourth again: reused, 9 bytes, :status=200 content-type=text/plain content-length=103
+Y, a new entry: encoded, 42 bytes, :status=200 x-new=2 content-length=0
+C, in turn: encoded, 17 bytes, :status=200 content-type=text/plain content-length=100
+C, in turn: encoded, 9 bytes, :status=200 content-type=text/plain content-length=101
+C, in turn: encoded, 9 bytes, :status=200 content-type=text/plain content-length=102
+Y, a new entry: encoded, 11 bytes, :status=200 x-new=3 content-length=0
+C, in turn: encoded, 9 bytes, :status=200 content-type=text/plain content-length=100
+C, in turn: encoded, 9 bytes, :status=200 content-type=text/plain content-length=101
+C, in turn: encoded, 9 bytes, :status=200 content-type=text/plain content-length=102
+Y, a new entry: encoded, 10 bytes, :status=200 x-new=4 content-length=0
+C, in turn: encoded, 9 bytes, :status=200 content-type=text/plain content-length=100
+C, in turn: encoded, 9 bytes, :status=200 content-type=text/plain content-length=101
+C, in turn: encoded, 9 bytes, :status=200 content-type=text/plain content-length=102
+Y, a new entry: encoded, 10 bytes, :status=200 x-new=5 content-length=0
+C, in turn: encoded, 9 bytes, :status=200 content-type=text/plain content-length=100
+C, in turn: encoded, 9 bytes, :status=200 content-type=text/plain content-length=101
+C, in turn: encoded, 9 bytes, :status=200 content-type=text/plain content-length=102
+Y, a new entry: encoded, 10 bytes, :status=200 x-new=6 content-length=0
+C, in turn: encoded, 9 bytes, :status=200 content-type=text/plain content-length=100
+C, in turn: encoded, 9 bytes, :status=200 content-type=text/plain content-length=101
+C, in turn: encoded, 9 bytes, :status=200 content-type=text/plain content-length=102
+Y, a new entry: encoded, 10 bytes, :status=200 x-new=7 content-length=0
+C, in turn: encoded, 9 bytes, :status=200 content-type=text/plain content-length=100
+C, in turn: encoded, 9 bytes, :status=200 content-type=text/plain content-length=101
+C, in turn: encoded, 9 bytes, :status=200 content-type=text/plain content-length=102
+older heads: 2 kept, a run of 2 slots

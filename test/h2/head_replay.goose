@@ -93,6 +93,21 @@ fn main() {
     step("X, a new entry", X);
     step("C, the fourth", C(3));
     step("C, the fourth again", C(3));
+
+    // A new connection whose table changes between the heads it keeps, as
+    // Date's value does once a second: each change drops the kept heads, and
+    // the next starts the run again, which stays the size of what is kept.
+    spill.free_slice(h.older);
+    h = http::h2_conn(cfg, 0);
+    fresh = http::hpack_table();
+    dec = http::hpack_table();
+    for round in 6 {
+        var Y: u8[>..] = [];
+        format(Y, "HTTP/1.1 200 OK\r\nX-New: ", round + 2, "\r\nContent-Length: 0\r\n", check::COMMON, "\r\n");
+        step("Y, a new entry", Y);
+        for i in 3 { step("C, in turn", C(i)); }
+    }
+    print("older heads: ", h.older_count, " kept, a run of ", h.older.len / http::H2_OLDER_HEAD_SLOT, " slots");
 }
 
 // A head of a body of 100 + i bytes.

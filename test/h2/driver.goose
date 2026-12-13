@@ -380,6 +380,30 @@ fn repeats() {
         request(input, 2 * i + 1, "GET", path, if turns[i] == 0 { "user-agent: u" } else { "user-agent: t" }, true);
         feed(input);
     }
+
+    // A new user-agent changes the table between requests taken in turn: each
+    // change drops the kept requests, and the next starts the run again, which
+    // stays the size of what is kept.
+    print("requests taken in turn, the table changing between them:");
+    session(http::Config { .. });
+    input.clear();
+    opening(input, http::H2Settings { .. });
+    feed(input);
+    var id = 1;
+    for round in 6 {
+        for i in 4 {
+            var path: u8[>..] = [];
+            format(path, "/seen?", i);
+            var agent: u8[>..] = [];
+            if i == 0 { format(agent, "user-agent: r", round); } else { agent.append("user-agent: t"); }
+            input.clear();
+            request(input, id, "GET", path, agent, true);
+            feed(input);
+            id += 2;
+        }
+    }
+    let c = conns[h];
+    print("  older requests: ", c.before_count, " kept, a run of ", c.before.len / http::H2_BEFORE_SLOT, " slots");
     path_how = http::HPACK_INDEX;
 }
 
