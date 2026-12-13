@@ -36,7 +36,7 @@ fn best<F>(name: const u8[:], unit: const u8[:], per: i64) {
     print(line);
 }
 
-// Empties t, as a new connection's table is, without writing its 9 KB.
+// Empties t, as a new connection's table is, keeping its run.
 fn fresh(t: http::HpackTable&) {
     http::hpack_resize(t, 0);
     http::hpack_resize(t, http::HPACK_TABLE_SIZE);

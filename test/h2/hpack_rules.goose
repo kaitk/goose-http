@@ -99,7 +99,8 @@ fn refusals() {
 // length, through an encoder and a decoder, each checked after each block
 // against a model of the table: every entry added, as "name=value", oldest
 // first, and the first one the table still holds. The entries' bytes move to
-// the front many times over.
+// the front many times over, and the later fields' short values fill the
+// table with up to its 128 entries.
 fn churn() {
     var enc = http::hpack_table();
     var dec = http::hpack_table();
@@ -117,31 +118,36 @@ fn churn() {
 
     var r = rng { 11 };
     var named = 0;
+    var most = 0;
     for k in 3000 {
         var name: u8[>..] = [];
         format(name, "x-", r.rand_int(9));
         var value: u8[>..] = [];
-        let len = if k % 97 == 0 { 4100 } else { r.rand_int(300) };
+        let len = if k >= 2000 { r.rand_int(4) } else if k % 97 == 0 { 4100 } else { r.rand_int(300) };
         for j in len { value.push(('a' + r.rand_int(26)) as u8); }
         let whole, idx = http::hpack_find(enc, name, value);
         if idx > http::HPACK_STATIC_COUNT { named++; }
         var out: u8[>..] = [];
         http::hpack_begin(enc, out);
         http::hpack_encode(enc, out, name, value);
-        model.push(str(name, "=", value));
-        size += name.len + value.len + 32;
-        while size > 4096 && first < model.len {
-            size -= model[first].len - 1 + 32;
-            first++;
+        // A field the table holds whole goes as its index, and adds nothing.
+        if whole == 0 {
+            model.push(str(name, "=", value));
+            size += name.len + value.len + 32;
+            while size > 4096 && first < model.len {
+                size -= model[first].len - 1 + 32;
+                first++;
+            }
         }
         same_table(enc);
+        most = max(most, enc.count);
         var got: u8[>..] = [];
         var scratch: u8[>..] = [];
         assert(http::hpack_decode(dec, out, scratch) { n, v => format(got, n, "=", v); });
         check::same(got, str(name, "=", value));
         same_table(dec);
     }
-    assert(named > 1000);
+    assert(named > 1000 && most > 100);
     print("churn: 3000 fields agree with the model in encoder and decoder, ",
           "most named from the dynamic table");
 }

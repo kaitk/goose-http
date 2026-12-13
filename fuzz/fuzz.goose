@@ -112,6 +112,11 @@ export fn fuzz_hpack(data: const u8[:]) -> i64 {
     var t = http::hpack_table(limit);
     var enc = http::hpack_table(limit);
     var dec = http::hpack_table(limit);
+    defer {
+        http::hpack_free(t);
+        http::hpack_free(enc);
+        http::hpack_free(dec);
+    }
     var scratch: u8[>..] = [];
     // The block's names and values, one after another, and where each ends.
     var bytes: u8[>..] = [];

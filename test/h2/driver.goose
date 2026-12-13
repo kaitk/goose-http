@@ -188,6 +188,8 @@ fn session(c: http::Config) {
     rbuf.clear();
     rbuf.resize(cfg.max_head, 0);
     rlen = 0;
+    http::hpack_free(cenc);
+    http::hpack_free(cdec);
     cenc = http::hpack_table();
     cdec = http::hpack_table();
     pending.clear();

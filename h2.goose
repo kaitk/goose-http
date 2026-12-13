@@ -244,6 +244,8 @@ fn h2_release<S, H>(h: H2Conn&, streams: H2Stream<S>[>..]&, spill: u8[>..]&, tim
     h.fb = h.fb[..0];
     h.older = h.older[..0];
     h.before = h.before[..0];
+    hpack_free(h.dec);
+    hpack_free(h.enc);
 }
 
 // Grows run, a run of spill in slots of size bytes, to hold slot k, at most

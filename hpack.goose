@@ -8,27 +8,36 @@
 //   import http.hpack;
 //
 // One HpackTable per direction of a connection: the decoder's, which the
-// peer's encoder fills, and the encoder's, which this side's fills.
+// peer's encoder fills, and the encoder's, which this side's fills. A table
+// that took entries holds a run of its thread's hpack_runs, which
+// hpack_free gives back.
 //
 //   var scratch: u8[>..] = [];
 //   let ok = http::hpack_decode(dec, fb, scratch) { name, value => ... };
 //   http::hpack_begin(enc, out);
 //   http::hpack_encode(enc, out, ":status", "200");
+//   http::hpack_free(dec);
 namespace http;
 
 import std;
 
 // The most a table holds (§4.1): SETTINGS_HEADER_TABLE_SIZE's initial value,
-// and the most this side advertises or takes from a peer, so a table is a
-// flat value of fixed size, 9 KB.
+// and the most this side advertises or takes from a peer.
 let HPACK_TABLE_SIZE = 4096;
 // What each entry adds to its name and value (§4.1), and so the most entries
 // a table of HPACK_TABLE_SIZE holds.
 let HPACK_ENTRY_OVERHEAD = 32;
 let HPACK_MAX_ENTRIES = 128;
-// The entries' bytes take twice the table's size, so that the live ones move
-// to the front at most once per HPACK_TABLE_SIZE bytes added.
+// The most the entries' bytes take: twice what they hold, so that the live
+// ones move to the front at most once per as many bytes added.
 let HPACK_TABLE_BYTES = 8192;
+// A table's first run: room for 8 entries and 256 bytes of names and values,
+// which a client's request fields and a server's response fields take.
+let HPACK_FIRST_ENTRIES = 8;
+let HPACK_FIRST_BYTES = 256;
+// An entry in a run: where its name starts in the bytes, and the name's and
+// the value's lengths, each a u16, low byte first.
+let HPACK_ENTRY_SIZE = 6;
 let HPACK_STATIC_COUNT = 61;
 // The largest integer a block may carry (§5.1 sets none). A length or an
 // index beyond it can't fit in a frame anyway.
@@ -42,10 +51,10 @@ let HPACK_INDEX = 0;
 let HPACK_NO_INDEX = 1;
 let HPACK_NEVER_INDEX = 2;
 
-struct HpackEntry { at: u16, name: u16, value: u16 }
-
-// A dynamic table (§2.3.2, §4). Entries' bytes lie in data in the order they
-// were added, the oldest at start; ents is a ring of them, the oldest at first.
+// A dynamic table (§2.3.2, §4), in run: a ring of ents entries, the oldest
+// at first, then bytes bytes of their names and values in the order they
+// were added, the oldest at start. The run grows by doubling as the entries
+// need, so a table pays for what it holds.
 struct HpackTable {
     // The table's maximum size (§4.2), which a size update sets, and the most
     // an update may set: SETTINGS_HEADER_TABLE_SIZE, this side's for a
@@ -65,9 +74,13 @@ struct HpackTable {
     count: i64 = 0,
     start: i64 = 0,
     end: i64 = 0,
-    ents: HpackEntry[HPACK_MAX_ENTRIES],
-    data: u8[HPACK_TABLE_BYTES],
+    ents: i64 = 0,
+    bytes: i64 = 0,
+    run: u8[:],
 }
+
+// The runs of this thread's tables.
+reusable[] var hpack_runs: u8[>..] = [];
 
 struct HpackStatic { name: const u8[:], value: const u8[:] }
 
@@ -146,24 +159,47 @@ fn hpack_table(limit: i64 = HPACK_TABLE_SIZE) -> HpackTable {
 // The name and value of dynamic entry i, from 1, the newest (§2.3.3). They
 // point into t, and stay only until t next changes.
 fn hpack_entry(t: const HpackTable&, i: i64) -> const u8[:], const u8[:] {
-    let e = t.ents[(t.first + t.count - i) % HPACK_MAX_ENTRIES];
-    let at: i64 = e.at;
-    let mid = at + e.name;
-    return t.data[at..mid], t.data[mid..mid + e.value];
+    let e = (t.first + t.count - i) % t.ents * HPACK_ENTRY_SIZE;
+    let at = t.ents * HPACK_ENTRY_SIZE + hpack_u16(t.run, e);
+    let mid = at + hpack_u16(t.run, e + 2);
+    return t.run[at..mid], t.run[mid..mid + hpack_u16(t.run, e + 4)];
+}
+
+inline fn hpack_u16(run: const u8[:], at: i64) -> i64 {
+    return run[at] | ((run[at + 1] as i64) << 8);
+}
+
+inline fn hpack_set_u16(run: u8[:], at: i64, v: i64) {
+    run[at] = (v & 0xff) as! u8;
+    run[at + 1] = (v >> 8) as! u8;
 }
 
 // Drops the oldest entry.
 fn hpack_evict(t: HpackTable&) {
-    let e = t.ents[t.first];
-    t.size -= HPACK_ENTRY_OVERHEAD + e.name + e.value;
-    t.first = (t.first + 1) % HPACK_MAX_ENTRIES;
+    let e = t.first * HPACK_ENTRY_SIZE;
+    t.size -= HPACK_ENTRY_OVERHEAD + hpack_u16(t.run, e + 2) + hpack_u16(t.run, e + 4);
+    t.first = (t.first + 1) % t.ents;
     t.count--;
     if t.count == 0 {
         t.start = 0;
         t.end = 0;
     } else {
-        t.start = t.ents[t.first].at;
+        t.start = hpack_u16(t.run, t.first * HPACK_ENTRY_SIZE);
     }
+}
+
+// Gives t's run back to hpack_runs, which empties t, as its connection ends.
+fn hpack_free(t: HpackTable&) {
+    if t.run.len > 0 { hpack_runs.free_slice(t.run); }
+    t.run = t.run[..0];
+    t.changes++;
+    t.ents = 0;
+    t.bytes = 0;
+    t.first = 0;
+    t.count = 0;
+    t.size = 0;
+    t.start = 0;
+    t.end = 0;
 }
 
 // Sets the table's maximum size, evicting the oldest entries that no longer
@@ -197,24 +233,58 @@ fn hpack_put(t: HpackTable&, name: const u8[:], value: const u8[:]) {
     }
     while t.size + need > t.max { hpack_evict(t); }
     let bytes = name.len + value.len;
-    if t.end + bytes > HPACK_TABLE_BYTES {
-        let live = t.end - t.start;
-        t.data[0..live].move_from(t.data[t.start..t.end]);
-        for k in t.count {
-            let j = (t.first + k) % HPACK_MAX_ENTRIES;
-            t.ents[j].at = (t.ents[j].at - t.start) as u16;
-        }
-        t.start = 0;
-        t.end = live;
-    }
+    if t.count == t.ents || t.end + bytes > t.bytes { hpack_room(t, bytes); }
     let at = t.end;
-    t.data[at..at + name.len].move_from(name);
-    t.data[at + name.len..at + bytes].move_from(value);
+    let d = t.ents * HPACK_ENTRY_SIZE + at;
+    t.run[d..d + name.len].move_from(name);
+    t.run[d + name.len..d + bytes].move_from(value);
     t.end = at + bytes;
-    t.ents[(t.first + t.count) % HPACK_MAX_ENTRIES] =
-        HpackEntry { at: at as u16, name: name.len as u16, value: value.len as u16 };
+    let e = (t.first + t.count) % t.ents * HPACK_ENTRY_SIZE;
+    hpack_set_u16(t.run, e, at);
+    hpack_set_u16(t.run, e + 2, name.len);
+    hpack_set_u16(t.run, e + 4, value.len);
     t.count++;
     t.size += need;
+}
+
+// Makes room for one more entry of bytes: moves the live entries' bytes to
+// the front where that leaves them half the bytes or less, so they move at
+// most once per as many bytes added; else, or where the entries are full,
+// moves them to a run of hpack_runs with twice the bytes or entries.
+fn hpack_room(t: HpackTable&, bytes: i64) {
+    let live = t.end - t.start;
+    var nb = t.bytes;
+    if t.end + bytes > nb && 2 * (live + bytes) > nb {
+        nb = clamp(max(2 * nb, 2 * (live + bytes)), HPACK_FIRST_BYTES, HPACK_TABLE_BYTES);
+    }
+    let ne = if t.count == t.ents { clamp(2 * t.ents, HPACK_FIRST_ENTRIES, HPACK_MAX_ENTRIES) } else { t.ents };
+    let d = t.ents * HPACK_ENTRY_SIZE;
+    if nb == t.bytes && ne == t.ents {
+        t.run[d..d + live].move_from(t.run[d + t.start..d + t.end]);
+        for k in t.count {
+            let e = (t.first + k) % t.ents * HPACK_ENTRY_SIZE;
+            hpack_set_u16(t.run, e, hpack_u16(t.run, e) - t.start);
+        }
+    } else {
+        // The new run is taken before the old one goes back, which it could
+        // otherwise overlap.
+        var run = hpack_runs.alloc_slice(ne * HPACK_ENTRY_SIZE + nb);
+        let nd = ne * HPACK_ENTRY_SIZE;
+        run[nd..nd + live].move_from(t.run[d + t.start..d + t.end]);
+        for k in t.count {
+            let e = (t.first + k) % t.ents * HPACK_ENTRY_SIZE;
+            let f = k * HPACK_ENTRY_SIZE;
+            hpack_set_u16(run, f, hpack_u16(t.run, e) - t.start);
+            run[f + 2..f + HPACK_ENTRY_SIZE].move_from(t.run[e + 2..e + HPACK_ENTRY_SIZE]);
+        }
+        if t.run.len > 0 { hpack_runs.free_slice(t.run); }
+        t.run = run;
+        t.ents = ne;
+        t.bytes = nb;
+        t.first = 0;
+    }
+    t.start = 0;
+    t.end = live;
 }
 
 // Appends value as an integer with an n-bit prefix (§5.1), the bits above
@@ -497,8 +567,8 @@ fn hpack_find(t: const HpackTable&, name: const u8[:], value: const u8[:]) -> i6
         }
     }
     for i in 1..t.count + 1 {
-        let e = t.ents[(t.first + t.count - i) % HPACK_MAX_ENTRIES];
-        guard e.name == name.len else { continue; }
+        let e = (t.first + t.count - i) % t.ents * HPACK_ENTRY_SIZE;
+        guard hpack_u16(t.run, e + 2) == name.len else { continue; }
         let n, v = hpack_entry(t, i);
         if n == name {
             if v == value { return HPACK_STATIC_COUNT + i, named; }
