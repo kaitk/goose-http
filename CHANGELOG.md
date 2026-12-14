@@ -2,6 +2,22 @@
 
 What each tag adds. Each release names the Goose compiler it was built and tested with.
 
+## v0.6.7 (2026-12-14)
+
+Less memory per worker where Linux's transparent huge pages are `always`. Goose
+`v2026.6`, goose-hash `v0.0.6`, goose-tls `v0.0.9`, and goose-compress `v0.1.6`. No
+breaking changes.
+
+Changed:
+
+- A worker's mailbox keeps transparent huge pages out of its key table, 8 MB sized for
+  `max_conns` of 65,536, of which only the pages of the keys in use should count. With
+  huge pages `always`, the first key took 2 MB, and h2 streams' keys 2 MB more each in
+  another part of the table. In Plod's HttpArena entry with 64 workers, idle memory
+  falls from about 150 MB to 70 MB, and its peak at 4,096 h2c connections from 129 to
+  175 MB to 101 to 104 MB, what it holds with huge pages at `madvise`, with requests a
+  second within the runs' spread. Under `madvise` nothing changes.
+
 ## v0.6.6 (2026-12-13)
 
 Less memory per h2 connection, and more kept heads for static files. Goose `v2026.6`,
