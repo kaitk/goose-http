@@ -165,9 +165,12 @@ call's result to a reference parameter.
   ([WebSocket](#websocket))
   ([decision](decisions.md#a-gathered-body-is-promised-its-bytes-as-they-arrive)).
 - `http::peer(out)`: the connection's address and port. `http::client(req, out,
-  trusted)`: the client a trusted proxy forwarded for, from `Forwarded` or
-  `X-Forwarded-For`, with `trusted` from `http::network("10.0.0.0/8")`.
-  `http::format_address(text, a)` writes one.
+  trusted, field)`: the client a trusted proxy forwarded for, with `trusted` from
+  `http::network("10.0.0.0/8")`, and `field` the one the proxy writes,
+  `X-Forwarded-For` by default. Behind a proxy that writes `Forwarded`, pass
+  `"Forwarded"`. Only that field is read: a proxy passes on the other as the client
+  sent it ([decision](decisions.md#the-program-names-the-field-its-proxy-writes)).
+  `http::format_address(text, a)` writes an address.
 
 ### Conditional requests and ranges
 
@@ -199,8 +202,8 @@ that answers in its own shape
 - `http::parse(buf, max_head, max_body, max_line, max_fields)`: the request head at
   the start of `buf`, and 200, `INCOMPLETE`, or the status to refuse it with, as for a
   head a program kept and reads again.
-- `http::forwarded_client(req, peer, trusted)`: `client` for a peer the program
-  already has.
+- `http::forwarded_client(req, peer, trusted, field)`: `client` for a peer the program
+  already has, with the same default `field`.
 - `out.minor == http::H2_MINOR` on an HTTP/2 stream, where `upgrade` answers 501.
   `http::switched(out)`: switches the stream to an upgraded protocol's bytes, once a
   101's head the program wrote itself is whole.

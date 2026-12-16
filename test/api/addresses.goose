@@ -89,15 +89,15 @@ fn test_addresses() {
 }
 
 // The client of a request with fields from peer, trusting loopback and
-// 10.0.0.0/8.
-fn client_is(fields: const u8[:], peer: const u8[:], want: const u8[:]) {
+// 10.0.0.0/8, whose proxy writes field.
+fn client_is(fields: const u8[:], peer: const u8[:], want: const u8[:], field: const u8[:] = "X-Forwarded-For") {
     var buf: u8[>..] = [];
     let req = check::request("POST", fields, buf);
     let p, ok = http::address(peer);
     let lo, ok1 = http::network("127.0.0.0/8");
     let ten, ok2 = http::network("10.0.0.0/8");
     assert(ok && ok1 && ok2);
-    let c = http::forwarded_client(req, p, [lo, ten]);
+    let c = http::forwarded_client(req, p, [lo, ten], field);
     var out: u8[>..] = [];
     http::format_address(out, c);
     check::same(out, want);
@@ -126,19 +126,25 @@ fn test_forwarded() {
     client_is("X-Forwarded-For: 203.0.113.5:99999\r\n", "127.0.0.1", "127.0.0.1");
     client_is("X-Forwarded-For: [2001:db8::1]x\r\n", "127.0.0.1", "127.0.0.1");
     print("X-Forwarded-For: 16 cases");
-    // Forwarded (RFC 7239 §4), over X-Forwarded-For when both come.
+    // Forwarded (RFC 7239 §4).
     client_is("Forwarded: for=192.0.2.60;proto=http;by=203.0.113.43, for=\"[2001:db8:cafe::17]:4711\"\r\n",
-              "127.0.0.1", "2001:db8:cafe::17");
-    client_is("Forwarded: for=192.0.2.60;proto=http;by=203.0.113.43, for=10.0.0.1\r\n", "127.0.0.1", "192.0.2.60");
-    client_is("X-Forwarded-For: 198.51.100.1\r\nForwarded: FOR=192.0.2.60\r\n", "127.0.0.1", "192.0.2.60");
-    client_is("Forwarded: for=192.0.2.60\r\nForwarded: for=10.0.0.9;proto=https\r\n", "127.0.0.1", "192.0.2.60");
-    client_is("Forwarded: for=unknown\r\n", "127.0.0.1", "127.0.0.1");
-    client_is("Forwarded: for=\"_hidden\", for=10.0.0.5\r\n", "127.0.0.1", "10.0.0.5");
-    client_is("Forwarded: proto=https\r\n", "127.0.0.1", "127.0.0.1");
-    client_is("Forwarded: for=192.0.2.60, ;;\r\n", "127.0.0.1", "127.0.0.1");
-    client_is("Forwarded: for=192.0.2.60;for\r\n", "127.0.0.1", "127.0.0.1");
-    client_is("Forwarded: for=\"192.0.2.60\r\n", "127.0.0.1", "127.0.0.1");
+              "127.0.0.1", "2001:db8:cafe::17", "Forwarded");
+    client_is("Forwarded: for=192.0.2.60;proto=http;by=203.0.113.43, for=10.0.0.1\r\n", "127.0.0.1", "192.0.2.60", "Forwarded");
+    client_is("X-Forwarded-For: 198.51.100.1\r\nForwarded: FOR=192.0.2.60\r\n", "127.0.0.1", "192.0.2.60", "Forwarded");
+    client_is("Forwarded: for=192.0.2.60\r\nForwarded: for=10.0.0.9;proto=https\r\n", "127.0.0.1", "192.0.2.60", "Forwarded");
+    client_is("Forwarded: for=unknown\r\n", "127.0.0.1", "127.0.0.1", "Forwarded");
+    client_is("Forwarded: for=\"_hidden\", for=10.0.0.5\r\n", "127.0.0.1", "10.0.0.5", "Forwarded");
+    client_is("Forwarded: proto=https\r\n", "127.0.0.1", "127.0.0.1", "Forwarded");
+    client_is("Forwarded: for=192.0.2.60, ;;\r\n", "127.0.0.1", "127.0.0.1", "Forwarded");
+    client_is("Forwarded: for=192.0.2.60;for\r\n", "127.0.0.1", "127.0.0.1", "Forwarded");
+    client_is("Forwarded: for=\"192.0.2.60\r\n", "127.0.0.1", "127.0.0.1", "Forwarded");
     print("Forwarded: 10 cases");
+    // The field the proxy doesn't write is the client's own, and never read.
+    client_is("Forwarded: for=198.51.100.66\r\nX-Forwarded-For: 203.0.113.9\r\n", "127.0.0.1", "203.0.113.9");
+    client_is("Forwarded: for=198.51.100.66\r\n", "127.0.0.1", "127.0.0.1");
+    client_is("X-Forwarded-For: 198.51.100.66\r\nForwarded: for=203.0.113.9\r\n", "127.0.0.1", "203.0.113.9", "forwarded");
+    client_is("X-Forwarded-For: 198.51.100.66\r\n", "127.0.0.1", "127.0.0.1", "Forwarded");
+    print("the other field forged: 4 cases");
 }
 
 fn main() {

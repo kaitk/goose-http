@@ -1,6 +1,6 @@
 // Client addresses: the peer of a request's connection, and the client that
-// a proxy the program trusts forwarded the request for, from Forwarded (RFC
-// 7239) or X-Forwarded-For.
+// a proxy the program trusts forwarded the request for, from the field the
+// proxy writes: X-Forwarded-For, or Forwarded (RFC 7239).
 //
 //   // Once, before serving:
 //   let proxies, ok = http::network("10.0.0.0/8");
@@ -38,18 +38,24 @@ fn peer(out: Reply) -> Address, bool {
 
 // The client req came from, and whether it is known. That is the peer,
 // unless the peer is in trusted: then it's the nearest address in the
-// request's Forwarded fields, or without one in its X-Forwarded-For, that
-// isn't in trusted, or the farthest if all are. A hop that isn't an
-// address, as Forwarded's "unknown" or an obfuscated name, ends the walk at
-// the trusted hop before it.
-fn client(req: const Request&, out: Reply, trusted: const Network[:]) -> Address, bool {
+// request's field lines named field that isn't in trusted, or the farthest
+// if all are. A hop that isn't an address, as Forwarded's "unknown" or an
+// obfuscated name, ends the walk at the trusted hop before it.
+//
+// field is the one the trusted proxies write: "Forwarded", read as RFC 7239
+// has it, or another, read as addresses between commas. No other field is
+// read, since a proxy passes on those it doesn't write as the client sent
+// them.
+fn client(req: const Request&, out: Reply, trusted: const Network[:],
+          field: const u8[:] = "X-Forwarded-For") -> Address, bool {
     let p, ok = peer(out);
     guard ok else { return p, false; }
-    return forwarded_client(req, p, trusted), true;
+    return forwarded_client(req, p, trusted, field), true;
 }
 
 // client, for a request from peer p.
-fn forwarded_client(req: const Request&, p: Address, trusted: const Network[:]) -> Address {
+fn forwarded_client(req: const Request&, p: Address, trusted: const Network[:],
+                    field: const u8[:] = "X-Forwarded-For") -> Address {
     guard within(p, trusted) else { return p; }
     // The hops come farthest first. The walk from the nearest ends at the
     // first hop that isn't trusted; read in order, the client is the last
@@ -66,12 +72,13 @@ fn forwarded_client(req: const Request&, p: Address, trusted: const Network[:]) 
             from_peer = false;
         }
     }
-    let forwarded = has_field(req, "forwarded");
+    let rfc7239 = same_name(field, "Forwarded");
     var pos = 0;
     while pos < req.fields.len {
         let n, v, next = field_at(req.fields, pos);
         pos = next;
-        if forwarded && same_name(n, "forwarded") {
+        guard same_name(n, field) else { continue; }
+        if rfc7239 {
             var at = 0;
             loop {
                 let f, end, ok = forwarded_for(v, at);
@@ -85,7 +92,7 @@ fn forwarded_client(req: const Request&, p: Address, trusted: const Network[:]) 
                 if end == v.len { break; }
                 at = end + 1;
             }
-        } else if !forwarded && same_name(n, "x-forwarded-for") {
+        } else {
             var at = 0;
             loop {
                 let c = position(v[at..], ',');
@@ -97,11 +104,6 @@ fn forwarded_client(req: const Request&, p: Address, trusted: const Network[:]) 
         }
     }
     return best;
-}
-
-fn has_field(req: const Request&, name: const u8[:]) -> bool {
-    let v, found = field_of(req, name);
-    return found;
 }
 
 // The for parameter of the Forwarded element at value[at..], without its

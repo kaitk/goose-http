@@ -1300,7 +1300,8 @@ def client(port):
         (b"", HOST),
         (b"X-Forwarded-For: 198.51.100.1, 203.0.113.5\r\n", "203.0.113.5"),
         (b"X-Forwarded-For: 203.0.113.5, 127.0.0.2\r\n", "203.0.113.5"),
-        (b'Forwarded: for="[2001:db8::1]:4711";proto=https\r\n', "2001:db8::1"),
+        (b"X-Forwarded-For: [2001:db8::1]:4711\r\n", "2001:db8::1"),
+        (b"Forwarded: for=198.51.100.1\r\nX-Forwarded-For: 203.0.113.5\r\n", "203.0.113.5"),
         (b"X-Forwarded-For: junk\r\n", HOST),
     ]
     for extra, want in cases:

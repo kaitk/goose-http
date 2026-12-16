@@ -1886,6 +1886,22 @@ layouts and a branch on every entry read for a few hundred bytes a connection; a
 advertising a smaller `SETTINGS_HEADER_TABLE_SIZE`, which a client's first block may
 ignore before it sees the settings, and which compresses less.
 
+## The program names the field its proxy writes
+
+Decided 2026-12-16.
+
+`http::client` and `http::forwarded_client` take the name of the field that the trusted
+proxies write, `X-Forwarded-For` by default, and read no other. A proxy that writes one
+of `X-Forwarded-For` and `Forwarded` usually passes the other on as the client sent it,
+and a request doesn't show which one its proxy wrote, so only the program can say. The
+cost is that a program behind a `Forwarded` proxy must name it, or it sees the proxy's
+address.
+
+Rejected: an order of precedence between the two, which trusts the client's field behind
+one kind of proxy or the other; refusing a request whose fields disagree, which turns
+away users whose own proxy sent a stale `Forwarded`; and taking the peer's address when
+they disagree, which lets a client appear as the proxy.
+
 ## Not yet decided
 
 ### Compression in an optional module

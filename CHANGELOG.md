@@ -2,6 +2,17 @@
 
 What each tag adds. Each release names the Goose compiler it was built and tested with.
 
+## Unreleased
+
+Breaking:
+
+- `http::client` and `http::forwarded_client` read only the field that the program says
+  its proxy writes, `X-Forwarded-For` by default, where they read `Forwarded` whenever a
+  request had one. To migrate, a program behind a proxy that writes `Forwarded` passes
+  it: `http::client(req, out, trusted, "Forwarded")`. Without that, it now gets the
+  proxy's address. A program behind a proxy that writes `X-Forwarded-For` changes
+  nothing ([decision](docs/decisions.md#the-program-names-the-field-its-proxy-writes)).
+
 ## v0.6.7 (2026-12-14)
 
 Less memory per worker where Linux's transparent huge pages are `always`. Goose
