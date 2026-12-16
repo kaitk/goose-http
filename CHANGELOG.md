@@ -18,6 +18,9 @@ Fixed:
 - The HTTP client bounds all it reads of a response: the 1xx responses before the final
   one to 8 KB together, and a chunk's line or the trailers to 8 KB past
   `Session.max_body`. They had no limit.
+- The HTTP and WebSocket clients refuse a URL with any control byte, where they refused
+  only CR, LF, and tab, and the HTTP client doesn't reuse a connection whose response
+  had both `Content-Length` and `Transfer-Encoding`.
 - h2 and HTTP/3 reset a request whose `host` differs from its `:authority`, other than
   in case, or that has more than one `host`, as RFC 9113 and RFC 9114 have it. The
   handler got the `host`.

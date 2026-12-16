@@ -30,6 +30,11 @@ fn handle(req: const http::Request&, body: const u8[:], out: http::Reply) {
         http::respond(out, 200, "text/plain", str(auth, "\n", device, "\n", media, "\n", body));
     } else if path == "/hello" {
         http::respond(out, 200, "text/plain", "hello");
+    } else if path == "/both" {
+        http::begin(out, 200, -1);
+        http::field(out, "Content-Length", "99");
+        http::send(out, "hello");
+        http::end(out);
     } else {
         http::respond(out, 404, "text/plain", "");
     }
@@ -128,6 +133,10 @@ fn main() {
     session.via.clear();
     session.via.append(plain);
     login(session, "http://localhost:8080/v1/login");
+    print("connection kept: ", session.s.fd >= 0);
+    let both, both_err = http::get(session, "http://localhost:8080/both");
+    show(both, both_err);
+    print("connection kept after a response with a length and chunks: ", session.s.fd >= 0);
 
     print("== refused");
     let r1, e1 = http::get(session, "ftp://localhost/");

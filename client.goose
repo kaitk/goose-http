@@ -269,7 +269,12 @@ fn exchange(s: Session&, method: const u8[:], url: const u8[:], req: const Clien
         let read = read_response(raw, n == 0, head, s.max_body, r);
         if read == READ_COMPLETE || read == READ_AT_CLOSE {
             let connection, has = header(r, "Connection");
-            if read == READ_AT_CLOSE || (has && same_name(connection, "close")) { hangup(s); }
+            // With both framings, whoever passed the response on may have
+            // ended it elsewhere, and the next response with it (RFC 9112
+            // §6.3).
+            let coding, chunked = header(r, "Transfer-Encoding");
+            let length, sized = header(r, "Content-Length");
+            if read == READ_AT_CLOSE || (has && same_name(connection, "close")) || (chunked && sized) { hangup(s); }
             return r, no_error();
         }
         guard read == INCOMPLETE && n > 0 else {

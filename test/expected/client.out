@@ -16,6 +16,10 @@ Bearer k-123
 dev-9
 application/json
 {"user":"ann","password":"p\"w"}
+connection kept: true
+200, Content-Length 99:
+hello
+connection kept after a response with a length and chunks: false
 == refused
 url true
 header true
