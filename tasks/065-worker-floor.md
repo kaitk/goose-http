@@ -67,16 +67,32 @@ Plod's task 061 has HttpArena's profiles before and after the timer and clock ch
 beside viltrum, on 4 workers (2026-10-24): async 10% faster, its median from 57 to 37
 ms, and 2 to 5 MiB less on every profile.
 
-## Still to do
+## The ring's entries (2026-12-16)
 
-- The ring's 4,096 submission entries, 260 KiB a worker, measured as the buffers
-  were.
+`Config.ring_entries` is 1,024, where it was 4,096. The rings are kernel memory, which
+a container's memory counts though `VmRSS` doesn't show all of it: 516 KiB a worker at
+4,096 entries, 132 KiB at 1,024. Plod's HttpArena entry (goose-http `v0.7.0`, TLS
+build) with 64 workers on 8 CPUs of the Ryzen 7 5800X3D, WSL2 kernel 6.18, the load
+on the other 8 (h2load's 20 static files; gcannon on `/delay/10`), 8 s, its cgroup's
+`memory.current` less `inactive_file`, as `docker stats` reports it, two alternating
+runs each:
+
+| | 4,096 entries | 1,024 entries |
+|---|---:|---:|
+| Idle | 177.6, 177.8 MiB | 140.8, 140.8 MiB |
+| static-h2, `h2load -c 256 -m 32`, peak | 331.2, 332.9 MiB | 290.8, 298.1 MiB |
+| static-h2, requests a second | 421.5K, 419.3K | 417.8K, 408.5K |
+| async, 32,000 connections, two-thirds in | 391.1, 401.8 MiB | 353.1, 360.7 MiB |
+| async, requests a second | 622.2K, 633.1K | 630.6K, 628.5K |
+
+A pass that queues more requests than the ring has entries submits them early, which
+costs a system call; the rate stayed within the runs' spread.
 
 ## Acceptance criteria
 
 - [x] The branch's tests pass on Linux (`scripts/test.sh`), and it is on `main`
       (`dd23d5b2`, 2026-10-24)
 - [ ] `bench/count.sh` shows no instruction cost per request from the precise clock
-- [ ] The provided buffers' and ring entries' defaults changed or kept, with the
+- [x] The provided buffers' and ring entries' defaults changed or kept, with the
       measurements
 - [ ] Plod's task 061 has the before-and-after HttpArena numbers

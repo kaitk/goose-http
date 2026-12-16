@@ -73,7 +73,7 @@ goose-rest's first benchmark run on the desktop. The HTTP changes it needs are o
 | 061: h2 over TLS | Serves from both loops, chosen by ALPN; HttpArena's baseline-h2 waits for goose-tls's own server, and static-h2 is deferred. |
 | 062: io_uring's request cost | Since TLS on io_uring, plaintext `/api/me` costs +22 instructions there; explain it and remove it, or record why it stays. |
 | 063: upgraded drain credits | Unix integration and request-cost checks; native io_uring, macOS, and Windows validation remain before release. |
-| 065: a worker's floor, and timers on time | Timer tables that grow, the precise clock, and 64 provided buffers are on `main`; the ring's submission entries remain. |
+| 065: a worker's floor, and timers on time | Timer tables that grow, the precise clock, 64 provided buffers, and 1,024 ring entries; the clock's instruction count and Plod's HttpArena numbers remain. |
 | 067: HTTP/3, off by default | Done (2026-10-24): released in `v0.5.10`, tuned in `v0.5.11`, path MTU probing in `v0.5.12`. Archive once HttpArena's board has its numbers. |
 | 068: buffers that drop input | QUIC's received ranges are fixed after `v0.5.13`; check the other limited arrays peer input fills. |
 | 070: Goose `v2026.6` | Migrated, with OS random bytes for WebSocket masks and QUIC CIDs; passes on macOS and arm64 Linux, and Linux x86-64 and Windows runs remain. |

@@ -124,15 +124,18 @@ struct Config {
     // After stop, how long a loop goes on with the requests in progress
     // before it closes their connections and returns.
     grace_ms: i64 = 10000,
-    // serve's ring: its submission entries, and its provided buffers, which
-    // the kernel fills in turn, a power of two of them. A receive that finds
+    // serve's ring: its submission entries, with four times as many
+    // completions, and its provided buffers, which the kernel fills in
+    // turn, a power of two of them. A receive that finds
     // none left ends its multishot request, which the loop queues again,
     // oldest first, once its ring will have a buffer free for it. The
     // loop gives each buffer back in the pass that takes it. io_uring takes
     // the buffers in ring order, so a worker commits every one of them
     // whatever its load; 64 served as fast as 256 and 1,024 (tasks 005 and
-    // 065).
-    ring_entries: i32 = 4096,
+    // 065). A pass that queues more requests than the entries submits them
+    // early, a system call more. The rings are kernel memory: 132 KiB a
+    // worker at 1,024 entries, 516 KiB at 4,096.
+    ring_entries: i32 = 1024,
     ring_buffers: i32 = 64,
     ring_buffer_size: i32 = 4096,
     // On io_uring, whether connections are direct descriptors: slots in the

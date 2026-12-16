@@ -15,6 +15,12 @@ Fixed:
   after each response, which v0.7.0 added: 18% more instructions a request.
   `read_response` returns `READ_AT_CLOSE` for a response with both.
 
+Changed:
+
+- `Config.ring_entries` is 1,024, where it was 4,096: a worker's io_uring rings take
+  132 KiB of kernel memory instead of 516 KiB. Plod's HttpArena entry, 64 workers: 178
+  to 141 MiB idle, with the same rate on static-h2 and async.
+
 ## v0.7.0 (2026-12-16)
 
 Faster io_uring under many connections a worker, client and HTTP/2 and HTTP/3 fixes.
