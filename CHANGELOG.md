@@ -2,6 +2,19 @@
 
 What each tag adds. Each release names the Goose compiler it was built and tested with.
 
+## Unreleased
+
+Fixed:
+
+- An HTTP/3 client may first send 1 MiB on a stream and 2 MiB on a connection, where
+  v0.7.0 allowed 128 KiB and 256 KiB. On a connection already in use, an upload past
+  128 KiB waited a round trip for each growth of its window: 900 KB took 336 ms instead
+  of 159 ms at a 100 ms round trip. A connection still grows to 16 MiB only as its client
+  sends ([decision](docs/decisions.md#http3s-receive-windows-grow-with-what-the-client-sent)).
+- The HTTP client no longer looks up `Content-Length` and `Transfer-Encoding` again
+  after each response, which v0.7.0 added: 18% more instructions a request.
+  `read_response` returns `READ_AT_CLOSE` for a response with both.
+
 ## v0.7.0 (2026-12-16)
 
 Faster io_uring under many connections a worker, client and HTTP/2 and HTTP/3 fixes.

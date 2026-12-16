@@ -843,8 +843,8 @@ A request that fails returns status 0 and an `http::Error`, whose `call` names t
 The calls are compositions of parts a program can call on its own:
 `http::parse_url(url) -> Url, bool`, `http::write_request(out, method, u, req)`, which
 appends the request's bytes, `http::read_response(raw, closed, head, max_body, r)`, which
-reads a response from the bytes so far (`READ_COMPLETE`, `READ_AT_CLOSE`, `INCOMPLETE`,
-or `READ_MALFORMED`), and `http::exchange(s, method, url, req)`, which carries one
+reads a response from the bytes so far (`READ_COMPLETE`, `READ_AT_CLOSE` for one after
+which the connection can't be reused, `INCOMPLETE`, or `READ_MALFORMED`), and `http::exchange(s, method, url, req)`, which carries one
 request on the session's connection.
 
 ### A WebSocket client
@@ -1293,9 +1293,9 @@ fn main() {
   `Reply.fd` is -1: a request on a UDP socket has no socket of its own.
 - goose-http adds no `Alt-Svc` field. A browser finds h3 where the program's
   responses over TCP name it, such as `Alt-Svc: h3=":8443"; ma=86400`.
-- A client may have 128 request streams open at once, and send 128 KiB on each and 256
-  KiB on the connection before more credit comes; the credit goes back as the handler
-  takes the bytes, and grows with them to 1 MiB and 16 MiB
+- A client may have 128 request streams open at once, and send 1 MiB on each and 2
+  MiB on the connection before more credit comes; the credit goes back as the handler
+  takes the bytes, and the connection's grows with them to 16 MiB
   ([decision](decisions.md#http3s-receive-windows-grow-with-what-the-client-sent)). A worker holds at most `Config.max_conns` QUIC connections, and
   an idle one closes after 30 s.
 - A connection also closes, with `H3_NO_ERROR`, 30 s after its request streams last

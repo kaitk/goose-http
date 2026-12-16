@@ -269,12 +269,7 @@ fn exchange(s: Session&, method: const u8[:], url: const u8[:], req: const Clien
         let read = read_response(raw, n == 0, head, s.max_body, r);
         if read == READ_COMPLETE || read == READ_AT_CLOSE {
             let connection, has = header(r, "Connection");
-            // With both framings, whoever passed the response on may have
-            // ended it elsewhere, and the next response with it (RFC 9112
-            // §6.3).
-            let coding, chunked = header(r, "Transfer-Encoding");
-            let length, sized = header(r, "Content-Length");
-            if read == READ_AT_CLOSE || (has && same_name(connection, "close")) || (chunked && sized) { hangup(s); }
+            if read == READ_AT_CLOSE || (has && same_name(connection, "close")) { hangup(s); }
             return r, no_error();
         }
         guard read == INCOMPLETE && n > 0 else {
@@ -409,9 +404,11 @@ let MAX_RESPONSE_HEAD = 8192;
 // Reads an HTTP/1.1 response from raw into r: READ_COMPLETE, INCOMPLETE when
 // more bytes are needed, or READ_MALFORMED, also for a body past max_body as
 // sent. closed says the connection has ended, so a body with neither a
-// length nor chunks ends with raw: READ_AT_CLOSE. The body is copied into r
-// once it has all come. A response to a HEAD, a 204, and a 304 have no body,
-// whatever their fields say, and a 1xx before the final response is skipped.
+// length nor chunks ends with raw: READ_AT_CLOSE, as does a chunked one that
+// also has a Content-Length, whose connection can't be reused. The body is
+// copied into r once it has all come. A response to a HEAD, a 204, and a 304
+// have no body, whatever their fields say, and a 1xx before the final
+// response is skipped.
 fn read_response(raw: const u8[:], closed: bool, head: bool, max_body: i64, r: ClientResponse&) -> i64 {
     var at = 0;
     loop {
@@ -469,7 +466,10 @@ fn read_response(raw: const u8[:], closed: bool, head: bool, max_body: i64, r: C
             r.body.append(body[..n]);
             let len, trailers = dechunk(r.body);
             r.body.resize(len);
-            return READ_COMPLETE;
+            // With both framings, whoever passed the response on may have
+            // ended it elsewhere, and the next response with it (RFC 9112
+            // §6.3).
+            return if length >= 0 { READ_AT_CLOSE } else { READ_COMPLETE };
         }
         if length >= 0 {
             guard length <= max_body else { return READ_MALFORMED; }
