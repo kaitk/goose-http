@@ -124,6 +124,67 @@ server, and the examples write their JSON strings with it. Checking with
 keys still go through `format_key`, and the REST dataset generator still calls
 `format_string`.
 
+### Each data stack a thread touches costs page tables of its own
+
+Found on `052dc6f` (`v2026.6`). Status: open (not reported)
+
+Every data stack is a reservation of `GS_STACK_RESERVE`, 2 GB by default, and the
+reservations sit side by side. A page-table page maps 2 MB and a page directory 1 GB,
+so no two stacks share either: the first page a thread touches in a stack costs a page
+of each, 8 KiB, beside the page itself. A thread touches many stacks, so a program with
+many workers pays it many times. Plod's HttpArena entry, 64 workers on io_uring
+serving static-h2 over TLS (h2load, 256 connections, `-m 32`), has 6,005 data stacks,
+2,376 of them touched under load, and 19.6 MiB of page tables, about half of its
+kernel memory (the cgroup's `memory.stat`, and `/proc/<pid>/smaps` for the stacks
+touched; Tiamat, WSL2 kernel 6.18, 2026-12-17). Built with `--stack-reserve 256M`,
+which puts four stacks in a page directory, the same server's kernel memory falls from
+40 to 34 MiB at the same rate. Expected: the stacks a thread touches packed so that they
+share page-table pages, such as each thread's stacks reserved together with the first
+pages of each near the others, which would leave the default reservation as it is.
+
+    import std;
+    import os;
+
+    // A field of /proc/self/status, in kB.
+    fn status_kb(field: const u8[:]) -> i64 {
+        var text: u8[>..] = [];
+        guard read_file("/proc/self/status", text) else { return -1; }
+        var at = find(text, field);
+        var n: i64 = 0;
+        for c in text[at + field.len..] {
+            if c >= '0' && c <= '9' { n = n * 10 + (c - '0'); }
+            else if n > 0 { break; }
+        }
+        return n;
+    }
+
+    var grown: u8[>..];
+
+    struct Ready { n: i64 }
+
+    thread_fn worker(n: i64) {
+        for i in 1000 { grown.push(1); }
+        qput(Ready { n: n });
+        qget<i64>();
+    }
+
+    fn main() {
+        let before = status_kb("VmPTE:");
+        var ids: i64[>..] = [];
+        for i in 64 { ids.push(thread_spawn(worker, i)); }
+        for i in 64 { qget<Ready>(); }
+        print("64 workers: VmPTE ", status_kb("VmPTE:") - before, " kB more");
+        for i in 64 { qput(0); }
+        for id in ids { thread_wait(id); }
+    }
+
+Each worker here touches one stack (`goose build --stacks`). Built with `goose build
+--cc gcc`, it prints 1,072 to 1,100 kB; with `--stack-reserve 64M`, 824 kB: about 4 KiB
+a worker, the page directory its stack doesn't share.
+
+Workaround: none. A smaller `--stack-reserve` is the program's choice, and caps how far
+a stack can grow.
+
 ### A worker holds its globals twice, and its spawner keeps a third copy
 
 Found on `0bdbd18`, task 025. Status: open (unchanged at `46356c2`)
