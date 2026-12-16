@@ -25,6 +25,10 @@ chunked, a short chunk: malformed
 chunked, a signed size: malformed
 to the close: complete at close, 200, [until the end]
 a 100 first: complete, 201, [ok]
+a 103 first: complete, 200, [ok]
+a chunk line without an end: incomplete, then malformed
+trailers without an end: incomplete, then malformed
+1xx responses without an end: incomplete, then malformed
 a HEAD: complete, 200, [], nonce [n1]
 204: complete, 204, [], nonce [n2]
 304: complete, 304, []

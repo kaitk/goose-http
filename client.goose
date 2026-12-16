@@ -388,7 +388,8 @@ let READ_COMPLETE = 1;
 let READ_AT_CLOSE = 2;
 let READ_MALFORMED = -1;
 
-// The most a response's status line and fields may take.
+// The most a response's status line and fields may take, the 1xx responses
+// before it together, and a chunk's line or the trailers past max_body.
 let MAX_RESPONSE_HEAD = 8192;
 
 // Reads an HTTP/1.1 response from raw into r: READ_COMPLETE, INCOMPLETE when
@@ -439,13 +440,18 @@ fn read_response(raw: const u8[:], closed: bool, head: bool, max_body: i64, r: C
         let body = rest[end..];
         if code < 200 {
             at += end;
+            guard at <= MAX_RESPONSE_HEAD else { return READ_MALFORMED; }
             continue;
         }
         if head || code == 204 || code == 304 { return READ_COMPLETE; }
         if chunked {
             let n, verdict = chunked_len(body, max_body);
-            if verdict == INCOMPLETE { return if closed { READ_MALFORMED } else { INCOMPLETE }; }
-            guard verdict == 200 else { return READ_MALFORMED; }
+            // chunked_len bounds the chunks it has the sizes of, but not a
+            // chunk's line or the trailers.
+            if verdict == INCOMPLETE {
+                return if closed || body.len - MAX_RESPONSE_HEAD > max_body { READ_MALFORMED } else { INCOMPLETE };
+            }
+            guard verdict == 200 && n - MAX_RESPONSE_HEAD <= max_body else { return READ_MALFORMED; }
             r.body.append(body[..n]);
             let len, trailers = dechunk(r.body);
             r.body.resize(len);

@@ -13,6 +13,12 @@ Breaking:
   proxy's address. A program behind a proxy that writes `X-Forwarded-For` changes
   nothing ([decision](docs/decisions.md#the-program-names-the-field-its-proxy-writes)).
 
+Fixed:
+
+- The HTTP client bounds all it reads of a response: the 1xx responses before the final
+  one to 8 KB together, and a chunk's line or the trailers to 8 KB past
+  `Session.max_body`. They had no limit.
+
 ## v0.6.7 (2026-12-14)
 
 Less memory per worker where Linux's transparent huge pages are `always`. Goose

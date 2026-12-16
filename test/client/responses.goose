@@ -42,6 +42,19 @@ fn response(label: const u8[:], raw: const u8[:], closed: bool, head: bool = fal
     assert(early == 0);
 }
 
+// A response that repeats unit after start and never ends, with a limit of
+// 1,000 bytes on its body: incomplete at 4,000 bytes, refused at 20,000.
+fn unfinished(label: const u8[:], start: const u8[:], unit: const u8[:]) {
+    var raw: u8[>..] = [];
+    raw.append(start);
+    var r = http::ClientResponse { .. };
+    while raw.len < 4000 { raw.append(unit); }
+    let few = http::read_response(raw, false, false, 1000, r);
+    while raw.len < 20000 { raw.append(unit); }
+    let many = http::read_response(raw, false, false, 1000, r);
+    print(label, ": ", outcome(few), ", then ", outcome(many));
+}
+
 fn written(label: const u8[:], method: const u8[:], target: const u8[:], lines: const u8[:], media: const u8[:],
            body: const u8[:], want: const u8[:]) {
     let u, ok = http::parse_url(target);
@@ -90,6 +103,10 @@ fn main() {
     response("chunked, a signed size", "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n+5\r\nhello\r\n0\r\n\r\n", false);
     response("to the close", "HTTP/1.1 200 OK\r\n\r\nuntil the end", true);
     response("a 100 first", "HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 201 Created\r\nContent-Length: 2\r\n\r\nok", false);
+    response("a 103 first", "HTTP/1.1 103 Early Hints\r\nLink: </a.css>\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok", false);
+    unfinished("a chunk line without an end", "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n1;a=", "x");
+    unfinished("trailers without an end", "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n", "X-A: y\r\n");
+    unfinished("1xx responses without an end", "", "HTTP/1.1 103 Early Hints\r\nLink: </a.css>\r\n\r\n");
     response("a HEAD", "HTTP/1.1 200 OK\r\nReplay-Nonce: n1\r\nContent-Length: 99\r\n\r\n", false, true);
     response("204", "HTTP/1.0 204 No Content\r\nReplay-Nonce: n2\r\n\r\n", false);
     response("304", "HTTP/1.1 304 Not Modified\r\nContent-Length: 10\r\n\r\n", false);

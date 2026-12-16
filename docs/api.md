@@ -804,7 +804,8 @@ http::free(session);
 
 A `ClientResponse` holds `status`, `fields`, its header field lines, each ending in CRLF,
 and `body`. `Session.max_body`, 16 MB by default, is the most body a response may have,
-as sent. `Session.via` is an address to connect to in place of the URL's host and port,
+as sent, and a chunk's line or the trailers may take 8 KB past it. The 1xx responses
+before the final one may take 8 KB together. `Session.via` is an address to connect to in place of the URL's host and port,
 such as `unix:/run/app.sock`; TLS still checks the URL's host.
 
 `Session.ms` limits each wait, the lookup and connect, the TLS handshake's reads, each
@@ -837,7 +838,7 @@ A request that fails returns status 0 and an `http::Error`, whose `call` names t
 | `body` | The block set a second body |
 | `resolve`, `connect`, `send`, `recv` | The socket's, with its code, as [on a thread without a loop](#on-a-thread-without-a-loop) |
 | `tls` | The handshake failed, such as for a certificate the session doesn't trust, or a TLS record did; `tls::error_text()` says why |
-| `response` | The response is malformed, or its body is past `max_body` |
+| `response` | The response is malformed, or past `max_body` or another limit |
 
 The calls are compositions of parts a program can call on its own:
 `http::parse_url(url) -> Url, bool`, `http::write_request(out, method, u, req)`, which
