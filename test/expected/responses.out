@@ -11,6 +11,7 @@ https://[::1/ -> refused
 https://user@example.test/ -> refused
 https:// -> refused
 ftp://x/ -> refused
+control bytes and space taken in a target or a host: 0
 POST: as expected
 POST, no body: as expected
 HEAD: as expected

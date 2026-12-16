@@ -162,8 +162,17 @@ fn delete(s: Session&, url: const u8[:]) -> ClientResponse, Error { return reque
 struct Url { secure: bool = false, authority: const u8[:], host: const u8[:], port: i64 = 80, target: const u8[:] }
 
 let AUTHORITY_END = byte_set("/?");
-let NOT_IN_HOST = byte_set(" @\r\n\t");
-let NOT_IN_TARGET = byte_set(" \r\n\t");
+let NOT_IN_HOST = url_stop_set("@");
+let NOT_IN_TARGET = url_stop_set("");
+
+// Control bytes, space, and more's bytes.
+fn url_stop_set(more: const u8[:]) -> ByteSet {
+    var m = [false; 256];
+    for i in 33 { m[i] = true; }
+    m[0x7f] = true;
+    for c in more { m[c] = true; }
+    return byte_set(m);
+}
 
 // The parts of url, http:// or https:// with a host, an optional port, and an
 // optional path and query, without its fragment; false for anything else.

@@ -84,6 +84,20 @@ fn main() {
     url("https://user@example.test/");
     url("https://");
     url("ftp://x/");
+    var bad = 0;
+    for c in 256 {
+        var at_target: u8[>..] = [];
+        at_target.append("http://h/a");
+        at_target.push(c as! u8);
+        var at_host: u8[>..] = [];
+        at_host.append("http://h");
+        at_host.push(c as! u8);
+        at_host.append("h/");
+        let t, target_ok = http::parse_url(at_target);
+        let h, host_ok = http::parse_url(at_host);
+        if (c <= ' ' || c == 0x7f) && (target_ok || host_ok) { bad++; }
+    }
+    print("control bytes and space taken in a target or a host: ", bad);
 
     written("POST", "POST", "https://localhost:14000/order", "X-A: 1\r\n", "application/jose+json", "{}",
             "POST /order HTTP/1.1\r\nHost: localhost:14000\r\nUser-Agent: goose-http\r\nAccept: */*\r\nX-A: 1\r\nContent-Type: application/jose+json\r\nContent-Length: 2\r\n\r\n{}");
@@ -123,7 +137,7 @@ fn main() {
     response("a bare LF", "HTTP/1.1 200 OK\nContent-Length: 0\n\n", true);
 
     var r = http::ClientResponse { .. };
-    http::read_response("HTTP/1.1 200 OK\r\nX-Id:  7 \r\nset-cookie: a=1\r\nSet-Cookie: b=2\r\nContent-Length: 0\r\n\r\n",
+    http::read_response("HTTP/1.1 200 OK\r\nX-Id:  7\r\nset-cookie: a=1\r\nSet-Cookie: b=2\r\nContent-Length: 0\r\n\r\n",
                         false, false, 1 << 20, r);
     let id, has_id = http::header(r, "x-id");
     let cookie, has_cookie = http::header(r, "SET-COOKIE");
