@@ -365,7 +365,7 @@ static int ur_ring_init(struct ur_ring *r, int32_t entries, uint32_t nbufs, uint
     struct io_uring_params p;
     memset(&p, 0, sizeof p);
     p.flags = IORING_SETUP_SINGLE_ISSUER | IORING_SETUP_DEFER_TASKRUN |
-              IORING_SETUP_SUBMIT_ALL | IORING_SETUP_CQSIZE;
+              IORING_SETUP_TASKRUN_FLAG | IORING_SETUP_SUBMIT_ALL | IORING_SETUP_CQSIZE;
     p.cq_entries = (unsigned)entries * 4;
     int e = io_uring_queue_init_params((unsigned)entries, &r->ring, &p);
     if (e < 0) return e;
@@ -1297,7 +1297,17 @@ take:;
     int32_t first = (int32_t)(u->reaps++ % (uint32_t)u->nrs);
     for (int32_t k = 0; k < u->nrs; k++) {
         int32_t i = (first + k) % u->nrs;
-        if (i > 0 && !busy) io_uring_get_events(&u->rs[i].ring);
+        struct io_uring *ri = &u->rs[i].ring;
+        if (i > 0 && !busy) io_uring_get_events(ri);
+        /* An enter runs at most 20 of the kernel's deferred items (Linux
+           6.10's IO_LOCAL_TW_DEFAULT_MAX); the rest wait for the next. */
+        for (unsigned had = 0, now = io_uring_cq_ready(ri);
+             now - had >= 20 && now < out.len - (uint32_t)n &&
+             (IO_URING_READ_ONCE(*ri->sq.kflags) & IORING_SQ_TASKRUN);
+             now = io_uring_cq_ready(ri)) {
+            had = now;
+            if (io_uring_get_events(ri) < 0) break;
+        }
         n = ur_reap(u, i, out, n);
     }
     return n;

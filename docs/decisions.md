@@ -1926,6 +1926,34 @@ Rejected: keeping out-of-order bytes in pieces, which the HTTP/3 layer, reading 
 stream as one slice, would have to join; and smaller fixed windows, which slow every
 large upload.
 
+## A wait runs the kernel's deferred work past its cap
+
+Decided 2026-12-16, for Plod's HttpArena entry (`async`).
+
+With `IORING_SETUP_DEFER_TASKRUN`, a receive's data reaches the ring only as deferred
+work that the worker runs when it enters the ring, and since Linux 6.10 an enter runs at
+most 20 such items (`IO_LOCAL_TW_DEFAULT_MAX`) and leaves the rest for the next. So
+before reaping a ring, `ur_wait` enters it again, with `IORING_SETUP_TASKRUN_FLAG` set,
+while the kernel says work is left, the last enter added at least 20 completions, and
+the pass has room for more. The extra enters stay inside `ur_wait`, so the kernel
+still fills no buffer between waits, as `ring_recv_spare` relies on.
+
+Why: at HttpArena's ratio, about 500 connections a worker below saturation, a quarter
+of the server's sockets held an unread request at any moment, and the workers idled a
+third of the time. Plod's entry, 8 workers on CPUs 8-15, wrk with
+4,000 connections on the other 8, `GET /delay/10`, 8 s (WSL2, Linux 6.18, Ryzen 7 PRO
+6850U): 241,000 to 247,000 requests a second before, 347,000 to 351,000 after; latency
+fell from 16 ms to 11 ms, and CPU a request from 21 to 18 µs.
+
+Saturated, at 30,000 connections, and on `/baseline11` and `/json/50` at 512, it changes
+nothing measurable.
+
+Rejected: `IORING_SETUP_COOP_TASKRUN` instead of `DEFER_TASKRUN`, which reached
+318,000 to 336,000 but lets the kernel fill buffers between waits, which the receive
+accounting would then have to allow for; and entering again while the kernel says work
+is left with no other bound, which under load waits for the traffic to stop and fell to
+7,000 requests a second.
+
 ## Not yet decided
 
 ### Compression in an optional module

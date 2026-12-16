@@ -33,6 +33,10 @@ Fixed:
   ([decision](docs/decisions.md#http3s-receive-windows-grow-with-what-the-client-sent)).
 - An HTTP/3 connection gets its credit back for the bytes of requests that were stopped
   or reset. A connection whose whole window went to such requests stalled.
+- On Linux 6.10 and later, the io_uring loop no longer leaves requests unread while
+  its kernel work waits past the 20 items an enter runs: about 500 connections a
+  worker, below saturation, went from 241,000 to 347,000 requests a second
+  ([decision](docs/decisions.md#a-wait-runs-the-kernels-deferred-work-past-its-cap)).
 
 ## v0.6.7 (2026-12-14)
 
