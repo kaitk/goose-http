@@ -187,7 +187,10 @@ image, the packet, and the worker's copy: four of 95 MB), and 192 MB after it re
 
 Workaround: `rest.goose` loads the records on a loader thread, which spawns the workers
 and returns, so the runtime unmaps its stacks, the image among them. It clears what
-the workers don't read before it spawns them. Nothing here frees the packet.
+the workers don't read before it spawns them. Nothing here frees the packet. The
+loops' large fixed globals, 495 KiB of the 569 KiB of globals a worker of Plod's
+HttpArena entry holds, grow on first use instead (`h3.goose`, `file.goose`): that
+entry's idle workers went from 2.8 to 1.7 MiB each (`v2026.6`, 2026-12-16).
 
 ### An optional passed as `null` at one call and a value at another specializes twice
 

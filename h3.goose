@@ -618,7 +618,9 @@ struct H3Timer { at: i64, conn: i32, gen: u32 }
 // datagrams received, and queued to send. A global that shrank could leave
 // a reference the layers were handed dangling (spec §5.1), so these only
 // grow, with the counts in use beside them, and the layers' scratch is the
-// loop hooks' locals, handed down.
+// loop hooks' locals, handed down. Every worker gets a copy of the fixed
+// globals, which commits their pages whether or not it serves HTTP/3, so the
+// large ones grow on first use.
 var h3by_cid: dictionary<u64, i32>;
 var h3by_odcid: dictionary<u64, i32>;
 var h3timers: H3Timer[>..] = [];
@@ -628,14 +630,14 @@ var h3touched_n: i64 = 0;
 var h3rx: u8[>..] = [];
 var h3rx_sizes: i32[H3_BATCH] = [0; H3_BATCH];
 var h3rx_peers: UdpPeer[H3_BATCH] = [UdpPeer { len: 0, addr: [0; 28] }; H3_BATCH];
-var h3q: u8[H3_TX_MAX * H3_DATAGRAM_MAX] = [0; H3_TX_MAX * H3_DATAGRAM_MAX];
+var h3q: u8[>..] = [];
 var h3q_len: i64 = 0;
 var h3tx_sizes: i32[H3_TX_MAX] = [0; H3_TX_MAX];
 var h3tx_peers: UdpPeer[H3_TX_MAX] = [UdpPeer { len: 0, addr: [0; 28] }; H3_TX_MAX];
 var h3tx_count: i64 = 0;
 // The packets of the datagrams queued unsealed, h3seal_conn's, and where
 // the queue stood before them (h3_seal_queued).
-var h3seal: tls::QuicPacket[H3_TX_MAX * 3] = [tls::QuicPacket { .. }; H3_TX_MAX * 3];
+var h3seal: tls::QuicPacket[>..] = [];
 var h3seal_n: i64 = 0;
 var h3seal_conn = tls::Conn { .. };
 var h3seal_q: i64 = 0;
@@ -656,9 +658,9 @@ var h3max_conns: i64 = 0;
 // Enough for a page's files taken in turn; the oldest goes first.
 let H3_MEMO = 512;
 let H3_MEMOS = 32;
-var h3memo_head: u8[H3_MEMOS * H3_MEMO] = [0; H3_MEMOS * H3_MEMO];
+var h3memo_head: u8[>..] = [];
 var h3memo_head_len: i64[H3_MEMOS] = [0; H3_MEMOS];
-var h3memo_block: u8[H3_MEMOS * H3_MEMO] = [0; H3_MEMOS * H3_MEMO];
+var h3memo_block: u8[>..] = [];
 var h3memo_block_len: i64[H3_MEMOS] = [0; H3_MEMOS];
 var h3memo_next: i64 = 0;
 
@@ -1892,6 +1894,7 @@ fn h3_tx_begin(k: i64, peer: const UdpPeer&) -> bool {
 // Queues datagram dg, at most H3_DATAGRAM_MAX bytes, for peer, once
 // h3_tx_begin made room.
 fn h3_tx_end(k: i64, peer: const UdpPeer&, dg: const u8[:]) {
+    if h3q.len < h3q_len + dg.len { push_n(h3q, 0, h3q_len + dg.len - h3q.len); }
     h3q[h3q_len..h3q_len + dg.len].move_from(dg);
     h3q_len += dg.len;
     h3tx_sizes[h3tx_count] = dg.len as i32;
@@ -2254,6 +2257,7 @@ fn h3_datagram_out(h3tx: u8[>..]&, h3refs_now: H3Ref[>..]&, refs: H3Ref[>..]&, c
         h3seal_count = h3tx_count;
     }
     for b in built {
+        if h3seal.len == h3seal_n { h3seal.push(tls::QuicPacket { .. }); }
         h3seal[h3seal_n] = tls::QuicPacket { at: h3q_len + b.at, len: b.end + 16 - b.at,
                                              hdr_len: b.pn_at - b.at + b.pn_len, pn_len: b.pn_len, pn: b.pn,
                                              key: h3_space_key(b.space) };
@@ -2479,6 +2483,10 @@ fn h3_head_block(fb: u8[>..]&, text: u8[:]) -> i64 {
     let m = slot * H3_MEMO;
     // Before the names are lowercased in text.
     if memo {
+        if h3memo_head.len == 0 {
+            push_n(h3memo_head, 0, H3_MEMOS * H3_MEMO);
+            push_n(h3memo_block, 0, H3_MEMOS * H3_MEMO);
+        }
         h3memo_head[m..m + size].move_from(text[..size]);
         h3memo_head_len[slot] = 0;
     }
@@ -3378,8 +3386,7 @@ fn h3_serves<C, S>(p: H3Pair<C, S>&) -> bool { true }
 // Opens listener k's UDP socket on port, and watches it. The first opens the
 // worker's QUIC.
 fn h3_listen<C, S>(p: H3Pair<C, S>&, cfg: const Config&, k: i64, port: i32) -> Error {
-    if h3rx.len == 0 {
-        push_n(h3rx, 0, H3_BATCH * H3_SLOT);
+    if h3fds.len == 0 {
         h3rng = rng { random_seed() };
         h3odcid_k = [random_seed(), random_seed()];
         h3max_conns = cfg.max_conns;
@@ -3453,6 +3460,7 @@ fn h3_pass<S, H>(q: H3ServerOf<S>&, cfg: const Config&, fresh: const S&, common:
 fn h3_ready<C, S, H>(p: H3Pair<C, S>&, k: i64, cfg: const Config&, fresh: const S&, common: const u8[:], now: i64) {
     let fd = h3fds[k];
     guard fd >= 0 else { return; }
+    if h3rx.len == 0 { push_n(h3rx, 0, H3_BATCH * H3_SLOT); }
     var vn: u8[>..] = [];
     for round in 8 {
         let n = net_udp_recv(fd, h3rx, H3_SLOT, h3rx_sizes, h3rx_peers);

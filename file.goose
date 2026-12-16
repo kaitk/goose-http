@@ -255,8 +255,9 @@ var file_held: i64 = 0;
 // What send_file reads a piece into: apart from the write buffer, which
 // can't shrink back past a failed read, since out holds slices of bytes, as
 // common, that for all the checker knows point into it (spec §5.1); and
-// the worker's own, so a read needs no buffer zeroed first.
-var file_piece: u8[FILE_PIECE] = [0; FILE_PIECE];
+// the worker's own, so a read needs no buffer zeroed first. It grows at the
+// first read: a fixed global is copied into every worker, which commits it.
+var file_piece: u8[>..] = [];
 
 // What file_stat found for a path at generation gen of file_gen: e, and info
 // where e is 0. Its path is a run of file_bytes, counted in file_seen_held,
@@ -468,6 +469,7 @@ fn send_file(out: Reply, b: FileBody&) -> bool {
         return false;
     }
     let n = if left >= 0 { min(min(b.left, FILE_PIECE), left) } else { min(b.left, FILE_PIECE) };
+    if file_piece.len == 0 { push_n(file_piece, 0, FILE_PIECE); }
     let piece = file_piece[..n];
     guard n > 0 && net_file_read(b.fd, piece, b.off) == n else {
         s.open = false;

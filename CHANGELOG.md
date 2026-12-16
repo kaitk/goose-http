@@ -14,6 +14,13 @@ Fixed:
 - The HTTP client no longer looks up `Content-Length` and `Transfer-Encoding` again
   after each response, which v0.7.0 added: 18% more instructions a request.
   `read_response` returns `READ_AT_CLOSE` for a response with both.
+- A worker holds about 1 MiB less from its start. HTTP/3's send queue, its memos, and
+  the buffer that files are read into in pieces, 495 KiB of fixed globals, grow on
+  first use, and the datagram buffer at the first datagram. Every worker had two
+  copies of each global committed whether or not it used it
+  ([finding](docs/goose-findings.md#a-worker-holds-its-globals-twice-and-its-spawner-keeps-a-third-copy)).
+  Plod's HttpArena entry, 64 workers: 178 to 110 MiB idle, 332 to 267 MiB serving
+  static-h2, and 396 to 323 MiB serving async's 32,000 connections.
 
 Changed:
 
