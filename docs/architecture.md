@@ -378,8 +378,11 @@ byte TLS makes through the ring, in order with the connection's other sends:
   to `tls_take`, which feeds it to OpenSSL and decrypts until OpenSSL wants more
   input, through the handshake first. The plaintext is answered as a plain
   connection's received bytes are, and then what OpenSSL has to send is queued.
-- **Writing.** `flush` seals the write buffer in its place before it queues it, so
-  the ring's copy and `Config.max_queued` count the records.
+- **Writing.** `flush` seals the write buffer with `tls_seal_to`, which has goose-tls
+  encrypt each record straight into a second buffer, after what OpenSSL has waiting to
+  send, and queues that buffer, so the ring's copy and `Config.max_queued` count the
+  records. The flush stays one send, as a plain connection's is: sealed and sent in
+  64 KiB pieces, it took 7 times the sends and more kernel time than it saved.
 - **Files** are read with `pread` in pieces, rather than spliced.
 - **Closing.** The ring's sockets block, so the loop never sends to one directly, and
   `ring_close` drops what is still queued. A connection that ends cleanly goes the way

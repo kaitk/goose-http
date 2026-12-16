@@ -35,7 +35,7 @@ namespace http;
 import std;
 import os;
 import dictionary;
-import tls from "github.com/kaitk/goose-tls@v0.0.9";
+import tls from "github.com/kaitk/goose-tls@v0.0.10";
 import sys;
 import message;
 import quic;
@@ -3379,6 +3379,9 @@ fn tls_recv<C, S>(p: H3Pair<C, S>&, k: i32, fd: i32, buf: u8[:]) -> i64, bool {
 }
 fn tls_take<C, S>(p: H3Pair<C, S>&, k: i32, bytes: const u8[:], out: u8[>..]&) -> bool { tls_take(p.t, k, bytes, out) }
 fn tls_seal<C, S>(p: H3Pair<C, S>&, k: i32, w: u8[>..]&, from: i64, last: bool) -> bool { tls_seal(p.t, k, w, from, last) }
+fn tls_seal_to<C, S>(p: H3Pair<C, S>&, k: i32, data: const u8[:], out: u8[>..]&, last: bool) -> bool {
+    tls_seal_to(p.t, k, data, out, last)
+}
 fn tls_close<C, S>(p: H3Pair<C, S>&, k: i32, fd: i32, clean: bool) { tls_close(p.t, k, fd, clean); }
 
 fn h3_serves<C, S>(p: H3Pair<C, S>&) -> bool { true }

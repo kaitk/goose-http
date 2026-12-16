@@ -4,6 +4,17 @@ What each tag adds. Each release names the Goose compiler it was built and teste
 
 ## Unreleased
 
+Changed:
+
+- The io_uring loop has goose-tls encrypt a TLS connection's responses straight into the
+  buffer it sends (`tls::seal`), rather than into goose-tls's queue and then copy them
+  out, with goose-tls `v0.0.10`. On HttpArena's static-h2 over TLS: 4.1% fewer user
+  instructions a request and 9% fewer user cycles, with the kernel's share and the
+  memory unchanged.
+- `Config.ring_entries` is 1,024, where it was 4,096: a worker's io_uring rings take
+  132 KiB of kernel memory instead of 516 KiB. Plod's HttpArena entry, 64 workers: 178
+  to 141 MiB idle, with the same rate on static-h2 and async.
+
 Fixed:
 
 - An HTTP/3 client may first send 1 MiB on a stream and 2 MiB on a connection, where
@@ -21,12 +32,6 @@ Fixed:
   ([finding](docs/goose-findings.md#a-worker-holds-its-globals-twice-and-its-spawner-keeps-a-third-copy)).
   Plod's HttpArena entry, 64 workers: 178 to 110 MiB idle, 332 to 267 MiB serving
   static-h2, and 396 to 323 MiB serving async's 32,000 connections.
-
-Changed:
-
-- `Config.ring_entries` is 1,024, where it was 4,096: a worker's io_uring rings take
-  132 KiB of kernel memory instead of 516 KiB. Plod's HttpArena entry, 64 workers: 178
-  to 141 MiB idle, with the same rate on static-h2 and async.
 
 ## v0.7.0 (2026-12-16)
 

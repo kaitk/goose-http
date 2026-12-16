@@ -4,7 +4,7 @@
 // declares at the reference this file names:
 //
 //   import http from "github.com/kaitk/goose-http@<tag>";
-//   import tls from "github.com/kaitk/goose-tls@v0.0.9";
+//   import tls from "github.com/kaitk/goose-tls@v0.0.10";
 //   import http.tls;
 //
 // The listeners with Listener.tls (or Config.tls for Config.port's) serve
@@ -34,7 +34,7 @@
 namespace http;
 
 import std;
-import tls from "github.com/kaitk/goose-tls@v0.0.9";
+import tls from "github.com/kaitk/goose-tls@v0.0.10";
 import sys;
 import epoll;
 
@@ -231,6 +231,19 @@ fn tls_seal<C>(t: TlsServerOf<C>&, k: i32, w: u8[>..]&, from: i64, last: bool) -
         guard n > 0 else { break; }
         end += n;
         w.resize(end, 0);
+    }
+    return true;
+}
+
+// Appends to out the bytes OpenSSL has waiting to send for slot k, the
+// handshake's too, then data sealed, encrypted straight into out, and
+// close_notify if last. False when OpenSSL fails.
+fn tls_seal_to<C>(t: TlsServerOf<C>&, k: i32, data: const u8[:], out: u8[>..]&, last: bool) -> bool {
+    let c = t.slots[k].conn;
+    guard tls::seal(c, data, out) == data.len else { return false; }
+    if last {
+        tls_notify(t, k);
+        tls::seal(c, "", out);
     }
     return true;
 }

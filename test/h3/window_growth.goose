@@ -5,7 +5,7 @@
 // back, so that the connection doesn't stall, but widen nothing.
 import std;
 import http from "../../";
-import tls from "github.com/kaitk/goose-tls@v0.0.9";
+import tls from "github.com/kaitk/goose-tls@v0.0.10";
 import http.tls;
 import http.h3;
 

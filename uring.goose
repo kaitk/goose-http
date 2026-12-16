@@ -207,9 +207,12 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     var rlen = 0;
     var wbuf: u8[>..] = [];
     shared_name(wbuf);
-    // A TLS connection's received records, and the plaintext they gave.
+    // A TLS connection's received records, and the plaintext they gave; and
+    // wbuf sealed, sent whole (flush): in pieces, each a send of its own, it
+    // cost the kernel more than the pieces saved.
     var wire: u8[>..] = [];
     var plain: u8[>..] = [];
+    var sealed: u8[>..] = [];
     // Whether the driven connection answered a request or sent a response.
     var progress = false;
     // Whether a stream of an h2 connection moved (h2_answer) since its
@@ -305,14 +308,25 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     fn blocked(c: RingConn<S>&) -> bool { c.queued >= cfg.max_queued }
 
     // Queues wbuf to send, behind the connection's sends before it. On a TLS
-    // connection, wbuf is sealed first, with what OpenSSL has waiting to send
-    // after it, and close_notify once the connection is CLOSING. If OpenSSL
-    // fails, the connection sends nothing more, and the sweep closes it.
+    // connection, it queues sealed instead: what OpenSSL has waiting to send,
+    // then wbuf sealed, and close_notify once the connection is CLOSING. If
+    // OpenSSL fails, the connection sends nothing more, and the sweep closes
+    // it.
     fn flush(c: RingConn<S>&) {
-        if c.tls >= 0 && !tls_seal(tls, c.tls, wbuf, 0, c.state == CLOSING) {
+        if c.tls >= 0 {
+            let ok = tls_seal_to(tls, c.tls, wbuf, sealed, c.state == CLOSING);
             wbuf.clear();
-            c.state = DRAINING;
-            c.deadline = now;
+            if !ok {
+                sealed.clear();
+                c.state = DRAINING;
+                c.deadline = now;
+                return;
+            }
+            guard sealed.len > 0 else { return; }
+            let e = ring_send(r, c.fd, c.tag, sealed);
+            guard e >= 0 else { return Error { call: "send", code: -e } from spin; }
+            c.queued += sealed.len;
+            sealed.clear();
             return;
         }
         let deferred = shared_pending();
