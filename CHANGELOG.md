@@ -2,7 +2,10 @@
 
 What each tag adds. Each release names the Goose compiler it was built and tested with.
 
-## Unreleased
+## v0.7.0 (2026-12-16)
+
+Faster io_uring under many connections a worker, client and HTTP/2 and HTTP/3 fixes.
+Goose `v2026.6`, goose-hash `v0.0.6`, goose-tls `v0.0.9`, and goose-compress `v0.1.6`.
 
 Breaking:
 
