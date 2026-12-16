@@ -17,7 +17,7 @@ import http.hpack;
 import http.h2frame;
 import check from "../";
 
-struct St { n: i64 = 0, open: bool = false, gathering: bool = false, trailing: bool = false,
+struct St { n: i64 = 0, open: bool = false, gathering: bool = false, trailing: bool = false, stalled: bool = false,
             body: http::Gather = http::Gather { .. } }
 
 // The grpc-status the next /trailers response ends with, so that each one's
@@ -49,6 +49,11 @@ var pending: u8[>..] = [];
 var pings = 0;
 // Whether a stream moved in feed's last call (h2_answer).
 var moved = false;
+// While quiet, RST_STREAMs and CLOSED calls are counted, and of the frames
+// only GOAWAY is printed.
+var quiet = false;
+var rsts = 0;
+var closes = 0;
 
 fn handle(ev: http::Event, st: St&, out: http::Reply) {
     if st.gathering || ev.kind == http::REQUEST && ev.req.target == "/gather" {
@@ -61,7 +66,7 @@ fn handle(ev: http::Event, st: St&, out: http::Reply) {
         return;
     }
     if ev.kind == http::CLOSED {
-        print("  (handler: CLOSED)");
+        if quiet { closes++; } else { print("  (handler: CLOSED)"); }
         return;
     }
     if ev.kind == http::WAKE || ev.kind == http::TIMEOUT {
@@ -83,6 +88,7 @@ fn handle(ev: http::Event, st: St&, out: http::Reply) {
         return;
     }
     if ev.kind == http::MORE {
+        guard !st.stalled else { return; }
         st.n++;
         if st.n < 3 { http::send(out, "more ") } else { http::end(out, if st.trailing { "Grpc-Status: 0\r\n" } else { "" }); }
         return;
@@ -171,6 +177,9 @@ fn handle(ev: http::Event, st: St&, out: http::Reply) {
         http::begin(out, 200, -1);
         http::send(out, "x");
         http::end(out, "no colon\r\n: no name\r\n");
+    } else if path == "/stall" {
+        st.stalled = true;
+        http::begin(out, 200, -1);
     } else if path == "/held" {
         // The head stays open until MORE's first send.
         http::begin(out, 200, -1);
@@ -240,6 +249,10 @@ fn show(out: const u8[:]) {
         if pings > 0 {
             print("  PING acknowledgments: ", pings);
             pings = 0;
+        }
+        if quiet && fr.kind != http::H2_GOAWAY {
+            if fr.kind == http::H2_RST_STREAM { rsts++; }
+            continue;
         }
         var line: u8[>..] = [];
         format(line, "  ", kind_name(fr.kind), " ", fr.stream);
@@ -704,6 +717,27 @@ fn expectations() {
     feed(input);
 }
 
+// Up to n streams, of what F writes for each, read one at a time until the
+// connection ends, and what they left of the budget for resets.
+fn resets_left<F>(n: i64, max_streams: i64 = 100) {
+    session(http::Config { h2_max_streams: max_streams, .. });
+    quiet = true;
+    rsts = 0;
+    closes = 0;
+    var input: u8[>..] = [];
+    opening(input, http::H2Settings { .. });
+    feed(input);
+    for i in n {
+        guard conn.state == http::OPEN else { break; }
+        input.clear();
+        F(&input, 2 * i + 1);
+        feed(input);
+    }
+    quiet = false;
+    overdue.clear();
+    print("  RST_STREAMs ", rsts, ", CLOSED calls ", closes, ", budget left ", conns[h].resets, " of ", http::H2_RESET_BURST);
+}
+
 fn floods() {
     print("1001 PINGs:");
     session(http::Config { .. });
@@ -721,6 +755,23 @@ fn floods() {
         http::h2_write_rst_stream(input, 1 + 2 * i, http::H2_CANCEL);
     }
     feed(input);
+
+    print("600 waiting streams, each reset for the client's WINDOW_UPDATE of 0:");
+    resets_left(600) { out, id =>
+        request(out, id, "GET", "/wait", "", true);
+        http::h2_write_window_update(out, id, 0);
+    };
+    print("600 malformed requests:");
+    resets_left(600) { out, id => request(out, id, "GET", "a", "", true); };
+    print("resets that spend nothing: an answer before the body's end, a stream past the most, a handler that stalls:");
+    var piece: u8[>..] = [];
+    push_n(piece, 'x', 8500);
+    resets_left(3) { out, id =>
+        request(out, id, "POST", "/cookie", "content-length: 9000", false);
+        http::h2_write_data(out, id, piece, false);
+    };
+    resets_left(3, 1) { out, id => request(out, id, "POST", "/echo", "", false); };
+    resets_left(3) { out, id => request(out, id, "GET", "/stall", "", true); };
 
     print("a field block grown past its limit through CONTINUATIONs:");
     session(http::Config { .. });

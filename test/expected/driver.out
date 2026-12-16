@@ -291,6 +291,16 @@ a body of 60000 bytes past a gather budget of 20000:
   WINDOW_UPDATE 0 +983041
   SETTINGS 0 ACK 0 values
   GOAWAY 0 ENHANCE_YOUR_CALM last 1025
+600 waiting streams, each reset for the client's WINDOW_UPDATE of 0:
+  GOAWAY 0 ENHANCE_YOUR_CALM last 1025
+  RST_STREAMs 513, CLOSED calls 513, budget left -1 of 512
+600 malformed requests:
+  GOAWAY 0 ENHANCE_YOUR_CALM last 1025
+  RST_STREAMs 513, CLOSED calls 0, budget left -1 of 512
+resets that spend nothing: an answer before the body's end, a stream past the most, a handler that stalls:
+  RST_STREAMs 3, CLOSED calls 0, budget left 512 of 512
+  RST_STREAMs 2, CLOSED calls 0, budget left 512 of 512
+  RST_STREAMs 3, CLOSED calls 3, budget left 512 of 512
 a field block grown past its limit through CONTINUATIONs:
   SETTINGS 0 4 values
   WINDOW_UPDATE 0 +983041

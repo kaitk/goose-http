@@ -23,7 +23,7 @@ let H2_STREAM_CAP = 256;
 // RST_STREAM, WINDOW_UPDATE, and empty DATA and CONTINUATION, and how many
 // a second it gets back, against floods of them (RFC 9113 §10.5). The same
 // for resets of streams that hadn't been answered, the 2023 rapid reset
-// attack. Past either, the connection ends with ENHANCE_YOUR_CALM. h2load,
+// attack, whether the client sent them or its errors made this side. Past either, the connection ends with ENHANCE_YOUR_CALM. h2load,
 // nghttp, and curl spend one control frame a connection, their SETTINGS, and
 // a client that leaves a page resets every stream it has open, up to
 // H2_STREAM_CAP: the bursts allow 100 times the one, and twice the other
@@ -533,6 +533,11 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
         if h.control < 0 { conn_error(H2_ENHANCE_YOUR_CALM); }
     }
 
+    fn spend_reset() {
+        h.resets--;
+        if h.resets < 0 { conn_error(H2_ENHANCE_YOUR_CALM); }
+    }
+
     fn remember_reset(id: i64) {
         h.recent[h.recent_at] = id;
         h.recent_at = (h.recent_at + 1) % H2_RECENT_RESETS;
@@ -567,6 +572,21 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
         remember_reset(st.id);
         h2_abandon(st, c.fd, H);
         close_stream(k);
+    }
+
+    // A stream error the client caused: a reset that spends what the
+    // client's own RST_STREAM would.
+    fn fault(k: i64, code: u32) {
+        let answered = streams[k].x.answered;
+        reset(k, code);
+        if !answered { spend_reset(); }
+    }
+
+    // The same for stream id, which isn't open.
+    fn fault_unopened(id: i64, code: u32) {
+        h2_write_rst_stream(wbuf, id, code);
+        remember_reset(id);
+        spend_reset();
     }
 
     // DATA frames for st, as many as the windows and data allow; the last
@@ -831,7 +851,7 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
         let st .= streams[k];
         st.received += piece.len;
         if st.length >= 0 && st.received > st.length {
-            reset(k, H2_PROTOCOL_ERROR);
+            fault(k, H2_PROTOCOL_ERROR);
             return;
         }
         if st.local_closed { return; }
@@ -874,7 +894,7 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
         let st .= streams[k];
         st.remote_closed = true;
         if st.length >= 0 && st.received != st.length {
-            reset(k, H2_PROTOCOL_ERROR);
+            fault(k, H2_PROTOCOL_ERROR);
             return;
         }
         if st.local_closed {
@@ -1016,7 +1036,7 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
         if trailers {
             // A stream's second field block ends it (§8.1).
             guard !bad && end_stream && size <= cfg.max_head else {
-                reset(k, H2_PROTOCOL_ERROR);
+                fault(k, H2_PROTOCOL_ERROR);
                 return;
             }
             let st .= streams[k];
@@ -1045,8 +1065,7 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
         }
         // A head past max_head was kept only in part, and gets 431 below.
         if bad && size <= cfg.max_head {
-            h2_write_rst_stream(wbuf, id, H2_PROTOCOL_ERROR);
-            remember_reset(id);
+            fault_unopened(id, H2_PROTOCOL_ERROR);
             return;
         }
         if size > cfg.max_head {
@@ -1185,11 +1204,7 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
                 return;
             }
             let k = stream_at(err.stream);
-            if k >= 0 { reset(k, err.code); }
-            else {
-                h2_write_rst_stream(wbuf, err.stream, err.code);
-                remember_reset(err.stream);
-            }
+            if k >= 0 { fault(k, err.code); } else { fault_unopened(err.stream, err.code); }
             return;
         }
         let id = f.stream;
@@ -1242,10 +1257,8 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
                 guard id <= h.last_stream else { conn_error(H2_PROTOCOL_ERROR); return; }
                 let k = stream_at(id);
                 guard k >= 0 else { return; }
-                if !streams[k].x.answered {
-                    h.resets--;
-                    if h.resets < 0 { conn_error(H2_ENHANCE_YOUR_CALM); return; }
-                }
+                if !streams[k].x.answered { spend_reset(); }
+                guard !dead else { return; }
                 // The client's frames after its own reset are STREAM_CLOSED
                 // (§5.1), so the stream isn't remembered as one this side
                 // reset.
@@ -1275,7 +1288,7 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
                     let k = stream_at(id);
                     guard k >= 0 else { return; }
                     streams[k].send_window += f.increment;
-                    if streams[k].send_window > H2_MAX_WINDOW { reset(k, H2_FLOW_CONTROL_ERROR); }
+                    if streams[k].send_window > H2_MAX_WINDOW { fault(k, H2_FLOW_CONTROL_ERROR); }
                 }
             },
             _ => {},
@@ -1331,10 +1344,10 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
             }
             target = 0;
         } else if streams[k].remote_closed {
-            reset(k, H2_STREAM_CLOSED);
+            fault(k, H2_STREAM_CLOSED);
             target = 0;
         } else if len > streams[k].recv_window {
-            reset(k, H2_FLOW_CONTROL_ERROR);
+            fault(k, H2_FLOW_CONTROL_ERROR);
             target = 0;
         } else {
             streams[k].recv_window -= len;

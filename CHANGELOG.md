@@ -21,6 +21,9 @@ Fixed:
 - h2 and HTTP/3 reset a request whose `host` differs from its `:authority`, other than
   in case, or that has more than one `host`, as RFC 9113 and RFC 9114 have it. The
   handler got the `host`.
+- A stream that an h2 client's error makes the server reset before its answer spends the
+  budget that the client's own RST_STREAM does, 512 at once and 32 a second, past which
+  the connection ends with ENHANCE_YOUR_CALM.
 
 ## v0.6.7 (2026-12-14)
 
