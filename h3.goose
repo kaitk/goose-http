@@ -65,9 +65,12 @@ let H3_BATCH = 32;
 let H3_TX_MAX = 256;
 // The transport parameters this side sends: the request streams a client
 // may have open at once, its unidirectional streams, and what it may send on
-// each stream and on the connection before more credit comes.
+// each stream and on the connection before more credit comes: the FIRST
+// windows, which grow to the others by twice the bytes taken (h3_window).
 let H3_STREAMS = 128;
 let H3_UNI_STREAMS = 8;
+let H3_FIRST_STREAM_WINDOW: i64 = 128 << 10;
+let H3_FIRST_CONN_WINDOW: i64 = 256 << 10;
 let H3_STREAM_WINDOW: i64 = 1 << 20;
 let H3_CONN_WINDOW: i64 = 16 << 20;
 let H3_IDLE_MS = 30000;
@@ -536,9 +539,12 @@ struct H3Conn {
     peer_params: QParams = QParams { .. },
     tx_max: i64 = 0,
     tx_total: i64 = 0,
-    rx_max: i64 = H3_CONN_WINDOW,
+    rx_max: i64 = H3_FIRST_CONN_WINDOW,
     rx_total: i64 = 0,
     rx_read: i64 = 0,
+    // Of rx_read, the bytes that arrived and were taken, without those a
+    // reset or a stopped stream skipped.
+    rx_taken: i64 = 0,
     // Streams: the client's bidirectional ones opened, its limit, and those
     // closed, and the same for its unidirectional ones; this side's control
     // stream, and the client's control and QPACK streams; and the streams
@@ -831,9 +837,9 @@ fn h3_params(odcid: const u8[:], cid: const u8[:], out: u8[>..]&) {
     quic_param_bytes(out, QT_INITIAL_SCID, cid);
     quic_param_int(out, QT_MAX_IDLE_TIMEOUT, H3_IDLE_MS);
     quic_param_int(out, QT_MAX_UDP_PAYLOAD_SIZE, H3_SLOT);
-    quic_param_int(out, QT_INITIAL_MAX_DATA, H3_CONN_WINDOW);
-    quic_param_int(out, QT_INITIAL_MAX_STREAM_DATA_BIDI_REMOTE, H3_STREAM_WINDOW);
-    quic_param_int(out, QT_INITIAL_MAX_STREAM_DATA_UNI, H3_STREAM_WINDOW);
+    quic_param_int(out, QT_INITIAL_MAX_DATA, H3_FIRST_CONN_WINDOW);
+    quic_param_int(out, QT_INITIAL_MAX_STREAM_DATA_BIDI_REMOTE, H3_FIRST_STREAM_WINDOW);
+    quic_param_int(out, QT_INITIAL_MAX_STREAM_DATA_UNI, H3_FIRST_STREAM_WINDOW);
     quic_param_int(out, QT_INITIAL_MAX_STREAMS_BIDI, H3_STREAMS);
     quic_param_int(out, QT_INITIAL_MAX_STREAMS_UNI, H3_UNI_STREAMS);
     quic_param_int(out, QT_MAX_ACK_DELAY, H3_MAX_ACK_DELAY);
@@ -1442,7 +1448,7 @@ fn h3_stream_in(ci: i64, id: i64, off: i64, data: const u8[:], fin: bool) -> i64
         for j in next..n + 1 {
             let kk = strm_alloc(ci, j * 4 + (id & 3), if uni { K_UNI } else { K_REQUEST });
             let s .= h3strms[kk];
-            s.rx.max = H3_STREAM_WINDOW;
+            s.rx.max = H3_FIRST_STREAM_WINDOW;
             s.tx.max = if uni { 0 } else { h3conns[ci].peer_params.initial_max_stream_data_bidi_local };
             if j == n { k = kk; }
         }
@@ -1471,11 +1477,26 @@ fn h3_stream_in(ci: i64, id: i64, off: i64, data: const u8[:], fin: bool) -> i64
         c3.rx_read += st.rx.high - st.rx.read;
         st.rx.read = st.rx.high;
         st.rx.got.s.clear();
+        h3_credit(c3);
         return 0;
     }
     guard rx_put(st.rx, off, data) else { return QE_FLOW_CONTROL_ERROR; }
     strm_readable(ci, k);
     return 0;
+}
+
+// The window of a stream or a connection that has had taken bytes taken. A
+// stream's run reaches to the furthest byte received, so the room a client
+// may claim follows what it has sent. Twice that keeps ahead of a client's
+// slow start, which doubles what it has in flight as it's acknowledged.
+fn h3_window(first: i64, most: i64, taken: i64) -> i64 { min(most, first + 2 * taken) }
+
+// Gives the client credit on connection c once half its window is spent.
+fn h3_credit(c: H3Conn&) {
+    let window = h3_window(H3_FIRST_CONN_WINDOW, H3_CONN_WINDOW, c.rx_taken);
+    guard c.rx_max - c.rx_read < window / 2 else { return; }
+    c.rx_max = c.rx_read + window;
+    c.owe_max_data = true;
 }
 
 // Bytes the HTTP/3 layer took from stream k: credit goes back to the client
@@ -1485,12 +1506,11 @@ fn h3_consumed(ci: i64, k: i64, n: i64) {
     let c .= h3conns[ci];
     let st .= h3strms[k];
     c.rx_read += n;
-    if c.rx_max - c.rx_read < H3_CONN_WINDOW / 2 {
-        c.rx_max = c.rx_read + H3_CONN_WINDOW;
-        c.owe_max_data = true;
-    }
-    if st.rx.fin < 0 && st.rx.max - st.rx.read < H3_STREAM_WINDOW / 2 {
-        st.rx.max = st.rx.read + H3_STREAM_WINDOW;
+    c.rx_taken += n;
+    h3_credit(c);
+    let window = h3_window(H3_FIRST_STREAM_WINDOW, H3_STREAM_WINDOW, st.rx.read);
+    if st.rx.fin < 0 && st.rx.max - st.rx.read < window / 2 {
+        st.rx.max = st.rx.read + window;
         st.owe_max = true;
         c.owe_streams = true;
     }
@@ -1662,6 +1682,7 @@ fn h3_reset_in(ci: i64, id: i64, code: i64, final: i64) -> i64 {
     c.rx_total += grew;
     c.rx_read += grew + (st.rx.high - st.rx.read);
     guard c.rx_total <= c.rx_max else { return QE_FLOW_CONTROL_ERROR; }
+    h3_credit(c);
     st.rx.high = final;
     st.rx.fin = final;
     st.rx.read = final;

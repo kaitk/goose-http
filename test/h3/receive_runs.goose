@@ -32,8 +32,8 @@ fn main() {
     assert(http::rx_put(r, limit - 2, "x") && http::rx_put(r, limit - 1, "y"));
     print("Initial CRYPTO bytes at the limit - 2 and - 1: run ", r.data.cap, " bytes, limit ", limit);
     print("an Initial CRYPTO byte at the limit: taken ", http::rx_put(r, limit, "z"));
-    let mib: i64 = 1 << 20;
-    assert(http::h3_stream_in(ci, 0, mib - 2, "x", false) == 0 && http::h3_stream_in(ci, 0, mib - 1, "y", false) == 0);
+    let window = http::H3_FIRST_STREAM_WINDOW;
+    assert(http::h3_stream_in(ci, 0, window - 2, "x", false) == 0 && http::h3_stream_in(ci, 0, window - 1, "y", false) == 0);
     let st .= http::h3strms[http::strm_find(http::h3conns[ci], 0)];
-    print("stream bytes at 1 MiB - 2 and - 1: run ", st.rx.data.cap, " bytes, limit ", st.rx.max);
+    print("stream bytes at its first window - 2 and - 1: run ", st.rx.data.cap, " bytes, limit ", st.rx.max);
 }

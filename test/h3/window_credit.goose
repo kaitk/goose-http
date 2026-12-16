@@ -10,7 +10,7 @@ import http.h3;
 
 fn main() {
     let ci = http::h3conns.alloc_index(http::H3Conn { live: true, .. });
-    let mib: i64 = 1 << 20;
+    let window = http::H3_FIRST_STREAM_WINDOW;
     for j in 20 {
         let id = j * 4;
         assert(http::h3_stream_in(ci, id, 0, "12345678", false) == 0);
@@ -18,9 +18,9 @@ fn main() {
         http::rx_take(http::h3strms[k].rx, 8);
         http::h3_consumed(ci, k, 8);
         http::h3_stop_request(k);
-        assert(http::h3_stream_in(ci, id, mib / 2, "x", false) == 0);
-        assert(http::h3_stream_in(ci, id, mib - 1, "x", false) == 0);
-        assert(http::h3_reset_in(ci, id, 0, mib) == 0);
+        assert(http::h3_stream_in(ci, id, window / 2, "x", false) == 0);
+        assert(http::h3_stream_in(ci, id, window - 1, "x", false) == 0);
+        assert(http::h3_reset_in(ci, id, 0, window) == 0);
         http::strm_close(ci, k);
     }
     let c .= http::h3conns[ci];

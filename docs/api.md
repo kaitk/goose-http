@@ -1293,9 +1293,10 @@ fn main() {
   `Reply.fd` is -1: a request on a UDP socket has no socket of its own.
 - goose-http adds no `Alt-Svc` field. A browser finds h3 where the program's
   responses over TCP name it, such as `Alt-Svc: h3=":8443"; ma=86400`.
-- A client may have 128 request streams open at once, and send 1 MiB on each and 16
-  MiB on the connection before more credit comes; the credit goes back as the handler
-  takes the bytes. A worker holds at most `Config.max_conns` QUIC connections, and
+- A client may have 128 request streams open at once, and send 128 KiB on each and 256
+  KiB on the connection before more credit comes; the credit goes back as the handler
+  takes the bytes, and grows with them to 1 MiB and 16 MiB
+  ([decision](decisions.md#http3s-receive-windows-grow-with-what-the-client-sent)). A worker holds at most `Config.max_conns` QUIC connections, and
   an idle one closes after 30 s.
 - A connection also closes, with `H3_NO_ERROR`, 30 s after its request streams last
   moved: new bytes of a request taken, or bytes of a response acknowledged. PINGs,

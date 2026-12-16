@@ -24,6 +24,12 @@ Fixed:
 - A stream that an h2 client's error makes the server reset before its answer spends the
   budget that the client's own RST_STREAM does, 512 at once and 32 a second, past which
   the connection ends with ENHANCE_YOUR_CALM.
+- An HTTP/3 client may first send 128 KiB on a stream and 256 KiB on a connection, and
+  more as its bytes are taken, up to the 1 MiB and 16 MiB it was allowed from the start,
+  so the memory a connection holds follows what its client has sent
+  ([decision](docs/decisions.md#http3s-receive-windows-grow-with-what-the-client-sent)).
+- An HTTP/3 connection gets its credit back for the bytes of requests that were stopped
+  or reset. A connection whose whole window went to such requests stalled.
 
 ## v0.6.7 (2026-12-14)
 

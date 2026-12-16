@@ -1902,6 +1902,30 @@ one kind of proxy or the other; refusing a request whose fields disagree, which 
 away users whose own proxy sent a stale `Forwarded`; and taking the peer's address when
 they disagree, which lets a client appear as the proxy.
 
+## HTTP/3's receive windows grow with what the client sent
+
+Decided 2026-12-16.
+
+A client may first send 128 KiB on a stream and 256 KiB on a connection, and then what
+it was first allowed and twice the bytes taken from it, up to 1 MiB and 16 MiB
+(`h3_window`). A stream's bytes are kept in one run that reaches to the furthest byte
+received, so the windows bound what a connection holds, and growing them with the bytes
+taken makes that follow what its client has sent. Twice those bytes stays ahead of a
+client's slow start.
+
+The cost is round trips for a large body on a connection whose congestion window is
+already large, since each stream starts at 128 KiB: with aioquic and 50 ms of delay,
+900 KB after an earlier body took 0.20 s where it took 0.13 s. On a new connection 500
+KB took the same 0.34 s, and eight bodies of 900 KB at once the same within the runs'
+spread, as did `h2load` with 20 KB bodies.
+
+Bytes that a RESET_STREAM or a stopped stream skips give credit back but widen nothing,
+since the client never has to send them.
+
+Rejected: keeping out-of-order bytes in pieces, which the HTTP/3 layer, reading each
+stream as one slice, would have to join; and smaller fixed windows, which slow every
+large upload.
+
 ## Not yet decided
 
 ### Compression in an optional module
