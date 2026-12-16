@@ -123,6 +123,17 @@ fn main() {
     f.clear();
     headers(f, [":method", "GET", ":scheme", "https", ":path", "/a"]);
     request("neither :authority nor Host", f);
+    let hosts = ["x", "X", "y", "x:443"];
+    for v in hosts {
+        var g: u8[>..] = [];
+        headers(g, [":method", "GET", ":scheme", "https", ":path", "/a", ":authority", "x", "host", v]);
+        request(str(":authority x and host ", v), g);
+        request("  again", g);
+    }
+    f.clear();
+    headers(f, [":method", "GET", ":scheme", "https", ":path", "/a", "host", "x", "host", "x"]);
+    request("two hosts", f);
+    request("  again", f);
 
     // The last request section decoded is remembered. Its fields are marked
     // in the memo, which only a reuse gives back.

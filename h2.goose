@@ -982,8 +982,10 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
                         bcookie.append(value);
                     } else {
                         if name == "host" {
+                            // One Host, the same as :authority (§8.3.1),
+                            // which comes before it.
+                            if host || a0 >= 0 && !same_name(value, bpseudo[a0..a1]) || !is_host(value) { bad = true; }
                             host = true;
-                            if !is_host(value) { bad = true; }
                         }
                         if name == "expect" {
                             // 100-continue is the only expectation (RFC 9110 §10.1.1).

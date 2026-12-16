@@ -21,6 +21,16 @@ host u@x: reset 0x10e
 :authority x/y: reset 0x10e
 host x/y: reset 0x10e
 neither :authority nor Host: reset 0x10e
+:authority x and host x: REQUEST GET /a, trailers 0 bytes, status 204
+  again: REQUEST GET /a, trailers 0 bytes, status 204
+:authority x and host X: REQUEST GET /a, trailers 0 bytes, status 204
+  again: REQUEST GET /a, trailers 0 bytes, status 204
+:authority x and host y: reset 0x10e
+  again: reset 0x10e
+:authority x and host x:443: reset 0x10e
+  again: reset 0x10e
+two hosts: reset 0x10e
+  again: reset 0x10e
 a section to remember: REQUEST GET /m, trailers 0 bytes, status 204
   fields: content-length: 0\r\ncookie: a=1\r\nhost: x\r\n
 the same section: REQUEST GET /m, trailers 0 bytes, status 204

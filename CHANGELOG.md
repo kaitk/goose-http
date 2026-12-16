@@ -18,6 +18,9 @@ Fixed:
 - The HTTP client bounds all it reads of a response: the 1xx responses before the final
   one to 8 KB together, and a chunk's line or the trailers to 8 KB past
   `Session.max_body`. They had no limit.
+- h2 and HTTP/3 reset a request whose `host` differs from its `:authority`, other than
+  in case, or that has more than one `host`, as RFC 9113 and RFC 9114 have it. The
+  handler got the `host`.
 
 ## v0.6.7 (2026-12-14)
 

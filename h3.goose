@@ -2753,8 +2753,10 @@ fn h3_field_section<S, H>(q: H3ServerOf<S>&, ci: i64, k: i64, fb: const u8[:], e
                         cookie.append(value);
                     } else {
                         if name == "host" {
+                            // One Host, the same as :authority (section
+                            // 4.3.1), which comes before it.
+                            if host || a0 >= 0 && !same_name(value, pseudo[a0..a1]) || !is_host(value) { bad = true; }
                             host = true;
-                            if !is_host(value) { bad = true; }
                         }
                         if name == "expect" {
                             if eq_fold(value, "100-continue") { expect = true; } else { unmet = true; }

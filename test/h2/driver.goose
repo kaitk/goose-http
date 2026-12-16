@@ -592,12 +592,28 @@ fn host_and_length() {
     }
     for v in ["x:443", "u@x", "x/y"] {
         authority(input, id, v, "");
-        authority(input, id + 2, "x", str("host: ", v));
+        authority(input, id + 2, "", str("host: ", v));
         id += 4;
     }
     authority(input, id, "", "host: y");
     authority(input, id + 2, "", "");
     feed(input);
+
+    // Three times each: a block is kept for reuse once it leaves the table
+    // as it was, and a refused one must not be.
+    print(":authority x with host x, X, y, and x:80, and no :authority with two hosts, three times each:");
+    session(http::Config { .. });
+    input.clear();
+    opening(input, http::H2Settings { .. });
+    feed(input);
+    id = 1;
+    let hosts = ["host: x", "host: X", "host: y", "host: x:80", "host: x\nhost: x"];
+    for i in 3 * hosts.len {
+        input.clear();
+        authority(input, id, if i < 12 { "x" } else { "" }, hosts[i / 3]);
+        feed(input);
+        id += 2;
+    }
 }
 
 // A body without a content-length, its length known only at its end, is
