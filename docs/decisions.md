@@ -1904,27 +1904,30 @@ they disagree, which lets a client appear as the proxy.
 
 ## HTTP/3's receive windows grow with what the client sent
 
-Decided 2026-12-16.
+Decided 2026-12-16; first windows raised 2026-12-16.
 
-A client may first send 128 KiB on a stream and 256 KiB on a connection, and then what
-it was first allowed and twice the bytes taken from it, up to 1 MiB and 16 MiB
+A client may first send 1 MiB on a stream and 2 MiB on a connection, and then what it
+was first allowed and twice the bytes taken from it, up to 1 MiB and 16 MiB
 (`h3_window`). A stream's bytes are kept in one run that reaches to the furthest byte
 received, so the windows bound what a connection holds, and growing them with the bytes
 taken makes that follow what its client has sent. Twice those bytes stays ahead of a
 client's slow start.
 
-The cost is round trips for a large body on a connection whose congestion window is
-already large, since each stream starts at 128 KiB: with aioquic and 50 ms of delay,
-900 KB after an earlier body took 0.20 s where it took 0.13 s. On a new connection 500
-KB took the same 0.34 s, and eight bodies of 900 KB at once the same within the runs'
-spread, as did `h2load` with 20 KB bodies.
+A connection's client can make it hold 2 MiB before sending that much, against 16 MiB
+with fixed windows. The first windows were 128 KiB and 256 KiB. On a connection whose
+congestion window was already large, an upload then waited a round trip for each growth
+of its stream's window: with `h2load` over HTTP/3 on Linux, 900 KB at a 100 ms round
+trip took 336 ms where fixed windows took 159 ms, about 1.2 round trips more at 10 ms
+and 1.8 at 50 and 100 ms. 512 KiB and 1 MiB still cost 900 KB 37 ms at 50 ms, and 1 MiB
+and 2 MiB matched fixed windows in every case. A new connection, 20 KB bodies, small
+requests, and server RSS showed no difference.
 
 Bytes that a RESET_STREAM or a stopped stream skips give credit back but widen nothing,
 since the client never has to send them.
 
 Rejected: keeping out-of-order bytes in pieces, which the HTTP/3 layer, reading each
-stream as one slice, would have to join; and smaller fixed windows, which slow every
-large upload.
+stream as one slice, would have to join; smaller fixed windows, which slow every
+large upload; and first windows of 128 KiB and 256 KiB, for the round trips above.
 
 ## A wait runs the kernel's deferred work past its cap
 

@@ -1,3 +1,3 @@
 Initial CRYPTO bytes at the limit - 2 and - 1: run 16384 bytes, limit 16384
 an Initial CRYPTO byte at the limit: taken false
-stream bytes at its first window - 2 and - 1: run 131072 bytes, limit 131072
+stream bytes at its first window - 2 and - 1: run 1048576 bytes, limit 1048576

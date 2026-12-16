@@ -1,5 +1,5 @@
-a byte at the end of each stream's window: 2 streams taken, 262144 bytes held
-after 100000 bytes taken: 280072 more on the stream, 360144 on the connection, 1000 bytes held
-after 1000000 bytes taken: 969576 more on the stream, 1878144 on the connection, 1000 bytes held
-after 12000000 bytes taken: 994576 more on the stream, 10744144 on the connection, 1000 bytes held
+a byte at the end of each stream's window: 2 streams taken, 2097152 bytes held
+after 100000 bytes taken: 948576 more on the stream, 1997152 on the connection, 1000 bytes held
+after 1000000 bytes taken: 573576 more on the stream, 2672152 on the connection, 1000 bytes held
+after 12000000 bytes taken: 598576 more on the stream, 10860152 on the connection, 1000 bytes held
 after 100 requests of a window each, reset: true that half a first window is left, at most true that one is

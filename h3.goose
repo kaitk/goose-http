@@ -69,8 +69,8 @@ let H3_TX_MAX = 256;
 // windows, which grow to the others by twice the bytes taken (h3_window).
 let H3_STREAMS = 128;
 let H3_UNI_STREAMS = 8;
-let H3_FIRST_STREAM_WINDOW: i64 = 128 << 10;
-let H3_FIRST_CONN_WINDOW: i64 = 256 << 10;
+let H3_FIRST_STREAM_WINDOW: i64 = 1 << 20;
+let H3_FIRST_CONN_WINDOW: i64 = 2 << 20;
 let H3_STREAM_WINDOW: i64 = 1 << 20;
 let H3_CONN_WINDOW: i64 = 16 << 20;
 let H3_IDLE_MS = 30000;
