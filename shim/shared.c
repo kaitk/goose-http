@@ -39,6 +39,7 @@
 
 #define SHARED_EINVAL 22
 #define SHARED_ENOMEM 12
+#define SHARED_EIO 5
 
 typedef struct { const uint8_t *data; int64_t len; } shared_bytes;
 
@@ -71,14 +72,18 @@ static uint32_t shared_used;                   /* slots ever handed out, under t
    faults (once per 4096 slots) run under the lock. A mutex sleeps instead. */
 #ifdef _WIN32
 #include <windows.h>
-static SRWLOCK shared_lock = SRWLOCK_INIT;
+static SRWLOCK shared_lock = SRWLOCK_INIT, shared_files_lock = SRWLOCK_INIT;
 static void shared_lock_take(void) { AcquireSRWLockExclusive(&shared_lock); }
 static void shared_lock_drop(void) { ReleaseSRWLockExclusive(&shared_lock); }
+static void shared_files_take(void) { AcquireSRWLockExclusive(&shared_files_lock); }
+static void shared_files_drop(void) { ReleaseSRWLockExclusive(&shared_files_lock); }
 #else
 #include <pthread.h>
-static pthread_mutex_t shared_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t shared_lock = PTHREAD_MUTEX_INITIALIZER, shared_files_lock = PTHREAD_MUTEX_INITIALIZER;
 static void shared_lock_take(void) { pthread_mutex_lock(&shared_lock); }
 static void shared_lock_drop(void) { pthread_mutex_unlock(&shared_lock); }
+static void shared_files_take(void) { pthread_mutex_lock(&shared_files_lock); }
+static void shared_files_drop(void) { pthread_mutex_unlock(&shared_files_lock); }
 #endif
 
 static uint32_t shared_next_gen(uint32_t gen) { return gen >= SHARED_GEN_MAX ? 1 : gen + 1; }
@@ -109,13 +114,9 @@ static shared_slot *shared_acquire(int64_t h, int64_t n) {
     return s;
 }
 
-/* Copies data into a new blob with refs references and returns its handle,
-   or -EINVAL for refs < 1 or past 2^32 - 1, -ENOMEM. */
-int64_t shared_put(shared_bytes data, int64_t refs) {
-    if (data.len < 0 || refs < 1 || refs > (int64_t)UINT32_MAX) return -SHARED_EINVAL;
-    uint8_t *bytes = malloc(data.len ? (size_t)data.len : 1);
-    if (!bytes) return -SHARED_ENOMEM;
-    if (data.len) memcpy(bytes, data.data, (size_t)data.len);
+/* shared_put's, for len bytes already malloc'd, which the blob takes over,
+   or frees on failure. */
+static int64_t shared_put_owned(uint8_t *bytes, int64_t len, int64_t refs) {
     shared_lock_take();
     uint32_t slot = shared_free;
     if (slot != SHARED_NONE) {
@@ -137,12 +138,22 @@ int64_t shared_put(shared_bytes data, int64_t refs) {
     }
     shared_slot *s = &atomic_load_explicit(&shared_chunks[slot / SHARED_CHUNK], memory_order_relaxed)[slot % SHARED_CHUNK];
     atomic_store_explicit(&s->data, bytes, memory_order_relaxed);
-    atomic_store_explicit(&s->len, data.len, memory_order_relaxed);
+    atomic_store_explicit(&s->len, len, memory_order_relaxed);
     uint32_t gen = (uint32_t)(atomic_load_explicit(&s->word, memory_order_relaxed) >> 32);
     if (gen == 0) gen = 1;
     /* Release: whoever acquires the blob by this handle sees its bytes. */
     atomic_store_explicit(&s->word, (uint64_t)gen << 32 | (uint64_t)refs, memory_order_release);
     return (int64_t)((uint64_t)gen << 32 | slot);
+}
+
+/* Copies data into a new blob with refs references and returns its handle,
+   or -EINVAL for refs < 1 or past 2^32 - 1, -ENOMEM. */
+int64_t shared_put(shared_bytes data, int64_t refs) {
+    if (data.len < 0 || refs < 1 || refs > (int64_t)UINT32_MAX) return -SHARED_EINVAL;
+    uint8_t *bytes = malloc(data.len ? (size_t)data.len : 1);
+    if (!bytes) return -SHARED_ENOMEM;
+    if (data.len) memcpy(bytes, data.data, (size_t)data.len);
+    return shared_put_owned(bytes, data.len, refs);
 }
 
 /* The blob's length, or -EINVAL for a handle that isn't a live blob's. */
@@ -209,6 +220,135 @@ int32_t shared_append(int64_t h, int64_t from, int64_t to, gs_rref out) {
     }
     shared_release(h);
     return r;
+}
+
+/* shared_append's, for a caller that holds a reference to the blob, which
+   keeps its bytes in place: it only reads the slot, so threads that copy one
+   blob at once don't take turns at its count's cache line. */
+int32_t shared_append_held(int64_t h, int64_t from, int64_t to, gs_rref out) {
+    uint32_t gen;
+    shared_slot *s = shared_slot_of(h, &gen);
+    if (!s) return -SHARED_EINVAL;
+    uint64_t w = atomic_load_explicit(&s->word, memory_order_relaxed);
+    if ((uint32_t)(w >> 32) != gen || (uint32_t)w == 0) return -SHARED_EINVAL;
+    int64_t len = atomic_load_explicit(&s->len, memory_order_relaxed);
+    if (from < 0 || to < from || to > len) return -SHARED_EINVAL;
+    gs_bld_append(out, atomic_load_explicit(&s->data, memory_order_relaxed) + from, to - from);
+    return 0;
+}
+
+/* The process's files, for file.goose's serve_cached: one blob for each path
+   a worker cached, holding the version of the file its tag names (size,
+   modification time, its nanoseconds, and inode, as net_file_open gives
+   them), so that every worker serving a file shares one copy of its bytes.
+   The table holds a reference to each blob, and each worker that caches the
+   version holds another, which it copies from with shared_append_held. A
+   newer version takes an entry's place, and the last worker that moves on
+   to it frees the old. Entries stay, as a worker's cache keeps its paths.
+   The table's lock is taken only when a worker reads a file in, never on a
+   request served from its cache. */
+typedef struct { const int64_t *data; int64_t len; } shared_i64s;
+typedef struct { uint8_t *name; int64_t len; uint64_t hash; int64_t tag[4]; int64_t h; } shared_file_entry;
+static shared_file_entry *shared_files;        /* open addressing, under shared_files_lock */
+static int64_t shared_files_cap, shared_files_n;
+
+/* The platform shim's (net.c, kqueue.c, net_win.c); its buffer is this. */
+typedef struct { uint8_t *data; int64_t len; } shared_buf;
+int64_t net_file_read(int64_t fd, shared_buf buf, int64_t off);
+
+static uint64_t shared_hash(shared_bytes b) {
+    uint64_t x = 14695981039346656037ull;
+    for (int64_t i = 0; i < b.len; i++) x = (x ^ b.data[i]) * 1099511628211ull;
+    return x;
+}
+
+/* name's entry, or the empty one where it would go. The table has room. */
+static shared_file_entry *shared_file_at(shared_bytes name, uint64_t hash) {
+    uint64_t mask = (uint64_t)shared_files_cap - 1;
+    for (uint64_t i = hash & mask;; i = (i + 1) & mask) {
+        shared_file_entry *e = &shared_files[i];
+        if (!e->name || (e->hash == hash && e->len == name.len && memcmp(e->name, name.data, (size_t)name.len) == 0))
+            return e;
+    }
+}
+
+/* Makes room for one more entry. False when out of memory. */
+static int shared_files_room(void) {
+    if (2 * (shared_files_n + 1) <= shared_files_cap) return 1;
+    int64_t cap = shared_files_cap ? 2 * shared_files_cap : 64;
+    shared_file_entry *old = shared_files, *t = calloc((size_t)cap, sizeof *t);
+    if (!t) return 0;
+    int64_t was = shared_files_cap;
+    shared_files = t;
+    shared_files_cap = cap;
+    for (int64_t i = 0; i < was; i++)
+        if (old[i].name) *shared_file_at((shared_bytes){ old[i].name, old[i].len }, old[i].hash) = old[i];
+    free(old);
+    return 1;
+}
+
+/* The table's blob for name, retained for the caller, if it holds the
+   version tag names; 0 otherwise. Under the lock. */
+static int64_t shared_file_held(shared_bytes name, uint64_t hash, const int64_t *tag) {
+    if (!shared_files_cap) return 0;
+    shared_file_entry *e = shared_file_at(name, hash);
+    if (!e->name || memcmp(e->tag, tag, sizeof e->tag) != 0) return 0;
+    return shared_acquire(e->h, 1) ? e->h : 0;
+}
+
+/* The blob of the file at name, open as fd, of len bytes in the version tag
+   names: the table's, or else read from fd into a new blob that takes the
+   place of any other version in the table. Returns its handle, retained for
+   the caller, or -code: EINVAL, ENOMEM, EIO for a read that ends short, as
+   for a file cut short meanwhile, or the read's error. Workers that read
+   one version at once each read it, and the first to put it wins. */
+int64_t shared_file(shared_bytes name, shared_i64s tag, int64_t fd, int64_t len) {
+    if (name.len < 0 || len < 0 || tag.len != 4) return -SHARED_EINVAL;
+    uint64_t hash = shared_hash(name);
+    shared_files_take();
+    int64_t h = shared_file_held(name, hash, tag.data);
+    shared_files_drop();
+    if (h) return h;
+    uint8_t *bytes = malloc(len ? (size_t)len : 1);
+    if (!bytes) return -SHARED_ENOMEM;
+    int64_t got = len ? net_file_read(fd, (shared_buf){ bytes, len }, 0) : 0;
+    if (got != len) {
+        free(bytes);
+        return got < 0 ? got : -SHARED_EIO;
+    }
+    /* The table's reference and the caller's. */
+    int64_t mine = shared_put_owned(bytes, len, 2);
+    if (mine < 0) return mine;
+    int64_t theirs = 0, old = 0;
+    int placed = 0;
+    shared_files_take();
+    if (shared_files_room()) {
+        theirs = shared_file_held(name, hash, tag.data);
+        shared_file_entry *e = shared_file_at(name, hash);
+        if (!theirs && !e->name) {
+            uint8_t *copy = malloc(name.len ? (size_t)name.len : 1);
+            if (copy) {
+                if (name.len) memcpy(copy, name.data, (size_t)name.len);
+                *e = (shared_file_entry){ copy, name.len, hash, { 0 }, 0 };
+                shared_files_n++;
+            }
+        }
+        if (!theirs && e->name) {
+            old = e->h;
+            memcpy(e->tag, tag.data, sizeof e->tag);
+            e->h = mine;
+            placed = 1;
+        }
+    }
+    shared_files_drop();
+    if (old) shared_release(old);
+    if (placed) return mine;
+    /* Another worker put this version first, or the table is out of memory
+       and the caller keeps the blob's only reference. */
+    shared_release(mine);
+    if (!theirs) return mine;
+    shared_release(mine);
+    return theirs;
 }
 
 /* Gathered sends, on a loop's thread: while the loop gathers for a

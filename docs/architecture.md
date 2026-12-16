@@ -235,8 +235,9 @@ to it, including when the connection closes first. A handler that keeps a file
 releases it at `CLOSED`.
 
 `http::serve_cached` keeps files of up to 128 KB (64 KB over plain HTTP/1.1, where the
-loop sends larger files without a copy) in the worker's memory, within a budget
-the program gives, and checks each against the disk with a stat per request; on Linux,
+loop sends larger files without a copy), one copy of each version for the process,
+which each worker's cache holds within a budget the program gives, and checks each
+against the disk with a stat per request; on Linux,
 a worker's inotify watch stands in for the stats until a file or a directory on its way
 changes
 ([decision](decisions.md#a-program-can-keep-small-files-in-a-workers-cache-that-follows-the-disk)).

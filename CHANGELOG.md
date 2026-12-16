@@ -14,6 +14,11 @@ Changed:
 - `Config.ring_entries` is 1,024, where it was 4,096: a worker's io_uring rings take
   132 KiB of kernel memory instead of 516 KiB. Plod's HttpArena entry, 64 workers: 178
   to 141 MiB idle, with the same rate on static-h2 and async.
+- `serve_cached` keeps one copy of each version of a file for the process, which each
+  worker's cache holds, where each worker read in a copy of its own. A request copies
+  the bytes from it with no lock and no atomic count. Plod's HttpArena entry, 64
+  workers, static-h2: 233 to 243 MiB at the peak becomes 213 to 223 MiB, at the same
+  rate ([decision](docs/decisions.md#a-program-can-keep-small-files-in-a-workers-cache-that-follows-the-disk)).
 
 Fixed:
 

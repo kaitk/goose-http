@@ -450,7 +450,8 @@ so does `/static/NAME`, as HttpArena's static profiles ask.
   `open_precompressed` and `serve_file` do, from the worker's cache: files of up to
   128 KB over TLS, h2, and HTTP/3, and up to 64 KB over plain HTTP/1.1, are read in
   once, while the cache holds at most `budget` bytes, and sent whole in the request's
-  turn. Each request stats the files it tries, and reads a file again when its size,
+  turn. The workers share one copy of each version of a file, and `budget` bounds what
+  each worker's cache holds of them. Each request stats the files it tries, and reads a file again when its size,
   modification time, or inode changed. On Linux, the worker watches those files and
   their directories with inotify, which the loop reads once a pass, and a request stats
   again only after a change (one read in the pass after the loop's wait can bring a

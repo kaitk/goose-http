@@ -24,6 +24,7 @@ import std;
 import dictionary;
 import message;
 import media;
+import shared;
 import sys;
 
 // A file open_file opened: its handle, size in bytes, and modification time
@@ -64,6 +65,11 @@ extern fn net_file_unwatch();
 // the file's end, or -code: EBADF for fd -1, and ENOSYS on Windows, where
 // serve_epoll doesn't run.
 extern fn net_sendfile(s: i32, fd: i64, off: i64, len: i64) -> i64;
+// serve_cached's bytes, one copy for the process: shim/shared.c's table of
+// files, and a copy from a blob the caller holds a reference to, which takes
+// no count.
+extern fn shared_file_c(name: const u8[:], tag: const i64[:], fd: i64, len: i64) -> i64 = "shared_file";
+extern fn shared_append_held_c(h: i64, from: i64, to: i64, out: u8[>..]&) -> i32 = "shared_append_held";
 
 // Opens the regular file at path for reading. Returns it and 200; or 404 for
 // a path that names no file, or a directory; 403 where permission is denied;
@@ -180,8 +186,9 @@ fn file_head(req: const Request&, out: Reply, f: File, content_type: const u8[:]
 // it tries in place of an open, but for a copy found missing beside the
 // version of path the cache holds, until path changes. A file of at most FILE_CACHED_MAX bytes, or
 // FILE_PIECE where the loop sends files itself, is read once into the
-// worker's cache, while what the cache holds stays within
-// budget bytes, and sent from there whole, with no MORE. Each request checks
+// process's table of files and held by the worker's cache, while what the
+// cache holds stays within budget bytes, and sent from there whole, with no
+// MORE. Each request checks
 // the file it chose by its stat's size, modification time, and inode, and
 // reads it again where they changed; on Linux, file_stat answers from the
 // last stat while the worker's inotify watch reports no change, which the
@@ -233,20 +240,36 @@ fn serve_cached(req: const Request&, out: Reply, path: const u8[:], content_type
     let c = file_cached[k];
     let a, z = file_head(req, out, File { size: c.size, modified: c.modified, coding: coding, vary: true }, content_type);
     if z > a {
-        send(out, file_bytes[c.at + a..c.at + z]);
+        send_held(out, c.blob, a, z);
         end(out);
     }
     return 200;
 }
 
+// send's, for bytes from..to of the blob h of the worker's cache, into the
+// Content-Length body file_head began.
+fn send_held(out: Reply, h: i64, from: i64, to: i64) {
+    send(out, "");
+    let s .= out.stream;
+    guard s.open && !s.bodyless && !out.head else { return; }
+    let left = match s.framing { Length l => l.left, _ => -1 };
+    guard left >= 0 else { return; }
+    let k = min(left, to - from);
+    guard k > 0 && shared_append_held_c(h, from, from + k, out.buf) == 0 else { return; }
+    s.moved = true;
+    s.framing = Framing.Length { left: left - k };
+}
+
 // The worker's file cache, for serve_cached. A worker copies its globals,
-// which hold no references (spec §11.2), so its files' paths and bytes are
-// runs of file_bytes, by place. A file's entry stays once made, keeping its
-// path, and is read into again when the file changes; size is -1 while it
-// holds none. none has copy_bit's bits of the copies serve_cached found
-// missing beside the version it holds. held counts the paths and the bytes
-// held.
-struct CachedFile { path: i64 = 0, path_len: i64 = 0, at: i64 = 0, size: i64 = -1, modified: i64 = 0, ns: i64 = 0, ino: i64 = 0,
+// which hold no references (spec §11.2), so its files' paths are runs of
+// file_bytes, by place, and their bytes are blobs of the process's table of
+// files (shim/shared.c), one copy for every worker, which the entry holds a
+// reference to while blob isn't 0. A file's entry stays once made, keeping
+// its path, and takes the new version's blob when the file changes; size is
+// -1 while it holds none. none has copy_bit's bits of the copies
+// serve_cached found missing beside the version it holds. held counts the
+// paths and the bytes held.
+struct CachedFile { path: i64 = 0, path_len: i64 = 0, blob: i64 = 0, size: i64 = -1, modified: i64 = 0, ns: i64 = 0, ino: i64 = 0,
                     none: i64 = 0 }
 reusable[] var file_bytes: u8[>..] = [];
 var file_cached: CachedFile[>..] = [];
@@ -383,7 +406,10 @@ fn cached_file(name: const u8[:], info: const i64[:], budget: i64, most: i64) ->
         file_held += name.len;
     }
     let c .= file_cached[k];
-    if c.size > 0 { file_bytes.free_slice(file_bytes[c.at..c.at + c.size]); }
+    if c.blob != 0 {
+        shared_release(Shared { h: c.blob });
+        c.blob = 0;
+    }
     if c.size >= 0 { file_held -= c.size; }
     c.size = -1;
     c.none = 0;
@@ -395,18 +421,10 @@ fn cached_file(name: const u8[:], info: const i64[:], budget: i64, most: i64) ->
         net_file_close(fd);
         return -1;
     }
-    var at: i64 = 0;
-    if got[0] > 0 {
-        let run = file_bytes.alloc_slice(got[0]);
-        guard net_file_read(fd, run, 0) == got[0] else {
-            net_file_close(fd);
-            file_bytes.free_slice(run);
-            return -1;
-        }
-        at = file_bytes.index_of(run[0]);
-    }
+    let h = shared_file_c(name, got, fd, got[0]);
     net_file_close(fd);
-    c.at = at;
+    guard h > 0 else { return -1; }
+    c.blob = h;
     c.size = got[0];
     c.modified = got[1];
     c.ns = got[2];

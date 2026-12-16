@@ -47,8 +47,8 @@ The latest tag, `v0.7.0`, provides all of this on every platform above:
 - Streaming request bodies and responses of any size; form and multipart bodies; JSON
   responses.
 - Static files with conditional `GET` and a single byte range; files over 64 KB are sent
-  without copying, and smaller ones, where a program asks, from a cache in each worker
-  that checks the disk on every request.
+  without copying, and smaller ones, where a program asks, from a cache, one copy for
+  the workers, that checks the disk on every request.
 - Cookies, `Basic` authorization, media types, and `Accept` (406, 415).
 - Limits and timeouts per connection and per route, graceful shutdown, and an access log.
 - Deferred responses: waiting for another thread or a timer, long polling, and SSE, with

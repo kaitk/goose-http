@@ -1377,7 +1377,8 @@ The watch's costs, which the benchmark doesn't exercise:
 
 Costs: each worker holds its own copy, since workers share nothing. HttpArena's
 requests reach 19 files, 258 KB, so 16.5 MB at 64 workers, and its entry's budget of
-1 MiB bounds that at 64 MiB. Where nothing watches, a stat per file tried still costs
+1 MiB bounds that at 64 MiB. The workers share one copy since 2026-12-17 (below).
+Where nothing watches, a stat per file tried still costs
 a path walk: 2 a request on HttpArena's files, 6 K to 17 K kernel cycles a request
 more than serving from memory with no check. A copy added beside an original that
 doesn't change isn't served until the original changes. An in-place rewrite at the
@@ -1393,6 +1394,27 @@ at scope exit, and so caching files too large to copy whole in one turn;
 to every loop (the watch above is read in `serve_cached` instead); and stating relative to a descriptor held on the root (2026-12-11), which keeps
 serving the old tree once the root is replaced or a symlink above it is swapped, with no
 check cheaper than the walk it saves.
+
+The workers share one copy of each version of a file (2026-12-17). Each worker had
+read its files into a buffer of its own, so 64 workers serving HttpArena's 20 static
+files held 64 copies of them, 324 KiB each. A table for the process in
+`shim/shared.c` keeps a shared blob for each path, of the version that its size,
+modification time to the nanosecond, and inode name. A worker whose cache lacks the
+version it stated asks the table, under the table's lock, and reads the file into a new
+blob only where the table holds another version or none; the new blob takes the old
+one's place there, and the last worker that held the old one frees it. A worker's entry
+holds a reference to its blob, so a request copies the bytes into its response with
+plain loads (`shared_append_held`), with no lock and no count changed. A response
+still holds nothing of the cache after its turn. Workers that read one version at once
+each read it, and the first to put it wins. `budget` still bounds what each worker's
+cache holds. On Tiamat (Ryzen 7 5800X3D, WSL2 kernel 6.18, Ubuntu 26.04), Plod's
+HttpArena entry with 64 workers on io_uring on CPUs 0-7, and h2load on CPUs 8-15
+requesting HttpArena's 20 static URLs over TLS with `Accept-Encoding: br;q=1,
+gzip;q=0.8`, 256 connections, `-m 32`, 8 s, 4 runs each, alternated, a fresh server
+each: the cgroup's memory at its peak, less inactive files as `docker stats` counts
+it, 212.7 to 223.4 MiB against 233.4 to 242.5 MiB, at 420.1 K to 425.1 K requests a
+second against 402.3 K to 421.3 K. Rejected: `http.store`, which is frozen at startup
+and can't follow the disk.
 
 ## Shared blobs carry one message to many workers
 
