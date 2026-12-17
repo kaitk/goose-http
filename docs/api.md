@@ -1001,13 +1001,18 @@ such connection keeps the kernel's send and receive buffers, which autotuning gr
 megabytes. 0, the default, is the smallest finite cgroup v2 `memory.max` on the
 process's cgroup path, such as a container's limit, and no budget where there's none.
 A positive value is that many bytes, or the cgroup's limit if smaller, and -1 is no
-budget. As it starts, each loop takes its share: three quarters of the budget, less what
-the process holds then, over `http::worker_count(cfg)`. A connection is charged 3 MiB of
-its worker's share once it waits on its client: on `serve`, when its queued output
-reaches `Config.max_queued`; on `serve_epoll`, when its socket stops taking what it's
-sent. The charge returns when it drains or closes. A connection whose charge doesn't fit
-is reset, which frees its socket's buffers at once. A share too small for one charge
-stops the loop at its start with call `memory_budget` and `EINVAL`.
+budget. `http::run` works out each worker's share once, before it spawns them: three
+quarters of the budget, less what the process holds then, over `http::worker_count(cfg)`.
+A loop a program starts itself works out its own, over `Config.workers` or 1. The
+cgroup's limit covers every process in the cgroup, and each process takes three quarters
+of it for itself, less its own resident memory. A connection is charged 3 MiB of its
+worker's share once it waits on its client: on `serve`, when the output queued for it
+and not yet sent reaches `Config.max_queued`; on `serve_epoll`, when its socket stops
+taking what it's sent. The charge returns when that drains or the connection closes. A
+connection whose charge doesn't fit is reset, which frees its socket's buffers at once;
+with `Config.ring_direct`, it gets an ordinary close. A positive budget whose share is
+too small for one charge stops the loop at its start with call `memory_budget` and
+`EINVAL`; a cgroup limit that small means no budget, with a line on stderr that says why.
 
 `http::run(cfg, worker)` spawns `http::worker_count(cfg)` workers, each a `thread_fn`
 that calls a loop with its own copy of `cfg`, and returns once every one has returned.
