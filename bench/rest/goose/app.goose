@@ -45,6 +45,28 @@ fn intern(s: const u8[:]) -> u8 {
 
 fn word(w: u8) -> const u8[:] { view(words[w]) }
 
+// A record's string as JSON. Once the strings are in the store (tpl.text),
+// its bytes are copied from there and escaped in place, which leaves them as
+// they are unless one needs it.
+fn json_str(out: u8[>..]&, s: Str) {
+    guard tpl.text.id >= 0 else { http::json_string(out, view(s)); return; }
+    out.push('"');
+    let at = out.len;
+    http::store_append(tpl.text, s.at, s.at + s.len, out);
+    if find_any(out[at..], http::JSON_ESCAPES) >= 0 {
+        var raw: u8[>..] = [];
+        raw.append(out[at..]);
+        out.resize(at - 1, 0);
+        http::json_string(out, raw);
+        return;
+    }
+    out.push('"');
+}
+
+fn str_or_null(out: u8[>..]&, s: Str) {
+    if s.len == 0 { out.append("null"); } else { json_str(out, s); }
+}
+
 struct Item {
     id: i64,
     name: Str,
@@ -76,6 +98,9 @@ struct Templates {
     client: http::Blob = http::Blob { .. },
     visit: http::Blob = http::Blob { .. },
     note: http::Blob = http::Blob { .. },
+    // The records' strings, in JSON=serialize on tiers A and C
+    // (share_templates), where each worker's text keeps only the words.
+    text: http::Blob = http::Blob { .. },
 }
 var tpl: Templates;
 // JSON=template's prebuilt records, without their closing brace: item i's
@@ -172,7 +197,7 @@ fn item_open(out: u8[>..]&, it: Item) {
     out.append("{\"id\":");
     format(out, it.id);
     out.append(",\"name\":");
-    http::json_string(out, view(it.name));
+    json_str(out, it.name);
     out.append(",\"category\":");
     http::json_string(out, word(it.category));
     out.append(",\"price\":");
@@ -195,9 +220,9 @@ fn user_open(out: u8[>..]&, u: User) {
     out.append("{\"id\":");
     format(out, u.id);
     out.append(",\"name\":");
-    http::json_string(out, view(u.name));
+    json_str(out, u.name);
     out.append(",\"email\":");
-    http::json_string(out, view(u.email));
+    json_str(out, u.email);
     out.append(",\"plan\":");
     http::json_string(out, word(u.plan));
 }
@@ -1267,10 +1292,10 @@ fn staff_ref(out: u8[>..]&, s: i64, title: bool) {
     out.append("{\"id\":");
     format(out, s + 1);
     out.append(",\"name\":");
-    http::json_string(out, view(staffers[s].name));
+    json_str(out, staffers[s].name);
     if title {
         out.append(",\"title\":");
-        http::json_string(out, view(staffers[s].title));
+        json_str(out, staffers[s].title);
     }
     out.push('}');
 }
@@ -1279,7 +1304,7 @@ fn client_ref(out: u8[>..]&, c: i64) {
     out.append("{\"id\":");
     format(out, c + 1);
     out.append(",\"name\":");
-    http::json_string(out, view(clients[c].name));
+    json_str(out, clients[c].name);
     out.append(",\"code\":");
     http::json_string(out, clients[c].code);
     out.push('}');
@@ -1295,7 +1320,7 @@ fn lines_full(out: u8[>..]&, lines: Line[:]) {
         out.append(",\"code\":");
         http::json_string(out, s.code);
         out.append(",\"name\":");
-        http::json_string(out, view(s.name));
+        json_str(out, s.name);
         out.append(",\"minutes\":");
         format(out, s.minutes);
         out.append(",\"price\":");
@@ -1346,7 +1371,7 @@ fn booking_full(out: u8[>..]&, i: i64) {
     out.append(",\"source\":");
     http::json_string(out, word(b.source));
     out.append(",\"note\":");
-    if b.noted { http::json_string(out, view(b.note)); } else { out.append("null"); }
+    if b.noted { json_str(out, b.note); } else { out.append("null"); }
     out.append(",\"createdAt\":");
     iso_or_null(out, b.created);
     out.append(",\"updatedAt\":");
@@ -1371,7 +1396,7 @@ fn shift_full(out: u8[>..]&, i: i64) {
     out.append(",\"name\":");
     http::json_string(out, word(s.room_name));
     out.append("},\"note\":");
-    string_or_null(out, view(s.note));
+    str_or_null(out, s.note);
     out.push('}');
 }
 
@@ -1380,7 +1405,7 @@ fn client_full(out: u8[>..]&, i: i64) {
     out.append("{\"id\":");
     format(out, i + 1);
     out.append(",\"name\":");
-    http::json_string(out, view(c.name));
+    json_str(out, c.name);
     out.append(",\"code\":");
     http::json_string(out, c.code);
     out.append(",\"born\":");
@@ -1388,9 +1413,9 @@ fn client_full(out: u8[>..]&, i: i64) {
     out.append(",\"phone\":");
     http::json_string(out, c.phone);
     out.append(",\"email\":");
-    http::json_string(out, view(c.email));
+    json_str(out, c.email);
     out.append(",\"address\":{\"street\":");
-    http::json_string(out, view(c.street));
+    json_str(out, c.street);
     out.append(",\"city\":");
     http::json_string(out, word(c.city));
     out.append(",\"postcode\":");
@@ -1405,7 +1430,7 @@ fn client_full(out: u8[>..]&, i: i64) {
         http::json_string(out, word(f));
     }
     out.append("],\"emergencyContact\":{\"name\":");
-    http::json_string(out, view(c.contact));
+    json_str(out, c.contact);
     out.append(",\"phone\":");
     http::json_string(out, c.contact_phone);
     out.append(",\"relation\":");
@@ -1429,7 +1454,7 @@ fn note_body(out: u8[>..]&, n: Note) {
     out.append(",\"author\":");
     staff_ref(out, n.author, true);
     out.append(",\"text\":");
-    http::json_string(out, view(n.text));
+    json_str(out, n.text);
     out.append(",\"at\":");
     iso_or_null(out, n.at);
     out.push('}');
@@ -2274,6 +2299,19 @@ fn share_templates() {
     tpl.client = share(client_json);
     tpl.visit = share(visit_json);
     tpl.note = share(note_json);
+    // Serialized, tiers A and C write the records' strings only as JSON
+    // (json_str), so they move to the store and text keeps the words. Tier
+    // B's routes read them as slices.
+    if !template && people.len == 0 {
+        var small: u8[>..] = [];
+        for i in words.len {
+            let w = words[i];
+            words[i] = Str { at: small.len as u32, len: w.len };
+            small.append(view(w));
+        }
+        tpl.text = share(text);
+        text.append(small);
+    }
     http::store_freeze();
 }
 
