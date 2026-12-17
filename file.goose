@@ -68,8 +68,8 @@ extern fn net_file_watch_error() -> i64;
 // the file's end, or -code: EBADF for fd -1, and ENOSYS on Windows, where
 // serve_epoll doesn't run.
 extern fn net_sendfile(s: i32, fd: i64, off: i64, len: i64) -> i64;
-// Has socket s take about 16 KiB past what the client's window lets out
-// (TCP_NOTSENT_LOWAT), for the file the loop sends it; nothing on Windows.
+// Sets socket s's TCP_NOTSENT_LOWAT, its threshold of unsent bytes, to
+// 16 KiB, for the file the loop sends it; nothing on Windows.
 extern fn net_file_lowat(s: i32);
 // serve_cached's bytes, one copy for the process: shim/shared.c's table of
 // files, and a copy from a blob the caller holds a reference to, which takes

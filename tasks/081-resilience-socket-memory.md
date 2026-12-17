@@ -197,3 +197,55 @@ The test suite then reset its `/echo` client, which streams 10 MB while it reads
 slowly, so the reset now spares bodies and upgraded connections. pipelining-flood sends
 no bodies, and large-upload may give up some of its gain. That version's attacks, and
 the whole suite once, are still to run.
+
+## The close goes; pipelining-flood loses its headroom (2026-12-17)
+
+The close past 64 KiB reset clients that read: `max_queued` counts a file's whole
+remaining length, or a dynamic response's bytes, as soon as they're queued. A client that
+reads throughout and pipelines an upload behind a 300 KB or 4 MB response
+(`scripts/http_client.py`'s pipeline and files checks now), eight at once against one
+worker, 48 tries each:
+
+| Loop | With the close (`a03a7bd6`) | Without it |
+|---|---:|---:|
+| io_uring, Linux arm64 container | 40 failed | 0 failed |
+| the emulated ring on macOS | 28 failed | 0 failed |
+
+On Linux, a single such client failed 9 of 10 tries with the close.
+
+The setup of "The second change", tcp_mem raised, one run each; A is `a03a7bd6`, B the same
+without the close, dA and dB those with counters in the box's log. Receive queues are the
+ESTAB sockets' `skmem` r, from the same sample as `sock` and `anon`, at the peak:
+
+| Attack | Build | Verdict | Peak | `anon` | `sock` | Receive queues |
+|---|---|---|---:|---:|---:|---:|
+| pipelining-flood | A | survived | 1,002 | 14 | 839 | 820 |
+| | dA | survived | 1,933 | 19 | 1,795 | 1,812 |
+| | B | survived, liveness 11.8% | 3,804 | 822 | 3,046 | 2,366 |
+| | dB | survived, liveness 6.2% | 3,216 | 727 | 2,431 | 2,251 |
+| | `serve_epoll`, B's goose-http | OOM-killed, liveness 37.5% | 4,096 | 866 | 2,855 | 2,271 |
+| large-upload | A | survived | 305 | 14 | 257 | |
+| | dA | survived | 1,790 | 18 | 1,287 | |
+| | B | survived | 250 | 15 | 207 | |
+| | dB | survived | 275 | 19 | 231 | |
+
+- dB's input after a stall, before the receive's last completion: 62 KB on average over
+  32,300 stalls, 253 KB at most; 18,300 times a connection's held input passed 64 KiB.
+  The receive queues, 70 to 110 KiB a connection, are three times that.
+- Closes in dB: 21,000 by a failed send, 7,300 by the sweep, and 4,500 by the client's
+  close or reset; in dA, all 32,768 by the close past 64 KiB.
+- large-upload never reaches the file path or the close: none of its uploads completes.
+  Each 2 GiB body is refused, and the connection dropped what came next and was reset:
+  32,768 such resets in dA and in dB, 134 MB taken while open, and 5.7 and 6.2 GB
+  dropped. Its peak moves from 250 to 1,790 MiB between runs of builds that differ in
+  nothing it reaches, so the drop from v0.8.4's 2,265 MiB isn't this change's.
+- `serve_epoll`'s 1,123 MiB from before was one run; it has the same receive queues.
+
+Changing the ring's next receive can't reach the receive queues, so nothing was built
+on top. Open for the owner: whether pipelining-flood's headroom is worth a close at all,
+given that no rule seen yet tells a client that doesn't read from one that reads but
+pipelined a large response, or a cap on the receive window (`TCP_WINDOW_CLAMP`), which
+would serve the json attacks too.
+
+Out of scope here, recorded for later: the sweep skips an h2 connection while any of its
+streams waits, and h2 keeps `idle_ms` where HTTP/1.1 moves to `write_ms`.

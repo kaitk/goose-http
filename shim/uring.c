@@ -133,14 +133,15 @@ struct ur_send {
     uint32_t pre;           /* bytes ur_send sent itself, before data */
     uint32_t cap;           /* data's size */
     /* A file's send (ur_send_file) has no data: it splices the file into
-       its pipe, and the pipe into the socket, one step at a time. A socket
-       that took less than the pipe held is full: the next step polls it. */
+       its pipe, and the pipe into the socket, one step at a time. After a
+       short socket splice, it waits for writability before it sends the
+       bytes left in the pipe. */
     int32_t file;           /* -1 for a send of data */
     int32_t err;            /* why it failed before it started, or 0 */
     struct ur_pipe *pipe;
     int64_t foff, fleft;    /* what's left of the file to put in the pipe */
     uint32_t piped;         /* bytes in the pipe, still to send */
-    uint8_t polling;        /* the step queued is the socket's poll */
+    uint8_t polling;        /* waiting for POLLOUT with bytes left in the pipe */
     /* A gathered send (ur_send_shared) has its bytes in claim, and data
        holds its sendmsg's header and vector (ur_gather_of). */
     struct shared_claim *claim;
@@ -561,7 +562,8 @@ uint8_t ur_recv_spare(int64_t h, int32_t fd, uint64_t tag) {
 
 /* Queues s's next step: for data, a send of the rest; for a file, a splice
    of the file into the pipe while it's empty, else of the pipe into the
-   socket, a poll of the socket while it's full, or a no-op to report err. */
+   socket, a poll of the socket for writability after a short splice, or a
+   no-op to report err. */
 static void ur_prep_send(struct ur *u, struct ur_send *s) {
     struct io_uring_sqe *sqe = ur_sqe_on(ur_ring_of(u, s->fd));
     if (s->claim) {
@@ -847,6 +849,8 @@ static int ur_file_step(struct ur *u, struct ur_send *s, int32_t res, ur_complet
     int32_t err = live ? s->err : -ECANCELED;
     int more = 0;
     if (!err && s->polling) {
+        /* res is the poll's revents mask. POLLERR and POLLHUP retry the
+           splice too, so that the splice reports the socket's error. */
         s->polling = 0;
         if (res > 0) {
             ur_prep_send(u, s);

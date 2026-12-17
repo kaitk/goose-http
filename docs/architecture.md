@@ -152,10 +152,9 @@ runs ([decisions](decisions.md#direct-descriptors-and-rings-past-the-first-behin
 
 A connection has one send in flight, and later sends queue behind it, which keeps
 order and batches pipelined responses. Past `Config.max_queued` bytes queued, the loop
-stops receiving until the client reads. An HTTP/1.1 connection that receives more than
-64 KiB of requests meanwhile, which its receive delivers until the loop's cancel lands,
-is closed
-([decisions](decisions.md#a-client-that-pipelines-without-reading-is-reset-past-64-kib)).
+stops receiving until the client reads, and `Config.write_ms` closes a client that
+takes nothing
+([decisions](decisions.md#a-client-that-pipelines-without-reading-waits-for-the-write-deadline)).
 A file's splice into a full socket waits on a poll of it: accepted sockets don't block,
 so a splice doesn't hold one of io_uring's worker threads until the client reads
 ([decisions](decisions.md#a-file-the-loop-sends-waits-in-the-file-while-its-client-doesnt-read)).
@@ -236,9 +235,10 @@ request sent before the client could see the refusal, and is reset past that, wh
 frees what its socket holds
 ([decision](decisions.md#a-refused-connection-drops-at-most-64-kib-before-its-reset)).
 Head, body, write, and idle timeouts are separate, and a sweep enforces them. Before
-the loop sends a file itself, the socket's `TCP_NOTSENT_LOWAT` goes to 16 KiB, on Linux
-and macOS, so the kernel takes about that much past what the client's window lets out.
-The rest of the file waits in the file for a client that doesn't read, and
+the loop sends a file itself, the socket's `TCP_NOTSENT_LOWAT` goes to 16 KiB. On Linux,
+a send then leaves the kernel about that much unsent past what the client's window lets
+out; macOS checks the mark only for writability, so a `sendfile` can take more. The
+rest of the file waits in the file for a client that doesn't read, and
 `Config.write_ms` closes the connection
 ([decision](decisions.md#a-file-the-loop-sends-waits-in-the-file-while-its-client-doesnt-read)).
 
