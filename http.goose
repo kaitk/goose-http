@@ -133,9 +133,9 @@ struct Config {
     // the buffers in ring order, so a worker commits every one of them
     // whatever its load; 64 served as fast as 256 and 1,024 (tasks 005 and
     // 065). A pass that queues more requests than the entries submits them
-    // early, a system call more. The rings are kernel memory: 132 KiB a
-    // worker at 1,024 entries, 516 KiB at 4,096.
-    ring_entries: i32 = 1024,
+    // early, a system call more. The rings are kernel memory: 68 KiB a
+    // worker at 512 entries, 132 KiB at 1,024, 516 KiB at 4,096.
+    ring_entries: i32 = 512,
     ring_buffers: i32 = 64,
     ring_buffer_size: i32 = 4096,
     // On io_uring, whether connections are direct descriptors: slots in the

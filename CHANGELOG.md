@@ -2,6 +2,15 @@
 
 What each tag adds. Each release names the Goose compiler it was built and tested with.
 
+## Unreleased
+
+Changed:
+
+- `Config.ring_entries` is 512, where it was 1,024: a worker's io_uring rings take
+  68 KiB of kernel memory instead of 132 KiB. Plod's HttpArena entry, 64 workers: 57 to
+  51 MiB idle and about 6 MiB less at the static-h2 and async peaks, at the same rate
+  ([decision](docs/decisions.md#rings-of-512-entries)).
+
 ## v0.8.2 (2026-12-17)
 
 Timed waits answered in smaller passes on the io_uring loop. Goose `v2026.6`,

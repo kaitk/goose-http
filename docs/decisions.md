@@ -2098,6 +2098,30 @@ or 3 runs each.
 32 a pass made 1% more requests a second than 64 with the CPUs 95% busy against 90%;
 128 left part of the wave.
 
+## Rings of 512 entries
+
+Decided 2026-12-17. `Config.ring_entries` defaults to 512 submission entries, with
+2,048 completions, where it was 1,024. A worker's rings take 68 KiB of kernel memory
+instead of 132 KiB, and a process with many workers pays that in each. Completions
+seldom approach the limit: the loop reaps up to 256 a pass, and a multishot receive
+whose ring has no buffer left ends and waits its turn. A pass that queues more than 512
+requests submits early, one system call more, which didn't show in the rate.
+
+Measured on Tiamat (Ryzen 7 5800X3D, WSL2, Linux 6.18): Plod's HttpArena entry over
+TLS, with goose-postgres's pool slots added on first use, server on CPUs 0-7, load on
+CPUs 8-15, a fresh server each run, alternating with 1,024 entries, 5 or 6 runs each.
+Memory is the cgroup's peak, as HttpArena reports it.
+
+| Load | 1,024 entries | 512 entries |
+|---|---|---|
+| 64 workers idle | 57.1-57.8 MiB | 50.8-51.6 MiB |
+| 64 workers, static-h2 (h2load, 256 conns, `-m 32`) | 172-187 MiB, 369,000-411,000 req/s | 166-170 MiB, 386,000-414,000 req/s |
+| 64 workers, `/delay` with 32,000 conns (gcannon) | 262-274 MiB, 611,000-674,000 req/s | 256-272 MiB, 621,000-683,000 req/s |
+| 8 workers, static-h2 | 374,000-420,000 req/s | 389,000-418,000 req/s |
+
+Kernel memory at load fell 5.7-6.3 MiB at 64 workers; the rest of the peak's spread is
+socket buffers, which move by 10 MiB from run to run.
+
 ## Not yet decided
 
 ### Compression in an optional module
