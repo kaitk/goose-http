@@ -13,13 +13,38 @@ A worker's read buffer was `Config.max_head`, 8 KiB, so HttpArena's 8gbit reques
   `max_head`; `scripts/test.sh` passes.
 - [x] 8gbit's CPU a request, with `max_head = 16384` against the default, on Tiamat and
   Enkidu (the decision's table).
-- [ ] An A/B of this change on baseline, json, json-tls, static-tls, and baseline-h2:
-  a wash or better beyond the runs' spread, at the same peak memory.
+- [x] `c7cdec06` against its parent on 8gbit and json-tls, on Tiamat
+  ([below](#c7cdec06-against-its-parent-2026-12-17)).
+- [ ] The same A/B on baseline, json, static-tls, and baseline-h2: a wash or better
+  beyond the runs' spread, at the same peak memory.
 - [ ] HttpArena's resilience suite in the board's box, after the resilience work in
   progress lands: slow-body, slow-read, and pipelining-flood peaks against those
   before this change, since a waiting exchange may now hold 16 KiB before it stops
   reading.
 - [ ] 8gbit on the board, against Plod's earlier row.
+
+## c7cdec06 against its parent (2026-12-17)
+
+Tiamat (Ryzen 7 5800X3D, WSL2, Linux 6.18). Plod's entry at Plod `5be20f88`,
+`server_tls.goose` unchanged, built twice with goose-http `a03a7bd6` (P) and `c7cdec06`
+(Q) in place of its pinned package, Goose `v2026.6`, gcc `-O3 -march=native`. A fresh
+server each run on CPUs 8-15 (8 workers), load on CPUs 0-7, alternating P and Q, 3
+runs each, 5 s warm-up and 15 s measured. CPU a request is the server's user and system
+time from `/proc` over the load window, over its responses; `perf stat` task-clock
+agreed within 0.1 µs on each difference. Median (min-max):
+
+| Load | | P | Q |
+|---|---|---:|---:|
+| 8gbit: zrk 2.3.0 paced at 6,250 req/s over 64 conns, `POST /echo`, 10,240 bytes | CPU a request | 65.95 µs (63.72-66.71) | 62.86 µs (62.44-63.18) |
+| | p99 | 286 µs | 282 µs |
+| | peak RSS | 19.2 MB | 19.0 MB |
+| json-tls: wrk, 8 threads, 512 conns, HttpArena's `json-tls-rotate.lua`, unpaced | CPU a request | 17.79 µs (17.73-17.93) | 17.75 µs (17.63-17.96) |
+| | rate | 385,727 req/s | 388,964 req/s |
+| | p99 | 1.97 ms | 2.06 ms (1.95-2.28) |
+| | peak RSS | 25.1 MB | 25.5 MB |
+
+8gbit costs 3.1 µs a request less (4.7%), every Q run below every P run. json-tls is
+unchanged within the spread. Every response was 2xx.
 
 ## Later, only if a profile shows the limit
 
@@ -34,6 +59,5 @@ rather than raise the fixed size. Two ways to weigh:
 
 With either, the buffer could start at 8 KiB again, as it grows for the requests that
 need more. Either keeps an idle connection holding nothing, since the buffer stays the
-worker's.
-Bound what a waiting connection may hold, which follows the buffer's size, separately
-from the buffer.
+worker's. Bound what a waiting connection may hold, which follows the buffer's size,
+separately from the buffer.
