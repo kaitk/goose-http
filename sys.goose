@@ -85,6 +85,11 @@ extern fn net_recv(fd: i32, buf: u8[:]) -> i64;
 extern fn net_send(fd: i32, data: const u8[:]) -> i64;
 extern fn net_shutdown(fd: i32, how: i32) -> i32;
 extern fn net_close(fd: i32) -> i32;
+// Has the next close of connected socket fd reset the connection (SO_LINGER
+// of 0), which frees the socket's queues at once rather than sending what
+// they hold first. A direct descriptor, which setsockopt can't reach, keeps
+// the ordinary close.
+extern fn net_reset(fd: i32) -> i32;
 // The peer of connected socket fd: writes its address into out[..16], an
 // IPv4 one as IPv4-mapped IPv6, and returns its port. EAFNOSUPPORT for a peer
 // with no IP address.

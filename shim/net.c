@@ -232,6 +232,12 @@ int32_t net_shutdown(int32_t fd, int32_t how) {
     return shutdown(fd, how) < 0 ? -errno : 0;
 }
 
+int32_t net_reset(int32_t fd) {
+    struct linger l = { 1, 0 };
+    if (NET_DIRECT(fd)) return 0;
+    return setsockopt(fd, SOL_SOCKET, SO_LINGER, &l, sizeof l) < 0 ? -errno : 0;
+}
+
 /* A worker's fd for a shared Unix socket goes back to the table (above). */
 int32_t net_close(int32_t fd) {
     if (NET_DIRECT(fd)) return net_direct_close(fd);

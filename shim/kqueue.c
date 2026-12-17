@@ -393,6 +393,11 @@ int32_t net_shutdown(int32_t fd, int32_t how) {
     return shutdown(fd, how) < 0 ? -net_err(errno) : 0;
 }
 
+int32_t net_reset(int32_t fd) {
+    struct linger l = { 1, 0 };
+    return setsockopt(fd, SOL_SOCKET, SO_LINGER, &l, sizeof l) < 0 ? -net_err(errno) : 0;
+}
+
 /* The peer of connected socket fd: its address into out[..16], an IPv4 one
    as IPv4-mapped IPv6 (::ffff:a.b.c.d), and its port as the result. */
 int32_t net_peer(int32_t fd, net_bytes out) {
