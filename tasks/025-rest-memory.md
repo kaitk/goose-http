@@ -351,7 +351,7 @@ built by a function is copied, as the finding records. Two ways remain:
 - (a) Goose shares data that is read-only from the first spawn on, such as a `const`
   global with a run-time initializer. No code here beyond declaring it, and it would
   take the records' 1.5 MB a worker too. Not asked yet (acceptance criteria below).
-- (b) `text` in the store, on branch `rest-memory` (`1e568bd`): serialized, on tiers A
+- (b) `text` in the store, on `main` since 2026-12-17: serialized, on tiers A
   and C, `share_templates` puts `text` in the store and leaves each worker the words;
   `json_str` appends a string from the store through `store_append` and escapes it in
   place only if it needs it, which none of tier C's strings do. Tier B's routes read
@@ -376,7 +376,77 @@ rounds within -1.7K and +2.0K of each other. Instructions retired per request,
 `/usr/bin/time -l` over 5 s of 64 connections on one worker, startup included, 3
 alternating rounds: `main` 709.6-710.0K, (b) 720.5-721.8K, 1.6% more, for a
 `store_append` call per string, which gcc can't inline from its C file. Pending: (b)
-on the desktop's io_uring run, and on Windows.
+on the desktop's io_uring run.
+
+## On Windows (WSL2), the strings in the store (2026-12-17)
+
+Measured on Enkidu: AMD Ryzen 7 PRO 6850U (8 cores, 16 logical CPUs), 32 GB, Windows 11
+Pro build 26300, WSL 3.0.5.0, kernel 6.18.58.1-microsoft-standard-WSL2, Ubuntu 26.04.1,
+gcc 15.2.0, Goose v2026.6, wrk 4.1.0, in a clone on WSL's filesystem. Base is `fb6dff7`
+(v0.8.3), (b) is its one commit, `1e568bd`, each built with `goose build --cc gcc
+--standalone`, the io_uring loop. (b) loses nothing measurable and went to `main`.
+
+Idle split by source, `bench/rest-memory.sh` in each tree, tier C, 1 and 2 workers, in
+KB ([split](../bench/results/2026-10-14-rest-memory-store/memory.tsv) for the columns):
+
+| Build, JSON | Workers | data stacks | large malloc | VmRSS |
+|---|---:|---:|---:|---:|
+| base, serialize | 1 / 2 | 6,500 / 13,000 | 3,852 / 7,540 | 13,632 / 23,936 |
+| (b), serialize | 1 / 2 | 0 / 0 | 10,352 / 12,032 | 13,708 / 15,412 |
+| base, template | 1 / 2 | 0 / 0 | 18,168 / 20,100 | 21,548 / 23,556 |
+| (b), template | 1 / 2 | 0 / 0 | 18,168 / 20,188 | 21,588 / 23,520 |
+
+A serialized worker adds 1.7 MiB with (b), against 10.1 with base: its copy of `text`
+leaves the data stacks, and the store holds it once.
+
+Tier C, `REST_DATA=build/rest TIER=c JSON=<mode> WORKERS=<n>`, server on CPUs 0-7,
+`wrk -t4 -c<16|256> -d5 -s bench/rest/tier-c.lua` on CPUs 8-15. VmRSS 1 s after the
+server listened (idle) and VmHWM after the load (peak), one fresh server per cell, base
+and (b) alternating, 2 rounds, medians in MiB:
+
+| JSON | Workers | base idle | (b) idle | base peak, 16 | (b) peak, 16 | base peak, 256 | (b) peak, 256 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| serialize | 1 | 13.6 | 13.6 | 42.9 | 35.2 | 42.9 | 35.2 |
+| serialize | 2 | 23.6 | 15.3 | 49.6 | 35.1 | 49.6 | 35.2 |
+| serialize | 4 | 43.7 | 18.6 | 69.6 | 35.1 | 69.6 | 35.0 |
+| serialize | 8 | 83.9 | 25.7 | 109.5 | 38.1 | 109.6 | 45.9 |
+| template | 1 | 21.1 | 21.2 | 58.0 | 58.0 | 57.9 | 57.9 |
+| template | 2 | 23.2 | 23.2 | 58.0 | 58.0 | 58.0 | 57.9 |
+| template | 4 | 27.2 | 27.4 | 57.9 | 58.2 | 58.0 | 58.2 |
+| template | 8 | 35.2 | 35.3 | 57.8 | 58.0 | 57.8 | 58.0 |
+
+Unlike the Mac's, these peaks barely follow the connections: up to 4 workers, VmHWM is
+the loader's high-water mark before the workers start (the distributor's set, which
+glibc then returns), not the load. Only serialized (b) at 8 workers and 256 connections
+peaks above it.
+
+Rate, CPU time per request, and peak RSS: `SERVERS="goose-uring-base goose-uring-b"
+STEPS=1 RUNS=3 bench/rest.sh run` at `cb8a404`, 256 connections, 8 client threads, 15 s
+after 5 s of warmup, the servers in turn, each passing `bench/rest/check.py` on every
+tier first. 4 workers on CPUs 0-3 with the client on 4-15, then 8 workers on 0-7 with
+the client on 8-15. Medians of 3 runs:
+
+| Workers | Tier, JSON | base req/s (range) | (b) req/s (range) | base / (b) µs CPU per req | base / (b) peak MB |
+|---:|---|---:|---:|---:|---:|
+| 4 | A, serialize | 300.5K (276.4-305.2K) | 308.2K (298.9-312.1K) | 13.1 / 12.8 | 8 / 8 |
+| 4 | A, template | 309.7K (294.4-322.8K) | 320.4K (313.9-323.5K) | 12.7 / 12.3 | 9 / 9 |
+| 4 | B, serialize | 146.8K (140.9-152.5K) | 149.1K (147.0-150.9K) | 26.9 / 26.5 | 30 / 30 |
+| 4 | B, template | 173.5K (161.2-176.5K) | 179.9K (179.1-183.4K) | 22.8 / 22.0 | 51 / 51 |
+| 4 | C, serialize | 32.3K (31.2-32.3K) | 32.0K (31.7-32.2K) | 121.1 / 122.2 | 70 / 35 |
+| 4 | C, template | 54.5K (53.4-54.9K) | 54.8K (54.4-55.0K) | 70.9 / 70.4 | 58 / 58 |
+| 8 | A, serialize | 240.1K (220.3-241.2K) | 236.3K (233.3-239.6K) | 21.5 / 21.8 | 13 / 12 |
+| 8 | A, template | 237.2K (235.5-243.6K) | 235.2K (227.9-236.6K) | 20.9 / 21.0 | 10 / 10 |
+| 8 | B, serialize | 241.9K (210.7-246.3K) | 238.7K (228.5-239.3K) | 28.0 / 28.2 | 46 / 46 |
+| 8 | B, template | 205.8K (174.5-220.3K) | 219.8K (215.0-222.1K) | 29.2 / 26.7 | 69 / 67 |
+| 8 | C, serialize | 41.5K (37.2-42.9K) | 44.0K (43.3-44.1K) | 190.6 / 180.2 | 122 / 47 |
+| 8 | C, template | 66.8K (58.0-67.8K) | 66.8K (59.3-69.2K) | 118.1 / 118.4 | 58 / 58 |
+
+(b)'s median is above base's, or within base's range, in every cell but one: 8-worker
+tier A templated, 235.2K against base's 235.5-243.6K, 0.8% below base's median, on a
+path (b) doesn't change. In the cells (b) changes, tiers A and C serialized, the CPU per
+request moved by -5% to +1%, within the noise of a laptop with turbo. At 8 workers the
+client has only 8 logical CPUs and tier A falls below its 4-worker rate: the client is
+the limit there, not the server. Instructions per request weren't counted here.
 
 ## Acceptance criteria
 
