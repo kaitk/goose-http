@@ -64,7 +64,8 @@ fn test_whole() {
     assert(ok && n == body.len);
     // The same bytes as compress gives.
     var want: u8[>..] = [];
-    compress::compress(t, want, compress::GZIP, 1);
+    let defaults = http::Compression { .. };
+    compress::compress(t, want, compress::GZIP, defaults.level);
     assert(body == want);
     print("gzip: ", t.len, " bytes to ", body.len, ", as compress gives");
 

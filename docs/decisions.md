@@ -1054,6 +1054,50 @@ no longer asks for it: its harness at `3717e25` sends `/json/25`, `/json/40`, an
 The trade-off: a body of 256 to 1,023 bytes now costs a compression call, a few µs at
 level 1.
 
+### gzip level 2 by default
+
+Decided 2026-12-17. `http::Compression`'s `level` is 2, where it was 1, for gzip and
+deflate; zstd stays at 1. goose-compress tunes its levels 1 and 2 for responses of a few
+KB: level 2 searches the hash chains lazily for up to 4 candidates, where level 1
+compares one (goose-compress's `docs/decisions.md`, "Levels follow libdeflate's"). For
+a production server it is the better default: 3 percent fewer bytes on small JSON for
+every client, on a slow link most, at a cost that is a fraction of a request's.
+
+Others' choices for the same bodies: valk's server compresses at its own deflate's
+level 1 by default (`HTTP_COMPRESS_LEVEL`), a hash table of 2 candidates a position
+with a one-step lazy look for matches of up to 12 bytes. viltrum's deflate has no
+levels: hash chains searched 4 deep, ending at a match of 32 bytes, with one step of
+lazy matching, a quarter as deep past 8 bytes, and only matches of up to 4 bytes
+inserted inside, which its comments say were swept on HttpArena's json-comp bodies.
+goose-compress's level 2, 4 deep, ending at 16, inserting inside matches of up to 6
+bytes, is the closer of the two.
+
+Measured on Tiamat (Ryzen 7 5800X3D, WSL2, Linux 6.18), gcc 15.2 with `-O3
+-march=native`. HttpArena's three json-comp bodies, one gzip call each, best of 3
+rounds of 41 batches of 500 calls: 993, 1,370, and 1,628 bytes at level 1, a mean of
+10.33 µs; 966, 1,326, and 1,574 at level 2, 11.71 µs, 13 percent more. Plod's
+HttpArena entry without a `Server` field, which makes 1,487.0 bytes a response at level
+1 and 1,445.3 at level 2, served json-comp's three requests in turn to wrk, 4 threads
+on CPUs 0-7, 512 connections, 8 s, 6 alternating rounds with a fresh server each. Score
+is HttpArena's for json-comp, the rate times the square of level 1's bytes over level
+2's:
+
+| Server's workers | Level 1, thousand requests a second | Level 2 | Rate | Score |
+|---|---|---|---:|---:|
+| 4, one on each of 4 cores, their siblings idle | 91.5 (76-103) | 92.5 (79-96) | +1.1% | 1.070 |
+| 8, on both hardware threads of 4 cores, as on HttpArena's host | 136.5 (126-142) | 127.2 (112-131) | -6.8% | 0.986 |
+
+With one worker a core the runs spread too widely to show a cost. With two workers
+sharing a core's L2, as on HttpArena's Zen 2 host, level 2 cost what its time a call
+predicts when compression is about half the server's work, and the score was a wash.
+HttpArena closes each connection after 25 requests, so compression is a smaller share
+of a request there. If HttpArena's run shows no gain on json-comp, this is reverted.
+
+The trade-off is on large bodies, where level 2 is the slower: on Silesia's files,
+goose-compress measured level 1 at 121 to 617 MB/s on the Ryzen and level 2 at 79 to
+319 MB/s on an M1 Pro, not side by side. Level 3 and above lost on json-comp in task
+022's measurement. A program that wants level 1 sets it in its `Compression`.
+
 ## Timers fall due by the precise monotonic clock
 
 Decided 2026-10-24, task 065. Replaces the coarse clocks that `net_clock_ms` read
