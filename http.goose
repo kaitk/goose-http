@@ -37,6 +37,7 @@ import timers;
 import mail;
 import lane;
 import socket;
+import budget;
 
 // A listener beside Config.port's, at Config.address: its port, and whether
 // it serves h2c, HTTP/2 with prior knowledge (h2.goose), or HTTP/1.1 over
@@ -168,6 +169,17 @@ struct Config {
     // it until the client takes what it was sent, as serve_epoll does when a
     // send would block.
     max_queued: i64 = 65536,
+    // The bytes of memory that connections waiting on their clients may
+    // reserve, for the kernel's buffers they hold (budget.goose): 0, the
+    // default, is the smallest finite cgroup v2 memory.max on the process's
+    // path, or no budget without one; a positive value is that many bytes,
+    // or that limit if smaller; -1 is no budget. Each worker's share is
+    // three quarters of it, less what the process holds as it starts, over
+    // the workers. A connection is charged 3 MiB (BLOCKED_RESERVE) while
+    // the client doesn't take what it was sent, and one whose charge doesn't
+    // fit is reset. A share too small for one charge stops the loop with
+    // call "memory_budget".
+    memory_budget: i64 = 0,
     // On io_uring, about the most bytes an h2 connection answers before it
     // sends them: a burst of streams goes out in sends of about this many, as
     // long as the socket takes each whole. Over TLS, the frames are sealed

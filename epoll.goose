@@ -10,6 +10,7 @@ import sys;
 import message;
 import h2;
 import shared;
+import budget;
 
 // The epoll tag of Config.port's listener; Config.listeners[k]'s is
 // EPOLL_LISTENER - 2 - k. A connection's is its slot.
@@ -113,6 +114,8 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         tls_at.push(secure);
         h3_at.push(h3);
     }
+    let budgeted = budget_blocked(cfg);
+    guard budgeted.code == 0 else { return budgeted; }
     fn close_listeners() {
         for fd in lfds { if fd >= 0 { net_close(fd); } }
     }
@@ -305,6 +308,7 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         }
         if c.held.len > 0 { spill.free_slice(c.held); }
         if c.out.len > 0 { spill.free_slice(c.out); }
+        if c.watch_out { release_blocked(); }
         conns.free(i);
         open--;
     }
@@ -390,6 +394,14 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             report(Error { call: "epoll_ctl", code: -r });
             return false;
         }
+        // While OUT is registered, the connection is charged to the worker's
+        // budget (budget.goose). One whose charge doesn't fit is shed: reset,
+        // which frees its socket's queues at once.
+        if want && !charge_blocked() {
+            net_reset(c.fd);
+            return false;
+        }
+        if !want { release_blocked(); }
         c.watch_out = want;
         return true;
     }
