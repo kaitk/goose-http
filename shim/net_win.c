@@ -270,6 +270,12 @@ int32_t net_shutdown(int32_t fd, int32_t how) {
     return shutdown(net_socket(fd), how) ? -net_win_err(WSAGetLastError()) : 0;
 }
 
+int32_t net_reset(int32_t fd) {
+    struct linger l = { 1, 0 };
+    return setsockopt(net_socket(fd), SOL_SOCKET, SO_LINGER, (const char *)&l, sizeof l)
+               ? -net_win_err(WSAGetLastError()) : 0;
+}
+
 /* The peer of connected socket fd, as shim/net.c's: an accepted socket has
    one once SO_UPDATE_ACCEPT_CONTEXT ties it to its listener. */
 int32_t net_peer(int32_t fd, net_bytes out) {
