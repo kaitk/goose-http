@@ -43,6 +43,32 @@ change a pull request, tests in std's `stdlib_json`, and the JIT path covered.
 Out of scope: the REST application's own code, such as its ISO time writer, which isn't
 Goose's.
 
+## Hardening found in Plod
+
+What Plod met while passing HttpArena's resilience suite (2026-12-11), as candidates for
+the same offer. Plod's goose-findings has the first; the rest are in the entry's
+`bench/httparena/plod/app.goose`.
+
+- **A nesting limit for `json::parse`** (Plod's goose-findings, `35f3c0c`, v2026.6).
+  `parse` keeps its own stack, so any depth parses, but a program that walks the tree
+  with a `recursive fn` overflows the worker's native stack on a 1 MB body of `[`, which
+  ends the process (spec §9.3). Std would need a `max_depth` that fails as `parse`'s other
+  errors do, and a `json::format` for `Node` that keeps its own stack rather than
+  recursing. Plod's workaround is a prescan, `nested_deeper` (`eb0e5970`, 512 levels for
+  `POST /json`).
+- **The same limit for `json::Reader`** (`app.goose`, `json_values`, `PARSE_DEPTH` = 64):
+  each recursive reader counts its own depth and calls `json::fail`. Std would need a
+  depth counter in the `Reader` that the container readers enforce.
+- **A cap on a number's length** (`PARSE_NUMBER` = 1000, resilience attack
+  `json-bignum`, a 100,000-digit number): a correctly rounded read of a very long digit
+  run can take time quadratic in its length. Std would need a limit on digits, or a read
+  that stays linear.
+
+Plod's resilience run didn't exercise string or key length, element counts, duplicate
+keys, or invalid UTF-8 against `json`. Whoever takes this task should research
+hardening further on their own: other parsers' depth limits and approaches (an explicit
+stack, a configurable limit with a default), since this list is only what Plod hit.
+
 ## Acceptance criteria
 
 - [ ] The maintainer's answer on std pull requests is recorded here.
