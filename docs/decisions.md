@@ -2347,7 +2347,8 @@ receive queue.
 
 `serve_epoll` needs no such limit: it reads only what it can answer, so what such a
 client sends waits in the socket's receive queue, and the connection holds at most one
-`Config.max_head` of it. In the same setup it survived pipelining-flood at 1,123 MiB.
+read buffer of it, then 8 KiB ([since 16 KiB](#a-workers-read-buffer-holds-16-kib-apart-from-max_head)).
+In the same setup it survived pipelining-flood at 1,123 MiB.
 
 64 KiB, as for a refused connection, leaves room for what a client sent before it could
 see the backpressure, such as apt's ten pipelined requests for packages. A client that
@@ -2366,6 +2367,33 @@ Measured in the setup of the decision above, pipelining-flood, one run each:
 Rejected: a shorter `write_ms` for a stalled connection, which would close a client
 on a slow link whose responses each take longer than it, and a smaller `max_queued`,
 which leaves the receive queue, the largest share, as it is.
+
+## A worker's read buffer holds 16 KiB, apart from max_head
+
+Decided 2026-12-17; task 082. Both loops size a worker's read buffer at 16 KiB, or
+`Config.max_head` if that's larger, and `answer` refuses a head past `max_head` itself,
+which stays 8 KiB. Before, the buffer was `max_head`, so a request of 8 to 16 KB, such
+as a 10 KB upload, came in pieces: Plod gathered the body, rebuilt the head, and ran
+the route twice. h2's and h3's header limits follow `max_head` and are unchanged.
+
+The buffer is the worker's, lent to whichever connection the loop drives, and a
+connection keeps only the bytes left over, so the cost is 8 KiB more a worker, not a
+connection. What follows the buffer's size: a waiting exchange on `serve` stops
+reading once it holds a buffer's worth, and `serve_epoll` holds at most one buffer of
+a client that pipelines without reading, 16 KiB where it was 8. A chunk's size line
+and a trailer section, which must fit in the buffer, may be 16 KB where they were 8.
+
+Measured on HttpArena's 8gbit request (`POST /echo`, a 10,240-byte body over TLS 1.3,
+keep-alive), Plod's entry at Plod `5be20f88` on goose-http `v0.8.4`, with and without
+`max_head = 16384`, at the board's rate a worker, zrk 2.3.0 paced. CPU a request is
+the server's CPU time over its 2xx responses.
+
+| Machine | Workers | 8 KiB | 16 KiB |
+|---|---:|---:|---:|
+| Tiamat (Ryzen 7 5800X3D, WSL2, Linux 6.18), CPUs 8-15, 6,250 req/s over 64 conns, 3 runs each alternating | 8 | 67.0 µs (66.1-68.6) | 64.5 µs (64.4-64.6) |
+| Enkidu, the same rate a worker | 1 / 8 / 16 | | 4.1 / 2.5 / 5.4 µs less |
+
+On Tiamat, p99 was 209 against 206 µs and peak RSS 19.0 MB for both.
 
 ## Not yet decided
 

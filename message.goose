@@ -7,9 +7,9 @@ import std;
 import mail;
 
 // The longest request head (the request line, the header fields, and the
-// blank line), unless parse's caller sets another. The server's read buffer
-// is this size, so a head always fits whole; one that doesn't is refused
-// with 431.
+// blank line), unless parse's caller sets another. A longer one is refused
+// with 431. The server's read buffer is at least this size, so any head
+// within it fits whole.
 let MAX_HEAD = 8192;
 // Longer request lines are refused with 414, longer methods with 400. RFC
 // 9112 §3 recommends taking request lines of 8000 octets.

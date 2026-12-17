@@ -86,9 +86,10 @@ struct Config {
     // The most connections one worker holds. The default lets one worker take
     // TechEmpower's largest run, 16,384 connections, alone.
     max_conns: i64 = 16384,
-    // The longest request head, and the size of a worker's read buffer, which
-    // holds one whole. A body that fits in it with its head goes to the
-    // handler whole; a longer one in pieces, or dropped as it arrives.
+    // The longest request head. A worker's read buffer holds 16 KiB, or
+    // max_head if that's longer (read_buffer). A body that fits in it with its
+    // head goes to the handler whole; a longer one in pieces, or dropped as it
+    // arrives.
     max_head: i64 = MAX_HEAD,
     // The longest body a request may have; a longer one is refused with 413.
     max_body: i64 = MAX_BODY,
@@ -231,6 +232,11 @@ fn worker_count(cfg: Config) -> i64 {
     let n = net_default_workers();
     return if n > 0 { n } else { max(1, hardware_threads()) };
 }
+
+// The size of a worker's read buffer: 16 KiB, or cfg.max_head if that's
+// longer. A request whose body fits with its head comes whole, so a 10 KB
+// upload takes one call, while answer still refuses a head past max_head.
+fn read_buffer(cfg: Config) -> i64 { max(cfg.max_head, 16384) }
 
 // Opens a worker's listener where cfg.address says, on port, or cfg.port
 // without one. Returns its fd, or the error, for an address that isn't one or
@@ -619,6 +625,7 @@ fn answer<S, H, ROOM, C>(c: C&, rbuf: u8[:], rlen: i64, wbuf: u8[>..]&, common: 
     // Read once per call: gcc can't tell an append to wbuf from a write to
     // cfg, so a field of cfg read per request is a load per request. Read
     // there, these cost 10-15 instructions per request.
+    let max_head = cfg.max_head;
     let max_body = cfg.max_body;
     let max_line = cfg.max_line;
     let max_fields = cfg.max_fields;
@@ -798,7 +805,7 @@ fn answer<S, H, ROOM, C>(c: C&, rbuf: u8[:], rlen: i64, wbuf: u8[>..]&, common: 
             full = true;
             break;
         }
-        let req, status = parse(rbuf[off..rlen], rbuf.len, max_body, max_line, max_fields);
+        let req, status = parse(rbuf[off..rlen], max_head, max_body, max_line, max_fields);
         if status == INCOMPLETE { break; }
         if status != 200 {
             // h2c with prior knowledge (RFC 9113 §3.3): a plain connection

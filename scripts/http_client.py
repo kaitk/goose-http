@@ -664,7 +664,7 @@ def hostile(port):
                            b"5x\r\nhello\r\n0\r\n\r\n", 400),
         ("chunk size line past the buffer",
          b"POST /upload HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n"
-         b"4000\r\n" + b"x" * 0x4000 + b"\r\n1;x=" + b"a" * 9000 + b"\r\n", 400),
+         b"4000\r\n" + b"x" * 0x4000 + b"\r\n1;x=" + b"a" * 17000 + b"\r\n", 400),
         ("unknown expectation", b"POST / HTTP/1.1\r\nHost: x\r\nExpect: magic\r\n\r\n", 417),
         ("huge body", b"POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 2000000000\r\n\r\n", 413),
         ("huge chunk", b"POST /upload HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n"

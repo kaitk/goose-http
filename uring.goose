@@ -225,7 +225,7 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     // The driven connection's bytes: rbuf[..rlen] is received and not yet
     // answered, and wbuf is answered and not yet queued to send.
     var rbuf: u8[>..] = [];
-    rbuf.resize(cfg.max_head, 0);
+    rbuf.resize(read_buffer(cfg), 0);
     var rlen = 0;
     var wbuf: u8[>..] = [];
     shared_name(wbuf);

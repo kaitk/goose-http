@@ -19,9 +19,9 @@ shared-nothing model of [Seastar](https://seastar.io) and
 
 Pick by how large a route's bodies get:
 
-- **Up to 8 KB, with the head**: `body` already holds it, in the plain handler
-  `{ req, body, out => }`. Most JSON requests fit. The limit is `Config.max_head`, the
-  read buffer's size.
+- **Up to 16 KB, with the head**: `body` already holds it, in the plain handler
+  `{ req, body, out => }`. Most JSON requests fit. The limit is the read buffer's size:
+  16 KiB, or `Config.max_head` if that's larger.
 - **Larger, and needed whole**, as a large JSON document: wrap the handler in
   `http::gather` with a limit. It calls your code once, with the whole body. The worker
   holds each body it gathers in memory until your code returns, within its gather
