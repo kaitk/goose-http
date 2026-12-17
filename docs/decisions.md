@@ -2047,6 +2047,24 @@ cost about 30,000 kernel cycles beyond its bytes, so 7 or 2.5 times the sends co
 and 6% more CPU a request at 1 worker, and 4% at 8. A pass of 512 KiB sent a burst just
 over it in two, 3% more at 1 worker.
 
+Rejected (2026-12-17): smaller passes, each sent with `MSG_MORE` while the burst goes
+on, so that a piece's short last segment waits for the next piece, and the send after
+one goes out inside `ur_send` at any size. Same setup, 3 runs each, alternating with 1
+MiB passes:
+
+| Pass | 64 workers: peak | Rate | 8 workers, CPU a request | 1 worker |
+|---|---|---|---|---|
+| 1 MiB | 175-179 MiB | 437,000-441,000 | 15.0-15.2 µs | 11.8-12.0 µs |
+| 256 KiB | 164-171 MiB | 421,000-426,000 | 14.4-14.5 µs | 12.0-12.1 µs |
+| 128 KiB | 159-163 MiB | 411,000-418,000 | 14.7-14.8 µs | 12.4-12.6 µs |
+| 64 KiB | 156-162 MiB | 402,000-409,000 | 15.1-15.2 µs | 12.8 µs |
+
+Each saves memory at 64 workers and costs 3.5-8% of the rate there. Without the inline
+last send, a burst's last piece, under 64 KiB, went into a send record, the next burst
+queued behind it and was copied too, and malloc's heaps grew by what the sealed buffer
+saved. With 1 MiB passes, 99.6% of the sends go out whole inside `ur_send`, so the ring
+copies almost nothing.
+
 ## Not yet decided
 
 ### Compression in an optional module
