@@ -302,6 +302,82 @@ On `main` at `1818526`, idle on the epoll loop, VmRSS 3 s after listening, one r
 
 With 4 workers, tier C templated holds 27 MB where `main` held 379 MB before this task.
 
+## On macOS, and the strings in the store (2026-12-17)
+
+Measured on an M1 Pro (8 performance and 2 efficiency cores, 32 GB), macOS 27.3, Apple
+clang 21.0.0, Goose v2026.6, wrk 4.2.0, at `fb6dff7` (v0.8.3): tier C, the data of
+`bench/rest/gen.goose`, the completion loop over its kqueue emulation (the Mac's
+default). `rest.goose` doesn't link on macOS, which has no `mallopt`, so the runs used a
+copy without that call. RSS from `ps` 1 s after the server listened (idle), and the
+largest of samples every 0.2 s during 4 s of `wrk -t4 -s bench/rest/tier-c.lua` (peak),
+one run per cell, the machine not kept quiet. In MiB:
+
+| Workers | Serialize idle | peak, 16 conns | peak, 256 | Template idle | peak, 16 | peak, 256 |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 23.7 | 32.8 | 53.9 | 21.5 | 30.1 | 52.5 |
+| 2 | 33.8 | 45.4 | 74.2 | 24.6 | 35.2 | 64.1 |
+| 4 | 54.4 | 71.2 | 106.5 | 30.8 | 46.9 | 83.0 |
+| 8 | 94.6 | 116.3 | 155.7 | 38.8 | 65.1 | 97.3 |
+
+The shape matches the desktop's (see `docs/goose-findings.md`, "Data built at run time
+can't be shared read-only between threads"): serialized, a worker adds 10.1 MiB idle,
+templated 2.2. The load adds more here: 52 and 54 MiB at 4 workers, where the desktop's
+added 25 and 31.
+
+A serialized worker's 10.1 MiB is `text`, 8.75 MB (`REST_LENS`), the other records,
+1.5 MB (5,111 visits of 119 bytes, 10,529 notes of 41, 2,698 bookings of 117, 1,000
+clients of 138, from the generated C), and about 0.6 MB of runtime. `vmmap` places
+the copy on the data stacks. A templated worker holds the records without `text`. Once
+for the process, macOS malloc keeps 8.5 MB of freed large blocks, the distributor's
+set, which `M_MMAP_THRESHOLD` gives back on Linux.
+
+Idle to peak is responses waiting to be sent. A week's bookings of all 10 staff is
+722 KB, 8% of tier C's requests (next, a month of one staff member's, 290 KB, and a
+client's 20 past visits, 74 KB). Each waits in the ring's send records until the client
+reads it, so the peak follows the connections: one templated worker peaked at 25.5,
+48.3, 52.4, and 54.9 MiB with 4, 64, 128, and 512 connections. With one staff member's
+week in place of all ten's, one worker stayed at 25 MiB from 64 to 512 connections,
+and 4 workers peaked at 39.7 MiB with 256, against 83. The Mac holds more than Linux
+because the emulated ring copies every send, where io_uring's `ur_send` first sends one
+of 64 KB or more inline and copies only what the socket doesn't take. Beyond that, each
+worker keeps up to 4 MB of big send records (`RP_KEEP`, `shim/ring_epoll.c`): built
+with 0, 8 workers peaked at 71.6 MiB, against 87.8. And macOS malloc keeps what is
+freed: RSS 1 s after the load equalled the peak in every cell. None of it is a
+worker's copy of the data, so it isn't pursued here.
+
+Goose v2026.6 still shares nothing built at run time (spec §11.2): a `const` global
+built by a function is copied, as the finding records. Two ways remain:
+
+- (a) Goose shares data that is read-only from the first spawn on, such as a `const`
+  global with a run-time initializer. No code here beyond declaring it, and it would
+  take the records' 1.5 MB a worker too. Not asked yet (acceptance criteria below).
+- (b) `text` in the store, on branch `rest-memory` (`1e568bd`): serialized, on tiers A
+  and C, `share_templates` puts `text` in the store and leaves each worker the words;
+  `json_str` appends a string from the store through `store_append` and escapes it in
+  place only if it needs it, which none of tier C's strings do. Tier B's routes read
+  strings as slices, so it keeps them. Plod's server gets it through `app.goose`.
+  `bench/rest/check.py` passes every tier both JSON ways, and with quotes, backslashes,
+  and control bytes added to 11,852 of tier C's strings, the responses match `main`'s
+  byte for byte.
+
+(b) against `main`, the same method, 256 connections, in MiB:
+
+| Workers | `main` idle | (b) idle | `main` peak | (b) peak |
+|---:|---:|---:|---:|---:|
+| 1 | 22.1 | 13.8 | 49.6 | 41.4 |
+| 2 | 34.1 | 15.6 | 74.4 | 58.3 |
+| 4 | 54.5 | 19.6 | 101.4 | 72.8 |
+| 8 | 94.8 | 29.5 | 153.9 | 89.7 |
+
+A serialized worker costs 2.2 MiB idle, where it cost 10.1, as a templated one does.
+Its rate, 4 workers, 256 connections, `main` and (b) alternating, 6 rounds of 5 s after
+3 s of warmup: `main` 48.9K req/s median (43.5-53.7K), (b) 49.9K (41.9-53.1K), paired
+rounds within -1.7K and +2.0K of each other. Instructions retired per request,
+`/usr/bin/time -l` over 5 s of 64 connections on one worker, startup included, 3
+alternating rounds: `main` 709.6-710.0K, (b) 720.5-721.8K, 1.6% more, for a
+`store_append` call per string, which gcc can't inline from its C file. Pending: (b)
+on the desktop's io_uring run, and on Windows.
+
 ## Acceptance criteria
 
 - [ ] Each worker's share split by source (records, templates, buffers, runtime), with

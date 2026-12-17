@@ -408,7 +408,12 @@ and is copied to each worker like a `var`, with nothing to say so:
     fn main() { thread_wait(thread_spawn(worker, 2)); }
 
 The generated C fills `GS_GL->RECS_g` at startup and copies it into the worker's
-globals (`memcpy(&GS_GL->RECS_g, img, ...)`).
+globals (`memcpy(&GS_GL->RECS_g, img, ...)`). Still so on v2026.6 (2026-12-17, macOS):
+a 40 MB `const BIG: const u8[>..] = make();` read by 4 workers held 402 MB resident,
+two copies a worker, the spawn's packet and its globals, and main's. v2026.6's §11.2
+already reasons that no instance writes a `const` global once the globals are
+initialized, before any worker exists; it applies that only to where its references
+lead.
 
 `embed_file(path)` is the one way to share bytes made outside the program: every worker
 views the same static data. The bytes are compiled into the program (a 10 MB file
