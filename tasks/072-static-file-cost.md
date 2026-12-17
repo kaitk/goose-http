@@ -302,6 +302,58 @@ Throughput and CPU/req on `static-h2` stayed within the runs' spread (0.0% TSO o
 TSO off), while the `drained` check in `uring.goose` added ~27-33 user instructions a
 request on plaintext. Dropped so it isn't proposed again. Logs: WSL `~/work/tso/ab5/`.
 
+### Passes by worker count (2026-12-17)
+
+For the board's static-h2 at 64 workers, where Plod spent about 60 µs a request against
+the leaders' 33-42, 8-13 µs of it in h2's own memory traffic: `Config.h2_pass` 0, the
+default, sizes an h2 pass by the workers, 2 MiB over them, from 64 KiB to 1 MiB in whole
+64 KiB pieces. Each pass but a burst's last goes with `MSG_MORE`, inside `ur_send` at any
+size (`ring_send_pass`)
+([decision](../docs/decisions.md#an-h2-burst-is-sealed-in-pieces-and-sent-whole)).
+
+Enkidu (Ryzen 7 PRO 6850U, 8 cores and 16 threads, adjacent CPUs siblings, 16 MiB of
+L3, WSL2, Linux 6.18.58.1), 2026-12-17: Plod's HttpArena entry (Plod `v0.5.28`) built
+natively with the Dockerfile's `-O3 -march=native`, against `4cae4aaf` and the change,
+which Goose took from its package cache. Before and after alternating, a fresh server
+each run, 3 runs of 8 s a cell. static-h2: h2load `-c 256 -m 32 -t 8` with HttpArena's
+`static-h2-uris.txt` and `Accept-Encoding: br;q=1, gzip;q=0.8`; static-tls: wrk
+`-t8 -c256` with `static-rotate.lua` on 8081; baseline: wrk `-t8 -c256` on
+`/baseline11`. The server on CPU 0, on 0 and 2, or for 8 and 16 workers on 8-15 (both
+threads of 4 cores, as on the board), the load on 8-15 or 0-7. `perf stat -p` over the
+load: user and kernel cycles and instructions, `l2_cache_req_stat.ic_dc_miss_in_l2`,
+`ls_any_fills_from_sys.mem_io_local` (fills from DRAM), and the `sock:sock_send_length`
+and `syscalls:sys_enter_sendto` tracepoints, whose ratio is the share of sends inside
+`ur_send`; peak is VmHWM.
+
+| Profile, workers | Pass | Rate, before | After | K cycles a request, before | After | L2 misses a request, before | After | DRAM fills a request, before | After | Sends a request, before | After | Peak MiB, before | After |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| static-h2, 1 | 1 MiB | 97 K | 95-97 K | 37.4-37.7 | 37.6-37.8 | 837-851 | 823-865 | 31-33 | 31-35 | 0.032 | 0.032 | 18-19 | 19 |
+| static-h2, 2 | 1 MiB | 160-163 K | 162-164 K | 39.0-39.7 | 38.6-39.5 | 790-823 | 796-814 | 34-35 | 33-40 | 0.032 | 0.032 | 20-21 | 20 |
+| static-h2, 8 | 256 KiB | 226-230 K | 233-235 K | 65.3-65.7 | 65.1-65.5 | 931-937 | 1,056-1,063 | 193-201 | 148-156 | 0.032 | 0.082 | 31 | 30-45 |
+| static-h2, 16 | 128 KiB | 219-221 K | 222-228 K | 69.1-70.4 | 67.6-70.9 | 933-943 | 1,169-1,178 | 280-298 | 147-194 | 0.032 | 0.130 | 45-46 | 47-55 |
+| static-tls, 8 | - | 115-116 K | 111-117 K | 128.3-132.0 | 129.4-131.7 | 2,544-2,713 | 2,541-2,642 | 307-340 | 309-313 | 1.001 | 1.000-1.001 | 30-31 | 30 |
+| baseline, 8 | - | 448-449 K | 442-451 K | 38.8 | 38.7-39.1 | 402-408 | 393-405 | 3.8-4.2 | 4.1-4.2 | 1.000 | 1.000 | 16 | 16 |
+
+Inside `ur_send`, of static-h2's sends: 98.8% before and after at 1 worker, 99.2 at 2,
+and at 8 and 16 workers 99.0% before and 99.6-99.7% after.
+
+Kept (2026-12-17): CPU a request holds within the runs' spread everywhere (+0.4% at 1
+worker to -0.9% at 2). Where the pass is smaller, at 8 and 16 workers, fills from DRAM
+fall by a quarter and nearly a half, and the rate rises 2%, for 2.6 and 4 times the
+sends and 13-25% more L2 misses. Peak memory at 8 and 16 workers rose by up to
+14 MiB in some runs and not in others. Next: the board's numbers, on an HttpArena run.
+
+Removing the body's copies in user space was prototyped and parked (2026-12-17): a
+cached file's bytes put into h2's DATA frames from its blob, and sealed from the blob
+over TLS with a goose-tls call that seals a list of parts (goose-http branch `h2-pass`
+at `70de7855` and `c0cc5712`, goose-tls branch `parts-seal` at `a10e08b`, none pushed).
+It needed the cache to put off releasing an old blob while ranges of it wait,
+`insert_field` to move the recorded ranges, and a `Reply` whose buffer no longer holds
+a cached body on those connections: more machinery and risk, a use-after-free above
+all, than an estimated 0.3-3 µs a request justifies. Revisit if the board's numbers
+after the pass change still show a gap on TLS, with a shape that reuses the references
+a ring's gathered sends already hold, rather than putting off releases in the cache.
+
 ## Acceptance criteria
 
 - [x] Cache files of up to 128 KB where the loop copies a response's bytes, so

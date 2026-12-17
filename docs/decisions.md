@@ -2016,10 +2016,47 @@ Decided 2026-12-17, for Plod's HttpArena entry (static-h2 at 64 workers).
 On `serve`, an h2 connection holds a new stream back while the write buffer holds what
 the pass has room for, so the driver answers a burst of streams a piece at a time. Over
 TLS a piece is 64 KiB, which the loop seals after what the pass has sealed already; it
-sends once `Config.h2_pass`, 1 MiB, is sealed or the burst is answered. The loop goes
-on with the burst while the socket takes each send whole: `ur_send` then returns 1, and
+sends once `Config.h2_pass` is sealed or the burst is answered. The loop goes on with
+the burst while the socket takes each send whole: `ur_send` then returns 1, and
 `Config.max_queued` doesn't count that send. A connection with sends waiting gets what
 `Config.max_queued` leaves, as before. `serve_epoll` is unchanged.
+
+Since 2026-12-17 the pass follows the worker count: `Config.h2_pass` 0, the default, is
+2 MiB over the workers, from 64 KiB to 1 MiB in whole 64 KiB pieces, so 1 MiB up to 2
+workers, 256 KiB at 8, and 64 KiB from 32; another value fixes it. Each pass of a burst
+but the last goes with `MSG_MORE`, and inside `ur_send` at any size
+(`ring_send_pass`), and the burst's last pass pushes what the kernel held back. With
+`MSG_MORE` a piece's short last segment waits for the next piece, and no pass, however
+small, falls into the ring's copy. Why: the passes together are what the workers pass
+through the shared L3 at once. HttpArena's board, a Threadripper 3995WX at 64 workers,
+has 16 MiB of L3 a CCX for 4 cores, and its leaders send 16-64 KiB at a time; at 1 MiB
+passes, 8-13 µs of Plod's 60 µs a static-h2 request went to h2's own memory traffic
+(the board's results against its leaders, 2026-12-17). A fixed pass suits one worker
+count: 1 MiB is the cheapest at 1 worker, where the earlier measurements below favored
+it, and the most expensive at 64.
+
+Measured on Enkidu (Ryzen 7 PRO 6850U, 8 cores and 16 threads, 16 MiB of L3, WSL2,
+Linux 6.18), 2026-12-17: Plod's HttpArena entry (Plod `v0.5.28`) built against
+`4cae4aaf` and the change, alternating, a fresh server each run, 3 runs of 8 s a cell;
+static-h2 with h2load `-c 256 -m 32 -t 8` and HttpArena's URIs and `Accept-Encoding`,
+static-tls and baseline with wrk `-t8 -c256`, the load on the CPUs the server doesn't
+use. 8 workers ran on both threads of 4 cores, as on the board, and 16 on the same 8
+CPUs. Cycles are user and kernel, a request (task 072 has the rest):
+
+| Profile, workers | Pass | Rate, before | After | K cycles a request, before | After | DRAM fills a request, before | After |
+|---|---|---|---|---|---|---|---|
+| static-h2, 1 | 1 MiB | 97 K | 95-97 K | 37.4-37.7 | 37.6-37.8 | 31-33 | 31-35 |
+| static-h2, 2 | 1 MiB | 160-163 K | 162-164 K | 39.0-39.7 | 38.6-39.5 | 34-35 | 33-40 |
+| static-h2, 8 | 256 KiB | 226-230 K | 233-235 K | 65.3-65.7 | 65.1-65.5 | 193-201 | 148-156 |
+| static-h2, 16 | 128 KiB | 219-221 K | 222-228 K | 69.1-70.4 | 67.6-70.9 | 280-298 | 147-194 |
+| static-tls, 8 | - | 115-116 K | 111-117 K | 128.3-132.0 | 129.4-131.7 | 307-340 | 309-313 |
+| baseline, 8 | - | 448-449 K | 442-451 K | 38.8 | 38.7-39.1 | 3.8-4.2 | 4.1-4.2 |
+
+At 8 and 16 workers, a quarter to a half fewer fills from DRAM and 2% more requests a
+second, for 2.6 and 4 times the sends (0.082 and 0.130 a request against 0.032) and
+13-25% more L2 misses; CPU a request stays within the runs' spread everywhere. Of
+static-h2's sends, 99.6-99.7% go out inside `ur_send` (sendto against
+`sock:sock_send_length`), against 99.0 before.
 
 Why: a burst of 32 streams for static files, about 500 KB, went whole into the write
 buffer, was sealed into a second buffer as large, and sent, so each worker went through
@@ -2047,10 +2084,12 @@ cost about 30,000 kernel cycles beyond its bytes, so 7 or 2.5 times the sends co
 and 6% more CPU a request at 1 worker, and 4% at 8. A pass of 512 KiB sent a burst just
 over it in two, 3% more at 1 worker.
 
-Rejected (2026-12-17): smaller passes, each sent with `MSG_MORE` while the burst goes
-on, so that a piece's short last segment waits for the next piece, and the send after
-one goes out inside `ur_send` at any size. Same setup, 3 runs each, alternating with 1
-MiB passes:
+Rejected at first (2026-12-17), and taken up the same day for the pass by worker count
+above: smaller passes, each sent with `MSG_MORE` while the burst goes on, so that a
+piece's short last segment waits for the next piece, and the send after one goes out
+inside `ur_send` at any size. Tiamat runs 8 workers at a time over 96 MiB of L3; the
+board runs 64 at once, 4 to each CCX's 16 MiB. Same setup, 3 runs each, alternating
+with 1 MiB passes:
 
 | Pass | 64 workers: peak | Rate | 8 workers, CPU a request | 1 worker |
 |---|---|---|---|---|
