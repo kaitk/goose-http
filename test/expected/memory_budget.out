@@ -1,0 +1,11 @@
+budget -1, limit 4294967296: no budget
+budget 0, limit -1: no budget
+budget 0, limit 4294967296, baseline 16777216, 4 workers: 801112064 each
+budget 8589934592, limit 4294967296, baseline 16777216, 4 workers: 801112064 each
+budget 1073741824, limit 4294967296, baseline 0, 2 workers: 402653184 each
+budget 1073741824, limit -1, baseline 0, 2 workers: 402653184 each
+budget -2, limit -1: memory_budget EINVAL
+budget 0, limit 67108864: memory_budget EINVAL
+budget 16777216, limit -1: memory_budget EINVAL
+serve: memory_budget true
+serve_epoll: memory_budget true

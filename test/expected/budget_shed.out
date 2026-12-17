@@ -1,0 +1,6 @@
+serve: the second blocked writer is shed
+serve: the first gets every response
+serve: a third, once the first drained, gets every response
+serve_epoll: the second blocked writer is shed
+serve_epoll: the first gets every response
+serve_epoll: a third, once the first drained, gets every response

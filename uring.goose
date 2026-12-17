@@ -13,6 +13,7 @@ import message;
 import ring;
 import h2;
 import shared;
+import budget;
 
 // A request's tag: the connection's slot in the low 32 bits and a
 // generation above, so a completion that arrives after its connection
@@ -63,6 +64,7 @@ struct RingConn<S> {
     queued: i64,        // bytes given to ring_send and not yet sent
     reading: bool,      // its multishot receive is queued
     stalled: bool,      // stopped reading at cfg.max_queued, with held to answer
+    charged: bool,      // stalled at cfg.max_queued, and charged to the worker's budget (budget.goose)
     h2: i32 = -1,       // an h2 connection's H2Conn, in the worker's pool; -1 for HTTP/1.1,
                         // and -2 for HTTP/1.1 that a TLS handshake's ALPN chose
     deadline: i64,      // the time after which the sweep closes it
@@ -120,6 +122,8 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         let probe = ring_probe();
         guard probe == 0 else { return Error { call: "io_uring", code: -probe }; }
     }
+    let budgeted = budget_blocked(cfg);
+    guard budgeted.code == 0 else { return budgeted; }
     var lfds: i32[..MAX_LISTENERS + 1] = [];
     fn close_listeners() {
         for fd in lfds { if fd >= 0 { net_close(fd); } }
@@ -196,6 +200,9 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     // reading again, since.
     var parked: u64[>..] = [];
     var parked_at = 0;
+    // The tags of connections whose charge didn't fit, to shed at the end of
+    // the pass.
+    var shedding: u64[>..] = [];
     var open = 0;
     // The generation of each connection, in its tag.
     var generation: u64 = 0;
@@ -288,6 +295,19 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         if open == cfg.max_conns { stop_accepting(); }
     }
 
+    // Charges c, which stalled at cfg.max_queued, to the worker's budget, or
+    // sheds it at the end of the pass when the charge doesn't fit.
+    fn charge(c: RingConn<S>&) {
+        guard !c.charged else { return; }
+        if charge_blocked() { c.charged = true; } else { shedding.push(c.tag); }
+    }
+
+    fn release(c: RingConn<S>&) {
+        guard c.charged else { return; }
+        release_blocked();
+        c.charged = false;
+    }
+
     fn close_conn(i: i64) {
         let c .= conns[i];
         // Before CLOSED, whose handler may hang up a socket that a poll
@@ -322,12 +342,24 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         }
         c.tag = 0;
         if c.held.len > 0 { spill.free_slice(c.held); }
+        release(c);
         conns.free(i);
         open--;
         closed = true;
     }
 
     fn blocked(c: RingConn<S>&) -> bool { c.queued >= cfg.max_queued }
+
+    // Resets and closes a connection whose charge didn't fit, unless it
+    // closed since: the reset frees its socket's queues at once, where a
+    // close would keep them until the client took what they hold, or the
+    // kernel gave up on it.
+    fn shed(tag: u64) {
+        let i = (tag & 0xFFFFFFFF) as i64;
+        guard i < conns.len && conns[i].tag == tag else { return; }
+        net_reset(conns[i].fd);
+        close_conn(i);
+    }
 
     // Queues wbuf to send, behind the connection's sends before it. On a TLS
     // connection, it queues sealed instead: what OpenSSL has waiting to send,
@@ -467,6 +499,7 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
                     c.stalled = true;
                     if c.reading { ring_cancel(r, c.tag); }
                 }
+                if blocked(c) { charge(c); }
                 break;
             }
             if off >= n { break; }
@@ -538,6 +571,7 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
                 hold(c, buf, src, off, n);
                 c.stalled = true;
                 if c.reading { ring_cancel(r, c.tag); }
+                charge(c);
                 break;
             }
             if off >= n { break; }
@@ -581,6 +615,7 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         }
         progress = false;
         c.stalled = false;
+        release(c);
         let src = c.held;
         c.held = c.held[..0];
         rlen = 0;
@@ -754,6 +789,7 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         }
         if c.stalled && !blocked(c) {
             c.stalled = false;
+            release(c);
             let src = c.held;
             c.held = c.held[..0];
             rlen = 0;
@@ -930,6 +966,8 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
                 sweep();
                 next_sweep = now + 1000;
             }
+            for tag in shedding { shed(tag); }
+            shedding.clear();
             rearm();
             for k in lfds.len {
                 if !accepting[k] && !stopping && open < cfg.max_conns && (!accept_failed[k] || closed || tick) {

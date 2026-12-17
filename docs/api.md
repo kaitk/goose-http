@@ -996,6 +996,19 @@ an M1 Pro), and each worker takes the user-interactive QoS class. A CPU quota wi
 mask, such as Docker's `--cpus` or a Kubernetes CPU limit, leaves the count at the
 host's hardware threads, so set `Config.workers` to the quota.
 
+`Config.memory_budget` bounds what clients that don't take their responses hold: each
+such connection keeps the kernel's send and receive buffers, which autotuning grows to
+megabytes. 0, the default, is the smallest finite cgroup v2 `memory.max` on the
+process's cgroup path, such as a container's limit, and no budget where there's none.
+A positive value is that many bytes, or the cgroup's limit if smaller, and -1 is no
+budget. As it starts, each loop takes its share: three quarters of the budget, less what
+the process holds then, over `http::worker_count(cfg)`. A connection is charged 3 MiB of
+its worker's share once it waits on its client: on `serve`, when its queued output
+reaches `Config.max_queued`; on `serve_epoll`, when its socket stops taking what it's
+sent. The charge returns when it drains or closes. A connection whose charge doesn't fit
+is reset, which frees its socket's buffers at once. A share too small for one charge
+stops the loop at its start with call `memory_budget` and `EINVAL`.
+
 `http::run(cfg, worker)` spawns `http::worker_count(cfg)` workers, each a `thread_fn`
 that calls a loop with its own copy of `cfg`, and returns once every one has returned.
 Up to two of the program's values go between `cfg` and the worker, which takes them
