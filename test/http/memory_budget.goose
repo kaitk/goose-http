@@ -27,9 +27,9 @@ fn main() {
     show(-2, -1, 0, 2);
     show(0, 64 * MIB, 16 * MIB, 16);
     show(16 * MIB, -1, 16 * MIB, 1);
-    // A positive budget applies wherever the process runs; 4 MiB leaves a
-    // worker less than one charge.
-    let cfg = http::Config { address: "127.0.0.1", port: 1, workers: 1, memory_budget: 4 * MIB, .. };
+    // A positive budget applies wherever the process runs; 2 MiB leaves a
+    // worker less than one charge even where there's no baseline to measure.
+    let cfg = http::Config { address: "127.0.0.1", port: 1, workers: 1, memory_budget: 2 * MIB, .. };
     let e = http::serve(cfg) { req, body, out => http::respond(out, 200, "text/plain", "x"); };
     print("serve: ", e.call, " ", e.code == http::EINVAL);
     let f = http::serve_epoll(cfg) { req, body, out => http::respond(out, 200, "text/plain", "x"); };
