@@ -2,9 +2,21 @@
 
 What each tag adds. Each release names the Goose compiler it was built and tested with.
 
-## Unreleased
+## v0.8.0 (2026-12-17)
+
+Less memory a worker, fewer copies and less memory traffic on h2 over TLS, and one
+copy of a cached file for the process. Goose `v2026.6`, goose-hash `v0.0.6`, goose-tls
+`v0.0.10`, and goose-compress `v0.1.7`.
+
+Added:
+
+- `Config.h2_pass`, how much an h2 connection on `serve` seals before it sends: 1 MiB
+  by default (below).
 
 Changed:
+
+- goose-compress `v0.1.7`, whose level 1, the default for compressed responses, is 6
+  to 10 percent faster and 2.5 to 3.8 percent smaller on 4 to 8 KB JSON bodies.
 
 - The io_uring loop has goose-tls encrypt a TLS connection's responses straight into the
   buffer it sends (`tls::seal`), rather than into goose-tls's queue and then copy them
