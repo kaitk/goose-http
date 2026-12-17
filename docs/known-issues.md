@@ -300,9 +300,9 @@ suite's last stage fails with "h3 isn't listening after 10 s". Run
   Mac stale, and one the Mac writes reach the container stale or not at all, so the
   script passes its configuration and results through the container's stdin and
   stdout.
-- The REST server, `bench/rest/goose/rest.goose`, doesn't link natively on macOS: it
-  calls glibc's `mallopt`. `goose check` still type-checks it; build it and run
-  `bench/rest/check.py` against it in an arm64 Linux container (2026-10-16).
+- The REST server, `bench/rest/goose/rest.goose`, calls glibc's `mallopt`; on macOS its
+  sidecar `rest.build` links a no-op stub, so it builds natively there, with no
+  `mallopt` effect on its memory (2026-12-17).
 - The VM's wall clock can step forward mid-run. `http_client.py` times with
   `time.time()`, and a step during `later` failed a 0.2 s reply as taking 1160 s
   (2026-10-19). Rerun the suite when a time check fails by minutes.

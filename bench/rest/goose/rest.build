@@ -1,0 +1,2 @@
+// macOS has no mallopt, so the server links a stub there.
+c_sources_macos = ["mallopt_stub.c"];
