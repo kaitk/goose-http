@@ -476,6 +476,7 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
                     net_shutdown(c.fd, SHUT_WR);
                     c.state = DRAINING;
                     c.deadline = now + cfg.linger_ms;
+                    c.x.taken = 0;
                 }
             }
             if full { continue; }
@@ -524,6 +525,10 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             }
             if r == -EINTR { continue; }
             guard r > 0 else { return false; }   // the client closed or reset
+            if c.state == DRAINING {
+                c.x.taken += r;
+                guard c.x.taken <= LINGER_BYTES else { return false; }
+            }
             got += r;
             if c.state == OPEN { rlen += r; }
             drained = r < room && !hup;
@@ -602,6 +607,7 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         net_shutdown(c.fd, SHUT_WR);
         c.state = DRAINING;
         c.deadline = now + cfg.linger_ms;
+        c.x.taken = 0;
         return true;
     }
 

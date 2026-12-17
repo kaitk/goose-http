@@ -2122,6 +2122,58 @@ Memory is the cgroup's peak, as HttpArena reports it.
 Kernel memory at load fell 5.7-6.3 MiB at 64 workers; the rest of the peak's spread is
 socket buffers, which move by 10 MiB from run to run.
 
+## A refused connection drops at most 64 KiB before its reset
+
+Decided 2026-12-17; task 081. It bounds the linger described in
+[the architecture](architecture.md#the-handler-and-its-events), and changes nothing for a
+client that stops sending. A refused connection still sends its response, shuts down
+its side, and gives the client `Config.linger_ms` to close, dropping what arrives. Now it
+drops at most `LINGER_BYTES`, 64 KiB, and is closed past that, on both loops and every
+platform. The close resets the connection, as the socket still holds unread bytes, and
+the kernel frees its receive queue.
+
+The kernel charges a socket's buffers to the process's memory cgroup. A client that
+keeps sending after a refusal, as HttpArena's resilience attacks do, kept its socket's
+receive buffer full for as long as the drain lasted: the server, reading and dropping,
+let receive autotuning grow it, and the client wrote on until its next read saw the
+end. With 32,768 connections in a 4 GiB box, that is the whole box at the default 128
+KiB a socket. Where `net.ipv4.tcp_mem`, sized from the machine's memory, leaves room
+for that much, the cgroup's limit is what stops it, and the box is OOM-killed. A small
+VM's `tcp_mem` throttles the sockets first, which is why the same attacks passed in
+WSL2 and Docker Desktop and failed on HttpArena's 251 GiB host.
+
+64 KiB covers the rest of a request sent before the client could see the refusal,
+such as a head past `Config.max_head` or a few pipelined requests, so such a client
+still closes the connection itself and reads the response first. One that is still
+uploading when it's refused is reset after 64 KiB more. A Linux client can still read
+a response that arrived before the reset; a Windows one may lose it.
+
+Measured in WSL2 on Tiamat (Ryzen 7 5800X3D, kernel 6.18.58.1), with `tcp_mem` raised
+to 2.5 M pages and `tcp_rmem` at Ubuntu's `4096 131072 6291456`: HttpArena's
+resilience suite at `aa20525`, Plod's entry at Plod `v0.5.27`, server on CPUs 0-1 in a
+4 GiB box, 32,768 connections, the attack client on CPUs 2-15. One run each.
+
+| Attack | v0.8.3 | 64 KiB, then reset |
+|---|---:|---:|
+| large-upload | OOM-killed | 2,116 MiB |
+| header-bomb | 3,317 MiB | 1,729 MiB |
+| decompression-bomb | 3,383 MiB | 2,092 MiB |
+| hashdos | 3,353 MiB | 2,050 MiB |
+| ws-fragment-bomb | OOM-killed | 908 MiB |
+| ws-deflate-bomb | OOM-killed | 1,290 MiB |
+
+All 43 attacks passed but slow-read, where a client that reads 1 byte a second holds
+the server's send buffers. In the cgroup's `memory.stat`, `sock` was the peak and
+`anon` under 200 MiB. What stays is the queue of connections the two workers haven't
+read yet, about 64 KiB each.
+
+Rejected: a reset at the first byte after the response, which a client that sent its
+whole request at once, a few KiB past the refusal, would see before reading the
+response on Windows. Capping `SO_RCVBUF` and `SO_SNDBUF` on every connection: it fixes
+the size of every connection's buffers, including the ones whose clients read, and
+locks out receive autotuning, for a failure that shows only in a box of 128 KiB a
+connection. Task 081 has its numbers.
+
 ## Not yet decided
 
 ### Compression in an optional module

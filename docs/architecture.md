@@ -224,8 +224,11 @@ A response sent before its request body ends drains the rest, up to
 `Config.max_drain`, then closes. Under `Expect: 100-continue`, a body that fits gets
 the interim response at once, and the handler may refuse a longer one first. Refusals
 and timeouts send their response before shutting down and draining, so a reset
-doesn't discard it. Head, body, write, and idle timeouts are separate, and a sweep
-enforces them.
+doesn't discard it. While it drains, a connection drops up to 64 KiB, the rest of a
+request sent before the client could see the refusal, and is reset past that, which
+frees what its socket holds
+([decision](decisions.md#a-refused-connection-drops-at-most-64-kib-before-its-reset)).
+Head, body, write, and idle timeouts are separate, and a sweep enforces them.
 
 ## Files and compression
 

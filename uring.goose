@@ -362,6 +362,7 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         net_shutdown(c.fd, SHUT_WR);
         c.state = DRAINING;
         c.deadline = now + cfg.linger_ms;
+        c.x.taken = 0;
     }
 
     // Closes an OPEN connection as a refusal does, after what wbuf holds:
@@ -670,6 +671,10 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
                 take(c, -1, plain, plain.len);
             }
             if !going && c.state == OPEN { notify(c); } else { flush(c); }
+        } else if cq.res > 0 && c.state == DRAINING {
+            ring_give(r, cq.buf);
+            c.x.taken += cq.res as i64;
+            guard c.x.taken <= LINGER_BYTES else { return false; }
         } else if cq.res > 0 {
             take(c, cq.buf, "", cq.res as i64);
             ring_give(r, cq.buf);

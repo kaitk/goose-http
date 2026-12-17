@@ -113,7 +113,8 @@ struct Config {
     // client stops taking it. A connection gets 408 or is closed past them.
     // An idle keep-alive connection closes after idle_ms, and an h2 one
     // idle_ms after its streams last moved, whatever else it sends. A refused
-    // connection has linger_ms for the client to read the refusal and close.
+    // connection has linger_ms for the client to read the refusal and close,
+    // and is reset once the client sends 64 KiB more (LINGER_BYTES).
     request_ms: i64 = 10000,
     body_ms: i64 = 10000,
     write_ms: i64 = 10000,
@@ -257,6 +258,12 @@ fn listen_on(cfg: const Config&, on: i32 = 0) -> i32, Error {
 let OPEN: u8 = 0;       // answering requests
 let CLOSING: u8 = 1;    // sending what's left, then shutting down its side
 let DRAINING: u8 = 2;   // shut down, and dropping what arrives until the client closes
+// The most a DRAINING connection drops before it closes. It covers the rest
+// of a request the client sent before it could see the refusal, such as a
+// head past max_head. A client that keeps sending is reset instead, which
+// frees its queued bytes: a full receive buffer on each of many lingering
+// connections fills a memory cgroup with socket memory.
+let LINGER_BYTES: i64 = 65536;
 let PREFACE: u8 = 3;    // opened with HTTP/2's preface: the loop hands it to h2_answer
 
 // What a handler given to serve(cfg, fresh) or serve_epoll(cfg, fresh) is
@@ -528,7 +535,7 @@ fn wait_for(timers: const Timers&) -> i64 {
 struct Exchange<S> {
     body: BodyReader = BodyReader.None,
     skip: bool,        // drop the rest of the body: the response is done without it
-    taken: i64,         // body bytes so far, or dropped since skip, if chunked
+    taken: i64,         // body bytes so far, or dropped since skip, if chunked, or since DRAINING
     answered: bool,     // the handler's response is whole
     continued: bool,    // 100 Continue went out for the request in the read buffer
     expect: bool,       // the client asked for 100 Continue
