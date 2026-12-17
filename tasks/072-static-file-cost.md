@@ -341,7 +341,32 @@ Kept (2026-12-17): CPU a request holds within the runs' spread everywhere (+0.4%
 worker to -0.9% at 2). Where the pass is smaller, at 8 and 16 workers, fills from DRAM
 fall by a quarter and nearly a half, and the rate rises 2%, for 2.6 and 4 times the
 sends and 13-25% more L2 misses. Peak memory at 8 and 16 workers rose by up to
-14 MiB in some runs and not in others. Next: the board's numbers, on an HttpArena run.
+14 MiB in some runs and not in others; the cause and its fix follow. Next: the board's
+numbers, on an HttpArena run.
+
+The peak's rise was a copy of passes no client would take (2026-12-17). RSS stays flat
+through the load and rises in the 0.2 s after h2load's deadline, when its connections
+reset. A burst over several passes sends them back to back without a read between, so
+a pass's inline `send()` can meet the RST and fail with EPIPE. `ur_send` then copied
+the whole pass, up to 320 KiB at 8 workers, into a send record for io_uring to fail
+again, and the records stayed resident in glibc's chunks and the ring's `big` list. A
+1 MiB pass seldom splits a burst, so the copy was older than the change but rare. Each
+connection that closes mid-burst gets at most one copy, so the peak grows with
+connections: 76-108 MiB at 1,024 against 50-51. The fix: an inline send that fails
+with anything but `EAGAIN` completes with its error, uncopied, which the loop takes as
+the client gone.
+
+Same machine and entry, base, the change, and the fix from one Plod commit, rotating,
+8 s a run, 6 runs a cell at 8 workers and 256 connections, 4 at 16 and 64, and 3 at
+1,024; CPU is the server's user and system time at 10 ms ticks, so a few percent is
+noise:
+
+| Workers, connections | Peak MiB, `4cae4aaf` | Change | Fix | µs CPU a request, `4cae4aaf` | Change | Fix |
+|---|---|---|---|---|---|---|
+| 8, 256 | 31-32 | 29-48 | 29-30 | 36.3 | 35.6 | 37.3 |
+| 16, 256 | 45-46 | 40-44 | 40-41 | 34.8 | 33.2 | 33.7 |
+| 64, 256 | 128-131 | 106-111 | 106-109 | 37.4 | 36.4 | 36.2 |
+| 8, 1,024 | 50-51 | 76-108 | 48-49 | 37.0 | 38.1 | 36.6 |
 
 Removing the body's copies in user space was prototyped and parked (2026-12-17): a
 cached file's bytes put into h2's DATA frames from its blob, and sealed from the blob
