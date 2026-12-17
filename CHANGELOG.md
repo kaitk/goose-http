@@ -2,7 +2,10 @@
 
 What each tag adds. Each release names the Goose compiler it was built and tested with.
 
-## Unreleased
+## v0.8.2 (2026-12-17)
+
+Timed waits answered in smaller passes on the io_uring loop. Goose `v2026.6`,
+goose-hash `v0.0.6`, goose-tls `v0.0.10`, and goose-compress `v0.1.7`, as in v0.8.1.
 
 Changed:
 
