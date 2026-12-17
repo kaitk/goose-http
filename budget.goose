@@ -31,6 +31,36 @@ extern fn budget_share_get() -> i64;
 var blocked_share: i64 = -1;
 var blocked_held: i64 = 0;
 
+// Lab only: the charge, from GH_RESERVE in bytes, and what the worker's
+// diagnostic line reports to stderr each second while anything moves.
+var blocked_reserve: i64 = BLOCKED_RESERVE;
+var blocked_charges: i64 = 0;
+var blocked_releases: i64 = 0;
+var blocked_sheds: i64 = 0;
+var blocked_high: i64 = 0;
+var blocked_reported: i64 = -1;
+
+fn read_reserve() {
+    var text: u8[>..] = [];
+    if env("GH_RESERVE", text) {
+        let n, number = parse_int(trim(text));
+        if number && n > 0 { blocked_reserve = n; }
+    }
+}
+
+// Lab only: one line for the worker id, the first time, and after anything
+// moved since the last, or while charges are held.
+fn blocked_report(id: i64) {
+    let moved = blocked_charges + blocked_releases + blocked_sheds;
+    guard blocked_reported < 0 || moved != blocked_reported || blocked_held > 0 else { return; }
+    blocked_reported = moved;
+    var line: u8[>..] = [];
+    format(line, "budget w=", id, " share=", blocked_share, " reserve=", blocked_reserve, " held=", blocked_held,
+           " high=", blocked_high, " charges=", blocked_charges, " releases=", blocked_releases,
+           " sheds=", blocked_sheds, "\n");
+    write_stderr(line);
+}
+
 // The bytes budget, Config.memory_budget, comes to, given limit, the
 // smallest cgroup memory.max on the process's path or -1 for none: -1 for
 // no budget.
@@ -49,7 +79,7 @@ fn memory_share(budget: i64, total: i64, baseline: i64, workers: i64) -> i64, Er
     guard budget >= -1 else { return -1, Error { call: "memory_budget", code: EINVAL }, false; }
     guard total >= 0 else { return -1, ok, false; }
     let share = (total / 4 * 3 - baseline) / max(workers, 1);
-    guard share < BLOCKED_RESERVE else { return share, ok, false; }
+    guard share < blocked_reserve else { return share, ok, false; }
     guard budget == 0 else { return -1, Error { call: "memory_budget", code: EINVAL }, false; }
     return -1, ok, true;
 }
@@ -58,13 +88,16 @@ fn memory_share(budget: i64, total: i64, baseline: i64, workers: i64) -> i64, Er
 // or BUDGET_INVALID. Says on stderr why where a cgroup's limit is too small
 // to budget.
 fn resolve_budget(cfg: const Config&, workers: i64) -> i64 {
+    read_reserve();
     let limit = if cfg.memory_budget >= 0 { cgroup_limit() } else { -1 };
     let total = budget_total(cfg.memory_budget, limit);
     let baseline = if total >= 0 { resident() } else { 0 };
     let share, e, small = memory_share(cfg.memory_budget, total, baseline, workers);
+    write_stderr(str("budget: memory_budget=", cfg.memory_budget, " limit=", limit, " baseline=", baseline,
+                     " workers=", workers, " reserve=", blocked_reserve, " share=", share, "\n"));
     if small {
         write_stderr(str("memory_budget: the cgroup's memory.max of ", limit, " bytes leaves each of ", workers,
-                         " workers less than one charge of ", BLOCKED_RESERVE,
+                         " workers less than one charge of ", blocked_reserve,
                          " bytes, so there's no budget; set Config.workers lower, or Config.memory_budget\n"));
     }
     return if e.code != 0 { BUDGET_INVALID } else { share };
@@ -120,6 +153,12 @@ fn resident() -> i64 {
 // loops.
 fn budget_blocked(cfg: Config) -> Error {
     blocked_held = 0;
+    blocked_charges = 0;
+    blocked_releases = 0;
+    blocked_sheds = 0;
+    blocked_high = 0;
+    blocked_reported = -1;
+    read_reserve();
     var share = budget_share_get();
     if share == BUDGET_UNSET { share = resolve_budget(cfg, max(cfg.workers, 1)); }
     blocked_share = if share == BUDGET_INVALID { -1 } else { share };
@@ -133,11 +172,17 @@ fn budget_blocked(cfg: Config) -> Error {
 // shed.
 fn charge_blocked() -> bool {
     guard blocked_share >= 0 else { return true; }
-    blocked_held += BLOCKED_RESERVE;
-    return blocked_held <= blocked_share;
+    blocked_held += blocked_reserve;
+    blocked_charges++;
+    blocked_high = max(blocked_high, blocked_held);
+    let fits = blocked_held <= blocked_share;
+    if !fits { blocked_sheds++; }
+    return fits;
 }
 
 // Gives back a charge, once its connection drains or closes.
 fn release_blocked() {
-    if blocked_share >= 0 { blocked_held -= BLOCKED_RESERVE; }
+    guard blocked_share >= 0 else { return; }
+    blocked_held -= blocked_reserve;
+    blocked_releases++;
 }

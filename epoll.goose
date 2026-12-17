@@ -127,6 +127,7 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         }
         lfds.push(fd);
     }
+    let worker_id: i64 = lfds[0];
     let ep = net_epoll_create();
     guard ep >= 0 else {
         close_listeners();
@@ -813,6 +814,7 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         if now >= next_sweep {
             sweep();
             next_sweep = now + 1000;
+            blocked_report(worker_id);
         }
         if paused { accept_all(); }
         if !stopping && stops() != started { begin_stop(); }

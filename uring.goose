@@ -135,6 +135,7 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         }
         lfds.push(fd);
     }
+    let worker_id: i64 = lfds[0];
     let r = ring_create(cfg.ring_entries, cfg.ring_buffers, cfg.ring_buffer_size,
                         (if cfg.emulate_ring { RING_EMULATE } else if cfg.require_ring { RING_REQUIRE } else { 0 })
                         | (if cfg.ring_direct { RING_DIRECT } else { 0 }));
@@ -963,6 +964,7 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             }
             for tag in shedding { shed(tag); }
             shedding.clear();
+            if tick { blocked_report(worker_id); }
             rearm();
             for k in lfds.len {
                 if !accepting[k] && !stopping && open < cfg.max_conns && (!accept_failed[k] || closed || tick) {
