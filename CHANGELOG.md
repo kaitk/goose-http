@@ -2,6 +2,22 @@
 
 What each tag adds. Each release names the Goose compiler it was built and tested with.
 
+## v0.8.4 (2026-12-17)
+
+A refused connection's linger is bounded. Goose `v2026.6`, goose-hash `v0.0.6`,
+goose-tls `v0.0.10`, and goose-compress `v0.1.7`, as in v0.8.3.
+
+Changed:
+
+- A refused connection drops at most 64 KiB while it lingers, and is reset past that,
+  which frees its socket's queue. HttpArena's resilience attacks kept each lingering
+  socket's receive buffer full, and at 32,768 connections in a 4 GiB box the socket
+  memory charged to the box OOM-killed it. Plod's entry, with `tcp_mem` raised as on
+  HttpArena's host: 42 of the 43 attacks pass, where 14 were OOM-killed there; the
+  refused-connection attacks peak at 0.9 to 2.1 GiB, where they reached 3.2 to 3.5 GiB
+  or were killed
+  ([decision](docs/decisions.md#a-refused-connection-drops-at-most-64-kib-before-its-reset)).
+
 ## v0.8.3 (2026-12-17)
 
 Smaller io_uring rings. Goose `v2026.6`, goose-hash `v0.0.6`, goose-tls `v0.0.10`, and

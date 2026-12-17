@@ -122,13 +122,4 @@ caps fix every connection's buffers and lock out autotuning. Their cost to throu
 isn't measured, nor whether HttpArena would count them as tuning. slow-read OOM-kills 9
 of 21 other entries on the bench host.
 
-## Draft for the changelog
-
-Changed:
-
-- A refused connection drops at most 64 KiB while it lingers, and is reset past that,
-  which frees its socket's queue. HttpArena's resilience attacks kept each lingering
-  socket's receive buffer full, and at 32,768 connections in a 4 GiB box the socket
-  memory charged to the box OOM-killed it. Plod's entry, the 14 attacks it failed on
-  HttpArena's host: 13 pass with peaks of 0.9 to 4.0 GiB
-  ([decision](docs/decisions.md#a-refused-connection-drops-at-most-64-kib-before-its-reset)).
+Released in `v0.8.4` (2026-12-17).
