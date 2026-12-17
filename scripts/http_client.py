@@ -391,18 +391,30 @@ def pipeline(port):
     # A client that sends all its requests, then reads the responses only
     # after the server's send has blocked: the server goes on once the
     # socket takes more, with no request left to wake it. Blocking it takes
-    # megabytes on loopback, where the send buffers grow, and the requests
-    # must stay under 64 KiB, past which serve resets a client that
-    # pipelines without reading (docs/decisions.md): it starts reading
-    # after 2 s either way.
-    n = 300
-    c = Conn(port, rcvbuf=4096)
-    c.send_while_reading(request(b"/bytes?n=32000") * n, hold=2)
-    for i in range(n):
-        if c.response().status != 200:
-            fail("a client that reads late")
-    c.flush()
-    c.close()
+    # megabytes on loopback, where the send buffers grow: 20,000 small
+    # requests, more than the server holds before it stops reading, or 300
+    # for larger responses, which block it with little input held. Each
+    # starts reading after 2 s, well before the write timeout.
+    for path, n in ((b"/json", 20000), (b"/bytes?n=32000", 300)):
+        c = Conn(port, rcvbuf=4096)
+        c.send_while_reading(request(path) * n, hold=2)
+        for i in range(n):
+            if c.response().status != 200:
+                fail(f"a client that reads late, {path.decode()}")
+        c.flush()
+        c.close()
+    # An upload pipelined behind a large response, while the client reads
+    # throughout: the upload's head and body arrive while the response is
+    # queued.
+    for size, body in ((300000, 200000), (4000000, 1000000)):
+        c = Conn(port, timeout=30)
+        c.send_while_reading(request(b"/bytes?n=%d" % size) +
+                             request(b"/upload", b"POST", b"Content-Length: %d\r\n" % body) + b"y" * body)
+        r1, r2 = c.response(), c.response()
+        if r1.status != 200 or len(r1.body) != size or r2.status != 200 or not r2.body.startswith(b"%d " % body):
+            fail(f"an upload behind {size} B: {r1.status} {len(r1.body)}; {r2.status} {r2.body[:20]!r}")
+        c.flush()
+        c.close()
     print("pipeline: ok")
 
 
@@ -1169,12 +1181,28 @@ def files(port, root):
         check(c.response(), 200, want, "pipelined /files/")
     c.close()
 
-    # A client that leaves with most of a response unread.
-    for _ in range(4):
+    # An upload pipelined behind a file, while the client reads throughout.
+    c = Conn(port, timeout=30)
+    c.send_while_reading(request(b"/files/sub/big.bin") +
+                         request(b"/upload", b"POST", b"Content-Length: 200000\r\n") + b"y" * 200000)
+    check(c.response(), 200, big, "a file with an upload behind it")
+    r = c.response()
+    if r.status != 200 or not r.body.startswith(b"200000 "):
+        fail(f"an upload behind a file: {r.status} {r.body[:20]!r}")
+    c.flush()
+    c.close()
+
+    # A client that leaves with most of a response unread, at once, and
+    # after the socket has filled, while the file's send waits for it to
+    # drain. The connections that take their slots then get whole files.
+    for wait in (0, 0, 0.5, 0.5):
         c = Conn(port, rcvbuf=4096)
         c.send(request(b"/files/sub/big.bin"))
         c.sock.recv(1000)
+        time.sleep(wait)
         c.close()
+    for _ in range(8):
+        check(get(b"/files/sub/big.bin"), 200, big, "/files/sub/big.bin after clients left")
     check(get(b"/files/a.txt"), 200, small, "/files/ after clients left")
 
     def coded(r):

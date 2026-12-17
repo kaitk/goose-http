@@ -1044,8 +1044,10 @@ int64_t net_sendfile(int32_t s, int64_t fd, int64_t off, int64_t len) {
     return (int64_t)n;
 }
 
-/* As shim/net.c's: socket s takes about 16 KiB past what the client's window
-   lets out, before the loop sends it a file. */
+/* As shim/net.c's, but macOS checks the mark only for writability: sendfile
+   can take far more than 16 KiB past what the client has read, so the mark
+   bounds nothing here; it delays the loop's next send until the socket
+   drains. */
 void net_file_lowat(int32_t s) {
     int v = 16384;
     setsockopt(s, IPPROTO_TCP, TCP_NOTSENT_LOWAT, &v, sizeof v);

@@ -165,8 +165,7 @@ struct Config {
     // The bytes of responses a serve connection may have queued and not yet
     // sent, its send in flight's too. Past this, the loop stops reading from
     // it until the client takes what it was sent, as serve_epoll does when a
-    // send would block. An HTTP/1.1 one that receives more than 64 KiB of
-    // requests meanwhile (LINGER_BYTES) is closed.
+    // send would block.
     max_queued: i64 = 65536,
     // On io_uring, about the most bytes an h2 connection answers before it
     // sends them: a burst of streams goes out in sends of about this many, as

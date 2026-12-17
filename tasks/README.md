@@ -81,7 +81,7 @@ goose-rest's first benchmark run on the desktop. The HTTP changes it needs are o
 | 078: moving connections | Backlog: a design study ending in a decision to keep thread-per-core or migrate connections under uneven load. |
 | 079: memory per connection | Measure what each connection and worker holds, and pack it with Goose's variable-class layouts, `H2Conn`'s replay first. |
 | 080: JSON speedups upstream | Ask whether Goose takes std pull requests, then offer the JSON scan and formatting changes one at a time. |
-| 081: socket memory under attack | A refused connection drops 64 KiB, then is reset; a file waits in the file for a client that doesn't read, and a client that pipelines past 64 KiB without reading is reset. Each attack survives alone in a 4 GiB box at 32,768 connections. The whole suite once, the Windows tests, and three attacks above 3 GiB remain. |
+| 081: socket memory under attack | A refused connection drops 64 KiB, then is reset; a file waits in the file for a client that doesn't read. The reset of a client that pipelines past 64 KiB without reading also reset clients that read, and without it pipelining-flood peaks at 3.2 to 3.8 GiB: whether to close such a client, or cap the receive window, is open. The whole suite once, the Windows tests, and three attacks above 3 GiB remain. |
 
 Tasks 013 and 018 have completed acceptance criteria and are archived with the other
 completed work. Compression subtasks stay with their open parent. Completed platform

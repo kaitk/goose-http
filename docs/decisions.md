@@ -2274,12 +2274,16 @@ connection. Task 081 has its numbers.
 ## A file the loop sends waits in the file while its client doesn't read
 
 Decided 2026-12-17; task 081. Before the loop sends a file itself (`Stream.direct`),
-`send_file` sets the connection's `TCP_NOTSENT_LOWAT` to 16 KiB, on Linux and macOS.
-From then on a send gives the kernel what the client's receive window lets out and about
-16 KiB more, where before it took up to the socket's whole send buffer; the rest of the
-file waits in the file until the client reads. Autotuning still sizes both buffers, and
-a client that reads gets its bytes as fast as before. Windows has no such option, and
-`Config.ring_direct`'s descriptors, which `setsockopt` can't reach, keep the default.
+`send_file` sets the connection's `TCP_NOTSENT_LOWAT` to 16 KiB. On Linux, which checks
+the mark on the send path, a send then gives the kernel what the client's receive window
+lets out and about 16 KiB more, where before it took up to the socket's whole send
+buffer; the rest of the file waits in the file until the client reads. Autotuning still
+sizes both buffers, and a client that reads gets its bytes as fast as before. The mark
+stays set for the rest of a keep-alive connection. macOS checks it only for writability:
+a `sendfile` there took 98 to 229 KB past what a peer that didn't read had queued, so
+the mark bounds nothing on macOS, and the loop sets it there only to wait for the socket
+to drain. Windows has no such option, and `Config.ring_direct`'s descriptors, which
+`setsockopt` can't reach, keep the default.
 
 HttpArena's slow-read asks each of 32,768 connections for a 300 KiB file and reads a
 byte a second. Loopback's 64 KiB MTU grows each socket's send buffer to about 2.5 MiB at
@@ -2309,10 +2313,11 @@ one run each:
 | and the splice's poll | survived | 2,019 MiB | 1,762 MiB | 204 MiB | 48 |
 | the mark on files only, and the poll | survived | 2,000 MiB | 1,744 MiB | | |
 
-16 KiB is small next to the box's 128 KiB a connection; what the kernel holds for a
-client that doesn't read is that much plus a segment, about 55 KiB a connection on
-loopback. A file larger than the client's window plus 16 KiB goes to the kernel in
-more steps, each a splice or `sendfile` the loop queues
+16 KiB is a threshold on unsent bytes, not a bound on memory: what the kernel holds for
+a client that doesn't read is that, the bytes sent and not yet acknowledged, and the
+socket's own allocation, about 53 KiB of `sock` a connection on loopback. A file larger
+than the client's window plus 16 KiB goes to the kernel in more steps, each a splice or
+`sendfile` the loop queues
 ([rate](../tasks/081-resilience-socket-memory.md)).
 
 Rejected: the mark on every connection, set on the listener, which Linux and macOS copy
@@ -2325,47 +2330,41 @@ late: a file's first splice finds an empty socket, and the kernel takes the file
 `SO_SNDBUF`, which the decision above rejects, fixes the buffer's size and turns its
 autotuning off; the low-water mark bounds only the bytes not yet sent.
 
-## A client that pipelines without reading is reset past 64 KiB
+## A client that pipelines without reading waits for the write deadline
 
 Decided 2026-12-17; task 081. On `serve`'s loop, an HTTP/1.1 connection that stopped
-reading at `Config.max_queued` because its client doesn't take what it was sent is
-closed once it holds more than `LINGER_BYTES`, 64 KiB, of requests it can't answer yet.
-The close resets the connection, as its socket holds unread bytes, and the kernel frees
-its queues. It applies between request bodies only: a body the client streams while it
-reads the response more slowly, as to `/echo`, and an upgraded connection's bytes are
-held as before, and h2 connections are left out, as a client sends control frames while
-its streams wait.
+reading at `Config.max_queued` holds what its receive delivered until the cancel the
+loop queued reaches the kernel, and `Config.write_ms` closes it if the client takes
+nothing, as on `serve_epoll`. No rule closes it sooner for what it holds.
 
-A multishot receive goes on filling provided buffers after the loop stops reading,
-until the cancel the loop queued reaches the kernel, while the client fills the
-socket's receive queue again. HttpArena's pipelining-flood writes batches of 10,000
-requests on each of 32,768 connections and never reads. With v0.8.4 the box was
-OOM-killed, with 883 MiB `anon` and 2.9 GiB `sock`. With the low-water mark on every
-connection, which the decision above rejects, a connection that stalled held 46 KiB of
-requests on average, 244 KiB at most, beside its 64 KiB of queued responses and a full
-receive queue.
+A first version closed such a connection once it held more than 64 KiB of requests
+between bodies. `max_queued` counts what the loop queued, not what the client left
+unread: a file's whole remaining length, or a dynamic response's bytes, go in at once.
+A client that read throughout and pipelined an upload behind a 300 KB response was
+reset. On Linux's io_uring it failed 40 of 48 tries with eight such clients at once, and
+on macOS 28 of 48; without the close, none failed.
 
-`serve_epoll` needs no such limit: it reads only what it can answer, so what such a
-client sends waits in the socket's receive queue, and the connection holds at most one
-`Config.max_head` of it. In the same setup it survived pipelining-flood at 1,123 MiB.
+Without it, pipelining-flood, which writes batches of 10,000 requests on each of 32,768
+connections and never reads, comes close to the 4 GiB box. Each loop then holds every
+connection's full receive queue until `write_ms`, about 70 to 110 KiB each; the ring
+holds up to 250 KiB of input more, which its multishot receive delivered after the stall,
+62 KB on average. Measured in the setup of the decision above, one run each:
 
-64 KiB, as for a refused connection, leaves room for what a client sent before it could
-see the backpressure, such as apt's ten pipelined requests for packages. A client that
-sends more pipelined requests than that before it reads any response is reset, as the
-test suite's late reader of 20,000 requests was; it now sends 300 for larger responses.
+| goose-http | Verdict | Peak | `anon` | `sock` | Receive queues |
+|---|---|---:|---:|---:|---:|
+| `serve`, the close past 64 KiB | survived | 1,002 MiB | 14 MiB | 839 MiB | 820 MiB |
+| `serve`, no close | survived, 11.8% liveness failures | 3,804 MiB | 822 MiB | 3,046 MiB | 2,366 MiB |
+| `serve_epoll`, no close | OOM-killed | 4,096 MiB | 866 MiB | 2,855 MiB | 2,271 MiB |
 
-Measured in the setup of the decision above, pipelining-flood, one run each:
+`serve_epoll` had survived the same attack at 1,123 MiB in an earlier run. The receive
+queues, the largest share, are the kernel's, and only a close or a cap on the receive
+window frees them: changing how the ring receives after a stall leaves them as they are.
 
-| goose-http | Verdict | Peak | `anon` | `sock` |
-|---|---|---:|---:|---:|
-| v0.8.4 | OOM-killed | 4,096 MiB | 883 MiB | 2,978 MiB |
-| the mark on every connection | OOM-killed | 4,096 MiB | 1,201 MiB | 2,531 MiB |
-| and the reset past 64 KiB | survived | 1,227 MiB | 21 MiB | 1,036 MiB |
-| the reset, and the mark on files only | survived | 1,350 MiB | 19 MiB | 975 MiB |
-
-Rejected: a shorter `write_ms` for a stalled connection, which would close a client
-on a slow link whose responses each take longer than it, and a smaller `max_queued`,
-which leaves the receive queue, the largest share, as it is.
+Rejected: a close gated on the connection's sends making no progress since the stall.
+On a healthy connection, receive completions can come before the first send's, and a
+file can still be filling its pipe. A shorter `write_ms` for a stalled connection would
+close a client on a slow link whose responses each take longer than it, and a smaller
+`max_queued` leaves the receive queue as it is.
 
 ## Not yet decided
 
