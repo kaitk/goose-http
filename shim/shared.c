@@ -588,3 +588,12 @@ int32_t shared_claim_wsabuf(const shared_claim *c, int64_t off, WSABUF *v, int32
     return k;
 }
 #endif
+
+/* Not a blob, but the one other value the workers share: each one's share of
+   Config.memory_budget, which http::run works out once and sets before it
+   spawns them, and each loop reads as it starts (budget.goose); -2 outside
+   run. The spawn orders the write before the reads. */
+static _Atomic int64_t budget_share = -2;
+
+void budget_share_set(int64_t share) { atomic_store(&budget_share, share); }
+int64_t budget_share_get(void) { return atomic_load(&budget_share); }
