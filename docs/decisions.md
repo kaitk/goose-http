@@ -2065,6 +2065,39 @@ queued behind it and was copied too, and malloc's heaps grew by what the sealed 
 saved. With 1 MiB passes, 99.6% of the sends go out whole inside `ur_send`, so the ring
 copies almost nothing.
 
+## A pass answers at most 64 due waits
+
+Decided 2026-12-17, for Plod's HttpArena entry (`async`).
+
+`serve`'s io_uring loop fires at most 64 of the due timers a pass
+(`http::expire_at_most`); the rest stay due, so the next pass's wait doesn't block.
+`serve_epoll` still fires them all.
+
+Why: at 1,000 connections a worker on `/delay/10`, the connections bunched into one wave
+a cycle. A pass traced on one worker sent 630 answers in one enter, 4.4 ms in the
+kernel; the clients' next requests arrived during it and waited unread, were read in
+passes of 256 completions, fell due within the same few milliseconds, and were answered
+in one enter again. Between waves the worker slept about 6 ms. Up to 2,200 of the 4,000
+sockets held an unread request at a time, and a request took 16 ms for a 10 ms wait. A
+pass that answers 64 sends them in about 0.1 ms, reads the requests that came meanwhile,
+and the waves spread out. The kernel's cap on deferred work wasn't the cause: entering
+again without the `IORING_SQ_TASKRUN` test, one enter asking for the pass's room, or 256
+or 1,024 provided buffers changed nothing.
+
+Measured on Tiamat (Ryzen 7 5800X3D, WSL2, Linux 6.18): Plod's HttpArena entry, plain
+HTTP, wrk `-t8` on CPUs 0-7, 10 s, a fresh server each run, alternating with v0.8.1, 2
+or 3 runs each.
+
+| Load | v0.8.1 | 64 a pass | 32 | 128 |
+|---|---|---|---|---|
+| 4 workers on CPUs 12-15, 4,000 conns, `/delay/10` | 241,000-249,000, 16.3 ms, 42% idle | 366,000-369,000, 10.7 ms, 10% idle | 370,000-371,000, 5% idle | 335,000-337,000, 11.8 ms |
+| 8 workers on CPUs 8-15, 4,000 conns, `/delay/10` | 383,000, 10.3 ms | 382,000-384,000, 10.3 ms | | |
+| 8 workers, 30,000 conns (wrk gets 28,232), `/delay/10` | 412,000-417,000 | 413,000-419,000 | | |
+| 8 workers, 512 conns, `/baseline11` | 724,000-727,000 | 721,000-726,000 | | |
+
+32 a pass made 1% more requests a second than 64 with the CPUs 95% busy against 90%;
+128 left part of the wave.
+
 ## Not yet decided
 
 ### Compression in an optional module

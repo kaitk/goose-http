@@ -32,6 +32,13 @@ let RING_SOCKET: u64 = 0xFFFFFFFA;
 // sealed.
 let H2_SEAL: i64 = 65536;
 
+// The most due waits a pass answers; the rest stay due, so the next pass
+// doesn't block. A pass that answered them all sent the answers in one enter,
+// the clients' next requests waited unread behind it and fell due together
+// again, and the connections bunched into one wave a cycle while the worker
+// idled between waves (docs/decisions.md).
+let TIMERS_A_PASS: i64 = 64;
+
 fn ring_listener_tag(k: i64) -> u64 {
     return if k == 0 { RING_LISTENER } else { RING_WAKE - (k as u64) };
 }
@@ -871,7 +878,7 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
                 if ok { touch(c); } else { close_conn(i); }
             }
             if h3_serves(tls) { h3_tick(tls, cfg, fresh, common, now, H); }
-            if waiting && timers.count > 0 { expire(timers, timer_clock()) { key => timed_out(key, true); }; }
+            if waiting && timers.count > 0 { expire_at_most(timers, timer_clock(), TIMERS_A_PASS) { key => timed_out(key, true); }; }
             // With or without a box: without one, every later is owed its TIMEOUT.
             let owed = overdue.len;
             for k in owed { timed_out(overdue[k], false); }

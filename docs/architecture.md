@@ -138,6 +138,9 @@ A wait wakes for the first completion. With `Config.ring_batch_us`, a wait that 
 block holds for up to a pass's 256 completions, at most that long and never past the
 next timer, so a busy worker wakes once for many
 ([decisions](decisions.md#a-wait-may-hold-for-more-completions-behind-configring_batch_us)).
+A pass answers at most 64 due waits, and the next doesn't block while more are due, so
+a burst of answers doesn't hold back the requests that arrive during it
+([decisions](decisions.md#a-pass-answers-at-most-64-due-waits)).
 
 With `Config.ring_direct`, connections are direct descriptors: slots in the ring's file
 table, outside the process's descriptor table, so a worker holds more connections than

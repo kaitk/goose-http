@@ -2,6 +2,23 @@
 
 What each tag adds. Each release names the Goose compiler it was built and tested with.
 
+## Unreleased
+
+Changed:
+
+- `serve`'s io_uring loop answers at most 64 due waits a pass, and the next pass
+  doesn't block while more are due. At 1,000 connections a worker on `/delay/10`, a
+  pass that answered every due wait sent them in one enter, the clients' next requests
+  waited unread behind it, and the connections bunched into one wave a cycle while the
+  worker idled between waves. With 4 workers and 4,000 connections the rate rose from
+  242,000 to 368,000 requests a second and latency fell from 16.3 to 10.7 ms; with 8
+  workers, and on `/baseline11`, it is unchanged
+  ([decision](docs/decisions.md#a-pass-answers-at-most-64-due-waits)).
+
+Added:
+
+- `http::expire_at_most(t, now, most)`: `expire` for at most `most` due timers.
+
 ## v0.8.1 (2026-12-17)
 
 One inotify instance for a process's file cache. Goose `v2026.6`, goose-hash `v0.0.6`,

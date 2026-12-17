@@ -1,7 +1,7 @@
-// The timer table (timers.goose): expiry in order, a full table, stale
-// handles, and a timer armed while others expire. The package is declared by
-// timers.goose alone, so this compiles only if the timer table reaches
-// nothing of the HTTP side.
+// The timer table (timers.goose): expiry in order, some of it at a time, a
+// full table, stale handles, and a timer armed while others expire. The
+// package is declared by timers.goose alone, so this compiles only if the
+// timer table reaches nothing of the HTTP side.
 import std;
 import timers from "../../";
 
@@ -19,6 +19,8 @@ fn test_order() {
     let at, some = http::next_due(t);
     assert(some && at == 10);
     var got: u64[>..] = [];
+    http::expire_at_most(t, 35, 2) { key => got.push(key); };
+    assert(same(got, [20, 40]));
     http::expire(t, 35) { key => got.push(key); };
     assert(same(got, [20, 40, 60]));
     http::expire(t, 1000) { key => got.push(key); };

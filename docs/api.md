@@ -544,7 +544,8 @@ else { http::respond(out, 503, "text/plain", "busy"); return; }
   v)` reads it back into `v`, verified by `from_bytes`, or returns false. A limited
   array's image takes its whole capacity: size the box for that.
 - `http::timer_table(n)`, `http::arm`, `http::cancel`, and `http::expire` are the
-  loops' timers, for a worker's own.
+  loops' timers, for a worker's own. `http::expire_at_most(t, now, most)` fires at
+  most `most` of the due ones and leaves the rest due.
 - Generic boxes can opt into key tracking with
   `http::mail_open(slots, size, waker, live_keys, key_shift)`. Only their owner calls
   `http::mail_mark(box, key, live)`: a nonzero key selects entry `key >> key_shift`,

@@ -79,7 +79,12 @@ fn next_due(t: const Timers&) -> i64, bool {
 // is already due waits for the next call, so a block that re-arms at now
 // can't keep this from returning.
 fn expire<F>(t: Timers&, now: i64) {
-    var n = t.count;
+    expire_at_most(t, now, t.count) { key => F(key); };
+}
+
+// expire, for at most most of the due timers; the rest stay due.
+fn expire_at_most<F>(t: Timers&, now: i64, most: i64) {
+    var n = min(t.count, most);
     while n > 0 && t.count > 0 {
         let i = t.cells[0].heap;
         guard t.cells[i].at <= now else { break; }
