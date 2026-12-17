@@ -1098,6 +1098,20 @@ goose-compress measured level 1 at 121 to 617 MB/s on the Ryzen and level 2 at 7
 319 MB/s on an M1 Pro, not side by side. Level 3 and above lost on json-comp in task
 022's measurement. A program that wants level 1 sets it in its `Compression`.
 
+### No Server field by default
+
+Decided 2026-12-17. `Config.server` is empty by default, so responses carry no `Server`
+field unless the program names one; it was `goose`. RFC 9110 §10.2.4 makes the field
+optional and warns that a detailed one can help an attacker, and OWASP's HTTP Headers
+Cheat Sheet advises removing it or making it say nothing about the software. It also
+costs every HTTP/1.1 response 15 bytes: on HttpArena's json-comp, which scores bytes a
+response squared, Plod's entry sends 1,487 bytes a response instead of 1,502. viltrum
+sends no `Server` field unless its program sets one, and valk's response writer writes
+none.
+
+The benchmark server (`server/app.goose`) sets `server: "goose"`: TechEmpower's
+verifier requires the field, and `scripts/http_client.py tfb` checks it.
+
 ## Timers fall due by the precise monotonic clock
 
 Decided 2026-10-24, task 065. Replaces the coarse clocks that `net_clock_ms` read

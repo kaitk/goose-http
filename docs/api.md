@@ -42,8 +42,9 @@ Shown in `hello/` and `routes/`.
     before the response starts. `finish`'s `fields` are written as they are, for
     constant text.
   - Clear `out.keep_alive` before `start` to close after the response.
-  - `out.common` is the fields `start` writes after each status line: `Server` and
-    `Date`, which the loop renders once a second. To add fields to every response, as
+  - `out.common` is the fields `start` writes after each status line: `Date`, and
+    `Server` where `Config.server` names one (none by default), which the loop
+    renders once a second. To add fields to every response, as
     for CORS, set it to the loop's fields followed by yours, whole lines each ending
     in `\r\n`:
 

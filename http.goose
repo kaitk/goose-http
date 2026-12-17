@@ -120,8 +120,9 @@ struct Config {
     write_ms: i64 = 10000,
     idle_ms: i64 = 60000,
     linger_ms: i64 = 2000,
-    // The Server field's value, or empty for no Server field.
-    server: u8[..64] = "goose",
+    // The Server field's value, or empty for no Server field, the default
+    // (docs/decisions.md, "No Server field by default").
+    server: u8[..64] = "",
     // After stop, how long a loop goes on with the requests in progress
     // before it closes their connections and returns.
     grace_ms: i64 = 10000,

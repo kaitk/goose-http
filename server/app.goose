@@ -37,7 +37,10 @@ fn run<TLS, WORKERS>(default_loop: const u8[:]) {
         // the cap on a connection's requests are the package's unless the
         // environment names others, for the tests, and ACCESS_LOG turns the
         // access log on.
-        var cfg = http::Config { port: port, workers: positive("WORKERS", 0), max_body: 1 << 30, .. };
+        // TechEmpower's verifier, which scripts/http_client.py's tfb check
+        // follows, requires a Server field.
+        var cfg = http::Config { port: port, workers: positive("WORKERS", 0), max_body: 1 << 30,
+                                 server: "goose", .. };
         cfg.request_ms = positive("REQUEST_MS", cfg.request_ms);
         cfg.body_ms = positive("BODY_MS", cfg.body_ms);
         cfg.write_ms = positive("WRITE_MS", cfg.write_ms);

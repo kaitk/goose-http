@@ -789,10 +789,10 @@ fn hex(c: u8) -> i32 {
 // body in pieces with send until end.
 //
 // common is the fields start writes after each status line, as they are:
-// Server and Date, which the loop renders once a second. A handler may set
-// it to add fields to every response it writes through out: to whole field
-// lines, each ending in CRLF and none empty, after the loop's, as
-// "Server: goose\r\nDate: ...\r\nX-Frame-Options: DENY\r\n". out is the
+// Date, and Server where Config.server names one, which the loop renders
+// once a second. A handler may set it to add fields to every response it
+// writes through out: to whole field lines, each ending in CRLF and none
+// empty, after the loop's, as "Date: ...\r\nX-Frame-Options: DENY\r\n". out is the
 // handler's copy, so the change holds for the starts given out after it, in
 // the functions it calls included, until the handler returns; the next call
 // gets the loop's fields again, and the responses the loop writes itself,
