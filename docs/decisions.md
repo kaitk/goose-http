@@ -1979,6 +1979,44 @@ accounting would then have to allow for; and entering again while the kernel say
 is left with no other bound, which under load waits for the traffic to stop and fell to
 7,000 requests a second.
 
+## An h2 burst is sealed in pieces and sent whole
+
+Decided 2026-12-17, for Plod's HttpArena entry (static-h2 at 64 workers).
+
+On `serve`, an h2 connection holds a new stream back while the write buffer holds what
+the pass has room for, so the driver answers a burst of streams a piece at a time. Over
+TLS a piece is 64 KiB, which the loop seals after what the pass has sealed already; it
+sends once `Config.h2_pass`, 1 MiB, is sealed or the burst is answered. The loop goes
+on with the burst while the socket takes each send whole: `ur_send` then returns 1, and
+`Config.max_queued` doesn't count that send. A connection with sends waiting gets what
+`Config.max_queued` leaves, as before. `serve_epoll` is unchanged.
+
+Why: a burst of 32 streams for static files, about 500 KB, went whole into the write
+buffer, was sealed into a second buffer as large, and sent, so each worker went through
+about 1.5 MB with the socket's buffers on each pass. From 8 to 64 workers, the memory
+traffic a request grew 7 times. Sealed 64 KiB at a time, the write buffer stays in the
+core's cache.
+
+Measured on Tiamat (Ryzen 7 5800X3D, WSL2, Linux 6.18): Plod's HttpArena entry, static
+files over h2 and TLS, h2load with 32 streams a connection on the other CPUs, a fresh
+server each run, before (`41301dec`) and after alternating, 3 runs each.
+
+| Workers, CPUs, connections | CPU a request, before | After | Rate |
+|---|---|---|---|
+| 1, 1, 4 | 7.78-8.01 µs | 7.60-7.90 µs | same |
+| 8, 8, 256 | 9.29-9.33 µs | 9.34-9.46 µs | -3%, the client's limit |
+| 64, 8, 256 | 11.60-12.02 µs | 10.70-11.07 µs | +1.5% |
+
+At 64 workers, memory traffic fell from 441-520 to 336-380 cache lines a request (L3
+misses and L2 prefetches that missed L3), cycles from 48,800-49,800 to 45,800-46,200,
+and the server's peak, 64 workers on 8 CPUs under 256 connections, from 259-262 MiB to
+221-227 MiB.
+
+Rejected: sending each piece as it is sealed, at 64 KiB or 256 KiB. A loopback send
+cost about 30,000 kernel cycles beyond its bytes, so 7 or 2.5 times the sends cost 17%
+and 6% more CPU a request at 1 worker, and 4% at 8. A pass of 512 KiB sent a burst just
+over it in two, 3% more at 1 worker.
+
 ## Not yet decided
 
 ### Compression in an optional module

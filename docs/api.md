@@ -1057,6 +1057,10 @@ other isn't in the binary.
   ring's file table, so a worker holds more connections than `RLIMIT_NOFILE`, adding
   rings as tables fill, up to 16. A connection's fd in `Reply.fd` then isn't one for
   system calls; `http::peer` works. The emulated ring ignores it.
+- `Config.h2_pass`, on `serve`: about the most bytes of h2 frames a connection answers
+  before it sends them, 1 MiB. A burst of streams goes out in sends of about this
+  many, each sealed 64 KiB at a time over TLS. A send costs more than its bytes: 256 KiB
+  cost 6% more CPU a request than the default.
 
 The benchmark server links both. `LOOP` picks: `uring` (`iocp` on Windows), `epoll`,
 or `uring-epoll`. See

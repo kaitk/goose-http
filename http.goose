@@ -165,6 +165,13 @@ struct Config {
     // it until the client takes what it was sent, as serve_epoll does when a
     // send would block.
     max_queued: i64 = 65536,
+    // On io_uring, about the most bytes an h2 connection answers before it
+    // sends them: a burst of streams goes out in sends of about this many, as
+    // long as the socket takes each whole. Over TLS, the frames are sealed
+    // every 64 KiB on the way, while they are still in cache. A send costs
+    // more than its bytes, so the default takes a burst of 32 static files
+    // whole; 256 KiB cost 6% more CPU a request at 1 worker.
+    h2_pass: i64 = 1048576,
     // The most bytes serve_epoll reads from one connection in a turn before
     // it goes on to the others, so that a body arriving as fast as the worker
     // reads it doesn't hold up the worker's other connections; 0 for no

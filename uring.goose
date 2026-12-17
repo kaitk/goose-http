@@ -27,6 +27,11 @@ let RING_WAKE: u64 = 0xFFFFFFFE;
 // it's no connection's.
 let RING_SOCKET: u64 = 0xFFFFFFFA;
 
+// The bytes of h2 frames a TLS connection seals at a time (Config.h2_pass):
+// four records, small enough to stay in a core's cache between written and
+// sealed.
+let H2_SEAL: i64 = 65536;
+
 fn ring_listener_tag(k: i64) -> u64 {
     return if k == 0 { RING_LISTENER } else { RING_WAKE - (k as u64) };
 }
@@ -314,18 +319,10 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     // it.
     fn flush(c: RingConn<S>&) {
         if c.tls >= 0 {
-            let ok = tls_seal_to(tls, c.tls, wbuf, sealed, c.state == CLOSING);
-            wbuf.clear();
-            if !ok {
-                sealed.clear();
-                c.state = DRAINING;
-                c.deadline = now;
-                return;
-            }
-            guard sealed.len > 0 else { return; }
+            guard seal(c) && sealed.len > 0 else { return; }
             let e = ring_send(r, c.fd, c.tag, sealed);
             guard e >= 0 else { return Error { call: "send", code: -e } from spin; }
-            c.queued += sealed.len;
+            if e != 1 { c.queued += sealed.len; }
             sealed.clear();
             return;
         }
@@ -334,8 +331,21 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         let e = if deferred > 0 { ring_send_shared(r, c.fd, c.tag, wbuf) } else { ring_send(r, c.fd, c.tag, wbuf) };
         if deferred > 0 { shared_taken(); }
         guard e >= 0 else { return Error { call: "send", code: -e } from spin; }
-        c.queued += wbuf.len + deferred;
+        if e != 1 { c.queued += wbuf.len + deferred; }
         wbuf.clear();
+    }
+
+    // Seals wbuf after what sealed holds, for TLS connection c. If OpenSSL
+    // fails, c sends nothing more, and the sweep closes it.
+    fn seal(c: RingConn<S>&) -> bool {
+        let ok = tls_seal_to(tls, c.tls, wbuf, sealed, c.state == CLOSING);
+        wbuf.clear();
+        if !ok {
+            sealed.clear();
+            c.state = DRAINING;
+            c.deadline = now;
+        }
+        return ok;
     }
 
     // Shuts down c's side once what it queued has gone, after a refusal or
@@ -436,10 +446,11 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     }
 
     // pump for an h2c connection: the h2 driver takes every byte but a
-    // frame's incomplete start, which c holds, and its frames are queued as
-    // far as cfg.max_queued allows. Once the connection reaches it, or the
-    // driver has more to write, it stops reading and holds the rest until a
-    // send completes. wake is for stream wake_at (h2_answer).
+    // frame's incomplete start, which c holds, and its frames are sent in
+    // passes of about cfg.h2_pass, a TLS connection's sealed every H2_SEAL
+    // bytes on the way. It goes on while the socket takes each pass whole;
+    // once the connection reaches cfg.max_queued, it stops reading and holds
+    // the rest until a send completes. wake is for stream wake_at (h2_answer).
     fn pump_h2(c: RingConn<S>&, buf: i32, src: const u8[:], n: i64, wake: const Event&) {
         let slot = (c.tag & 0xFFFFFFFF) as i64;
         var off: i64 = 0;
@@ -454,18 +465,31 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
                 rlen = 0;
                 break;
             }
+            // A connection with sends waiting gets what cfg.max_queued leaves.
+            let pass = if c.queued > 0 { cfg.max_queued } else { cfg.h2_pass };
+            let room = max(pass - c.queued - sealed.len, 0);
             let rest, full, moved = h2_answer(c, slot, h2conns[c.h2], h2streams, spill, rbuf, rlen, wbuf,
-                                              max(cfg.max_queued - c.queued, 0), h2out, h2fields, h2pseudo, h2cookie,
-                                              h2huff, h2fb, common, cfg, h2blank, stopping, now, ev, wake_at, timers,
-                                              overdue, H);
+                                              if c.tls >= 0 { min(room, H2_SEAL) } else { room }, true, h2out, h2fields,
+                                              h2pseudo, h2cookie, h2huff, h2fb, common, cfg, h2blank, stopping, now,
+                                              ev, wake_at, timers, overdue, H);
             ev.kind = NO_EVENT;
             if moved { streamed = true; }
             rlen = rest;
+            // A TLS piece is sealed at once, and sent once the pass is whole.
+            if full && c.tls >= 0 && c.state == OPEN {
+                guard seal(c) else {
+                    rlen = 0;
+                    break;
+                }
+                if c.queued + sealed.len < pass { continue; }
+            }
             flush(c);
             if c.state != OPEN {
                 rlen = 0;
                 break;
             }
+            // The socket took what wbuf held: the rest is answered now.
+            if full && !blocked(c) { continue; }
             if full || blocked(c) {
                 hold(c, buf, src, off, n);
                 c.stalled = true;

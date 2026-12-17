@@ -69,9 +69,9 @@ int main(void) {
     ur_completion c;
     assert(ur_wait(h, (ur_completions){&c, 1}, 0, 0) == 0);
 
-    assert(ur_send(h, sv[0], 3ull << 32, (ur_bytes){data, sizeof data}) == 0);
+    assert(ur_send(h, sv[0], 3ull << 32, (ur_bytes){data, sizeof data}) == 1);
     assert(drain(sv[1]) == (int64_t)sizeof data);
-    assert(complete(h, 3ull << 32) == (int32_t)sizeof data);
+    assert(complete(h, 3ull << 32) == 0);
     assert(ur_wait(h, (ur_completions){&c, 1}, 0, 0) == 0);
 
     ur_destroy(h);

@@ -339,7 +339,7 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             streamed = false;
             advance(c, hup, wake) { c, ev =>
                 let rest, full, moved = h2_answer(c, driving, h2conns[c.h2], h2streams, spill, rbuf, rlen, wbuf,
-                                                  cfg.write_buffer, h2out, h2fields, h2pseudo, h2cookie, h2huff, h2fb, common,
+                                                  cfg.write_buffer, false, h2out, h2fields, h2pseudo, h2cookie, h2huff, h2fb, common,
                                                   cfg, h2blank, stopping, now, ev, wake_at, timers, overdue, H);
                 if moved { streamed = true; }
                 rlen = rest;

@@ -481,7 +481,8 @@ fn h2_head(h: H2Conn&, spill: u8[>..]&, fb: u8[>..]&, text: u8[:], trailers: boo
 // wbuf, as answer does for HTTP/1.1, and moves the rest of rbuf to its
 // front: frames in, the handler called for each stream's events, and the
 // streams' output written while wbuf is under limit: cfg.write_buffer on
-// epoll, and what cfg.max_queued leaves on the completion loop. wake, unless
+// epoll, and what cfg.h2_pass leaves on the completion loop, which also
+// holds a new stream back there (hold). wake, unless
 // its kind is NO_EVENT, is a WAKE or TIMEOUT for stream wake_at, which
 // stopped waiting. A connection error writes GOAWAY and leaves c CLOSING.
 // Returns the bytes left in rbuf, whether wbuf filled with output still to
@@ -495,7 +496,7 @@ fn h2_head(h: H2Conn&, spill: u8[>..]&, fb: u8[>..]&, text: u8[:], trailers: boo
 // Huffman-decoded strings; and bfb, a field block to send. A new stream
 // starts as a copy of blank, the loop's h2_blank.
 fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, spill: u8[>..]&,
-                      rbuf: u8[:], rlen: i64, wbuf: u8[>..]&, limit: i64, bout: u8[>..]&, bfields: u8[>..]&,
+                      rbuf: u8[:], rlen: i64, wbuf: u8[>..]&, limit: i64, hold: bool, bout: u8[>..]&, bfields: u8[>..]&,
                       bpseudo: u8[>..]&, bcookie: u8[>..]&, bhuff: u8[>..]&, bfb: u8[>..]&,
                       common: const u8[:],
                       cfg: const Config&, blank: const H2Stream<S>&, stopping: bool, now: i64, wake: const Event&,
@@ -1494,6 +1495,7 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
         }
     }
 
+    var held_back = false;
     while off < rlen && !dead {
         if h.data_left > 0 {
             data_take();
@@ -1522,6 +1524,12 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
             guard data_head() else { break; }
             continue;
         }
+        // With hold, a new stream waits while wbuf holds limit: a burst of
+        // streams goes out in pieces of about limit.
+        if hold && rbuf[off + 3] == H2_HEADERS && wbuf.len > 0 && wbuf.len >= limit {
+            held_back = true;
+            break;
+        }
         let size = H2_HEAD + len;
         if size > rlen - off {
             guard size > rbuf.len else { break; }
@@ -1538,7 +1546,7 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
     var full = false;
     if !dead {
         give_back();
-        full = schedule();
+        full = schedule() || held_back;
         start_waits();
         if stopping && !h.goaway {
             h2_write_goaway(wbuf, h.last_stream, H2_NO_ERROR);

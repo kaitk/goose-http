@@ -611,7 +611,9 @@ static void ur_enqueue(struct ur *u, struct ur_fd *f, struct ur_send *s) {
 /* Copies data and queues a send of it, with MSG_NOSIGNAL, behind the sends
    on fd before it. One that waits takes data into its own record when it
    has room, and then reports both: one copy, one send. A short send is
-   queued again for the rest inside ur_wait, which reports the send once. */
+   queued again for the rest inside ur_wait, which reports the send once.
+   Returns 1 where the socket took every byte at once: its completion then
+   reports 0 bytes, as the caller has nothing of it waiting. */
 int32_t ur_send(int64_t h, int32_t fd, uint64_t tag, ur_bytes data) {
     if (UR_EMULATED(h)) return urp_send(UR_POLL(h), fd, tag, data);
     struct ur *u = (struct ur *)(intptr_t)h;
@@ -640,8 +642,8 @@ int32_t ur_send(int64_t h, int32_t fd, uint64_t tag, ur_bytes data) {
         }
         ssize_t w = send(fd, data.data, (size_t)data.len, MSG_NOSIGNAL | MSG_DONTWAIT);
         if (w == data.len) {
-            u->sent[u->nsent++] = (ur_completion){ .tag = tag, .res = (int32_t)w, .buf = -1, .more = 0, .send = 1 };
-            return 0;
+            u->sent[u->nsent++] = (ur_completion){ .tag = tag, .res = 0, .buf = -1, .more = 0, .send = 1 };
+            return 1;
         }
         if (w > 0) {
             pre = (uint32_t)w;

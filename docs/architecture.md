@@ -296,8 +296,11 @@ ALPN's h2. The io_uring loop's `pump` holds the bytes, and `feed` hands them to
 `pump_h2`. Both allocate the h2 state as accept does on an h2c listener.
 
 The h2 driver writes frames until its output reaches a limit the loop gives:
-`Config.write_buffer` on epoll, and what `Config.max_queued` leaves on the completion
-loop, which then stops receiving until a send completes. A completion port keeps one
+`Config.write_buffer` on epoll. On the completion loop, a new stream also waits there,
+so that a burst of streams goes out in sends of about `Config.h2_pass`, 1 MiB, each
+sealed 64 KiB at a time over TLS; the loop goes on with the burst while the socket
+takes each send whole. A connection with sends waiting gets what `Config.max_queued`
+leaves, and once it reaches that, the loop stops receiving until a send completes. A completion port keeps one
 accept, so on Windows `serve` takes one listener (`ring_listeners`). Two modules
 beneath it work on bytes alone:
 
@@ -383,7 +386,9 @@ byte TLS makes through the ring, in order with the connection's other sends:
   encrypt each record straight into a second buffer, after what OpenSSL has waiting to
   send, and queues that buffer, so the ring's copy and `Config.max_queued` count the
   records. The flush stays one send, as a plain connection's is: sealed and sent in
-  64 KiB pieces, it took 7 times the sends and more kernel time than it saved.
+  64 KiB pieces, it took 7 times the sends and more kernel time than it saved. h2
+  seals its frames 64 KiB at a time and sends them once a pass of `Config.h2_pass`
+  is sealed ([decision](decisions.md#an-h2-burst-is-sealed-in-pieces-and-sent-whole)).
 - **Files** are read with `pread` in pieces, rather than spliced.
 - **Closing.** The ring's sockets block, so the loop never sends to one directly, and
   `ring_close` drops what is still queued. A connection that ends cleanly goes the way

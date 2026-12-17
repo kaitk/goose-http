@@ -50,7 +50,9 @@ extern fn ring_recv(r: i64, fd: i32, tag: u64) = "ur_recv";
 // either call; returns whether it queued it. The count assumes every buffer the last wait gave
 // out is given back before the call.
 extern fn ring_recv_spare(r: i64, fd: i32, tag: u64) -> bool = "ur_recv_spare";
-// A send goes out after those queued before it on fd, one at a time.
+// A send goes out after those queued before it on fd, one at a time. It
+// returns 1 where io_uring's socket took every byte at once, whose
+// completion then counts none of them, 0 where it's queued, or -errno.
 extern fn ring_send(r: i64, fd: i32, tag: u64, data: const u8[:]) -> i32 = "ur_send";
 // ring_send, of data and the shared ranges send_shared deferred into it
 // (shared.goose), which the ring sends from their blobs with the bytes

@@ -19,6 +19,13 @@ Changed:
   the bytes from it with no lock and no atomic count. Plod's HttpArena entry, 64
   workers, static-h2: 233 to 243 MiB at the peak becomes 213 to 223 MiB, at the same
   rate ([decision](docs/decisions.md#a-program-can-keep-small-files-in-a-workers-cache-that-follows-the-disk)).
+- On `serve`, an h2 connection over TLS seals its frames 64 KiB at a time, and sends
+  them once `Config.h2_pass`, 1 MiB, is sealed or the burst is answered, where it wrote
+  a whole burst of streams into the write buffer and then sealed it into a second
+  buffer as large. The loop goes on with the burst while the socket takes each send
+  whole. Plod's HttpArena entry, static-h2 at 64 workers on 8 CPUs: 8% less CPU a
+  request, 26% less memory traffic, and 259-262 to 221-227 MiB at the peak; the same
+  CPU a request at 1 and 8 workers ([decision](docs/decisions.md#an-h2-burst-is-sealed-in-pieces-and-sent-whole)).
 
 Fixed:
 
