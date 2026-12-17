@@ -1043,3 +1043,10 @@ int64_t net_sendfile(int32_t s, int64_t fd, int64_t off, int64_t len) {
     if (r < 0 && n == 0) return -net_err(errno);
     return (int64_t)n;
 }
+
+/* As shim/net.c's: socket s takes about 16 KiB past what the client's window
+   lets out, before the loop sends it a file. */
+void net_file_lowat(int32_t s) {
+    int v = 16384;
+    setsockopt(s, IPPROTO_TCP, TCP_NOTSENT_LOWAT, &v, sizeof v);
+}

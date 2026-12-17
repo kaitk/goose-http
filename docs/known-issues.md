@@ -300,6 +300,10 @@ suite's last stage fails with "h3 isn't listening after 10 s". Run
   Mac stale, and one the Mac writes reach the container stale or not at all, so the
   script passes its configuration and results through the container's stdin and
   stdout.
+- inotify doesn't see changes to a directory mounted from the Mac, so
+  `test/http/file_watch` fails there with "the inotify watch is off". Run
+  `scripts/test.sh` in a container on a copy in its own filesystem: mount the tree
+  read-only and `cp -a` it before the run (2026-12-17).
 - The REST server, `bench/rest/goose/rest.goose`, calls glibc's `mallopt`; on macOS its
   sidecar `rest.build` links a no-op stub, so it builds natively there, with no
   `mallopt` effect on its memory (2026-12-17).

@@ -2271,6 +2271,102 @@ the size of every connection's buffers, including the ones whose clients read, a
 locks out receive autotuning, for a failure that shows only in a box of 128 KiB a
 connection. Task 081 has its numbers.
 
+## A file the loop sends waits in the file while its client doesn't read
+
+Decided 2026-12-17; task 081. Before the loop sends a file itself (`Stream.direct`),
+`send_file` sets the connection's `TCP_NOTSENT_LOWAT` to 16 KiB, on Linux and macOS.
+From then on a send gives the kernel what the client's receive window lets out and about
+16 KiB more, where before it took up to the socket's whole send buffer; the rest of the
+file waits in the file until the client reads. Autotuning still sizes both buffers, and
+a client that reads gets its bytes as fast as before. Windows has no such option, and
+`Config.ring_direct`'s descriptors, which `setsockopt` can't reach, keep the default.
+
+HttpArena's slow-read asks each of 32,768 connections for a 300 KiB file and reads a
+byte a second. Loopback's 64 KiB MTU grows each socket's send buffer to about 2.5 MiB at
+the handshake, so the kernel took each file whole, and the box's `sock` reached 3.8 GiB,
+its whole 4 GiB with the rest, within 3 s. As the kernel took it all, such a connection
+had nothing to send and counted as idle: `Config.write_ms` never applied, and `idle_ms`
+would have closed it after 60 s. Now its file waits, and `write_ms` closes a client that
+takes nothing for 10 s.
+
+On io_uring, accepted sockets don't block, and a file's splice into a full socket waits
+on a poll of the socket. io_uring runs every splice on a worker thread of its own, and a
+splice into a blocking socket held its thread until the client read. With the low-water
+mark, every slow reader's splice blocked: 32,771 threads under slow-read, and 640 MiB
+of kernel memory for them. A splice into a nonblocking socket returns once the socket is
+full, and io_uring doesn't poll for a splice, so the shim queues the poll itself.
+
+Measured in Docker Desktop 29.10.2's VM on an M1 Pro (kernel 7.0.14-linuxkit, 10 CPUs,
+12.6 GiB), with `tcp_mem` raised to 2.5 M pages and `tcp_rmem` at Ubuntu's `4096 131072
+6291456`: HttpArena's resilience suite at `f0225aa`, Plod `v0.5.28`'s entry, server on
+CPUs 0-1 in a 4 GiB box, 32,768 connections, the attack client on CPUs 2-8. slow-read,
+one run each:
+
+| goose-http | Verdict | Peak | `sock` | Kernel | Server threads |
+|---|---|---:|---:|---:|---:|
+| v0.8.4 | OOM-killed | 4,096 MiB | 3,837 MiB | 202 MiB | not counted |
+| the mark on every connection | survived | 2,691 MiB | 1,788 MiB | 844 MiB | 32,771 |
+| and the splice's poll | survived | 2,019 MiB | 1,762 MiB | 204 MiB | 48 |
+| the mark on files only, and the poll | survived | 2,000 MiB | 1,744 MiB | | |
+
+16 KiB is small next to the box's 128 KiB a connection; what the kernel holds for a
+client that doesn't read is that much plus a segment, about 55 KiB a connection on
+loopback. A file larger than the client's window plus 16 KiB goes to the kernel in
+more steps, each a splice or `sendfile` the loop queues
+([rate](../tasks/081-resilience-socket-memory.md)).
+
+Rejected: the mark on every connection, set on the listener, which Linux and macOS copy
+to each accepted socket. A response the loop queues then waits in the program's memory
+rather than the kernel's, for the same bytes. Under rapid-reset, h2 connections, which
+the next decision leaves out, held 64 KiB of queued frames each and up to 256 KiB of
+input: `anon` reached 1.2 GiB and the box was OOM-killed, where with the mark on files
+only it survived at 2,711 MiB. Setting the mark once a connection falls behind is too
+late: a file's first splice finds an empty socket, and the kernel takes the file whole.
+`SO_SNDBUF`, which the decision above rejects, fixes the buffer's size and turns its
+autotuning off; the low-water mark bounds only the bytes not yet sent.
+
+## A client that pipelines without reading is reset past 64 KiB
+
+Decided 2026-12-17; task 081. On `serve`'s loop, an HTTP/1.1 connection that stopped
+reading at `Config.max_queued` because its client doesn't take what it was sent is
+closed once it holds more than `LINGER_BYTES`, 64 KiB, of requests it can't answer yet.
+The close resets the connection, as its socket holds unread bytes, and the kernel frees
+its queues. It applies between request bodies only: a body the client streams while it
+reads the response more slowly, as to `/echo`, and an upgraded connection's bytes are
+held as before, and h2 connections are left out, as a client sends control frames while
+its streams wait.
+
+A multishot receive goes on filling provided buffers after the loop stops reading,
+until the cancel the loop queued reaches the kernel, while the client fills the
+socket's receive queue again. HttpArena's pipelining-flood writes batches of 10,000
+requests on each of 32,768 connections and never reads. With v0.8.4 the box was
+OOM-killed, with 883 MiB `anon` and 2.9 GiB `sock`. With the low-water mark on every
+connection, which the decision above rejects, a connection that stalled held 46 KiB of
+requests on average, 244 KiB at most, beside its 64 KiB of queued responses and a full
+receive queue.
+
+`serve_epoll` needs no such limit: it reads only what it can answer, so what such a
+client sends waits in the socket's receive queue, and the connection holds at most one
+`Config.max_head` of it. In the same setup it survived pipelining-flood at 1,123 MiB.
+
+64 KiB, as for a refused connection, leaves room for what a client sent before it could
+see the backpressure, such as apt's ten pipelined requests for packages. A client that
+sends more pipelined requests than that before it reads any response is reset, as the
+test suite's late reader of 20,000 requests was; it now sends 300 for larger responses.
+
+Measured in the setup of the decision above, pipelining-flood, one run each:
+
+| goose-http | Verdict | Peak | `anon` | `sock` |
+|---|---|---:|---:|---:|
+| v0.8.4 | OOM-killed | 4,096 MiB | 883 MiB | 2,978 MiB |
+| the mark on every connection | OOM-killed | 4,096 MiB | 1,201 MiB | 2,531 MiB |
+| and the reset past 64 KiB | survived | 1,227 MiB | 21 MiB | 1,036 MiB |
+| the reset, and the mark on files only | survived | 1,350 MiB | 19 MiB | 975 MiB |
+
+Rejected: a shorter `write_ms` for a stalled connection, which would close a client
+on a slow link whose responses each take longer than it, and a smaller `max_queued`,
+which leaves the receive queue, the largest share, as it is.
+
 ## Not yet decided
 
 ### Compression in an optional module

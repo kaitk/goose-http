@@ -1075,3 +1075,13 @@ int64_t net_sendfile(int32_t s, int64_t fd, int64_t off, int64_t len) {
     ssize_t n = sendfile(s, (int)fd, &o, (size_t)len);
     return n < 0 ? -ERR(errno) : n;
 }
+
+/* Has socket s take about 16 KiB past what the client's window lets out,
+   before the loop sends it a file: the rest waits in the file, and a client
+   that doesn't read holds that much of the kernel's memory rather than a
+   send buffer, which loopback's MTU grows to 2.5 MiB (docs/decisions.md).
+   A direct descriptor, which setsockopt can't reach, keeps the default. */
+void net_file_lowat(int32_t s) {
+    int v = 16384;
+    if (!NET_DIRECT(s)) setsockopt(s, IPPROTO_TCP, TCP_NOTSENT_LOWAT, &v, sizeof v);
+}

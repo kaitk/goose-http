@@ -133,12 +133,14 @@ struct ur_send {
     uint32_t pre;           /* bytes ur_send sent itself, before data */
     uint32_t cap;           /* data's size */
     /* A file's send (ur_send_file) has no data: it splices the file into
-       its pipe, and the pipe into the socket, one step at a time. */
+       its pipe, and the pipe into the socket, one step at a time. A socket
+       that took less than the pipe held is full: the next step polls it. */
     int32_t file;           /* -1 for a send of data */
     int32_t err;            /* why it failed before it started, or 0 */
     struct ur_pipe *pipe;
     int64_t foff, fleft;    /* what's left of the file to put in the pipe */
     uint32_t piped;         /* bytes in the pipe, still to send */
+    uint8_t polling;        /* the step queued is the socket's poll */
     /* A gathered send (ur_send_shared) has its bytes in claim, and data
        holds its sendmsg's header and vector (ur_gather_of). */
     struct shared_claim *claim;
@@ -483,7 +485,7 @@ static void ur_fill(struct ur *u, int32_t li) {
         struct io_uring_sqe *sqe = ur_sqe_on(r);
         /* No SOCK_CLOEXEC: a direct descriptor has nothing to close at exec,
            and the kernel refuses the flag for one. */
-        io_uring_prep_accept_direct(sqe, l->fd, (struct sockaddr *)&a->ss, &a->len, 0,
+        io_uring_prep_accept_direct(sqe, l->fd, (struct sockaddr *)&a->ss, &a->len, SOCK_NONBLOCK,
                                     IORING_FILE_INDEX_ALLOC);
         io_uring_sqe_set_data64(sqe, (UR_ACCEPTED | (uint64_t)li << 8 | (uint64_t)k) << 2 | UR_ARMED);
     }
@@ -491,7 +493,8 @@ static void ur_fill(struct ur *u, int32_t li) {
 
 /* Queues a multishot accept on the listener fd, or with direct descriptors
    single-shot ones, which go on until a cancel of tag or an error. Accepted
-   sockets are blocking, which io_uring doesn't need otherwise. */
+   sockets don't block: io_uring runs a splice on a worker thread of its own,
+   which a splice into a blocking socket holds until the client reads. */
 void ur_accept(int64_t h, int32_t fd, uint64_t tag) {
     if (UR_EMULATED(h)) {
         urp_accept(UR_POLL(h), fd, tag);
@@ -517,7 +520,7 @@ void ur_accept(int64_t h, int32_t fd, uint64_t tag) {
         return;
     }
     struct io_uring_sqe *sqe = ur_sqe(u);
-    io_uring_prep_multishot_accept(sqe, fd, NULL, NULL, SOCK_CLOEXEC);
+    io_uring_prep_multishot_accept(sqe, fd, NULL, NULL, SOCK_CLOEXEC | SOCK_NONBLOCK);
     io_uring_sqe_set_data64(sqe, tag << 2 | UR_TAGGED);
 }
 
@@ -558,7 +561,7 @@ uint8_t ur_recv_spare(int64_t h, int32_t fd, uint64_t tag) {
 
 /* Queues s's next step: for data, a send of the rest; for a file, a splice
    of the file into the pipe while it's empty, else of the pipe into the
-   socket, or a no-op to report err. */
+   socket, a poll of the socket while it's full, or a no-op to report err. */
 static void ur_prep_send(struct ur *u, struct ur_send *s) {
     struct io_uring_sqe *sqe = ur_sqe_on(ur_ring_of(u, s->fd));
     if (s->claim) {
@@ -571,6 +574,9 @@ static void ur_prep_send(struct ur *u, struct ur_send *s) {
         ur_target(sqe, s->fd);
     } else if (s->err) {
         io_uring_prep_nop(sqe);
+    } else if (s->polling) {
+        io_uring_prep_poll_add(sqe, s->fd, POLLOUT);
+        ur_target(sqe, s->fd);
     } else if (s->piped > 0) {
         /* A splice's fd is its output, so a fixed file is the socket's; the
            pipe, its input, stays a plain descriptor. */
@@ -823,6 +829,7 @@ int32_t ur_send_file(int64_t h, int32_t fd, uint64_t tag, int64_t file, int64_t 
     s->foff = off;
     s->fleft = len;
     s->piped = 0;
+    s->polling = 0;
     s->pipe = ur_pipe_get(u);
     s->err = s->pipe ? 0 : -errno;
     ur_enqueue(u, f, s);
@@ -839,7 +846,14 @@ static int ur_file_step(struct ur *u, struct ur_send *s, int32_t res, ur_complet
     int live = s->gen == f->gen;
     int32_t err = live ? s->err : -ECANCELED;
     int more = 0;
-    if (!err && s->piped == 0) {
+    if (!err && s->polling) {
+        s->polling = 0;
+        if (res > 0) {
+            ur_prep_send(u, s);
+            return 0;
+        }
+        err = res < 0 ? res : -EIO;
+    } else if (!err && s->piped == 0) {
         if (res > 0) {
             s->piped = (uint32_t)res;
             s->foff += res;
@@ -849,11 +863,17 @@ static int ur_file_step(struct ur *u, struct ur_send *s, int32_t res, ur_complet
         }
         err = res < 0 ? res : -EIO;     /* the file ended early */
     } else if (!err) {
+        if (res == -EAGAIN) {
+            s->polling = 1;
+            ur_prep_send(u, s);
+            return 0;
+        }
         if (res <= 0) {
             err = res < 0 ? res : -EPIPE;
         } else {
             s->piped -= (uint32_t)res;
             more = s->piped > 0 || s->fleft > 0;
+            s->polling = s->piped > 0;
             if (more) ur_prep_send(u, s);
         }
     }

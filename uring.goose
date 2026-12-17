@@ -660,11 +660,21 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
 
     // Takes n received bytes, those of provided buffer buf or of src when
     // buf is -1: answers them, or holds them while the connection can't.
-    fn take(c: RingConn<S>&, buf: i32, src: const u8[:], n: i64) {
+    // False when the connection is to close: an HTTP/1.1 one whose client
+    // doesn't take what it was sent, and sends more than LINGER_BYTES of
+    // requests meanwhile.
+    fn take(c: RingConn<S>&, buf: i32, src: const u8[:], n: i64) -> bool {
         // A connection that isn't OPEN drops what arrives.
         if c.state != OPEN {
         } else if c.stalled || holds_input(&c.x) {
             let m = c.held.len;
+            // A receive goes on filling buffers after the stall until its
+            // cancel lands, while the client refills the socket's queue.
+            // Between bodies, what arrives is more requests: past
+            // LINGER_BYTES the close resets the connection, which frees both.
+            if c.h2 < 0 && c.x.body == BodyReader.None && blocked(c) && m + n > LINGER_BYTES {
+                return false;
+            }
             if m == 0 { c.x.since = now; }
             c.held = if m == 0 { spill.alloc_slice(n) } else { spill.realloc_slice(c.held, m + n) };
             if buf >= 0 { ring_take(r, buf, 0, c.held[m..]); }
@@ -683,6 +693,7 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             }
             feed(c, buf, src, n, none);
         }
+        return true;
     }
 
     // A receive's completion. False when the connection is done.
@@ -704,7 +715,7 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
                 if c.h2 == -1 {
                     c.h2 = if tls_h2(tls, c.tls) { h2conns.alloc_index(h2_conn(cfg, now)) as i32 } else { -2 };
                 }
-                take(c, -1, plain, plain.len);
+                guard take(c, -1, plain, plain.len) else { return false; }
             }
             if !going && c.state == OPEN { notify(c); } else { flush(c); }
         } else if cq.res > 0 && c.state == DRAINING {
@@ -712,8 +723,9 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             c.x.taken += cq.res as i64;
             guard c.x.taken <= LINGER_BYTES else { return false; }
         } else if cq.res > 0 {
-            take(c, cq.buf, "", cq.res as i64);
+            let kept = take(c, cq.buf, "", cq.res as i64);
             ring_give(r, cq.buf);
+            guard kept else { return false; }
         } else if cq.res == 0 || (cq.res != -ENOBUFS && cq.res != -ECANCELED) {
             return false;   // the client closed or reset
         }

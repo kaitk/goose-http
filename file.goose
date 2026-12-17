@@ -68,6 +68,9 @@ extern fn net_file_watch_error() -> i64;
 // the file's end, or -code: EBADF for fd -1, and ENOSYS on Windows, where
 // serve_epoll doesn't run.
 extern fn net_sendfile(s: i32, fd: i64, off: i64, len: i64) -> i64;
+// Has socket s take about 16 KiB past what the client's window lets out
+// (TCP_NOTSENT_LOWAT), for the file the loop sends it; nothing on Windows.
+extern fn net_file_lowat(s: i32);
 // serve_cached's bytes, one copy for the process: shim/shared.c's table of
 // files, and a copy from a blob the caller holds a reference to, which takes
 // no count.
@@ -489,6 +492,9 @@ fn send_file(out: Reply, b: FileBody&) -> bool {
     // What a Content-Length body has left to send, or -1 for another framing.
     let left = match s.framing { Length l => l.left, _ => -1 };
     if s.direct && left >= 0 && min(b.left, left) >= DIRECT_MIN {
+        // A client that doesn't read then leaves the file's rest in the
+        // file, not in the kernel's memory (docs/decisions.md).
+        net_file_lowat(out.fd);
         let k = min(b.left, left);
         s.file = b.fd;
         s.file_off = b.off;

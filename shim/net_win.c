@@ -670,3 +670,8 @@ int64_t net_sendfile(int32_t s, int64_t fd, int64_t off, int64_t len) {
     (void)s, (void)fd, (void)off, (void)len;
     return -NET_ENOSYS;
 }
+
+/* Windows has no TCP_NOTSENT_LOWAT: TransmitFile sends as the socket takes. */
+void net_file_lowat(int32_t s) {
+    (void)s;
+}

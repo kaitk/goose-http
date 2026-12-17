@@ -391,12 +391,13 @@ def pipeline(port):
     # A client that sends all its requests, then reads the responses only
     # after the server's send has blocked: the server goes on once the
     # socket takes more, with no request left to wake it. Blocking it takes
-    # megabytes on loopback, where the receive buffers grow, and the requests
-    # must fit the server's, or the client blocks too: it starts reading
+    # megabytes on loopback, where the send buffers grow, and the requests
+    # must stay under 64 KiB, past which serve resets a client that
+    # pipelines without reading (docs/decisions.md): it starts reading
     # after 2 s either way.
-    n = 20000
+    n = 300
     c = Conn(port, rcvbuf=4096)
-    c.send_while_reading(request(b"/json") * n, hold=2)
+    c.send_while_reading(request(b"/bytes?n=32000") * n, hold=2)
     for i in range(n):
         if c.response().status != 200:
             fail("a client that reads late")
