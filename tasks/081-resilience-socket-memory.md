@@ -249,3 +249,172 @@ would serve the json attacks too.
 
 Out of scope here, recorded for later: the sweep skips an h2 connection while any of its
 streams waits, and h2 keeps `idle_ms` where HTTP/1.1 moves to `write_ms`.
+
+## Small boxes, and the receive window (2026-12-17)
+
+Goals: survive HttpArena's attacks at 32,768 connections in 256 and 512 MiB boxes while
+healthy clients keep service, and keep headroom at 4 GiB. Nothing here changes
+goose-http: B is the build above without the close (`noclose`), and the caps reach it
+through Plod's entry patched for the lab only, to read `max_conns` and `backlog` from
+the environment.
+
+**Static caps don't meet the goal.** They make slow-read, json-nesting-bomb,
+json-bignum, and large-upload survive both boxes, at a cost to new clients. No useful
+cap survives pipelining-flood or rapid-reset. Each admitted connection of those fills
+its kernel send and receive buffers, so a cap makes every slot dearer. No listener
+window clamp is usable either: each size that saves memory negotiates window scale 0.
+
+### Method
+
+- The setup of "The second change", but with the box at 256 or 512 MiB, swap off, and
+  no restart policy. The server has CPUs 0-1 (two workers, four listeners), the attack
+  client 2-7, the samplers 8, and the healthy clients 9. `tcp_mem` and `tcp_rmem` were
+  raised for the runs, and restored.
+- HttpArena's Go attack client with `resilience.sh`'s flags, for the full 45 s, with
+  healthy traffic 30 s before, throughout, and 30 s after. One healthy cohort keeps 8
+  connections open, with one attempt per connection a second. The other opens 4 fresh
+  connections a second. Each cohort cycles through four classes:
+  - `/baseline11`;
+  - a 300 KB static file;
+  - the file read 3 s late;
+  - the file with a 200 KB `/echo` upload pipelined behind it.
+
+  Bodies and order are checked. Every scheduled attempt has a 10 s deadline counted
+  from its schedule, connect included, and counts.
+- Samplers outside the box: `memory.stat`, `memory.events`, and `memory.peak` every
+  0.5 s, beside `ss`'s `skmem` for sockets accepted and sockets still in a listener's
+  queue (inode 0); a second sampler reads `memory.stat` alone every 50 ms.
+- The gates, agreed 2026-12-17:
+  - no OOM event;
+  - no healthy response interrupted once started;
+  - each cohort and class completes at least 90% as often during the attack as before
+    it;
+  - at least 95% as often from one `write_ms` after the attack as before it.
+
+  Without an attack the clients complete 100% in a 256 MiB box, at a 14 MiB peak.
+
+### Results
+
+On the ring, one run each; the epoll rows are `serve_epoll`. Caps are `max_conns` per
+worker. Healthy is the lowest class's completion during the attack against before it.
+Peak, `anon`, and `sock` in MiB; the queues are the accepted sockets' at the
+highest sample.
+
+| Box | Cap / backlog | Attack | Verdict | Peak | `anon` | `sock` | Receive / send queues | Accepted | Attack established | Liveness fail | Healthy kept / fresh | Fresh p99 |
+|---|---|---|---|---:|---:|---:|---|---:|---:|---:|---|---:|
+| 256 | 65,536 / 4,096 | pipelining-flood | killed | 271 | 25 | 224 | 103 / - | 3,989 | 4,995 | 100% | 0 / 0% | |
+| | | slow-read | killed | 256 | 36 | 8 | 2 / - | 32,781 | 32,768 | 93% | 0 / 0% | |
+| | | json-nesting-bomb | killed | 266 | 78 | 152 | 12 / 0 | 6,555 | 8,273 | 100% | 0 / 0% | |
+| | | json-bignum | killed | 235 | 40 | 79 | 101 / 0 | 28,381 | 31,712 | 50% | 33 / 0% | |
+| | | large-upload | killed | 258 | 21 | 200 | 200 / 0 | 6,616 | 32,768 | 25% | 75 / 25% | |
+| | | rapid-reset | killed | 200 | 40 | 141 | 90 / 48 | 3,992 | 4,364 | 50% | 20 / 0% | |
+| 512 | 65,536 / 4,096 | pipelining-flood | killed | 522 | 0 | 451 | 169 / - | 6,024 | 11,847 | 100% | 0 / 0% | |
+| | | slow-read | killed | 512 | 37 | 258 | 1 / - | 27,794 | 32,768 | 93% | 0 / 0% | |
+| 256 | 171 / 4,096 | pipelining-flood | killed | 256 | 15 | 103 | 42 / 74 | 342 | 4,195 | 100% | 0 / 0% | |
+| | | slow-read | survived | 80 | 9 | 57 | 0 / 23 | 318 | 14,438 | 33% | 100 / 51% | 9.3 s |
+| 256 | 342 / 4,096 | pipelining-flood | killed | 256 | 24 | 226 | 29 / 102 | 228 | 3,041 | 100% | 0 / 0% | |
+| | | slow-read | survived | 152 | 8 | 105 | 0 / 34 | 655 | 16,964 | 28% | 100 / 60% | 9.2 s |
+| 256 | 684 / 4,096 | pipelining-flood | killed | 237 | 22 | 202 | 104 / 116 | 1,368 | 4,264 | 100% | 0 / 0% | |
+| | | slow-read | survived, at the limit | 256 | 9 | 221 | 0 / 3 | 92 | 18,038 | 44% | 100 / 56% | 7.3 s |
+| 256 | 342 / 32 | pipelining-flood | killed | 251 | 23 | 219 | 90 / 137 | 684 | 788 | 100% | 0 / 0% | |
+| | | slow-read | survived | 82 | 9 | 46 | 0 / 4 | 270 | 2,834 | 11% | 100 / 87% | 7.2 s |
+| | | json-nesting-bomb | survived | 214 | 109 | 96 | 95 / 0 | 684 | 2,096 | 88% | 100 / 17% | 7.2 s |
+| | | json-bignum | survived | 99 | 29 | 62 | 62 / 0 | 684 | 4,417 | 88% | 100 / 17% | 7.2 s |
+| | | large-upload | survived | 85 | 7 | 66 | 45 / 0 | 513 | 32,768 | 67% | 100 / 50% | 4.1 s |
+| | | rapid-reset | killed | 255 | 31 | 217 | 113 / 104 | 682 | 774 | 83% | 6 / 0% | |
+| | | epoll: pipelining-flood | killed | 256 | 25 | 226 | 88 / 138 | 684 | 822 | 100% | 0 / 0% | |
+| | | epoll: slow-read | survived | 94 | 7 | 48 | 0 / 4 | 271 | 2,263 | 15% | 100 / 87% | 7.1 s |
+| 512 | 363 / 4,096 | pipelining-flood | killed | 512 | 29 | 327 | 98 / 258 | 726 | 3,981 | 100% | 0 / 0% | |
+| | | slow-read | survived | 160 | 8 | 111 | 0 / 35 | 698 | 17,385 | 35% | 100 / 56% | 8.3 s |
+| 512 | 726 / 4,096 | pipelining-flood | killed | 506 | 32 | 445 | 189 / 280 | 1,452 | 5,594 | 100% | 0 / 0% | |
+| | | slow-read | survived, one response cut | 279 | 8 | 203 | 0 / 49 | 997 | 23,710 | 27% | 100 / 60% | 7.5 s |
+| 512 | 1,452 / 4,096 | pipelining-flood | killed | 524 | 21 | 207 | 135 / 106 | 2,903 | 6,519 | 100% | 0 / 0% | |
+| | | slow-read | killed | 512 | 15 | 414 | 0 / 131 | 2,891 | 19,462 | 100% | 47 / 4% | |
+| 512 | 726 / 32 | pipelining-flood | killed | 512 | 36 | 468 | 188 / 279 | 1,451 | 1,544 | 100% | 0 / 0% | |
+| | | slow-read | survived | 189 | 8 | 106 | 0 / 17 | 1,363 | 5,469 | 8% | 100 / 85% | 7.2 s |
+| | | json-nesting-bomb | survived | 396 | 149 | 193 | 182 / 0 | 1,421 | 32,643 | 2% | 99 / 96% | 3.0 s |
+| | | json-bignum | survived | 189 | 46 | 132 | 131 / 0 | 1,452 | 5,755 | 83% | 100 / 20% | 7.2 s |
+| | | large-upload | survived, every gate passed | 124 | 8 | 102 | 101 / 0 | 1,382 | 32,768 | 33% | 100 / 100% | 4.0 s |
+| | | rapid-reset | killed | 512 | 40 | 442 | 204 / 237 | 1,450 | 1,861 | 88% | 4 / 0% | |
+| | | epoll: pipelining-flood | killed | 442 | 27 | 393 | 187 / 222 | 1,452 | 1,561 | 100% | 0 / 0% | |
+| | | epoll: slow-read | survived | 136 | 10 | 90 | 0 / 6 | 452 | 5,299 | 11% | 100 / 85% | 7.1 s |
+
+slow-read at the backlog-32 caps, three more runs each, with a second attack of 32,768
+connections 15 s in:
+
+| Box | Cap / backlog | Peaks | Liveness fail | Healthy kept / fresh | Fresh p99 | Longest without a fresh success |
+|---|---|---|---|---|---|---|
+| 256 | 342 / 32 | 106, 113, 121 | 32, 23, 28% | 100 / 80, 83, 74% | 7.2 to 8.1 s | 7 to 9 s |
+| 512 | 726 / 32 | 222, 211, 243 | 23, 19, 27% | 100 / 79, 87, 83% | 7.2 to 8.1 s | 7 to 9 s |
+
+Every survivor recovered to 100% within one `write_ms`. The one response cut short was
+a fresh client's 300 KB file, stalled partway for 10 s during slow-read; the gates count
+it. Twice under json-nesting-bomb, an `/echo` upload got a 503 from `gather_grow`.
+
+### What kills a box
+
+- **slow-read: the number admitted.** B accepts all 32,768. At 256 MiB, `kernel`
+  reaches 201 MiB, about 6.3 KiB a connection, with 8 MiB of `sock`. Any cap up to 684
+  a worker survives at 256 MiB, and 1,452 is killed at 512 MiB.
+- **pipelining-flood and rapid-reset: what each admitted connection grows.** In a
+  4 GiB box at 171 a worker (342 slots), the accepted sockets held these, median per
+  socket after 2 s:
+  - 2,530 KiB in the send queue, nearly all of it unsent (`notsent` 2,490 KiB), with
+    `tb` autotuned to 2,565 KiB;
+  - 267 KiB in the receive queue;
+  - about 230 KiB of `anon` a connection.
+
+  That is about 3 MiB a slot, 940 MiB of `sock` for 342 slots. Among 32,768
+  connections, each gets little CPU and stays near 100 KiB. A cap gives the few it
+  admits the CPU to fill their buffers. A 256 MiB box holds about 60 such slots.
+  - pipelining-flood grows about 650 MiB/s, filling 512 MiB in 0.75 s.
+  - rapid-reset grows about 90 MiB/s over 5 s, at about 140 KiB received and 165 KiB
+    queued to send per connection.
+- **Sockets waiting to be accepted aren't charged to the box.** At 512 MiB with cap
+  363, 8,194 waiting sockets held 129 MiB of receive queues, while `sock` (327 MiB) was
+  below the accepted sockets' own 357 MiB. Linux charges a socket's memory to the
+  cgroup when it's accepted.
+- **The backlog decides who waits.** At 4,096, the ring accepts past the cap and
+  closes the excess. New clients are reset or wait behind attack sockets: 51 to 60%
+  completed under slow-read. At 32 they retry SYNs instead: 85 to 87%, with p99 near
+  7 s.
+- **Already-connected clients keep their service.** The connected cohort completed
+  100% in every box that survived.
+- **The attack client dials each connection once.** Under backlog 32, slow-read
+  established 2,263 to 5,469 of its 32,768, and the JSON attacks 2,096 to 5,755,
+  except one run that established 32,643. The second-burst repeats are the fairer
+  test.
+
+### The receive window, 4 GiB
+
+- **B's handshake on loopback:** window 65,483, MSS 65,495, scale 7.
+- **Under pipelining-flood:** the median socket keeps `rcv_space` at 65,483 and `rb`
+  at 128 KiB, with 127 KiB queued. A tail autotunes to an `rb` of 1.9 MB with 716 KB
+  queued.
+- **The route's `initrwnd`:** it counts whole segments, and one loopback segment is
+  64 KB, the window it already has. So it offers no contrast, and the route was left
+  as it was.
+
+Listener `TCP_WINDOW_CLAMP`, a diagnostic build only:
+
+| Clamp | SYN-ACK window | Scale | During the flood | Upload, 1 ms | Upload, 80 ms |
+|---|---:|---:|---|---:|---:|
+| none (B) | 65,483 | 7 | | 702 MB/s | 46.8 MB/s (20 ms: 162 MB/s) |
+| 16 KiB | 16,384 | 0 | tail `rb` to 3.5 MB, 1.3 MB queued | | |
+| 32 KiB | 32,768 | 0 | tail `rb` to 3.2 MB, 1.3 MB queued | 46 MB/s | 0.77 MB/s (6.1 Mbit/s) |
+| 48 KiB | 49,152 | 0 | tail `rb` to 0.9 MB | | |
+
+Linux derives the scale from the smaller of the clamp and the largest receive buffer,
+so any clamp below 64 KiB negotiates scale 0. All three sizes were dropped on that rule,
+and the 32 KiB upload confirms the cost. Autotuning still raised the effective window
+to 65,535, and the tail's buffers to megabytes. A clamp of 64 KiB or more gets scale 1
+but sits at or above B's median window, so it saves nothing.
+
+### Next
+
+- **No `Config.memory_budget`.** Its condition was a startup admission policy that
+  proves out, and none did: no static cap survives pipelining-flood or rapid-reset.
+- **No new code without the owner's choice.** The candidates for bounding what each
+  admitted connection grows, and what each costs, are open for the owner.
+- **Unmeasured:** the other attacks at small sizes, the full suite, and `scripts/test.sh`
+  (nothing in goose-http changed).
