@@ -82,6 +82,12 @@ int main(void) {
     assert(ur_send_pass(h, sv[0], 5ull << 32, (ur_bytes){small, 0}, 0) == 1);
     assert(ur_wait(h, (ur_completions){&c, 1}, 0, 0) == 0);
 
+    /* One the socket refuses completes with its error, and isn't copied. */
+    close(sv[1]);
+    assert(ur_send_pass(h, sv[0], 6ull << 32, (ur_bytes){data, sizeof data}, 1) == 0);
+    assert(!((struct ur *)(intptr_t)h)->fds[0].head);
+    assert(complete(h, 6ull << 32) == -EPIPE);
+
     ur_destroy(h);
     puts("uring inline send reserves its completion before sending");
 }
