@@ -1,7 +1,9 @@
 // serve_cached in two workers, which share one copy of each version of a
 // file: one that still holds a version the other has replaced moves to the
-// new one at its next request. Writes a file into the working directory, and
-// deletes it.
+// new one at its next request. On Linux the workers share one inotify
+// instance, and the second to ask after a change finds the change that the
+// first read from it. Writes a file into the working directory, and deletes
+// it.
 import std;
 import http from "../../";
 import check from "../";

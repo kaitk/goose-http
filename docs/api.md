@@ -453,15 +453,18 @@ so does `/static/NAME`, as HttpArena's static profiles ask.
   turn. The workers share one copy of each version of a file, and `budget` bounds what
   each worker's cache holds of them. Each request stats the files it tries, and reads a file again when its size,
   modification time, or inode changed. On Linux, the worker watches those files and
-  their directories with inotify, which the loop reads once a pass, and a request stats
+  their directories with one inotify instance that the workers share, which the loop
+  checks once a pass, and a request stats
   again only after a change (one read in the pass after the loop's wait can bring a
   request answered from the last stat, up to one pass late); the
-  paths it watches take up to another `budget` bytes. A copy found
+  paths it watches take up to another `budget` bytes. Where the watch can't be set up
+  for a limit of the system, such as `fs.inotify.max_user_instances`, the requests stat
+  their files and the process says so once on stderr. A copy found
   missing isn't looked for again until its original changes. Larger files, and files
   past the budget, come from the disk, with `send_file` at each `MORE` as above.
   Returns 200, or 404, 403, or 500 with nothing answered
   ([decision](decisions.md#a-program-can-keep-small-files-in-a-workers-cache-that-follows-the-disk)).
-- `http::file_pass()`: reads the worker's inotify watch, as the loop does after each
+- `http::file_pass()`: checks the inotify watch for changes, as the loop does after each
   wait. A program that calls `serve_cached` without a loop, such as a test, calls it
   between requests so the next one sees a file changed before it.
 - `http::file_path(dir, name, path)`: appends to `path` the file in `dir` that `name`

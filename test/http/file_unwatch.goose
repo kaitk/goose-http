@@ -1,7 +1,8 @@
-// A loop that stop ends closes the inotify instance its worker opened for
-// serve_cached: a program that stops its loops and runs them again keeps no
-// descriptor from each run. On Linux the process has as many descriptors open
-// after the runs as before them; the output is the same everywhere. Each run
+// A loop that stop ends closes its worker's share of the inotify instance
+// for serve_cached, and the last loop the instance: a program that stops its
+// loops and runs them again keeps no descriptor from each run. On Linux the
+// process has as many descriptors open after the runs as before them; the
+// output is the same everywhere. Each run
 // also checks, on Linux's epoll and ring loops in turn, that the file changed
 // between two requests reaches the second. Writes a file into the working
 // directory, and deletes it.

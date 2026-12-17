@@ -862,48 +862,120 @@ int64_t net_file_stat(net_bytes path, net_i64s info) {
     return 0;
 }
 
-/* The calling thread's inotify instance, for net_file_changes and
-   net_file_watch: -2 before their first call, and -1 where the thread
-   doesn't watch. One for each thread, so that no worker reads the changes
-   another hasn't seen. */
-static _Thread_local int file_watch_fd = -2;
+/* The process's inotify instance, for net_file_changes and net_file_watch,
+   which the threads that watch share (file_watch_users), and the last to
+   stop closes: an instance for each thread would run out at
+   fs.inotify.max_user_instances, 128 by default and shared by all of the
+   user's processes. file_watch_gen moves on with each change read from it. */
+static pthread_mutex_t file_watch_lock = PTHREAD_MUTEX_INITIALIZER;
+static int file_watch_fd = -1;
+static int64_t file_watch_users;
+static _Atomic uint64_t file_watch_gen;
+/* The errno of the first failure to set up a watch that a limit or the
+   system caused, for net_file_watch_error; -1 once that reported it. */
+static _Atomic int file_watch_err;
+
+/* The calling thread's epoll instance, which holds file_watch_fd, so the
+   thread learns of a change without reading the shared instance each pass:
+   the kernel marks it ready in every thread's before the write or rename
+   that caused the change returns. -2 before the thread's first
+   net_file_changes, and -1 where the thread doesn't watch. file_watch_seen
+   is the generation the thread last reported. */
+static _Thread_local int file_watch_ep = -2;
+static _Thread_local uint64_t file_watch_seen;
+
+static void file_watch_failed(int e) {
+    int none = 0;
+    atomic_compare_exchange_strong(&file_watch_err, &none, e);
+}
+
+/* The errno of the first failure to watch that a limit or the system
+   caused, such as inotify's instances or watches running out, once for the
+   process, and 0 otherwise. */
+int64_t net_file_watch_error(void) {
+    int e = atomic_load(&file_watch_err);
+    if (e <= 0 || !atomic_compare_exchange_strong(&file_watch_err, &e, -1)) return 0;
+    return e;
+}
+
+static void file_watch_leave(void) {
+    pthread_mutex_lock(&file_watch_lock);
+    if (--file_watch_users == 0) {
+        close(file_watch_fd);
+        file_watch_fd = -1;
+    }
+    pthread_mutex_unlock(&file_watch_lock);
+}
 
 static int64_t file_watch_off(void) {
-    if (file_watch_fd >= 0) close(file_watch_fd);
-    file_watch_fd = -1;
+    if (file_watch_ep >= 0) {
+        close(file_watch_ep);
+        file_watch_leave();
+    }
+    file_watch_ep = -1;
     return -1;
 }
 
-/* Closes the calling thread's instance, and has its next net_file_changes
-   open another. A loop calls it as it returns: a thread outlives the loop,
-   or ends without closing it. */
-void net_file_unwatch(void) {
-    if (file_watch_fd >= 0) close(file_watch_fd);
-    file_watch_fd = -2;
+/* Has the calling thread share the process's instance, opening it where no
+   thread does. 1, or -1 where the thread can't watch. */
+static int64_t file_watch_join(void) {
+    file_watch_ep = -1;
+    pthread_mutex_lock(&file_watch_lock);
+    if (file_watch_fd < 0) file_watch_fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+    int fd = file_watch_fd;
+    if (fd >= 0) file_watch_users++;
+    else file_watch_failed(errno);
+    pthread_mutex_unlock(&file_watch_lock);
+    if (fd < 0) return -1;
+    int ep = epoll_create1(EPOLL_CLOEXEC);
+    struct epoll_event ev = {.events = EPOLLIN};
+    if (ep < 0 || epoll_ctl(ep, EPOLL_CTL_ADD, fd, &ev) < 0) {
+        file_watch_failed(errno);
+        if (ep >= 0) close(ep);
+        file_watch_leave();
+        return -1;
+    }
+    file_watch_ep = ep;
+    file_watch_seen = atomic_load(&file_watch_gen);
+    return 1;
 }
 
-/* Whether what this thread watches may have changed since its last call: 1
-   where a change came, and on its first call, 0 where none did, and -1 where
-   the thread doesn't watch, from then on. Reads the changes: which file
-   changed doesn't matter, since serve_cached stats every file again. */
+/* Closes the calling thread's share of the instance, and has its next
+   net_file_changes join again. A loop calls it as it returns: a thread
+   outlives the loop, or ends without closing it. */
+void net_file_unwatch(void) {
+    file_watch_off();
+    file_watch_ep = -2;
+}
+
+/* Whether what the process watches may have changed since this thread's last
+   call: 1 where a change came, and on its first call, 0 where none did, and
+   -1 where the thread doesn't watch, from then on. Which file changed doesn't
+   matter, since serve_cached stats every file again. A pass where nothing
+   changed costs an epoll_wait on the thread's own instance: reading the
+   shared one in every pass of every worker would contend for its locks. */
 int64_t net_file_changes(void) {
-    if (file_watch_fd == -2) {
-        file_watch_fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
-        return file_watch_fd < 0 ? -1 : 1;
-    }
-    if (file_watch_fd < 0) return -1;
-    int64_t changed = 0;
-    char buf[4096] __attribute__((aligned(__alignof__(struct inotify_event))));
-    for (;;) {
-        ssize_t n = read(file_watch_fd, buf, sizeof buf);
-        if (n > 0) {
-            changed = 1;
-        } else if (n < 0 && errno == EAGAIN) {
-            return changed;
-        } else if (n == 0 || errno != EINTR) {
+    if (file_watch_ep == -2) return file_watch_join();
+    if (file_watch_ep < 0) return -1;
+    struct epoll_event ev;
+    int n = epoll_wait(file_watch_ep, &ev, 1, 0);
+    if (n < 0 && errno != EINTR) return file_watch_off();
+    if (n > 0) {
+        /* The generation moves on before the read empties the queue: a thread
+           whose epoll_wait finds it emptied then finds the move. */
+        atomic_fetch_add(&file_watch_gen, 1);
+        char buf[4096] __attribute__((aligned(__alignof__(struct inotify_event))));
+        for (;;) {
+            ssize_t got = read(file_watch_fd, buf, sizeof buf);
+            if (got > 0 || (got < 0 && errno == EINTR)) continue;
+            if (got < 0 && errno == EAGAIN) break;
             return file_watch_off();
         }
     }
+    uint64_t gen = atomic_load_explicit(&file_watch_gen, memory_order_acquire);
+    if (gen == file_watch_seen) return 0;
+    file_watch_seen = gen;
+    return 1;
 }
 
 /* Filesystems whose every change the kernel makes itself, so inotify reports
@@ -925,6 +997,13 @@ static int file_watch_local(const char *path) {
     }
 }
 
+/* After inotify_add_watch failed: a path that can't be watched, or the
+   user's watches run out (fs.inotify.max_user_watches), which is reported. */
+static int64_t file_watch_unwatched(void) {
+    if (errno == ENOSPC) file_watch_failed(ENOSPC);
+    return file_watch_off();
+}
+
 /* Has net_file_changes report a change to the file at path, and an entry
    made, removed, renamed, or changed in its attributes in any directory on
    the way to it, from "/" or the working directory: 0 once they're watched,
@@ -937,7 +1016,7 @@ static int file_watch_local(const char *path) {
    The directories are watched from the top, so a directory renamed meanwhile
    is seen in the one above it. */
 int64_t net_file_watch(net_bytes path) {
-    if (file_watch_fd < 0) return -1;
+    if (file_watch_ep < 0) return -1;
     char p[4096];
     if (file_cpath(path, p) < 0) return file_watch_off();
     const uint32_t dir = IN_ATTRIB | IN_CREATE | IN_DELETE | IN_MOVED_FROM | IN_MOVED_TO | IN_DELETE_SELF |
@@ -953,16 +1032,16 @@ int64_t net_file_watch(net_bytes path) {
     } else if (!file_watch_local(top)) {
         return file_watch_off();
     }
-    if (inotify_add_watch(file_watch_fd, top, dir) < 0) return file_watch_off();
+    if (inotify_add_watch(file_watch_fd, top, dir) < 0) return file_watch_unwatched();
     for (size_t i = 1; p[i]; i++) {
         if (p[i] != '/' || p[i - 1] == '/') continue;
         p[i] = 0;
         int w = inotify_add_watch(file_watch_fd, p, dir);
         p[i] = '/';
-        if (w < 0) return file_watch_off();
+        if (w < 0) return file_watch_unwatched();
     }
     if (inotify_add_watch(file_watch_fd, p, IN_MODIFY | IN_ATTRIB | IN_DELETE_SELF | IN_MOVE_SELF | IN_DONT_FOLLOW) < 0)
-        return errno == ENOENT ? 0 : file_watch_off();
+        return errno == ENOENT ? 0 : file_watch_unwatched();
     struct stat st;
     if (lstat(p, &st) == 0 && (S_ISLNK(st.st_mode) || !file_watch_local(p))) return file_watch_off();
     return 0;

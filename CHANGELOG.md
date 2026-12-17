@@ -2,6 +2,16 @@
 
 What each tag adds. Each release names the Goose compiler it was built and tested with.
 
+## Unreleased
+
+Changed:
+
+- `serve_cached`'s workers share one inotify instance for the process, where each
+  worker opened one. `fs.inotify.max_user_instances` is 128 a user by default, so 64
+  workers, or two such servers, could run out, and each worker without one stated its
+  files at every request. Where the watch can't be set up for such a limit, the
+  process now says so once on stderr.
+
 ## v0.8.0 (2026-12-17)
 
 Less memory a worker, fewer copies and less memory traffic on h2 over TLS, and one

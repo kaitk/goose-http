@@ -238,7 +238,7 @@ releases it at `CLOSED`.
 loop sends larger files without a copy), one copy of each version for the process,
 which each worker's cache holds within a budget the program gives, and checks each
 against the disk with a stat per request; on Linux,
-a worker's inotify watch stands in for the stats until a file or a directory on its way
+an inotify watch the workers share stands in for the stats until a file or a directory on its way
 changes
 ([decision](decisions.md#a-program-can-keep-small-files-in-a-workers-cache-that-follows-the-disk)).
 

@@ -1325,7 +1325,8 @@ NFS, CIFS, 9P, FUSE, virtiofs, and WSL's `/mnt/c` among them), the file checked 
 own since a container may bind-mount one file from such a filesystem into a local
 tree; where a directory on the way can't be read, which `inotify_add_watch` needs, or
 is removed between the stat and the watch; or where the watches or instances run out
-(`fs.inotify.max_user_watches`, `max_user_instances`, 128 by default, one a worker).
+(`fs.inotify.max_user_watches`, `max_user_instances`, 128 by default, one a worker
+until 2026-12-17).
 A loop closes its worker's instance as it returns (`net_file_unwatch`, 2026-12-11), so
 a program that stops its loops with `http::stop()` and runs them again doesn't keep
 an instance a worker for each run, until the instances run out.
@@ -1333,10 +1334,10 @@ macOS and Windows stat as before. The stats ask with `statx`'s `AT_STATX_FORCE_S
 so that on NFS or CIFS they go to the server rather than answer from attributes the
 client cached for up to a minute; local filesystems ignore the flag. What a watch
 misses and a stat sees: a write through `mmap`, which inotify doesn't report, and a
-filesystem mounted over a directory on the way. Each worker keeps an instance of its
-own rather than share one for the process: with one instance, a generation the workers
-compare, and a watcher that moves it on, a request that arrives before the watcher runs
-is served stale.
+filesystem mounted over a directory on the way. Each worker kept an instance of its
+own rather than share one for the process, until 2026-12-17 (below): with one
+instance, a generation the workers compare, and a watcher that moves it on, a request
+that arrives before the watcher runs is served stale.
 
 Overlayfs stays on the list (2026-12-11). Files served from a container image lie on
 overlayfs, so leaving it off would bring back the stats a request in containers. A
@@ -1415,6 +1416,35 @@ each: the cgroup's memory at its peak, less inactive files as `docker stats` cou
 it, 212.7 to 223.4 MiB against 233.4 to 242.5 MiB, at 420.1 K to 425.1 K requests a
 second against 402.3 K to 421.3 K. Rejected: `http.store`, which is frozen at startup
 and can't follow the disk.
+
+The workers share one inotify instance (2026-12-17), which replaces the instance a
+worker above. `fs.inotify.max_user_instances` is 128 by default for each user, and a
+container's root shares the count with the host's root daemons, so a server of 64
+workers, or two of them, could run out; each worker without an instance then stated
+its files at every request, which nothing reported. The first worker to call
+`serve_cached` opens the instance, the workers add their watches to it, and the last
+loop to return closes it. Each worker learns of a change through an epoll instance of
+its own that holds the inotify descriptor: the kernel marks it ready in every worker's
+before the write or rename that caused the change returns, so a request received
+before the wait returned still gets the new bytes, which a watcher thread couldn't
+promise (above). A pass where nothing changed costs an `epoll_wait` that finds
+nothing, on a descriptor no other thread uses, and a load of the process's generation.
+A worker that finds the descriptor ready moves the generation on and then reads the
+queue empty, so a worker that finds it emptied finds the generation moved. The
+watches count once for the process toward `max_user_watches`, not once a worker. A worker
+that can't join, or whose watch runs out of `max_user_watches`, has the process print
+one line to stderr, once, with the error. On Tiamat (as above), Plod's HttpArena entry
+with 64 workers on io_uring on CPUs 0-7, its files in a directory with no symbolic link
+on the way, and 100 K static-h2 requests as above, counted with `strace -c -f`: with
+`max_user_instances` at 40, the workers before held 30 instances and made 0.84 `statx`
+a request, the others stating each file; one instance made 0.002, and none at all
+(the limit at 1) 1.76, with the line on stderr. At the default limit, 3 runs each,
+alternated, a fresh server each, 8 s: 322.5 K to 326.5 K requests a second at 10.66 to
+10.75 µs of the server's CPU a request, against 321.6 K to 329.8 K at 10.68 to 10.85 µs
+before.
+Rejected: each worker reading the shared instance once a pass, which has every pass of
+every worker take the instance's locks and its file's count, lines that 64 cores would
+pass between them.
 
 ## Shared blobs carry one message to many workers
 

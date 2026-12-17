@@ -56,11 +56,14 @@ extern fn net_file_stat(path: const u8[:], info: i64[:]) -> i64;
 extern fn net_file_read(fd: i64, buf: u8[:], off: i64) -> i64;
 extern fn net_file_close(fd: i64);
 // The calling thread's watch of files, for file_stat: Linux's inotify, and -1
-// elsewhere. The C keeps the thread's inotify descriptor, until the loop
-// returns and closes it with net_file_unwatch.
+// elsewhere. The process shares one inotify instance; the C keeps the
+// thread's share until the loop returns and closes it with net_file_unwatch.
+// net_file_watch_error gives, once for the process, the errno of a limit
+// that kept a watch from being set up, and 0 otherwise.
 extern fn net_file_changes() -> i64;
 extern fn net_file_watch(path: const u8[:]) -> i64;
 extern fn net_file_unwatch();
+extern fn net_file_watch_error() -> i64;
 // Sends up to len bytes of file fd from off on socket s: the bytes sent, 0 at
 // the file's end, or -code: EBADF for fd -1, and ENOSYS on Windows, where
 // serve_epoll doesn't run.
@@ -191,7 +194,7 @@ fn file_head(req: const Request&, out: Reply, f: File, content_type: const u8[:]
 // MORE. Each request checks
 // the file it chose by its stat's size, modification time, and inode, and
 // reads it again where they changed; on Linux, file_stat answers from the
-// last stat while the worker's inotify watch reports no change, which the
+// last stat while the process's inotify watch reports no change, which the
 // loop reads once a pass (file_pass). The cache isn't freed; a file it can't
 // hold is served from the disk, with body for send_file. Returns 200, or
 // open_file's 404, 403, or 500 with nothing answered.
@@ -295,14 +298,24 @@ var file_seen_held: i64 = 0;
 // and -2 before its first serve_cached, which opens the watch.
 var file_gen: i64 = -2;
 
-// Reads the changes the worker's watch saw. A loop calls it after each wait,
+// Checks the process's watch for changes. A loop calls it after each wait,
 // before that pass's events, so the pass's responses carry every change the
 // kernel queued before the wait returned; one queued later reaches the next
 // pass's. Costs nothing a pass in a worker that hasn't watched.
 fn file_pass() {
     guard file_gen >= 0 else { return; }
     let w = net_file_changes();
-    if w < 0 { file_gen = -1; } else if w > 0 { file_gen += 1; }
+    if w < 0 {
+        file_gen = -1;
+        let e = net_file_watch_error();
+        if e > 0 {
+            var text: u8[128] = [0; 128];
+            let n = net_strerror(e, text);
+            write_stderr(str("serve_cached: no inotify watch, so each request stats its files: ", text[..n], "\n"));
+        }
+    } else if w > 0 {
+        file_gen += 1;
+    }
 }
 
 // net_file_stat's answer for name, or, where the worker watched name and the
