@@ -54,6 +54,11 @@ extern fn ring_recv_spare(r: i64, fd: i32, tag: u64) -> bool = "ur_recv_spare";
 // returns 1 where io_uring's socket took every byte at once, whose
 // completion then counts none of them, 0 where it's queued, or -errno.
 extern fn ring_send(r: i64, fd: i32, tag: u64, data: const u8[:]) -> i32 = "ur_send";
+// ring_send, for a pass of a burst sent in several: where nothing is queued
+// on fd, io_uring's socket takes it inside the call at any size, with
+// MSG_MORE where more, so that its last short segment waits for the next
+// pass. With no data, it pushes what the last pass's MSG_MORE held back.
+extern fn ring_send_pass(r: i64, fd: i32, tag: u64, data: const u8[:], more: bool) -> i32 = "ur_send_pass";
 // ring_send, of data and the shared ranges send_shared deferred into it
 // (shared.goose), which the ring sends from their blobs with the bytes
 // around them. It takes over their references and releases them once the

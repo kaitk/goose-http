@@ -14,7 +14,8 @@
    bytes it's given, ur_send_shared copies those and holds references to
    the shared blobs it sends from, and ur_send_file splices a file through
    a pipe of its own. A send of UR_INLINE bytes or more that finds nothing queued on its
-   fd first goes out with send(2) inside the call, and only what the socket
+   fd first goes out with send(2) inside the call, as does ur_send_pass's
+   at any size, and only what the socket
    doesn't take is copied. A ring is a number to Goose, the address of its
    struct ur, and belongs to the thread that created it
    (IORING_SETUP_SINGLE_ISSUER).
@@ -48,6 +49,7 @@
 #include <sys/socket.h>
 #include <sys/uio.h>
 #include <netinet/in.h>
+#include <netinet/tcp.h>
 #include <arpa/inet.h>
 #include <unistd.h>
 
@@ -614,9 +616,30 @@ static void ur_enqueue(struct ur *u, struct ur_fd *f, struct ur_send *s) {
    queued again for the rest inside ur_wait, which reports the send once.
    Returns 1 where the socket took every byte at once: its completion then
    reports 0 bytes, as the caller has nothing of it waiting. */
+static int32_t ur_send_at(struct ur *u, int32_t fd, uint64_t tag, ur_bytes data, int64_t at_once, int flags);
+
 int32_t ur_send(int64_t h, int32_t fd, uint64_t tag, ur_bytes data) {
     if (UR_EMULATED(h)) return urp_send(UR_POLL(h), fd, tag, data);
-    struct ur *u = (struct ur *)(intptr_t)h;
+    return ur_send_at((struct ur *)(intptr_t)h, fd, tag, data, UR_INLINE, 0);
+}
+
+/* ur_send, for a pass of a burst the caller sends in several: one that
+   finds nothing queued on fd goes out inside the call at any size, with
+   MSG_MORE where more, so that its short last segment waits for the next
+   pass. With no data, it pushes what the last pass's MSG_MORE held back. */
+int32_t ur_send_pass(int64_t h, int32_t fd, uint64_t tag, ur_bytes data, uint8_t more) {
+    if (UR_EMULATED(h)) return data.len ? urp_send(UR_POLL(h), fd, tag, data) : 1;
+    if (!data.len) {
+        int one = 1;
+        if (!UR_FD_DIRECT(fd)) setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
+        return 1;
+    }
+    return ur_send_at((struct ur *)(intptr_t)h, fd, tag, data, 1, more ? MSG_MORE : 0);
+}
+
+/* ur_send's: a send of at_once bytes or more that finds nothing queued on fd
+   goes out first with send(2) and flags. */
+static int32_t ur_send_at(struct ur *u, int32_t fd, uint64_t tag, ur_bytes data, int64_t at_once, int flags) {
     struct ur_send *s;
     struct ur_fd *f = ur_fd_of(u, (uint32_t)tag);
     if (!f) return -ENOMEM;
@@ -630,7 +653,7 @@ int32_t ur_send(int64_t h, int32_t fd, uint64_t tag, ur_bytes data) {
     uint32_t pre = 0;
     /* send(2) needs a descriptor in the process's table, which a direct
        one isn't. */
-    if (!f->head && data.len >= UR_INLINE && !UR_FD_DIRECT(fd)) {
+    if (!f->head && data.len >= at_once && !UR_FD_DIRECT(fd)) {
         /* The completion's slot comes first: once every byte has gone out,
            the send can't fail. */
         if (u->nsent == u->capsent) {
@@ -640,7 +663,7 @@ int32_t ur_send(int64_t h, int32_t fd, uint64_t tag, ur_bytes data) {
             u->sent = g;
             u->capsent = cap;
         }
-        ssize_t w = send(fd, data.data, (size_t)data.len, MSG_NOSIGNAL | MSG_DONTWAIT);
+        ssize_t w = send(fd, data.data, (size_t)data.len, MSG_NOSIGNAL | MSG_DONTWAIT | flags);
         if (w == data.len) {
             u->sent[u->nsent++] = (ur_completion){ .tag = tag, .res = 0, .buf = -1, .more = 0, .send = 1 };
             return 1;

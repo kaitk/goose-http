@@ -32,6 +32,15 @@ let RING_SOCKET: u64 = 0xFFFFFFFA;
 // sealed.
 let H2_SEAL: i64 = 65536;
 
+// Config.h2_pass, or for 0, 2 MiB shared by the workers, from 64 KiB to 1
+// MiB in whole H2_SEAL pieces: a pass and the socket buffers it fills stay
+// within a worker's share of a cache that many workers share, and a send
+// costs more than its bytes where they are few.
+fn h2_pass_of(cfg: Config) -> i64 {
+    guard cfg.h2_pass <= 0 else { return cfg.h2_pass; }
+    return min(max(2097152 / worker_count(cfg), H2_SEAL), 1048576) / H2_SEAL * H2_SEAL;
+}
+
 // The most due waits a pass answers; the rest stay due, so the next pass
 // doesn't block. A pass that answered them all sent the answers in one enter,
 // the clients' next requests waited unread behind it and fell due together
@@ -197,6 +206,7 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     reusable var h2conns: H2Conn[>..] = [];
     reusable var h2streams: H2Stream<S>[>..] = [];
     let h2blank = h2_blank(fresh);
+    let h2_pass = h2_pass_of(cfg);
     var h2out: u8[>..] = [];
     var h2fields: u8[>..] = [];
     var h2pseudo: u8[>..] = [];
@@ -342,6 +352,22 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         wbuf.clear();
     }
 
+    // flush, for a pass of an h2 burst on c, which has nothing queued: the
+    // socket takes it at any size, with MSG_MORE while more of the burst
+    // follows. With nothing to send and no more, it pushes what the last
+    // pass held back. Returns whether the pass went whole.
+    fn flush_pass(c: RingConn<S>&, more: bool) -> bool {
+        if c.tls >= 0 { guard seal(c) else { return false; } }
+        let out: const u8[:] = if c.tls >= 0 { sealed } else { wbuf };
+        guard out.len > 0 || !more else { return true; }
+        let e = ring_send_pass(r, c.fd, c.tag, out, more);
+        guard e >= 0 else { return Error { call: "send", code: -e } from spin; }
+        if e != 1 { c.queued += out.len; }
+        sealed.clear();
+        wbuf.clear();
+        return e == 1;
+    }
+
     // Seals wbuf after what sealed holds, for TLS connection c. If OpenSSL
     // fails, c sends nothing more, and the sweep closes it.
     fn seal(c: RingConn<S>&) -> bool {
@@ -455,14 +481,19 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
 
     // pump for an h2c connection: the h2 driver takes every byte but a
     // frame's incomplete start, which c holds, and its frames are sent in
-    // passes of about cfg.h2_pass, a TLS connection's sealed every H2_SEAL
-    // bytes on the way. It goes on while the socket takes each pass whole;
-    // once the connection reaches cfg.max_queued, it stops reading and holds
-    // the rest until a send completes. wake is for stream wake_at (h2_answer).
+    // passes of about h2_pass, a TLS connection's sealed every H2_SEAL
+    // bytes on the way. It goes on while the socket takes each pass whole
+    // (flush_pass); once the connection reaches cfg.max_queued, it stops
+    // reading and holds the rest until a send completes. wake is for stream
+    // wake_at (h2_answer).
     fn pump_h2(c: RingConn<S>&, buf: i32, src: const u8[:], n: i64, wake: const Event&) {
         let slot = (c.tag & 0xFFFFFFFF) as i64;
         var off: i64 = 0;
         var ev = wake;
+        // The last pass went whole with MSG_MORE: the next goes out the same
+        // way at any size. The pump ends after one without it, or with the
+        // connection, whose shutdown or close pushes what it held back.
+        var corked = false;
         loop {
             let k = min(n - off, rbuf.len - rlen);
             if buf >= 0 { ring_take(r, buf, off, rbuf[rlen..rlen + k]); }
@@ -474,7 +505,7 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
                 break;
             }
             // A connection with sends waiting gets what cfg.max_queued leaves.
-            let pass = if c.queued > 0 { cfg.max_queued } else { cfg.h2_pass };
+            let pass = if c.queued > 0 { cfg.max_queued } else { h2_pass };
             let room = max(pass - c.queued - sealed.len, 0);
             let rest, full, moved = h2_answer(c, slot, h2conns[c.h2], h2streams, spill, rbuf, rlen, wbuf,
                                               if c.tls >= 0 { min(room, H2_SEAL) } else { room }, true, h2out, h2fields,
@@ -491,7 +522,12 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
                 }
                 if c.queued + sealed.len < pass { continue; }
             }
-            flush(c);
+            if c.queued == 0 && (full || corked) {
+                corked = flush_pass(c, full) && full;
+            } else {
+                flush(c);
+                corked = false;
+            }
             if c.state != OPEN {
                 rlen = 0;
                 break;

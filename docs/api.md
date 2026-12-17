@@ -1062,9 +1062,12 @@ other isn't in the binary.
   rings as tables fill, up to 16. A connection's fd in `Reply.fd` then isn't one for
   system calls; `http::peer` works. The emulated ring ignores it.
 - `Config.h2_pass`, on `serve`: about the most bytes of h2 frames a connection answers
-  before it sends them, 1 MiB. A burst of streams goes out in sends of about this
-  many, each sealed 64 KiB at a time over TLS. A send costs more than its bytes: 256 KiB
-  cost 6% more CPU a request than the default.
+  before it sends them. 0, the default, is 2 MiB over the workers, from 64 KiB to
+  1 MiB in whole 64 KiB pieces: 1 MiB up to 2 workers, 256 KiB at 8, and 64 KiB from
+  32. A burst of streams goes out in sends of about this many, each sealed 64 KiB at a
+  time over TLS, and each but the last with `MSG_MORE`. A send costs more than its
+  bytes, which few workers feel most; a pass competes for the cache that many workers
+  share ([decision](decisions.md#an-h2-burst-is-sealed-in-pieces-and-sent-whole)).
 
 The benchmark server links both. `LOOP` picks: `uring` (`iocp` on Windows), `epoll`,
 or `uring-epoll`. See

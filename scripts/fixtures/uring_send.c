@@ -74,6 +74,14 @@ int main(void) {
     assert(complete(h, 3ull << 32) == 0);
     assert(ur_wait(h, (ur_completions){&c, 1}, 0, 0) == 0);
 
+    /* A pass of a burst goes out inside the call at any size, and with no
+       data it only pushes. */
+    assert(ur_send_pass(h, sv[0], 4ull << 32, (ur_bytes){small, 3}, 0) == 1);
+    assert(drain(sv[1]) == 3);
+    assert(complete(h, 4ull << 32) == 0);
+    assert(ur_send_pass(h, sv[0], 5ull << 32, (ur_bytes){small, 0}, 0) == 1);
+    assert(ur_wait(h, (ur_completions){&c, 1}, 0, 0) == 0);
+
     ur_destroy(h);
     puts("uring inline send reserves its completion before sending");
 }

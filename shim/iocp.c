@@ -544,6 +544,11 @@ int32_t ur_send(int64_t h, int32_t fd, uint64_t tag, ur_bytes data) {
     return 0;
 }
 
+/* shim/uring.c's pass of a burst is an ordinary send here. */
+int32_t ur_send_pass(int64_t h, int32_t fd, uint64_t tag, ur_bytes data, uint8_t more) {
+    return data.len ? ur_send(h, fd, tag, data) : 1;
+}
+
 /* Posts a send of data and the ranges shared_defer deferred into it, with
    one WSASend a step, behind the sends on fd before it, and takes the
    ranges' references (shim/shared.c), which the record holds until its

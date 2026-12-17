@@ -303,9 +303,12 @@ ALPN's h2. The io_uring loop's `pump` holds the bytes, and `feed` hands them to
 
 The h2 driver writes frames until its output reaches a limit the loop gives:
 `Config.write_buffer` on epoll. On the completion loop, a new stream also waits there,
-so that a burst of streams goes out in sends of about `Config.h2_pass`, 1 MiB, each
-sealed 64 KiB at a time over TLS; the loop goes on with the burst while the socket
-takes each send whole. A connection with sends waiting gets what `Config.max_queued`
+so that a burst of streams goes out in sends of about `Config.h2_pass`, by default 2
+MiB over the workers from 64 KiB to 1 MiB, each sealed 64 KiB at a time over TLS; the
+loop goes on with the burst while the socket takes each send whole. Each send of a
+burst but the last goes with `MSG_MORE`, and once one has gone whole, the next goes
+inside `ring_send_pass` whatever its size, so the ring copies only what the socket
+doesn't take. A connection with sends waiting gets what `Config.max_queued`
 leaves, and once it reaches that, the loop stops receiving until a send completes. A completion port keeps one
 accept, so on Windows `serve` takes one listener (`ring_listeners`). Two modules
 beneath it work on bytes alone:

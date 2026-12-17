@@ -507,6 +507,11 @@ int32_t ur_probe(void) { return -RP_ENOSYS; }
 void ur_bind(int64_t h, uint64_t tag) {}
 uint64_t ur_socket(int64_t h, int32_t k) { return 0; }
 void ur_disarm(int64_t h, uint64_t key, uint64_t mask) {}
+
+/* shim/uring.c's pass of a burst is an ordinary send here. */
+int32_t ur_send_pass(int64_t h, int32_t fd, uint64_t tag, rp_bytes data, uint8_t more) {
+    return data.len ? ur_send(h, fd, tag, data) : 1;
+}
 #endif
 
 void RP(take)(int64_t h, int32_t buf, int64_t off, rp_bytes dst) {

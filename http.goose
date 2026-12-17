@@ -169,10 +169,13 @@ struct Config {
     // On io_uring, about the most bytes an h2 connection answers before it
     // sends them: a burst of streams goes out in sends of about this many, as
     // long as the socket takes each whole. Over TLS, the frames are sealed
-    // every 64 KiB on the way, while they are still in cache. A send costs
-    // more than its bytes, so the default takes a burst of 32 static files
-    // whole; 256 KiB cost 6% more CPU a request at 1 worker.
-    h2_pass: i64 = 1048576,
+    // every 64 KiB on the way, while they are still in cache. 0, the
+    // default, is 2 MiB over the workers, from 64 KiB to 1 MiB in whole 64
+    // KiB pieces: 1 MiB up to 2 workers, 256 KiB at 8, and 64 KiB from 32.
+    // A send costs more than its bytes, which few workers feel most, and a
+    // pass and the socket buffers it fills compete for the cache that many
+    // workers share.
+    h2_pass: i64 = 0,
     // The most bytes serve_epoll reads from one connection in a turn before
     // it goes on to the others, so that a body arriving as fast as the worker
     // reads it doesn't hold up the worker's other connections; 0 for no
