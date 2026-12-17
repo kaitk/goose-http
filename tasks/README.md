@@ -80,6 +80,7 @@ goose-rest's first benchmark run on the desktop. The HTTP changes it needs are o
 | 071: HTTP/1.1's cost per request | A core's rate on one worker isn't behind (2026-12-13). The memo's HttpArena runs remain, and the joined status line waits for a decision. |
 | 078: moving connections | Backlog: a design study ending in a decision to keep thread-per-core or migrate connections under uneven load. |
 | 079: memory per connection | Measure what each connection and worker holds, and pack it with Goose's variable-class layouts, `H2Conn`'s replay first. |
+| 080: JSON speedups upstream | Ask whether Goose takes std pull requests, then offer the JSON scan and formatting changes one at a time. |
 
 Tasks 013 and 018 have completed acceptance criteria and are archived with the other
 completed work. Compression subtasks stay with their open parent. Completed platform

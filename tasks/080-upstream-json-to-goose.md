@@ -1,0 +1,47 @@
+# 080: Upstream the JSON speedups to Goose's std
+
+Status: todo (asked for 2026-12-17)
+
+goose-http and Plod carry workarounds for slow paths in Goose's `json` module and the
+runtime's byte scans. Offer each one to Goose as a pull request against
+aardappel/goose, so that every Goose program gets the speed, and delete our workaround
+once a Goose release ships it. Add any other JSON work that fits here as it turns up.
+
+Ask the maintainer first whether std pull requests are welcome, and in what form: one
+change a pull request, tests in std's `stdlib_json`, and the JIT path covered.
+
+## Candidates, smallest first
+
+1. **`json::format_string` and `format_key`** scan with `find_any` over a `ByteSet` of
+   the escaped bytes, and append the runs between escapes whole, as
+   `http::json_string` does
+   ([finding](../docs/goose-findings.md#jsonformat_string-scans-a-byte-at-a-time)).
+   Checking with `find_any` first served REST tiers B and C 11-23% faster (2026-10-14).
+   Open: the set would be json's first computed global, which every thread copies
+   (293 bytes); propose it with that cost stated, or as a constant table.
+2. **`json::parse`'s `scan_string` and `decode_string`** through `find_any`. In Plod's
+   HttpArena entry, `json::parse` was 34% of `POST /json`'s samples, and the
+   byte-at-a-time scan a quarter of that (Plod's goose-findings, 2026-12-17).
+3. **The runtime's `find_any` on short strings.** A string or tail under 16 bytes is
+   tested a byte at a time through the set's table: on REST tier C serialized
+   (2026-12-17, v0.8.2), about 75% of `gs_scan_any`'s samples were in that loop, and
+   `gs_scan_any` with `gs_scan_any_tables` were 12.5% of the server's user cycles.
+   Propose an overlapping 16-byte load, or an 8-byte test, for the tail.
+4. **Integer formatting** (`gs_fmt_u64`, 2.6% of tier C's user cycles): check whether
+   it writes two digits a step from a table, and propose that if not.
+5. **Hot-loop alignment.** The old finding saw the same instructions take up to 7%
+   more cycles when the binary's layout put the scan loop across a cache line. Propose
+   aligning it only if 1 to 3 don't remove the loop.
+
+Out of scope: the REST application's own code, such as its ISO time writer, which isn't
+Goose's.
+
+## Acceptance criteria
+
+- [ ] The maintainer's answer on std pull requests is recorded here.
+- [ ] Each candidate has a Goose-only benchmark with no goose-http, before and after,
+  on x86-64 and arm64, and std's tests pass compiled and under the JIT.
+- [ ] Each change's output is byte for byte the same as before.
+- [ ] Each pull request is linked here and from the goose-findings entry it closes.
+- [ ] Once a Goose release ships a change, our workaround is removed, or kept with the
+  reason recorded here.
