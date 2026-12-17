@@ -1,6 +1,12 @@
-serve: the second blocked writer is shed
-serve: the first gets every response
-serve: a third, once the first drained, gets every response
-serve_epoll: the second blocked writer is shed
-serve_epoll: the first gets every response
-serve_epoll: a third, once the first drained, gets every response
+serve, pipelined: the second blocked writer is reset
+serve, pipelined: the first gets every byte
+serve, pipelined: a third, once the first drained, gets every byte
+serve, one response: the second blocked writer is reset
+serve, one response: the first gets every byte
+serve, one response: a third, once the first drained, gets every byte
+serve_epoll, pipelined: the second blocked writer is reset
+serve_epoll, pipelined: the first gets every byte
+serve_epoll, pipelined: a third, once the first drained, gets every byte
+serve_epoll, one response: the second blocked writer is reset
+serve_epoll, one response: the first gets every byte
+serve_epoll, one response: a third, once the first drained, gets every byte

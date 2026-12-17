@@ -395,14 +395,15 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             return false;
         }
         // While OUT is registered, the connection is charged to the worker's
-        // budget (budget.goose). One whose charge doesn't fit is shed: reset,
-        // which frees its socket's queues at once.
-        if want && !charge_blocked() {
+        // budget (budget.goose), which close_conn gives back. One whose
+        // charge doesn't fit is shed: reset, which frees its socket's queues
+        // at once.
+        if !want { release_blocked(); }
+        c.watch_out = want;
+        guard !want || charge_blocked() else {
             net_reset(c.fd);
             return false;
         }
-        if !want { release_blocked(); }
-        c.watch_out = want;
         return true;
     }
 

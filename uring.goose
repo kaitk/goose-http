@@ -64,7 +64,6 @@ struct RingConn<S> {
     queued: i64,        // bytes given to ring_send and not yet sent
     reading: bool,      // its multishot receive is queued
     stalled: bool,      // stopped reading at cfg.max_queued, with held to answer
-    charged: bool,      // stalled at cfg.max_queued, and charged to the worker's budget (budget.goose)
     h2: i32 = -1,       // an h2 connection's H2Conn, in the worker's pool; -1 for HTTP/1.1,
                         // and -2 for HTTP/1.1 that a TLS handshake's ALPN chose
     deadline: i64,      // the time after which the sweep closes it
@@ -295,19 +294,6 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         if open == cfg.max_conns { stop_accepting(); }
     }
 
-    // Charges c, which stalled at cfg.max_queued, to the worker's budget, or
-    // sheds it at the end of the pass when the charge doesn't fit.
-    fn charge(c: RingConn<S>&) {
-        guard !c.charged else { return; }
-        if charge_blocked() { c.charged = true; } else { shedding.push(c.tag); }
-    }
-
-    fn release(c: RingConn<S>&) {
-        guard c.charged else { return; }
-        release_blocked();
-        c.charged = false;
-    }
-
     fn close_conn(i: i64) {
         let c .= conns[i];
         // Before CLOSED, whose handler may hang up a socket that a poll
@@ -342,7 +328,8 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         }
         c.tag = 0;
         if c.held.len > 0 { spill.free_slice(c.held); }
-        release(c);
+        // Past cfg.max_queued, it holds a charge (queue).
+        if c.queued >= cfg.max_queued { release_blocked(); }
         conns.free(i);
         open--;
         closed = true;
@@ -350,10 +337,20 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
 
     fn blocked(c: RingConn<S>&) -> bool { c.queued >= cfg.max_queued }
 
+    // Counts n more bytes queued on c, which the ring didn't send at once.
+    // Past cfg.max_queued, c is charged to the worker's budget, which it
+    // holds until sent brings it back under or it closes, and it's shed at
+    // the end of the pass when the charge doesn't fit.
+    fn queue(c: RingConn<S>&, n: i64) {
+        let under = c.queued < cfg.max_queued;
+        c.queued += n;
+        if under && c.queued >= cfg.max_queued && !charge_blocked() { shedding.push(c.tag); }
+    }
+
     // Resets and closes a connection whose charge didn't fit, unless it
     // closed since: the reset frees its socket's queues at once, where a
     // close would keep them until the client took what they hold, or the
-    // kernel gave up on it.
+    // kernel gave up on it. A direct descriptor gets the ordinary close.
     fn shed(tag: u64) {
         let i = (tag & 0xFFFFFFFF) as i64;
         guard i < conns.len && conns[i].tag == tag else { return; }
@@ -371,7 +368,7 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             guard seal(c) && sealed.len > 0 else { return; }
             let e = ring_send(r, c.fd, c.tag, sealed);
             guard e >= 0 else { return Error { call: "send", code: -e } from spin; }
-            if e != 1 { c.queued += sealed.len; }
+            if e != 1 { queue(c, sealed.len); }
             sealed.clear();
             return;
         }
@@ -380,7 +377,7 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         let e = if deferred > 0 { ring_send_shared(r, c.fd, c.tag, wbuf) } else { ring_send(r, c.fd, c.tag, wbuf) };
         if deferred > 0 { shared_taken(); }
         guard e >= 0 else { return Error { call: "send", code: -e } from spin; }
-        if e != 1 { c.queued += wbuf.len + deferred; }
+        if e != 1 { queue(c, wbuf.len + deferred); }
         wbuf.clear();
     }
 
@@ -394,7 +391,7 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         guard out.len > 0 || !more else { return true; }
         let e = ring_send_pass(r, c.fd, c.tag, out, more);
         guard e >= 0 else { return Error { call: "send", code: -e } from spin; }
-        if e != 1 { c.queued += out.len; }
+        if e != 1 { queue(c, out.len); }
         sealed.clear();
         wbuf.clear();
         return e == 1;
@@ -441,7 +438,7 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         let e = ring_send_file(r, c.fd, c.tag, s.file, s.file_off, s.file_left);
         s.file = -1;
         guard e >= 0 else { return Error { call: "send", code: -e } from spin; }
-        c.queued += s.file_left;
+        queue(c, s.file_left);
         s.file_left = 0;
     }
 
@@ -499,7 +496,6 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
                     c.stalled = true;
                     if c.reading { ring_cancel(r, c.tag); }
                 }
-                if blocked(c) { charge(c); }
                 break;
             }
             if off >= n { break; }
@@ -571,7 +567,6 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
                 hold(c, buf, src, off, n);
                 c.stalled = true;
                 if c.reading { ring_cancel(r, c.tag); }
-                charge(c);
                 break;
             }
             if off >= n { break; }
@@ -615,7 +610,6 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         }
         progress = false;
         c.stalled = false;
-        release(c);
         let src = c.held;
         c.held = c.held[..0];
         rlen = 0;
@@ -779,7 +773,9 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     // A send's completion. False when the connection is done.
     fn sent(c: RingConn<S>&, res: i32) -> bool {
         guard res >= 0 else { return false; }   // EPIPE, ECONNRESET: the client left
+        let over = blocked(c);
         c.queued -= res as i64;
+        if over && !blocked(c) { release_blocked(); }
         progress = true;
         drain(c);
         if c.x.stream.framing == Framing.RawDrain && c.queued == 0 && c.state == OPEN && c.x.stream.open {
@@ -789,7 +785,6 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         }
         if c.stalled && !blocked(c) {
             c.stalled = false;
-            release(c);
             let src = c.held;
             c.held = c.held[..0];
             rlen = 0;

@@ -175,10 +175,12 @@ struct Config {
     // path, or no budget without one; a positive value is that many bytes,
     // or that limit if smaller; -1 is no budget. Each worker's share is
     // three quarters of it, less what the process holds as it starts, over
-    // the workers. A connection is charged 3 MiB (BLOCKED_RESERVE) while
-    // the client doesn't take what it was sent, and one whose charge doesn't
-    // fit is reset. A share too small for one charge stops the loop with
-    // call "memory_budget".
+    // the workers, worked out once by run. A connection is charged 3 MiB
+    // (BLOCKED_RESERVE) while the client doesn't take what it was sent, and
+    // one whose charge doesn't fit is reset, or closed with ring_direct. A
+    // positive budget whose share is too small for one charge stops the loop
+    // with call "memory_budget"; a cgroup limit that small means no budget,
+    // with a warning on stderr.
     memory_budget: i64 = 0,
     // On io_uring, about the most bytes an h2 connection answers before it
     // sends them: a burst of streams goes out in sends of about this many, as
@@ -230,11 +232,15 @@ fn run<W>(cfg: Config) { spawn_workers(cfg) { c => thread_spawn(W, c) }; }
 fn run<W>(cfg: Config, a) { spawn_workers(cfg) { c => thread_spawn(W, c, a) }; }
 fn run<W>(cfg: Config, a, b) { spawn_workers(cfg) { c => thread_spawn(W, c, a, b) }; }
 
-// run's loop: SPAWN starts a worker with its Config and returns its id.
+// run's loop: SPAWN starts a worker with its Config and returns its id. The
+// workers' share of Config.memory_budget is worked out once, before them.
 fn spawn_workers<SPAWN>(cfg: Config) {
     var ids: i64[>..] = [];
-    for i in worker_count(cfg) { ids.push(SPAWN(cfg)); }
+    let n = worker_count(cfg);
+    budget_share_set(resolve_budget(cfg, n));
+    for i in n { ids.push(SPAWN(cfg)); }
     for id in ids { thread_wait(id); }
+    budget_share_set(BUDGET_UNSET);
 }
 
 // The number of workers cfg asks for, which run spawns.

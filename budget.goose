@@ -3,8 +3,9 @@
 // receive buffers, which autotuning grows to megabytes, out of reach of any
 // count the loop keeps. So while it waits on its client, a connection is
 // charged a fixed reservation from its worker's share, and one whose charge
-// doesn't fit is shed. Each worker's share and charges are globals, which
-// Goose gives each thread its own copy of: nothing is shared.
+// doesn't fit is shed. run works out the share once, before it spawns the
+// workers; each worker's charges are globals, which Goose gives each thread
+// its own copy of.
 namespace http;
 
 import std;
@@ -15,24 +16,58 @@ import os;
 // for it (task 081).
 let BLOCKED_RESERVE: i64 = 3145728;
 
+// What the process-wide share holds besides a share, or -1 for no budget:
+// no share worked out, outside run, and a budget the loops refuse.
+let BUDGET_UNSET: i64 = -2;
+let BUDGET_INVALID: i64 = -3;
+
+// The share run worked out for its workers (shim/shared.c): set before it
+// spawns them and read as each loop starts, or BUDGET_UNSET.
+extern fn budget_share_set(share: i64);
+extern fn budget_share_get() -> i64;
+
 // The worker's share in bytes, or -1 for no budget, and what its blocked
 // writers hold of it.
 var blocked_share: i64 = -1;
 var blocked_held: i64 = 0;
 
-// Each of workers' share of budget, Config.memory_budget, given limit, the
-// smallest cgroup memory.max on the process's path or -1 for none, and
-// baseline, the bytes the process holds as it starts: three quarters of the
-// budget, less baseline, over the workers. -1 for no budget. Fails for a
-// budget below -1, or a share too small for one charge.
-fn memory_share(budget: i64, limit: i64, baseline: i64, workers: i64) -> i64, Error {
+// The bytes budget, Config.memory_budget, comes to, given limit, the
+// smallest cgroup memory.max on the process's path or -1 for none: -1 for
+// no budget.
+fn budget_total(budget: i64, limit: i64) -> i64 {
+    return if budget == 0 { limit } else if budget > 0 && limit >= 0 { min(budget, limit) } else if budget > 0 { budget } else { -1 };
+}
+
+// Each of workers' share of total, budget_total's for budget: three
+// quarters of it, less baseline, the bytes the process holds as it starts,
+// over the workers; -1 for no budget. A budget below -1, or a positive one
+// whose share is too small for one charge, fails. Where an implicit budget,
+// 0's cgroup limit, leaves too little, there's no budget, and the last
+// result is true.
+fn memory_share(budget: i64, total: i64, baseline: i64, workers: i64) -> i64, Error, bool {
     let ok = Error { call: "", code: 0 };
-    guard budget >= -1 else { return -1, Error { call: "memory_budget", code: EINVAL }; }
-    let total = if budget == -1 { -1 } else if budget == 0 { limit } else if limit >= 0 { min(budget, limit) } else { budget };
-    guard total >= 0 else { return -1, ok; }
+    guard budget >= -1 else { return -1, Error { call: "memory_budget", code: EINVAL }, false; }
+    guard total >= 0 else { return -1, ok, false; }
     let share = (total / 4 * 3 - baseline) / max(workers, 1);
-    guard share >= BLOCKED_RESERVE else { return -1, Error { call: "memory_budget", code: EINVAL }; }
-    return share, ok;
+    guard share < BLOCKED_RESERVE else { return share, ok, false; }
+    guard budget == 0 else { return -1, Error { call: "memory_budget", code: EINVAL }, false; }
+    return -1, ok, true;
+}
+
+// The share for each of workers loops cfg runs: a share, -1 for no budget,
+// or BUDGET_INVALID. Says on stderr why where a cgroup's limit is too small
+// to budget.
+fn resolve_budget(cfg: const Config&, workers: i64) -> i64 {
+    let limit = if cfg.memory_budget >= 0 { cgroup_limit() } else { -1 };
+    let total = budget_total(cfg.memory_budget, limit);
+    let baseline = if total >= 0 { resident() } else { 0 };
+    let share, e, small = memory_share(cfg.memory_budget, total, baseline, workers);
+    if small {
+        write_stderr(str("memory_budget: the cgroup's memory.max of ", limit, " bytes leaves each of ", workers,
+                         " workers less than one charge of ", BLOCKED_RESERVE,
+                         " bytes, so there's no budget; set Config.workers lower, or Config.memory_budget\n"));
+    }
+    return if e.code != 0 { BUDGET_INVALID } else { share };
 }
 
 // The smallest finite cgroup v2 memory.max from the process's cgroup up to
@@ -80,22 +115,26 @@ fn resident() -> i64 {
     return kb * 1024;
 }
 
-// Sets the worker's share for cfg, at its loop's start.
+// Takes the worker's share as its loop starts: run's, or for a loop the
+// program started itself, one worked out here for max(cfg.workers, 1)
+// loops.
 fn budget_blocked(cfg: Config) -> Error {
     blocked_held = 0;
-    let limit = if cfg.memory_budget == -1 { -1 } else { cgroup_limit() };
-    let share, e = memory_share(cfg.memory_budget, limit, resident(), worker_count(cfg));
-    blocked_share = share;
-    return e;
+    var share = budget_share_get();
+    if share == BUDGET_UNSET { share = resolve_budget(cfg, max(cfg.workers, 1)); }
+    blocked_share = if share == BUDGET_INVALID { -1 } else { share };
+    guard share != BUDGET_INVALID else { return Error { call: "memory_budget", code: EINVAL }; }
+    return Error { call: "", code: 0 };
 }
 
-// Charges a connection that starts waiting on its client. False when the
-// share can't take it, and the connection is to be shed.
+// Charges a connection that starts waiting on its client, even past the
+// share, so that every blocked writer holds a charge until it drains or
+// closes. False when the charge didn't fit, and the connection is to be
+// shed.
 fn charge_blocked() -> bool {
     guard blocked_share >= 0 else { return true; }
-    guard blocked_held + BLOCKED_RESERVE <= blocked_share else { return false; }
     blocked_held += BLOCKED_RESERVE;
-    return true;
+    return blocked_held <= blocked_share;
 }
 
 // Gives back a charge, once its connection drains or closes.
