@@ -124,6 +124,33 @@ server, and the examples write their JSON strings with it. Checking with
 keys still go through `format_key`, and the REST dataset generator still calls
 `format_string`.
 
+### Eight bytes read into a `u64` stay eight loads
+
+Found on `052dc6f` (`v2026.6`), task 080. Status: open (not reported)
+
+A Goose program has no way to load eight bytes of a `u8` slice as one `u64`: the
+expression below makes eight byte loads, shifts, and ORs, where C's compilers merge the
+same expression into one `mov`, and std's `binary::read_u64le` composes its value the
+same way (not measured). The generated C
+puts each index in a temporary and each shift through `gs_shl_u64`, and gcc 15 at
+`-O2` doesn't merge the loads through them:
+
+    fn word_at(s: const u8[:], at: i64) -> u64 {
+        return s[at] | s[at + 1] as u64 << 8 | s[at + 2] as u64 << 16 | s[at + 3] as u64 << 24 |
+               s[at + 4] as u64 << 32 | s[at + 5] as u64 << 40 | s[at + 6] as u64 << 48 |
+               s[at + 7] as u64 << 56;
+    }
+
+It compiles to 8 `movzbl`s, 7 shifts, and 7 ORs; a `for i in 8` loop over the bytes
+stays a loop. That rules out testing a word at a time in Goose: a test of a JSON string
+under 16 bytes for escapes, 8 bytes at a time, cost REST tier C 68K instructions a
+request more than `find_any`'s byte loop, and 4% of its rate (2026-12-17, v0.8.2).
+Expected: a constant shift emitted inline, as `<<` in C, so that gcc merges the loads;
+or an unaligned load in std.
+
+Workaround: none; `http::json_string` scans with `find_any`. Its tail under 16 bytes
+is the runtime's to speed up (task 080).
+
 ### Each data stack a thread touches costs page tables of its own
 
 Found on `052dc6f` (`v2026.6`). Status: open (not reported)
@@ -355,7 +382,11 @@ only to them, and `const` globals of fixed type with compile-time-evaluable
 initializers. Every other global a worker uses is copied at `thread_spawn`. So records
 that main loads at startup, and never writes again, cost one copy per worker: a REST
 server with 4 workers holds tier C's records and prebuilt JSON four times, 17.4 MB
-each, where hyper's threads share one (task 025). Expected: a way to share data that
+each, where hyper's threads share one (task 025). The copy is what grows with the
+workers: on tier C serialized (2026-12-17, v0.8.2, Plod `v0.5.26`), the server's
+resident memory a second after startup was 44, 84, and 165 MiB at 4, 8, and 16
+workers, about 10 MiB a worker, 8.7 MB of it the records' strings (`text`). Templated,
+whose JSON is in the store, it was 27, 35, and 52 MiB. Expected: a way to share data that
 is read-only from the first spawn on, as static data is shared, for example a global
 frozen before any thread starts.
 

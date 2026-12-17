@@ -26,9 +26,16 @@ change a pull request, tests in std's `stdlib_json`, and the JIT path covered.
    tested a byte at a time through the set's table: on REST tier C serialized
    (2026-12-17, v0.8.2), about 75% of `gs_scan_any`'s samples were in that loop, and
    `gs_scan_any` with `gs_scan_any_tables` were 12.5% of the server's user cycles.
-   Propose an overlapping 16-byte load, or an 8-byte test, for the tail.
-4. **Integer formatting** (`gs_fmt_u64`, 2.6% of tier C's user cycles): check whether
-   it writes two digits a step from a table, and propose that if not.
+   Propose an overlapping 16-byte load, or an 8-byte test, for the tail. This can't be
+   done in Goose today: an 8-byte test in `http::json_string` for strings under 16
+   bytes cost tier C 68K instructions a request more, and 4% of its rate, since the 8
+   byte reads stay 8 loads
+   ([finding](../docs/goose-findings.md#eight-bytes-read-into-a-u64-stay-eight-loads)).
+   That finding is a pull request of its own: a constant shift emitted inline, or an
+   unaligned load in std.
+4. **Integer formatting** (`gs_fmt_u64`, 2.6% of tier C's user cycles): checked
+   2026-12-17, it already writes two digits a step from the runtime's
+   `gs_digit_pairs`. Nothing to propose.
 5. **Hot-loop alignment.** The old finding saw the same instructions take up to 7%
    more cycles when the binary's layout put the scan loop across a cache line. Propose
    aligning it only if 1 to 3 don't remove the loop.
