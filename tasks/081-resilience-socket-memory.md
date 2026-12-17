@@ -151,8 +151,9 @@ and 2,978 MiB `sock`.
 - pipelining-flood: a stalled connection's multishot receive went on filling buffers
   until its cancel landed. An HTTP/1.1 connection that stalled between request bodies
   and holds more than 64 KiB of requests is reset. `serve_epoll` needs no such rule: it
-  survived at 1,123 MiB. A first version applied it to bodies too, and reset the test
-  suite's `/echo` client, which streams 10 MB while it reads more slowly.
+  survived at 1,123 MiB (a result whose loop is unverified: see "The close goes"). A
+  first version applied it to bodies too, and reset the test suite's `/echo` client,
+  which streams 10 MB while it reads more slowly.
 - The mark on the listener, for every connection, moved queued h2 frames from the
   kernel into the loop: rapid-reset was OOM-killed with 1.2 GiB `anon`, as h2 connections
   held 64 KiB queued and up to 256 KiB of input each. With the mark on files only it
@@ -223,7 +224,7 @@ ESTAB sockets' `skmem` r, from the same sample as `sock` and `anon`, at the peak
 | | dA | survived | 1,933 | 19 | 1,795 | 1,812 |
 | | B | survived, liveness 11.8% | 3,804 | 822 | 3,046 | 2,366 |
 | | dB | survived, liveness 6.2% | 3,216 | 727 | 2,431 | 2,251 |
-| | `serve_epoll`, B's goose-http | OOM-killed, liveness 37.5% | 4,096 | 866 | 2,855 | 2,271 |
+| | B again (first reported as `serve_epoll`: see below) | OOM-killed, liveness 37.5% | 4,096 | 866 | 2,855 | 2,271 |
 | large-upload | A | survived | 305 | 14 | 257 | |
 | | dA | survived | 1,790 | 18 | 1,287 | |
 | | B | survived | 250 | 15 | 207 | |
@@ -239,7 +240,11 @@ ESTAB sockets' `skmem` r, from the same sample as `sock` and `anon`, at the peak
   32,768 such resets in dA and in dB, 134 MB taken while open, and 5.7 and 6.2 GB
   dropped. Its peak moves from 250 to 1,790 MiB between runs of builds that differ in
   nothing it reaches, so the drop from v0.8.4's 2,265 MiB isn't this change's.
-- `serve_epoll`'s 1,123 MiB from before was one run; it has the same receive queues.
+- The row reported as `serve_epoll` was the ring (found 2026-12-17). The entry built on
+  `serve_epoll` changed only `server.goose`. HttpArena mounts certificates, so the image
+  runs `/server-tls`, which calls `plod::serve`: the same binary, by hash, as B's. The
+  earlier `serve_epoll` result of 1,123 MiB came from the same kind of entry, so its
+  loop is unverified too. No measurement of `serve_epoll` under these attacks stands.
 
 Changing the ring's next receive can't reach the receive queues, so nothing was built
 on top. Open for the owner: whether pipelining-flood's headroom is worth a close at all,
@@ -295,7 +300,8 @@ window clamp is usable either: each size that saves memory negotiates window sca
 
 ### Results
 
-On the ring, one run each; the epoll rows are `serve_epoll`. Caps are `max_conns` per
+All on the ring, one run each. The rows marked "repeat" were meant for `serve_epoll`,
+but ran `/server-tls`, the ring, for the reason in "The close goes". Caps are `max_conns` per
 worker. Healthy is the lowest class's completion during the attack against before it.
 Peak, `anon`, and `sock` in MiB; the queues are the accepted sockets' at the
 highest sample.
@@ -322,8 +328,8 @@ highest sample.
 | | | json-bignum | survived | 99 | 29 | 62 | 62 / 0 | 684 | 4,417 | 88% | 100 / 17% | 7.2 s |
 | | | large-upload | survived | 85 | 7 | 66 | 45 / 0 | 513 | 32,768 | 67% | 100 / 50% | 4.1 s |
 | | | rapid-reset | killed | 255 | 31 | 217 | 113 / 104 | 682 | 774 | 83% | 6 / 0% | |
-| | | epoll: pipelining-flood | killed | 256 | 25 | 226 | 88 / 138 | 684 | 822 | 100% | 0 / 0% | |
-| | | epoll: slow-read | survived | 94 | 7 | 48 | 0 / 4 | 271 | 2,263 | 15% | 100 / 87% | 7.1 s |
+| | | repeat: pipelining-flood | killed | 256 | 25 | 226 | 88 / 138 | 684 | 822 | 100% | 0 / 0% | |
+| | | repeat: slow-read | survived | 94 | 7 | 48 | 0 / 4 | 271 | 2,263 | 15% | 100 / 87% | 7.1 s |
 | 512 | 363 / 4,096 | pipelining-flood | killed | 512 | 29 | 327 | 98 / 258 | 726 | 3,981 | 100% | 0 / 0% | |
 | | | slow-read | survived | 160 | 8 | 111 | 0 / 35 | 698 | 17,385 | 35% | 100 / 56% | 8.3 s |
 | 512 | 726 / 4,096 | pipelining-flood | killed | 506 | 32 | 445 | 189 / 280 | 1,452 | 5,594 | 100% | 0 / 0% | |
@@ -336,8 +342,8 @@ highest sample.
 | | | json-bignum | survived | 189 | 46 | 132 | 131 / 0 | 1,452 | 5,755 | 83% | 100 / 20% | 7.2 s |
 | | | large-upload | survived, every gate passed | 124 | 8 | 102 | 101 / 0 | 1,382 | 32,768 | 33% | 100 / 100% | 4.0 s |
 | | | rapid-reset | killed | 512 | 40 | 442 | 204 / 237 | 1,450 | 1,861 | 88% | 4 / 0% | |
-| | | epoll: pipelining-flood | killed | 442 | 27 | 393 | 187 / 222 | 1,452 | 1,561 | 100% | 0 / 0% | |
-| | | epoll: slow-read | survived | 136 | 10 | 90 | 0 / 6 | 452 | 5,299 | 11% | 100 / 85% | 7.1 s |
+| | | repeat: pipelining-flood | killed | 442 | 27 | 393 | 187 / 222 | 1,452 | 1,561 | 100% | 0 / 0% | |
+| | | repeat: slow-read | survived | 136 | 10 | 90 | 0 / 6 | 452 | 5,299 | 11% | 100 / 85% | 7.1 s |
 
 slow-read at the backlog-32 caps, three more runs each, with a second attack of 32,768
 connections 15 s in:
@@ -410,11 +416,38 @@ and the 32 KiB upload confirms the cost. Autotuning still raised the effective w
 to 65,535, and the tail's buffers to megabytes. A clamp of 64 KiB or more gets scale 1
 but sits at or above B's median window, so it saves nothing.
 
-### Next
+### B at 4 GiB, repeated (2026-12-17)
 
-- **No `Config.memory_budget`.** Its condition was a startup admission policy that
-  proves out, and none did: no static cap survives pipelining-flood or rapid-reset.
-- **No new code without the owner's choice.** The candidates for bounding what each
-  admitted connection grows, and what each costs, are open for the owner.
-- **Unmeasured:** the other attacks at small sizes, the full suite, and `scripts/test.sh`
-  (nothing in goose-http changed).
+**B fails the 4 GiB goal.** Three runs of pipelining-flood with the healthy clients, as
+HttpArena runs the entry: `/server-tls`, which holds io_uring instances and no epoll
+instance. Peaks in MiB:
+
+| Run | Verdict | Peak | `anon` | `sock` | Receive / send queues | Accepted | Liveness fail | Healthy kept / fresh |
+|---|---|---:|---:|---:|---|---:|---:|---|
+| 1 | OOM-killed | 4,124 | 754 | 2,900 | 2,087 / 683 | 31,767 | 43% | 25% overall |
+| 2 | survived, at the limit | 4,095 | 678 | 3,241 | 2,056 / 829 | 12,929 | 15% | 79% overall |
+| 3 | OOM-killed | 4,120 | 877 | 2,828 | 2,133 / 637 | 31,489 | 40% | 19% overall |
+
+With the two runs in "The close goes", B has survived 2 of 5 runs, and been OOM-killed
+in 3.
+
+### Next (decided 2026-12-17)
+
+- **Budget blocked writers, per worker.** A connection is charged a fixed reservation
+  when it enters write backpressure, and the charge is released when it drains or
+  closes. When a worker's share of the budget can't take a charge, a connection is
+  shed.
+  - **The budget** is `Config.memory_budget`, divided among the workers at startup.
+  - **Kept:** the receive path, and TCP receive autotuning.
+  - **No cost to ordinary requests:** no added system calls or shared atomic
+    operations.
+  - **Open:** the reservation's size, and which connection is shed.
+- **Its targets:**
+  - no measurable loss of rate on ordinary traffic;
+  - next to no added memory for an idle connection;
+  - comfortable survival at 4 GiB;
+  - then the small boxes, giving up concurrency only under memory pressure.
+- **Unmeasured:**
+  - `serve_epoll` under any attack;
+  - the other attacks at small sizes;
+  - the full suite.

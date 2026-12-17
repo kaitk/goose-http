@@ -2354,9 +2354,12 @@ holds up to 250 KiB of input more, which its multishot receive delivered after t
 |---|---|---:|---:|---:|---:|
 | `serve`, the close past 64 KiB | survived | 1,002 MiB | 14 MiB | 839 MiB | 820 MiB |
 | `serve`, no close | survived, 11.8% liveness failures | 3,804 MiB | 822 MiB | 3,046 MiB | 2,366 MiB |
-| `serve_epoll`, no close | OOM-killed | 4,096 MiB | 866 MiB | 2,855 MiB | 2,271 MiB |
+| `serve`, no close, again | OOM-killed | 4,096 MiB | 866 MiB | 2,855 MiB | 2,271 MiB |
 
-`serve_epoll` had survived the same attack at 1,123 MiB in an earlier run. The receive
+The second `serve` run was first reported as `serve_epoll`, but the entry ran the ring:
+see task 081, "The close goes". Three later runs of `serve` without the close OOM-killed
+two boxes, and peaked at 4,095 MiB in the third, so this decision leaves pipelining-flood
+over the 4 GiB box, and task 081 continues. The receive
 queues, the largest share, are the kernel's, and only a close or a cap on the receive
 window frees them: changing how the ring receives after a stall leaves them as they are.
 
