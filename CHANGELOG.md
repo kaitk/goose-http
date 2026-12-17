@@ -2,14 +2,19 @@
 
 What each tag adds. Each release names the Goose compiler it was built and tested with.
 
-## Unreleased
+## v0.8.1 (2026-12-17)
+
+One inotify instance for a process's file cache. Goose `v2026.6`, goose-hash `v0.0.6`,
+goose-tls `v0.0.10`, and goose-compress `v0.1.7`, as in v0.8.0.
 
 Changed:
 
 - `serve_cached`'s workers share one inotify instance for the process, where each
   worker opened one. `fs.inotify.max_user_instances` is 128 a user by default, so 64
-  workers, or two such servers, could run out, and each worker without one stated its
-  files at every request. Where the watch can't be set up for such a limit, the
+  workers, or two such servers, could run out, and each worker without one ran a `stat`
+  on its files at every request. With the limit at 40 and 64 workers, 0.84 `statx`
+  calls a static-h2 request became 0.002, and at the default limit the rate and the
+  CPU a request are the same. Where the watch can't be set up for such a limit, the
   process now says so once on stderr.
 
 ## v0.8.0 (2026-12-17)
