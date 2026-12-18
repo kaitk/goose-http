@@ -115,8 +115,8 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         h3_at.push(h3);
     }
     let budgeted = budget_blocked(cfg);
-    var charges: Charge[>..] = [];
     guard budgeted.code == 0 else { return budgeted; }
+    var charges: Charge[>..] = [];
     fn close_listeners() {
         for fd in lfds { if fd >= 0 { net_close(fd); } }
     }
@@ -309,7 +309,7 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         }
         if c.held.len > 0 { spill.free_slice(c.held); }
         if c.out.len > 0 { spill.free_slice(c.out); }
-        if c.watch_out { release_blocked(charges, i); }
+        release_blocked(charges, i);
         conns.free(i);
         open--;
     }
@@ -405,6 +405,8 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             let victim = charge_blocked(charges, i);
             if victim >= 0 {
                 net_reset(conns[victim].fd);
+                // go closes i itself when this returns false.
+                if victim == i { return false; }
                 close_conn(victim);
             }
         }

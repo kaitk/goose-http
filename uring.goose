@@ -331,7 +331,7 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         c.tag = 0;
         if c.held.len > 0 { spill.free_slice(c.held); }
         if i < file_bytes.len { file_bytes[i] = 0; }
-        if blocked(c) { release_blocked(charges, i); }
+        release_blocked(charges, i);
         conns.free(i);
         open--;
         closed = true;
