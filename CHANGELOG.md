@@ -2,6 +2,31 @@
 
 What each tag adds. Each release names the Goose compiler it was built and tested with.
 
+## v0.8.7 (2026-12-18)
+
+Small receive buffers under a memory budget, and a low-water mark on WebSockets. Goose
+`v2026.6`, goose-hash `v0.0.6`, goose-tls `v0.0.10`, and goose-compress `v0.1.7`, as in
+v0.8.6.
+
+Changed:
+
+- Under a memory budget, each Linux TCP listener, TLS ones included, gets a 32 KiB
+  `SO_RCVBUF`, which accepted sockets inherit: 64 KiB as the kernel counts it, and no
+  receive autotuning. Connections that wait for the loop to read them no longer fill a
+  container with receive queues. The cost: a 1 MB upload over loopback was 15% slower,
+  and one upload over an 80 ms path tops out at about 0.4 to 0.8 MB/s, an estimate from
+  window over RTT. `/echo` with 20 KB bodies kept its rate. With no budget, `-1`
+  included, receive buffers autotune as before; HTTP/3 is unchanged
+  ([decision](docs/decisions.md#blocked-writers-are-charged-to-a-per-worker-memory-budget)).
+- A WebSocket's connection gets a 16 KiB `TCP_NOTSENT_LOWAT` when it upgrades, on both
+  loops, so a client that doesn't read leaves its frames in the loop's queued output,
+  which the budget charges, rather than megabytes in the kernel. A direct descriptor
+  keeps the default.
+
+HttpArena's resilience suite, Plod's entry in a 4 GiB box at 32,768 connections, one run
+on Enkidu with 20 s attacks: all 43 survive, and every peak is at most 2,005 MiB, where
+the board's run of v0.8.6 had two OOM kills and a 4,086 MiB peak.
+
 ## v0.8.6 (2026-12-18)
 
 A memory budget for connections whose clients don't read. Goose `v2026.6`, goose-hash
