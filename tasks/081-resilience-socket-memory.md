@@ -35,7 +35,10 @@ goes and bound it in goose-http, on both loops.
   without capping socket buffers (below), with decisions.
 - [ ] All 43 attacks at 32,768 connections in a 4 GiB box with `tcp_mem` raised, no
   attack above about 3 GiB. With the budget, all 43 survive, and six peak at 3.0 to
-  3.9 GiB (2026-12-18, below).
+  3.9 GiB (2026-12-18, below). With the WebSocket low-water mark and a 32 KiB listener
+  `SO_RCVBUF` under the budget, one run on Enkidu (Ryzen 7 PRO 6850U, WSL2) with
+  `RES_DURATION=20`: 43 of 43, the highest slow-read at 2,005 MiB and pipelining-flood
+  at 1,988 (2026-12-18). A run at the harness's default 45 s remains.
 - [x] No OOM kill in the whole suite at 32,768 connections in a 4 GiB box (2026-12-18,
   below).
 - [x] `scripts/test.sh` on Linux (an arm64 container on macOS, io_uring) and macOS
