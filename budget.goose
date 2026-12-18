@@ -35,6 +35,7 @@ var blocked_held: i64 = 0;
 // so even a writer that drains and blocks again goes to the back.
 struct Charge { prev: i64 = -1, next: i64 = -1 }
 var oldest: i64 = -1;
+var shed_newest = false;
 
 // The bytes budget, Config.memory_budget, comes to, given limit, the
 // smallest cgroup memory.max on the process's path or -1 for none: -1 for
@@ -126,6 +127,8 @@ fn resident() -> i64 {
 fn budget_blocked(cfg: Config) -> Error {
     blocked_held = 0;
     oldest = -1;
+    var policy: u8[>..] = [];
+    shed_newest = env("GH_SHED", policy) && policy == "newest";
     var share = budget_share_get();
     if share == BUDGET_UNSET { share = resolve_budget(cfg, max(cfg.workers, 1)); }
     blocked_share = if share == BUDGET_INVALID { -1 } else { share };
@@ -150,7 +153,7 @@ fn charge_blocked(charges: Charge[>..]&, i: i64) -> i64 {
     }
     blocked_held += BLOCKED_RESERVE;
     if blocked_held <= blocked_share { return -1; }
-    let victim = oldest;
+    let victim = if shed_newest { i } else { oldest };
     release_blocked(charges, victim);
     return victim;
 }

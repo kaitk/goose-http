@@ -405,6 +405,7 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             let victim = charge_blocked(charges, i);
             if victim >= 0 {
                 net_reset(conns[victim].fd);
+                if victim == i { return false; }
                 close_conn(victim);
             }
         }
