@@ -57,12 +57,13 @@ _Static_assert(sizeof(net_bytes) == sizeof(void *) + 8 && sizeof(net_i64s) == si
                sizeof(net_event) == 12 && sizeof(net_events) == sizeof(void *) + 8,
                "not packed as Goose packs them");
 
-/* Flags of net_listen and net_accept; sys::NONBLOCK, REUSEPORT, UNIX, and
-   V6ONLY. */
+/* Flags of net_listen and net_accept; sys::NONBLOCK, REUSEPORT, UNIX, V6ONLY,
+   and RCVBUF. */
 #define NET_NONBLOCK 1
 #define NET_REUSEPORT 2
 #define NET_UNIX 4
 #define NET_V6ONLY 8
+#define NET_RCVBUF 16
 
 /* epoll_wait converts this many kernel events per call at most. */
 #define NET_MAX_EVENTS 1024
@@ -110,7 +111,7 @@ static int32_t net_open_listener(struct sockaddr_storage *ss, socklen_t len, int
     int fd = socket(ss->ss_family, SOCK_STREAM | SOCK_CLOEXEC |
                     (flags & NET_NONBLOCK ? SOCK_NONBLOCK : 0), 0);
     if (fd < 0) return -errno;
-    int one = 1, v6only = (flags & NET_V6ONLY) != 0;
+    int one = 1, v6only = (flags & NET_V6ONLY) != 0, rcvbuf = 32768;
     int ok = 1;
     if (ss->ss_family == AF_UNIX) {
         struct stat st;
@@ -122,7 +123,9 @@ static int32_t net_open_listener(struct sockaddr_storage *ss, socklen_t len, int
               setsockopt(fd, SOL_SOCKET, SO_REUSEPORT, &one, sizeof one) == 0) &&
              setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one) == 0 &&
              (ss->ss_family != AF_INET6 ||
-              setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &v6only, sizeof v6only) == 0);
+              setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &v6only, sizeof v6only) == 0) &&
+             (!(flags & NET_RCVBUF) ||
+              setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &rcvbuf, sizeof rcvbuf) == 0);
     }
     if (!ok || bind(fd, (struct sockaddr *)ss, len) < 0 || listen(fd, backlog) < 0) {
         int err = errno;

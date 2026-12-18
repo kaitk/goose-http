@@ -180,7 +180,8 @@ struct Config {
     // the oldest charged writer is reset, or closed with ring_direct. A
     // positive budget whose share is too small for one charge stops the loop
     // with call "memory_budget"; a cgroup limit that small means no budget,
-    // with a warning on stderr.
+    // with a warning on stderr. Under a budget, Linux listeners get a 32 KiB
+    // SO_RCVBUF, which ends receive autotuning on their connections.
     memory_budget: i64 = 0,
     // On io_uring, about the most bytes an h2 connection answers before it
     // sends them: a burst of streams goes out in sends of about this many, as
@@ -257,10 +258,11 @@ fn read_buffer(cfg: Config) -> i64 { max(cfg.max_head, 16384) }
 
 // Opens a worker's listener where cfg.address says, on port, or cfg.port
 // without one. Returns its fd, or the error, for an address that isn't one or
-// a listen that fails.
+// a listen that fails. Under a memory budget, which the worker takes first,
+// its connections get small receive buffers (RCVBUF).
 fn listen_on(cfg: const Config&, on: i32 = 0) -> i32, Error {
     let port = if on > 0 { on } else { cfg.port };
-    let flags = NONBLOCK | REUSEPORT;
+    let flags = NONBLOCK | REUSEPORT | (if blocked_share >= 0 { RCVBUF } else { 0 });
     let text = cfg.address;
     if starts_with(text, "unix:") {
         guard text.len > 5 else { return -1, Error { call: "address", code: EINVAL }; }

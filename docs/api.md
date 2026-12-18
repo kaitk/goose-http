@@ -1019,6 +1019,11 @@ the connection that has held its charge longest to free its socket buffers at on
 with `Config.ring_direct`, it gets an ordinary close. A positive budget whose share is
 too small for one charge stops the loop at its start with call `memory_budget` and
 `EINVAL`; a cgroup limit that small means no budget, with a line on stderr that says why.
+Under a budget, on Linux, each TCP listener's `SO_RCVBUF` is 32 KiB, so every connection
+holds a receive buffer of 64 KiB as the kernel counts it, with no autotuning. That
+bounds the clients the loop hasn't read yet, but limits one upload over a long path:
+about 0.5 to 0.8 MB/s at 80 ms. Set -1 for autotuned receive buffers
+([decision](decisions.md#blocked-writers-are-charged-to-a-per-worker-memory-budget)).
 
 `http::run(cfg, worker)` spawns `http::worker_count(cfg)` workers, each a `thread_fn`
 that calls a loop with its own copy of `cfg`, and returns once every one has returned.

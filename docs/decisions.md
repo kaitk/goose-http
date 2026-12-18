@@ -2269,7 +2269,10 @@ whole request at once, a few KiB past the refusal, would see before reading the
 response on Windows. Capping `SO_RCVBUF` and `SO_SNDBUF` on every connection: it fixes
 the size of every connection's buffers, including the ones whose clients read, and
 locks out receive autotuning, for a failure that shows only in a box of 128 KiB a
-connection. Task 081 has its numbers.
+connection. Task 081 has its numbers. Reversed for `SO_RCVBUF` under a memory budget
+(2026-12-18,
+[decision](#blocked-writers-are-charged-to-a-per-worker-memory-budget)); `SO_SNDBUF`
+stays uncapped.
 
 ## A file the loop sends waits in the file while its client doesn't read
 
@@ -2455,7 +2458,20 @@ Each worker keeps its own charges, so there's no shared ledger or atomic operati
   from inheriting the first's place. The reservation transfers immediately.
   `serve` checks the victim's generation before closing it at the end of the pass.
 - **Not reached.** HttpArena's JSON attacks hold receive queues on connections that never
-  block, so no charge reaches them.
+  block, so no charge reaches them; the small receive buffers below bound them.
+- **Small receive buffers (2026-12-18).** Under a budget, each Linux TCP listener,
+  TLS ones included, gets a 32 KiB `SO_RCVBUF` before `listen`, which accepted sockets
+  inherit: 64 KiB as the kernel counts it, and no receive autotuning. Under an attack,
+  accepted connections wait their turn for a provided buffer, and each holds the
+  default 128 KiB receive queue meanwhile, so tens of thousands of them fill a 4 GiB
+  box. HttpArena's suite at 32,768 connections, peak MiB without and with the cap, on
+  Enkidu: json-nesting-bomb 3,690 and 1,645; ws-pong-flood alone 3,122 and 1,183;
+  pipelining-flood 2,831 and 1,936; large-upload 2,771 and 1,172. `/echo` with 20 KB
+  bodies kept its rate; a 1 MB `/echo` upload over loopback was 15% slower. The cost:
+  one upload over an 80 ms path tops out at about 0.5 to 0.8 MB/s in a memory-limited
+  container. With no budget (-1, no cgroup limit, or a limit too small to budget) the
+  buffers autotune as before, so benchmarks without a limit are unchanged. HTTP/3's
+  UDP sockets keep their own sizes.
 
 ## Not yet decided
 
