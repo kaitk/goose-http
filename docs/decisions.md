@@ -2401,8 +2401,8 @@ On Tiamat, p99 was 209 against 206 µs and peak RSS 19.0 MB for both.
 Decided 2026-12-17; task 081. A connection whose client doesn't take what it was sent is
 charged a fixed reservation from its worker's share of `Config.memory_budget` while it
 waits, and the charge returns when it drains or closes. On `serve` the charge follows
-the output queued and not yet sent crossing `Config.max_queued`, where a send the ring
-didn't take at once is counted; on `serve_epoll`, `OUT` being registered. Both are
+queued dynamic output, including TLS ciphertext, reaching `Config.max_queued`.
+On `serve_epoll` it follows `OUT` with buffered bytes left. Both are
 transitions the loops already have, so an ordinary request pays nothing more than a
 compare where the ring queued a send. The reservation is 3 MiB to start, about what one
 such connection held when few shared the CPU, and is to be set by measurement.
@@ -2421,16 +2421,20 @@ Each worker keeps its own charges, so there's no shared ledger or atomic operati
   limit that small means no budget and a warning instead: an upgrade mustn't break a
   deployment that works in a small cgroup, while an explicit budget is a deliberate
   bound, so a wrong one should stop the server.
-- **The shed.** The connection whose charge doesn't fit, the newest to block, is reset
+- **Direct files (2026-12-18).** The remaining bytes stay in the file and Linux's
+  `TCP_NOTSENT_LOWAT` limits unsent data. Charging the full reservation for that
+  wait reset healthy downloads. File bytes still count toward read backpressure.
+- **The shed (2026-12-18).** Stalled pipelines could hold every reservation and
+  force a healthy newcomer out. Now the longest continuously charged writer is reset
   (`SO_LINGER` of 0), which frees its socket's queues at once. A plain close would keep
   the send queue until the client read it or the kernel gave up, and a client that
   sends nothing leaves no unread bytes to make the close a reset. Direct descriptors,
   which `setsockopt` can't reach, get the ordinary close. Under memory pressure a
   client that reads but pipelined behind a large response can be shed too.
-- **No field for it.** A charge that doesn't fit is still counted until its connection
-  is shed at the end of the pass, so on `serve` a connection holds a charge exactly
-  while its queued output is at or past `max_queued`, and on `serve_epoll` while `OUT` is
-  registered. Neither loop's connection gains a field.
+- **No field for it.** Each worker links charged slots in a FIFO outside the
+  connections. Removing a slot on drain, close or eviction keeps a second wait
+  from inheriting the first's place. The reservation transfers immediately.
+  `serve` checks the victim's generation before closing it at the end of the pass.
 - **Not reached.** HttpArena's JSON attacks hold receive queues on connections that never
   block, so no charge reaches them.
 

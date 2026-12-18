@@ -1006,10 +1006,13 @@ quarters of the budget, less what the process holds then, over `http::worker_cou
 A loop a program starts itself works out its own, over `Config.workers` or 1. The
 cgroup's limit covers every process in the cgroup, and each process takes three quarters
 of it for itself, less its own resident memory. A connection is charged 3 MiB of its
-worker's share once it waits on its client: on `serve`, when the output queued for it
-and not yet sent reaches `Config.max_queued`; on `serve_epoll`, when its socket stops
-taking what it's sent. The charge returns when that drains or the connection closes. A
-connection whose charge doesn't fit is reset, which frees its socket's buffers at once;
+worker's share when queued dynamic output (including TLS ciphertext) reaches
+`Config.max_queued` on `serve`, or when `serve_epoll` watches for writability with
+buffered bytes left. Direct file sends leave the remaining bytes in the file and
+limit unsent socket data on Linux, so waiting on a file alone costs no charge.
+The charge returns when the writer falls below the threshold on `serve`, empties
+its buffer on `serve_epoll`, or closes. When the share is full, the worker resets
+the connection that has held its charge longest to free its socket buffers at once;
 with `Config.ring_direct`, it gets an ordinary close. A positive budget whose share is
 too small for one charge stops the loop at its start with call `memory_budget` and
 `EINVAL`; a cgroup limit that small means no budget, with a line on stderr that says why.

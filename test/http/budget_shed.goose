@@ -1,8 +1,7 @@
 // Config.memory_budget on both loops, with a worker's share set to take one
 // blocked writer. A client that pipelines requests for large responses and
-// doesn't read is charged, a second one is reset, and the first then gets
-// every response, after which a third is charged in its place. The same
-// for one response too large for the sockets' buffers, unpipelined.
+// doesn't read loses its place to the next blocked writer. A slow file
+// download survives both.
 // Windows lacks serve_epoll.
 import std;
 import http from "../../";
@@ -11,8 +10,19 @@ let MIB: i64 = 1048576;
 let REQUESTS: i64 = 32;
 let BIG = "GET /big HTTP/1.1\r\nHost: x\r\n\r\n";
 let HUGE = "GET /huge HTTP/1.1\r\nHost: x\r\n\r\n";
+let FILE_GET = "GET /file HTTP/1.1\r\nHost: x\r\n\r\n";
+let NAME = "test_budget_shed.tmp";
 
 fn handle(req: http::Request, body: const u8[:], out: http::Reply) {
+    if req.target == "/file" {
+        let f, status = http::open_file(NAME);
+        assert(status == 200);
+        var file = http::FileBody { .. };
+        http::serve_file(req, out, f, "application/octet-stream", file);
+        assert(!http::send_file(out, file));
+        http::end(out);
+        return;
+    }
     var b: u8[>..] = [];
     b.resize(if req.target == "/huge" { 32 * MIB } else { MIB }, 'b');
     http::respond(out, 200, "text/plain", b);
@@ -89,8 +99,6 @@ fn verdict(got: i64, all: i64, reset: bool) -> u8[>..] {
     return if reset { str("is reset") } else if got < all { str("is closed") } else { str("is kept") };
 }
 
-// A client that sends request n times and doesn't read, then a second one:
-// the second is shed, the first gets every byte, and a third after it does.
 fn blocked_writers(name: const u8[:], port: i32, what: const u8[:], request: const u8[:], n: i64) {
     let all = n * size_of(port, request);
     var a = ask(port, request, n);
@@ -101,13 +109,13 @@ fn blocked_writers(name: const u8[:], port: i32, what: const u8[:], request: con
     // On epoll, a charge comes when the socket stops taking what it's sent,
     // which a client that reads at once may never let happen.
     sleep_ms(300);
-    let got_b, reset = take(b, all);
-    print(name, ", ", what, ": the second blocked writer ", verdict(got_b, all, reset));
-    let got_a, ra = take(a, all);
-    print(name, ", ", what, ": the first gets ", whole(got_a, all));
+    let got_a, reset = take(a, all);
+    print(name, ", ", what, ": the first blocked writer ", verdict(got_a, all, reset));
+    let got_b, rb = take(b, all);
+    print(name, ", ", what, ": the second gets ", whole(got_b, all));
     var c = ask(port, request, n);
     let got_c, rc = take(c, all);
-    print(name, ", ", what, ": a third, once the first drained, gets ", whole(got_c, all));
+    print(name, ", ", what, ": a third, once the second drained, gets ", whole(got_c, all));
     http::hangup(a);
     http::hangup(b);
     http::hangup(c);
@@ -115,19 +123,27 @@ fn blocked_writers(name: const u8[:], port: i32, what: const u8[:], request: con
 
 fn run(name: const u8[:], epoll: bool) {
     let port = 20000 + (random_seed() % 20000) as i32;
-    // A share of 5.5 MiB: one charge of 3 MiB fits, two don't. The worker
-    // measures its baseline as it starts, which may be up to 2.5 MiB above
-    // this one.
-    let budget = (11 * MIB / 2 + http::resident()) / 3 * 4;
-    let cfg = http::Config { address: "127.0.0.1", port: port, workers: 1, memory_budget: budget, .. };
+    let cfg = http::Config { address: "127.0.0.1", port: port, workers: 1, .. };
     let w = if epoll { thread_spawn(on_epoll, cfg) } else { thread_spawn(on_ring, cfg) };
+    let size = size_of(port, FILE_GET);
+    var file = ask(port, FILE_GET, 1);
+    sleep_ms(300);
     blocked_writers(name, port, "pipelined", BIG, REQUESTS);
+    let got, reset = take(file, size);
+    print(name, ": the slow file reader gets ", whole(got, size));
+    http::hangup(file);
     blocked_writers(name, port, "one response", HUGE, 1);
     http::stop();
     thread_wait(w);
 }
 
 fn main() {
+    var data: u8[>..] = [];
+    data.resize(16 * MIB, 'f');
+    assert(write_file(NAME, data));
+    defer assert(delete_file(NAME));
+    http::budget_share_set(http::BLOCKED_RESERVE);
+    defer http::budget_share_set(http::BUDGET_UNSET);
     run("serve", false);
     run("serve_epoll", true);
 }

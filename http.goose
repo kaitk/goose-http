@@ -176,8 +176,8 @@ struct Config {
     // or that limit if smaller; -1 is no budget. Each worker's share is
     // three quarters of it, less what the process holds as it starts, over
     // the workers, worked out once by run. A connection is charged 3 MiB
-    // (BLOCKED_RESERVE) while the client doesn't take what it was sent, and
-    // one whose charge doesn't fit is reset, or closed with ring_direct. A
+    // (BLOCKED_RESERVE) for blocked dynamic output. When the share is full,
+    // the oldest charged writer is reset, or closed with ring_direct. A
     // positive budget whose share is too small for one charge stops the loop
     // with call "memory_budget"; a cgroup limit that small means no budget,
     // with a warning on stderr.

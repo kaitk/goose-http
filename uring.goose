@@ -199,8 +199,10 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     // reading again, since.
     var parked: u64[>..] = [];
     var parked_at = 0;
-    // The tags of connections whose charge didn't fit, to shed at the end of
-    // the pass.
+    // Files count toward read backpressure but don't occupy send buffers
+    // in the loop. Several can be in flight on one connection.
+    var file_bytes: i64[>..] = [];
+    var charges: Charge[>..] = [];
     var shedding: u64[>..] = [];
     var open = 0;
     // The generation of each connection, in its tag.
@@ -328,8 +330,8 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         }
         c.tag = 0;
         if c.held.len > 0 { spill.free_slice(c.held); }
-        // Past cfg.max_queued, it holds a charge (queue).
-        if c.queued >= cfg.max_queued { release_blocked(); }
+        if i < file_bytes.len { file_bytes[i] = 0; }
+        if blocked(c) { release_blocked(charges, i); }
         conns.free(i);
         open--;
         closed = true;
@@ -337,17 +339,22 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
 
     fn blocked(c: RingConn<S>&) -> bool { c.queued >= cfg.max_queued }
 
-    // Counts n more bytes queued on c, which the ring didn't send at once.
-    // Past cfg.max_queued, c is charged to the worker's budget, which it
-    // holds until sent brings it back under or it closes, and it's shed at
-    // the end of the pass when the charge doesn't fit.
-    fn queue(c: RingConn<S>&, n: i64) {
-        let under = c.queued < cfg.max_queued;
-        c.queued += n;
-        if under && c.queued >= cfg.max_queued && !charge_blocked() { shedding.push(c.tag); }
+    fn dynamic_bytes(c: RingConn<S>&, i: i64) -> i64 {
+        return c.queued - (if i < file_bytes.len { file_bytes[i] } else { 0 });
     }
 
-    // Resets and closes a connection whose charge didn't fit, unless it
+    fn queue(c: RingConn<S>&, n: i64) {
+        c.queued += n;
+        guard blocked(c) else { return; }
+        let i = (c.tag & 0xFFFFFFFF) as i64;
+        let bytes = dynamic_bytes(c, i);
+        if bytes >= cfg.max_queued && bytes - n < cfg.max_queued {
+            let victim = charge_blocked(charges, i);
+            if victim >= 0 { shedding.push(conns[victim].tag); }
+        }
+    }
+
+    // Resets and closes a selected connection, unless it
     // closed since: the reset frees its socket's queues at once, where a
     // close would keep them until the client took what they hold, or the
     // kernel gave up on it. A direct descriptor gets the ordinary close.
@@ -438,7 +445,10 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         let e = ring_send_file(r, c.fd, c.tag, s.file, s.file_off, s.file_left);
         s.file = -1;
         guard e >= 0 else { return Error { call: "send", code: -e } from spin; }
-        queue(c, s.file_left);
+        let i = (c.tag & 0xFFFFFFFF) as i64;
+        if i >= file_bytes.len { file_bytes.resize(i + 1, 0); }
+        file_bytes[i] += s.file_left;
+        c.queued += s.file_left;
         s.file_left = 0;
     }
 
@@ -771,11 +781,15 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     }
 
     // A send's completion. False when the connection is done.
-    fn sent(c: RingConn<S>&, res: i32) -> bool {
+    fn sent(c: RingConn<S>&, res: i32, file: bool) -> bool {
         guard res >= 0 else { return false; }   // EPIPE, ECONNRESET: the client left
-        let over = blocked(c);
+        let i = (c.tag & 0xFFFFFFFF) as i64;
+        if file { file_bytes[i] -= res as i64; }
+        else if blocked(c) {
+            let bytes = dynamic_bytes(c, i);
+            if bytes >= cfg.max_queued && bytes - res as i64 < cfg.max_queued { release_blocked(charges, i); }
+        }
         c.queued -= res as i64;
-        if over && !blocked(c) { release_blocked(); }
         progress = true;
         drain(c);
         if c.x.stream.framing == Framing.RawDrain && c.queued == 0 && c.state == OPEN && c.x.stream.open {
@@ -946,7 +960,7 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
                 }
                 let c .= conns[i];
                 progress = false;
-                let ok = if cq.send { sent(c, cq.res) } else { received(c, cq) };
+                let ok = if cq.send { sent(c, cq.res, cq.buf == -2) } else { received(c, cq) };
                 if ok { touch(c); } else { close_conn(i); }
             }
             if h3_serves(tls) { h3_tick(tls, cfg, fresh, common, now, H); }

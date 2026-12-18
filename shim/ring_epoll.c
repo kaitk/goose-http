@@ -562,7 +562,7 @@ static void rp_work(struct rp *u, rp_completions out, int32_t *n) {
                 }
                 int more = r > 0 && s->fleft > 0;
                 /* 0 is the file's end, short of what's left. */
-                rp_emit(u, out, n, s->tag, r > 0 ? (int32_t)r : r == 0 ? -RP_EIO : (int32_t)r, -1, more, 1);
+                rp_emit(u, out, n, s->tag, r > 0 ? (int32_t)r : r == 0 ? -RP_EIO : (int32_t)r, -2, more, 1);
                 if (more) continue;
                 f->sends = s->next;
                 if (!f->sends) f->last = NULL;

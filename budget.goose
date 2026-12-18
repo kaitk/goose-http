@@ -2,8 +2,8 @@
 // whose client doesn't take what it was sent holds the kernel's send and
 // receive buffers, which autotuning grows to megabytes, out of reach of any
 // count the loop keeps. So while it waits on its client, a connection is
-// charged a fixed reservation from its worker's share, and one whose charge
-// doesn't fit is shed. run works out the share once, before it spawns the
+// charged a fixed reservation from its worker's share. The oldest charge
+// gives way first. run works out the share once, before it spawns the
 // workers; each worker's charges are globals, which Goose gives each thread
 // its own copy of.
 namespace http;
@@ -30,6 +30,11 @@ extern fn budget_share_get() -> i64;
 // writers hold of it.
 var blocked_share: i64 = -1;
 var blocked_held: i64 = 0;
+
+// Circular FIFO indexed by connection slot. A slot leaves before reuse,
+// so even a writer that drains and blocks again goes to the back.
+struct Charge { prev: i64 = -1, next: i64 = -1 }
+var oldest: i64 = -1;
 
 // The bytes budget, Config.memory_budget, comes to, given limit, the
 // smallest cgroup memory.max on the process's path or -1 for none: -1 for
@@ -120,6 +125,7 @@ fn resident() -> i64 {
 // loops.
 fn budget_blocked(cfg: Config) -> Error {
     blocked_held = 0;
+    oldest = -1;
     var share = budget_share_get();
     if share == BUDGET_UNSET { share = resolve_budget(cfg, max(cfg.workers, 1)); }
     blocked_share = if share == BUDGET_INVALID { -1 } else { share };
@@ -127,17 +133,34 @@ fn budget_blocked(cfg: Config) -> Error {
     return Error { call: "", code: 0 };
 }
 
-// Charges a connection that starts waiting on its client, even past the
-// share, so that every blocked writer holds a charge until it drains or
-// closes. False when the charge didn't fit, and the connection is to be
-// shed.
-fn charge_blocked() -> bool {
-    guard blocked_share >= 0 else { return true; }
+// Returns the slot to shed, or -1. Transfer the reservation now even
+// where the loop defers the close until the end of the pass.
+fn charge_blocked(charges: Charge[>..]&, i: i64) -> i64 {
+    guard blocked_share >= 0 else { return -1; }
+    if i >= charges.len { charges.resize(i + 1, Charge { .. }); }
+    if charges[i].next >= 0 { return -1; }
+    if oldest < 0 {
+        oldest = i;
+        charges[i] = Charge { prev: i, next: i };
+    } else {
+        let last = charges[oldest].prev;
+        charges[i] = Charge { prev: last, next: oldest };
+        charges[last].next = i;
+        charges[oldest].prev = i;
+    }
     blocked_held += BLOCKED_RESERVE;
-    return blocked_held <= blocked_share;
+    if blocked_held <= blocked_share { return -1; }
+    let victim = oldest;
+    release_blocked(charges, victim);
+    return victim;
 }
 
-// Gives back a charge, once its connection drains or closes.
-fn release_blocked() {
-    if blocked_share >= 0 { blocked_held -= BLOCKED_RESERVE; }
+fn release_blocked(charges: Charge[>..]&, i: i64) {
+    guard i < charges.len && charges[i].next >= 0 else { return; }
+    let link = charges[i];
+    charges[link.prev].next = link.next;
+    charges[link.next].prev = link.prev;
+    if oldest == i { oldest = if link.next == i { -1 } else { link.next }; }
+    charges[i] = Charge { .. };
+    blocked_held -= BLOCKED_RESERVE;
 }
