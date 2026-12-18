@@ -1008,8 +1008,11 @@ cgroup's limit covers every process in the cgroup, and each process takes three 
 of it for itself, less its own resident memory. A connection is charged 3 MiB of its
 worker's share when queued dynamic output (including TLS ciphertext) reaches
 `Config.max_queued` on `serve`, or when `serve_epoll` watches for writability with
-buffered bytes left. Direct file sends leave the remaining bytes in the file and
-limit unsent socket data on Linux, so waiting on a file alone costs no charge.
+buffered bytes left. Only a file sent directly from the file costs no charge: the
+remaining bytes wait in the file, and on Linux `TCP_NOTSENT_LOWAT` limits unsent socket
+data. A file over TLS goes out as sealed dynamic bytes and is charged. With
+`Config.ring_direct`, the socket gets no low-water mark, so a file wait there can hold a
+full send buffer, uncharged.
 The charge returns when the writer falls below the threshold on `serve`, empties
 its buffer on `serve_epoll`, or closes. When the share is full, the worker resets
 the connection that has held its charge longest to free its socket buffers at once;

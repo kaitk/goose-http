@@ -2421,9 +2421,12 @@ Each worker keeps its own charges, so there's no shared ledger or atomic operati
   limit that small means no budget and a warning instead: an upgrade mustn't break a
   deployment that works in a small cgroup, while an explicit budget is a deliberate
   bound, so a wrong one should stop the server.
-- **Direct files (2026-12-18).** The remaining bytes stay in the file and Linux's
-  `TCP_NOTSENT_LOWAT` limits unsent data. Charging the full reservation for that
-  wait reset healthy downloads. File bytes still count toward read backpressure.
+- **Direct files (2026-12-18).** A file sent directly from the file isn't charged: the
+  remaining bytes stay in the file and Linux's `TCP_NOTSENT_LOWAT` limits unsent data.
+  Charging the full reservation for that wait reset healthy downloads. File bytes still
+  count toward read backpressure. A file over TLS goes out as sealed dynamic bytes and
+  is charged. A direct descriptor (`Config.ring_direct`) gets no low-water mark, so its
+  file wait can hold a full send buffer, uncharged.
 - **The shed (2026-12-18).** Stalled pipelines could hold every reservation and
   force a healthy newcomer out. Now the longest continuously charged writer is reset
   (`SO_LINGER` of 0), which frees its socket's queues at once. A plain close would keep
@@ -2431,6 +2434,9 @@ Each worker keeps its own charges, so there's no shared ledger or atomic operati
   sends nothing leaves no unread bytes to make the close a reset. Direct descriptors,
   which `setsockopt` can't reach, get the ordinary close. Under memory pressure a
   client that reads but pipelined behind a large response can be shed too.
+- **Oldest first (2026-12-18).** A writer stalled since an attack began has held its
+  charge longest, so it's the most stale; measurements favoured shedding it over the
+  newest. The cost: a long, healthy dynamic download can be reset under pressure.
 - **No field for it.** Each worker links charged slots in a FIFO outside the
   connections. Removing a slot on drain, close or eviction keeps a second wait
   from inheriting the first's place. The reservation transfers immediately.
