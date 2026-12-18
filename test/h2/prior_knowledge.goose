@@ -122,7 +122,8 @@ fn check(port: i32) {
 }
 
 fn main() {
-    let port = 20000 + (random_seed() % 20000) as i32;
+    // Below the ephemeral ports (32768 up), where another test's client blocks the bind.
+    let port = 20000 + (random_seed() % 9000) as i32;
     let w = [
         thread_spawn(on_ring, http::Config { address: "127.0.0.1", port: port, workers: 1, .. }),
         thread_spawn(on_epoll, http::Config { address: "127.0.0.1", port: port + 1, workers: 1, .. }),

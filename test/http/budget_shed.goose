@@ -128,7 +128,8 @@ fn blocked_writers(name: const u8[:], port: i32, what: const u8[:], request: con
 }
 
 fn run(name: const u8[:], epoll: bool) {
-    let port = 20000 + (random_seed() % 20000) as i32;
+    // Below the ephemeral ports (32768 up), where another test's client blocks the bind.
+    let port = 20000 + (random_seed() % 9000) as i32;
     let cfg = http::Config { address: "127.0.0.1", port: port, workers: 1, .. };
     let w = if epoll { thread_spawn(on_epoll, cfg) } else { thread_spawn(on_ring, cfg) };
     let size = size_of(port, FILE_GET);

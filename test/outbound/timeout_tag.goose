@@ -61,8 +61,9 @@ fn get(name: const u8[:], port: i32, path: const u8[:] = "/") {
 }
 
 fn main() {
-    // Ports of its own, as the runner runs tests in parallel.
-    let p = 20000 + (random_seed() % 20000) as i32;
+    // Ports of its own, as the runner runs tests in parallel, below the ephemeral
+    // ports (32768 up), where another test's client blocks the bind.
+    let p = 20000 + (random_seed() % 9000) as i32;
     let w = [
         thread_spawn(ring_worker, http::Config { address: "127.0.0.1", port: p, workers: 1, .. }),
         thread_spawn(ring_worker, http::Config { address: "127.0.0.1", port: p + 1, workers: 1, mail_slots: 16, max_waiting: 16, .. }),

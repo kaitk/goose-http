@@ -75,8 +75,9 @@ fn open_fds() -> i64 {
 }
 
 fn main() {
-    // A port of its own, as the runner runs each build of a test at once.
-    let port = 20000 + (random_seed() % 20000) as i32;
+    // A port of its own, as the runner runs each build of a test at once, below
+    // the ephemeral ports (32768 up), where another test's client blocks the bind.
+    let port = 20000 + (random_seed() % 9000) as i32;
     let linux = file_exists("/proc/version");
     assert(write_file(NAME, "12345"));
     // The first run opens what the process keeps from then on.
