@@ -1356,9 +1356,11 @@ take:;
         struct io_uring *ri = &u->rs[i].ring;
         if (i > 0 && !busy) io_uring_get_events(ri);
         /* An enter runs at most 20 of the kernel's deferred items (Linux
-           6.10's IO_LOCAL_TW_DEFAULT_MAX); the rest wait for the next. */
+           6.10's IO_LOCAL_TW_DEFAULT_MAX); the rest wait for the next. The
+           loop stops at nbufs completions so they're reaped before the
+           ring's receives use up its provided buffers. */
         for (unsigned had = 0, now = io_uring_cq_ready(ri);
-             now - had >= 20 && now < out.len - (uint32_t)n &&
+             now - had >= 20 && now < u->nbufs && now < out.len - (uint32_t)n &&
              (IO_URING_READ_ONCE(*ri->sq.kflags) & IORING_SQ_TASKRUN);
              now = io_uring_cq_ready(ri)) {
             had = now;

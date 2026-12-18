@@ -2069,6 +2069,24 @@ fell from 16 ms to 11 ms, and CPU a request from 21 to 18 µs.
 Saturated, at 30,000 connections, and on `/baseline11` and `/json/50` at 512, it changes
 nothing measurable.
 
+Since 2026-12-18 the enters also stop once the ring holds as many completions as it has
+provided buffers (`ring_buffers`, 64 by default), so a pass reaps before the ring's
+receives use up its buffers. Unbounded, a pass at many connections a worker ran the
+buffers dry: each receive that found none completed with `ENOBUFS` and waited to be
+posted again. Measured on Enkidu, goose-http's `build/server` with 4 workers on CPUs
+0-3 and the load on CPUs 4-15, 10 s runs:
+
+- echo-ws, gcannon `--ws -p 1`, 1,024 connections (256 a worker): unbounded, 1.00
+  `ENOBUFS` completion and 3.0 completions a message; bounded, 0.001 and 2.0, the same
+  as without the loop. The rate, 147,000 against 150,000 messages a second, was within
+  noise, the client probably the limit. On the board, echo-ws at 16,384 connections (256
+  a worker) fell from 4.146M to 3.81M with about 13% more CPU a message after this
+  entry's change, while 512 and 4,096 connections held steady.
+- `/delay/10`, wrk at 2,000 connections, 2 rounds of 8 s: 116,000 and 121,000 requests
+  a second unbounded, 127,000 and 127,000 without the loop, 126,000 and 126,000 bounded,
+  so the bound keeps what the loop gave.
+- A `ring_entries` of 4,096 changed nothing.
+
 Rejected: `IORING_SETUP_COOP_TASKRUN` instead of `DEFER_TASKRUN`, which reached
 318,000 to 336,000 but lets the kernel fill buffers between waits, which the receive
 accounting would then have to allow for; and entering again while the kernel says work
