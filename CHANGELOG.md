@@ -2,6 +2,30 @@
 
 What each tag adds. Each release names the Goose compiler it was built and tested with.
 
+## v0.8.8 (2026-12-18)
+
+gzip and deflate at level 1 again, and the io_uring loop's buffers kept from running dry
+at many connections a worker. Goose `v2026.6`, goose-hash `v0.0.6`, goose-tls
+`v0.0.10`, and goose-compress `v0.1.7`, as in v0.8.7.
+
+Changed:
+
+- `http::Compression`'s `level` for gzip and deflate is 1 again, as before v0.8.5.
+  HttpArena's board run of v0.8.6 showed json-comp 6 to 7 percent slower than at level
+  1, which the smaller bodies' credit leaves at about 1.6 percent lost. A program that
+  wants level 2 sets it
+  ([decision](docs/decisions.md#gzip-level-2-by-default)).
+
+Fixed:
+
+- On Linux 6.10 and later, the io_uring loop's extra enters for the kernel's deferred
+  work stop once the ring holds as many completions as it has provided buffers. Since
+  v0.7.0, at 256 connections a worker, a receive found the buffers used up about once a
+  message, failed with `ENOBUFS`, and waited to be posted again: echo-ws, 256
+  connections a worker, went from 3.0 completions a message to 2.0, as before v0.7.0.
+  The board's echo-ws at 16,384 connections had fallen 7 to 8 percent since v0.7.0
+  ([decision](docs/decisions.md#a-wait-runs-the-kernels-deferred-work-past-its-cap)).
+
 ## v0.8.7 (2026-12-18)
 
 Small receive buffers under a memory budget, and a low-water mark on WebSockets. Goose
