@@ -2285,6 +2285,18 @@ the mark bounds nothing on macOS, and the loop sets it there only to wait for th
 to drain. Windows has no such option, and `Config.ring_direct`'s descriptors, which
 `setsockopt` can't reach, keep the default.
 
+WebSockets (2026-12-18): `ws_switch` sets the same mark when a connection upgrades, on
+both loops, with one call per upgrade. A WebSocket client that doesn't read, such as
+ws-pong-flood's, otherwise leaves up to the autotuned send buffer, about 2.5 MB on
+loopback, in the kernel, uncounted. With the mark the rest waits in the loop's queued
+output, which the memory budget charges as for any blocked writer. Over TLS the mark
+applies to the TCP socket, so it limits unsent ciphertext; a direct descriptor keeps the
+default, as for files. HTTP/1.1 and h2 keep the default: the mark on every connection
+OOM-killed rapid-reset (below), and the upgrade is the first point where a connection
+is known to carry WebSocket. The 101 is under 16 KiB, so it goes out whole.
+Echoing frames larger than about 16 KiB plus the client's window takes more sends; the
+echo-ws rate is still to measure.
+
 HttpArena's slow-read asks each of 32,768 connections for a 300 KiB file and reads a
 byte a second. Loopback's 64 KiB MTU grows each socket's send buffer to about 2.5 MiB at
 the handshake, so the kernel took each file whole, and the box's `sock` reached 3.8 GiB,

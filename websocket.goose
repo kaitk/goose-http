@@ -126,6 +126,9 @@ fn ws_switch(out: Reply, key: const u8[:], protocol: const u8[:] = "") {
     if protocol.len > 0 { field(out, "Sec-WebSocket-Protocol", protocol); }
     out.buf.append("\r\n");
     switched(out);
+    // A client that doesn't read then holds 16 KiB unsent in the kernel
+    // rather than megabytes (docs/decisions.md).
+    net_file_lowat(out.fd);
 }
 
 // Sec-WebSocket-Accept's value for key: the base64 of the SHA-1 of the key

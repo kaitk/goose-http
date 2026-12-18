@@ -90,6 +90,9 @@ extern fn net_close(fd: i32) -> i32;
 // they hold first. A direct descriptor, which setsockopt can't reach, keeps
 // the ordinary close.
 extern fn net_reset(fd: i32) -> i32;
+// Sets socket s's TCP_NOTSENT_LOWAT, its threshold of unsent bytes, to
+// 16 KiB, for a file the loop sends it or a WebSocket; nothing on Windows.
+extern fn net_file_lowat(s: i32);
 // The peer of connected socket fd: writes its address into out[..16], an
 // IPv4 one as IPv4-mapped IPv6, and returns its port. EAFNOSUPPORT for a peer
 // with no IP address.
