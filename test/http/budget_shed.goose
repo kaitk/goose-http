@@ -116,6 +116,12 @@ fn blocked_writers(name: const u8[:], port: i32, what: const u8[:], request: con
     var c = ask(port, request, n);
     let got_c, rc = take(c, all);
     print(name, ", ", what, ": a third, once the second drained, gets ", whole(got_c, all));
+    // A charge the second kept after it drained would be the oldest, and the
+    // third's charge would have reset it.
+    let one = all / n;
+    assert(http::send_all(b, request, 1000).code == 0);
+    let again, ra = take(b, one);
+    print(name, ", ", what, ": the second, asked again, gets ", whole(again, one));
     http::hangup(a);
     http::hangup(b);
     http::hangup(c);

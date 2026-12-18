@@ -1,14 +1,18 @@
 serve, pipelined: the first blocked writer is reset
 serve, pipelined: the second gets every byte
 serve, pipelined: a third, once the second drained, gets every byte
+serve, pipelined: the second, asked again, gets every byte
 serve: the slow file reader gets every byte
 serve, one response: the first blocked writer is reset
 serve, one response: the second gets every byte
 serve, one response: a third, once the second drained, gets every byte
+serve, one response: the second, asked again, gets every byte
 serve_epoll, pipelined: the first blocked writer is reset
 serve_epoll, pipelined: the second gets every byte
 serve_epoll, pipelined: a third, once the second drained, gets every byte
+serve_epoll, pipelined: the second, asked again, gets every byte
 serve_epoll: the slow file reader gets every byte
 serve_epoll, one response: the first blocked writer is reset
 serve_epoll, one response: the second gets every byte
 serve_epoll, one response: a third, once the second drained, gets every byte
+serve_epoll, one response: the second, asked again, gets every byte
