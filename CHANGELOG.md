@@ -2,6 +2,33 @@
 
 What each tag adds. Each release names the Goose compiler it was built and tested with.
 
+## v0.8.6 (2026-12-18)
+
+A memory budget for connections whose clients don't read. Goose `v2026.6`, goose-hash
+`v0.0.6`, goose-tls `v0.0.10`, and goose-compress `v0.1.7`, as in v0.8.5.
+
+Added:
+
+- `Config.memory_budget`: what connections waiting on clients that don't take their
+  responses may hold, for the kernel's send and receive buffers that autotuning grows
+  to megabytes. 0, the default, is the smallest finite cgroup v2 `memory.max` on the
+  process's path, such as a container's limit, and no budget without one; a positive
+  value is that many bytes, or that limit if smaller; -1 is no budget. Each worker's
+  share is three quarters of it, less what the process holds at the start, over the
+  workers. A connection is charged 3 MiB while its queued dynamic output, TLS
+  ciphertext and so a file over TLS included, has reached `Config.max_queued` on
+  `serve`, or while `serve_epoll` waits to write buffered bytes. A file the loop sends
+  itself isn't charged: it waits in the file. When a share is full, the connection that
+  has held its charge longest is reset, which frees its socket's queues at once. A
+  positive budget too small for one charge stops the loop at its start; a cgroup
+  limit that small means no budget, with a line on stderr. With `Config.ring_direct`,
+  the shed is an ordinary close, and a file's wait, which gets no low-water mark, can
+  hold a whole send buffer uncharged. HttpArena's resilience suite, Plod's entry in a
+  4 GiB box at 32,768 connections: all 43 attacks survive, where 14 were OOM-killed on
+  the board's last run, with the rate unchanged on `/baseline11`, `/echo`, and a
+  300 KiB file
+  ([decision](docs/decisions.md#blocked-writers-are-charged-to-a-per-worker-memory-budget)).
+
 ## v0.8.5 (2026-12-18)
 
 No `Server` field by default, h2 passes by worker count, gzip at level 2, a 16 KiB read
