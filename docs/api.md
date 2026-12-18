@@ -998,14 +998,15 @@ host's hardware threads, so set `Config.workers` to the quota.
 
 `Config.memory_budget` bounds what clients that don't take their responses hold: each
 such connection keeps the kernel's send and receive buffers, which autotuning grows to
-megabytes. 0, the default, is the smallest finite cgroup v2 `memory.max` on the
-process's cgroup path, such as a container's limit, and no budget where there's none.
-A positive value is that many bytes, or the cgroup's limit if smaller, and -1 is no
-budget. `http::run` works out each worker's share once, before it spawns them: three
-quarters of the budget, less what the process holds then, over `http::worker_count(cfg)`.
-A loop a program starts itself works out its own, over `Config.workers` or 1. The
-cgroup's limit covers every process in the cgroup, and each process takes three quarters
-of it for itself, less its own resident memory. A connection is charged 3 MiB of its
+megabytes unless the budget caps the receive buffer (below). 0, the default, is the
+smallest finite cgroup v2 `memory.max` on the process's cgroup path, such as a
+container's limit, and no budget where there's none. A positive value is that many
+bytes, or the cgroup's limit if smaller, and -1 is no budget. `http::run` works out each
+worker's share once, before it spawns them: three quarters of the budget, less what the
+process holds then, over `http::worker_count(cfg)`. A loop a program starts itself works
+out its own, over `Config.workers` or 1. The cgroup's limit covers every process in the
+cgroup, and each process takes three quarters of it for itself, less its own resident
+memory. A connection is charged 3 MiB of its
 worker's share when queued dynamic output (including TLS ciphertext) reaches
 `Config.max_queued` on `serve`, or when `serve_epoll` watches for writability with
 buffered bytes left. Only a file sent directly from the file costs no charge: the
@@ -1022,7 +1023,8 @@ too small for one charge stops the loop at its start with call `memory_budget` a
 Under a budget, on Linux, each TCP listener's `SO_RCVBUF` is 32 KiB, so every connection
 holds a receive buffer of 64 KiB as the kernel counts it, with no autotuning. That
 bounds the clients the loop hasn't read yet, but limits one upload over a long path:
-about 0.5 to 0.8 MB/s at 80 ms. Set -1 for autotuned receive buffers
+about 0.4 to 0.8 MB/s at 80 ms, an estimate from window over RTT. Set -1 for
+autotuned receive buffers
 ([decision](decisions.md#blocked-writers-are-charged-to-a-per-worker-memory-budget)).
 
 `http::run(cfg, worker)` spawns `http::worker_count(cfg)` workers, each a `thread_fn`

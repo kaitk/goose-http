@@ -32,7 +32,8 @@ goes and bound it in goose-http, on both loops.
   Rounds spread ±10% (one at 50,400), so this shows no loss larger than the noise.
   On a quiet machine, `v0.8.6` against `v0.8.5`, within the spread (2026-12-18, below).
 - [x] slow-read and pipelining-flood: bound what a client that doesn't read holds,
-  without capping socket buffers (below), with decisions.
+  without capping send buffers (below), with decisions. The receive buffer is capped
+  under a budget since 2026-12-18.
 - [ ] All 43 attacks at 32,768 connections in a 4 GiB box with `tcp_mem` raised, no
   attack above about 3 GiB. With the budget, all 43 survive, and six peak at 3.0 to
   3.9 GiB (2026-12-18, below). With the WebSocket low-water mark and a 32 KiB listener

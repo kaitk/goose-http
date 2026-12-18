@@ -2281,12 +2281,13 @@ Decided 2026-12-17; task 081. Before the loop sends a file itself (`Stream.direc
 the mark on the send path, a send then gives the kernel what the client's receive window
 lets out and about 16 KiB more, where before it took up to the socket's whole send
 buffer; the rest of the file waits in the file until the client reads. Autotuning still
-sizes both buffers, and a client that reads gets its bytes as fast as before. The mark
-stays set for the rest of a keep-alive connection. macOS checks it only for writability:
-a `sendfile` there took 98 to 229 KB past what a peer that didn't read had queued, so
-the mark bounds nothing on macOS, and the loop sets it there only to wait for the socket
-to drain. Windows has no such option, and `Config.ring_direct`'s descriptors, which
-`setsockopt` can't reach, keep the default.
+sizes the send buffer, and the receive buffer unless a memory budget caps it (below),
+and a client that reads gets its bytes as fast as before. The mark stays set for the
+rest of a keep-alive connection. macOS checks it only for writability: a `sendfile`
+there took 98 to 229 KB past what a peer that didn't read had queued, so the mark bounds
+nothing on macOS, and the loop sets it there only to wait for the socket to drain.
+Windows has no such option, and `Config.ring_direct`'s descriptors, which `setsockopt`
+can't reach, keep the default.
 
 WebSockets (2026-12-18): `ws_switch` sets the same mark when a connection upgrades, on
 both loops, with one call per upgrade. A WebSocket client that doesn't read, such as
@@ -2296,9 +2297,9 @@ output, which the memory budget charges as for any blocked writer. Over TLS the 
 applies to the TCP socket, so it limits unsent ciphertext; a direct descriptor keeps the
 default, as for files. HTTP/1.1 and h2 keep the default: the mark on every connection
 OOM-killed rapid-reset (below), and the upgrade is the first point where a connection
-is known to carry WebSocket. The 101 is under 16 KiB, so it goes out whole.
-Echoing frames larger than about 16 KiB plus the client's window takes more sends; the
-echo-ws rate is still to measure.
+is known to carry WebSocket. The mark is a threshold the send path checks, not an
+exact bound, and it applies after the 101 is queued. Echoing frames larger than about
+16 KiB plus the client's window takes more sends; the echo-ws rate is still to measure.
 
 HttpArena's slow-read asks each of 32,768 connections for a 300 KiB file and reads a
 byte a second. Loopback's 64 KiB MTU grows each socket's send buffer to about 2.5 MiB at
@@ -2423,11 +2424,12 @@ compare where the ring queued a send. The reservation is 3 MiB, about what one s
 connection held when few shared the CPU: 1 MiB was no better, and the peaks and p99
 favoured 3 MiB (task 081).
 
-Why: such a connection holds the kernel's send and receive buffers, which autotuning
-grows to megabytes, outside anything the loop counts. Under HttpArena's
-pipelining-flood that memory grew about 650 MiB/s, too fast for a poll of the cgroup's
-`memory.current` to answer; a charge taken as a connection blocks answers at once.
-Each worker keeps its own charges, so there's no shared ledger or atomic operation.
+Why: such a connection holds the kernel's send and receive buffers outside anything
+the loop counts, and autotuning grows the send buffer, and the receive buffer unless
+capped (below), to megabytes. Under HttpArena's pipelining-flood that memory grew
+about 650 MiB/s, too fast for a poll of the cgroup's `memory.current` to answer; a
+charge taken as a connection blocks answers at once. Each worker keeps its own charges,
+so there's no shared ledger or atomic operation.
 
 - **The budget.** 0, the default, is the smallest finite cgroup v2 `memory.max` on the
   process's path; a positive value is that many bytes, or that limit if smaller; -1 is
@@ -2467,11 +2469,11 @@ Each worker keeps its own charges, so there's no shared ledger or atomic operati
   box. HttpArena's suite at 32,768 connections, peak MiB without and with the cap, on
   Enkidu: json-nesting-bomb 3,690 and 1,645; ws-pong-flood alone 3,122 and 1,183;
   pipelining-flood 2,831 and 1,936; large-upload 2,771 and 1,172. `/echo` with 20 KB
-  bodies kept its rate; a 1 MB `/echo` upload over loopback was 15% slower. The cost:
-  one upload over an 80 ms path tops out at about 0.5 to 0.8 MB/s in a memory-limited
-  container. With no budget (-1, no cgroup limit, or a limit too small to budget) the
-  buffers autotune as before, so benchmarks without a limit are unchanged. HTTP/3's
-  UDP sockets keep their own sizes.
+  bodies kept its rate; a 1 MB `/echo` upload over loopback was 15% slower. The cost,
+  estimated as window over RTT and not measured: one upload over an 80 ms path tops out
+  at about 0.4 to 0.8 MB/s in a memory-limited container. With no budget (-1, no
+  cgroup limit, or a limit too small to budget) the buffers autotune as before, so
+  benchmarks without a limit are unchanged. HTTP/3's UDP sockets keep their own sizes.
 
 ## Not yet decided
 
