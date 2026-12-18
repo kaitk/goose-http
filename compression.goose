@@ -33,10 +33,10 @@ struct Compression {
     // trailer would outweigh what it saves (docs/decisions.md, "Bodies from
     // 256 bytes are compressed").
     min_size: i64 = 256,
-    // gzip's and deflate's level, 1 to 9, and zstd's, 1 to 22. gzip's level
-    // 2 is goose-compress's level for small responses (docs/decisions.md,
-    // "gzip level 2 by default"); zstd's level 1 is the fastest.
-    level: i64 = 2,
+    // gzip's and deflate's level, 1 to 9, and zstd's, 1 to 22. Level 1 is
+    // nginx's default, and the fastest of each (docs/decisions.md, "gzip
+    // level 2 by default", for why not 2).
+    level: i64 = 1,
     zstd_level: i64 = 1,
     // Whether zstd is offered; gzip and deflate always are.
     zstd: bool = true,

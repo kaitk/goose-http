@@ -23,7 +23,7 @@ struct Item {
 
 var items: Item[>..];
 // The gzip and deflate level, Compression's default, or COMPRESS_LEVEL's.
-var level: i64 = 2;
+var level: i64 = 1;
 
 // The string at r's cursor, which a field of capacity cap takes, or "" with
 // ok cleared for a longer one.

@@ -1056,6 +1056,14 @@ level 1.
 
 ### gzip level 2 by default
 
+Reverted 2026-12-18: `http::Compression`'s `level` is 1 again for gzip and deflate.
+HttpArena's board run of PR 2044 on 2026-12-18 (Plod v0.5.30, goose-http v0.8.6) showed
+no gain on json-comp. At 4,096 connections the rate was 1,088,000 requests a second,
+against 1,170,000 at level 1 on 2026-12-17 (v0.8.1), 7.0 percent fewer, with CPU per
+request up from 55.1 to 59.2 µs; at 16,384, 1.063 million against 1.131 million, 6.0
+percent fewer. The score's credit for smaller bodies, (1,487/1,445)², about 1.059,
+leaves a net of about -1.6 percent, as the 8-worker run below predicted (0.986).
+
 Decided 2026-12-17. `http::Compression`'s `level` is 2, where it was 1, for gzip and
 deflate; zstd stays at 1. goose-compress tunes its levels 1 and 2 for responses of a few
 KB: level 2 searches the hash chains lazily for up to 4 candidates, where level 1
@@ -1096,7 +1104,7 @@ of a request there. If HttpArena's run shows no gain on json-comp, this is rever
 The trade-off is on large bodies, where level 2 is the slower: on Silesia's files,
 goose-compress measured level 1 at 121 to 617 MB/s on the Ryzen and level 2 at 79 to
 319 MB/s on an M1 Pro, not side by side. Level 3 and above lost on json-comp in task
-022's measurement. A program that wants level 1 sets it in its `Compression`.
+022's measurement. A program that wants level 2 sets it in its `Compression`.
 
 ### No Server field by default
 
