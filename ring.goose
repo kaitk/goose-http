@@ -13,7 +13,7 @@ namespace http;
 // it was given, or its error: the shim queues a short send's rest itself. A
 // send waiting behind another on its fd may take in the ones after it, and
 // then res counts their bytes too. A file's send (ring_send_file) completes
-// once per piece that went out, with more set until its last.
+// once per piece that went out, with buf = -2 and more set until its last.
 struct Completion { tag: u64, res: i32, buf: i32, more: bool, send: bool }
 
 // The errno values of completions, beyond sys.goose's. shim/uring.c asserts

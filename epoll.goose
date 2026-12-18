@@ -28,7 +28,7 @@ fn epoll_listener_tag(k: i64) -> u64 {
 struct EpollConn<S> {
     fd: i32,            // -1 while the slot is free
     state: u8,
-    watch_out: bool,    // OUT is registered: set while out holds bytes
+    watch_out: bool,    // OUT is registered for buffered bytes or a file
     ready: bool,        // another turn is owed for reads or an upgraded drain credit
     listed: bool,       // in turns
     empty: bool = false, // a recv found the socket empty, and no edge came since
@@ -115,6 +115,7 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         h3_at.push(h3);
     }
     let budgeted = budget_blocked(cfg);
+    var charges: Charge[>..] = [];
     guard budgeted.code == 0 else { return budgeted; }
     fn close_listeners() {
         for fd in lfds { if fd >= 0 { net_close(fd); } }
@@ -308,7 +309,7 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         }
         if c.held.len > 0 { spill.free_slice(c.held); }
         if c.out.len > 0 { spill.free_slice(c.out); }
-        if c.watch_out { release_blocked(); }
+        if c.watch_out { release_blocked(charges, i); }
         conns.free(i);
         open--;
     }
@@ -387,22 +388,25 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     fn watch(i: i64) -> bool {
         let c .= conns[i];
         let want = c.out.len > 0 || c.x.stream.file >= 0;
-        if want == c.watch_out { return true; }
-        let out: u32 = if want { EPOLLOUT } else { 0 };
-        let r = net_epoll_ctl(ep, EPOLL_CTL_MOD, c.fd, EPOLLIN | out | EPOLLRDHUP | EPOLLET, i as u64);
-        if r < 0 {
-            report(Error { call: "epoll_ctl", code: -r });
-            return false;
+        if !want && !c.watch_out { return true; }
+        if want != c.watch_out {
+            let out: u32 = if want { EPOLLOUT } else { 0 };
+            let r = net_epoll_ctl(ep, EPOLL_CTL_MOD, c.fd, EPOLLIN | out | EPOLLRDHUP | EPOLLET, i as u64);
+            if r < 0 {
+                report(Error { call: "epoll_ctl", code: -r });
+                return false;
+            }
+            c.watch_out = want;
         }
-        // While OUT is registered, the connection is charged to the worker's
-        // budget (budget.goose), which close_conn gives back. One whose
-        // charge doesn't fit is shed: reset, which frees its socket's queues
-        // at once.
-        if !want { release_blocked(); }
-        c.watch_out = want;
-        guard !want || charge_blocked() else {
-            net_reset(c.fd);
-            return false;
+        // OUT can stay armed as a buffered write gives way to a file or
+        // the next response queues behind it.
+        if c.out.len == 0 { release_blocked(charges, i); }
+        else {
+            let victim = charge_blocked(charges, i);
+            if victim >= 0 {
+                net_reset(conns[victim].fd);
+                close_conn(victim);
+            }
         }
         return true;
     }

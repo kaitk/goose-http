@@ -789,7 +789,7 @@ static int ur_finish_send(struct ur *u, struct ur_send *s, int32_t res, ur_compl
             s->fleft -= res;
         }
         int more = res > 0 && s->fleft > 0 && !k->closed;
-        ur_fill(c, s->tag, k->closed ? -UR_ECANCELED : res, -1, more, 1);
+        ur_fill(c, s->tag, k->closed ? -UR_ECANCELED : res, -2, more, 1);
         if (more) {
             ur_post_piece(u, s);
             ur_unref(k);

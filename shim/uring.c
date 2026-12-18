@@ -883,7 +883,7 @@ static int ur_file_step(struct ur *u, struct ur_send *s, int32_t res, ur_complet
     }
     c->tag = s->tag;
     c->res = err ? err : res;
-    c->buf = -1;
+    c->buf = -2;
     c->more = (uint8_t)more;
     c->send = 1;
     if (more) return 1;
