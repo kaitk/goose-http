@@ -25,17 +25,19 @@ goes and bound it in goose-http, on both loops.
   and passed alone after `hostile`, 2 of 2. `test/run_tests.py`: 73 of 93 passed, and
   the 20 that build goose-tls found no OpenSSL there. A clean run remains.
 - [ ] macOS: `scripts/test.sh`.
-- [ ] No loss of rate on the REST tiers and Plod's entry: the change adds a compare per
+- [x] No loss of rate on the REST tiers and Plod's entry: the change adds a compare per
   receive. In WSL2 on Tiamat, Plod `v0.5.27`'s entry on CPUs 0-1, wrk on CPUs 2-15 with
   512 connections, 8 alternating rounds of 10 s, medians: `/baseline11` 91,500 req/s
   on `v0.8.3`, 89,700 with the change; `/echo` with 20 KB bodies 46,600 and 46,000.
   Rounds spread ±10% (one at 50,400), so this shows no loss larger than the noise.
-  A run on a quiet machine remains.
+  On a quiet machine, `v0.8.6` against `v0.8.5`, within the spread (2026-12-18, below).
 - [x] slow-read and pipelining-flood: bound what a client that doesn't read holds,
   without capping socket buffers (below), with decisions.
 - [ ] All 43 attacks at 32,768 connections in a 4 GiB box with `tcp_mem` raised, no
-  attack above about 3 GiB. The second change's reset as pushed, which spares bodies,
-  is still to measure (below).
+  attack above about 3 GiB. With the budget, all 43 survive, and six peak at 3.0 to
+  3.9 GiB (2026-12-18, below).
+- [x] No OOM kill in the whole suite at 32,768 connections in a 4 GiB box (2026-12-18,
+  below).
 - [x] `scripts/test.sh` on Linux (an arm64 container on macOS, io_uring) and macOS
   with the second change (2026-12-17).
 - [ ] Windows: `scripts/test-http.sh` and `test/run_tests.py` with the second change,
@@ -451,3 +453,39 @@ in 3.
   - `serve_epoll` under any attack;
   - the other attacks at small sizes;
   - the full suite.
+
+## The budget, the whole suite (2026-12-18)
+
+goose-http `v0.8.6`, `v0.8.5` with the budget for blocked writers at 3 MiB a charge,
+oldest shed first, file waits uncharged: **all 43 attacks survived, none OOM-killed**,
+where the board's last run had 29 of 43. On Tiamat, WSL2 kernel 6.18.58.1, Docker
+Desktop 29.8.2: HttpArena `f0225aa`'s `scripts/resilience.sh plod`, the 4 GiB box on 2
+CPUs, the attack client on CPUs 2-15, `tcp_mem` at 1.5, 2.0, and 2.5 M pages, and
+`tcp_rmem`'s maximum at 6 MiB. Peak MiB, one run each:
+
+| Attack | Peak | Attack | Peak | Attack | Peak |
+|---|---:|---|---:|---|---:|
+| abort-storm | 48 | header-count-flood | 2,906 | redos-headers | 450 |
+| chunk-extension-flood | 727 | hpack-bomb | 2,689 | settings-flood | 109 |
+| chunk-size-overflow | 205 | huge-chunk | 226 | slow-body | 219 |
+| content-length-prealloc | 212 | json-bignum | 3,479 | slow-headers | 235 |
+| continuation-flood | 2,665 | json-nesting-bomb | 3,790 | slow-read | 2,018 |
+| cookie-flood | 400 | keepalive-hoard | 174 | tiny-chunk-flood | 1,772 |
+| decomp-codec-bypass | 3,004 | large-upload | 2,853 | tls-handshake-flood | 250 |
+| decompression-bomb | 2,830 | madeyoureset | 52 | trailer-flood | 223 |
+| dheat | 8 | multipart-flood | 2,362 | window-stall | 1,306 |
+| duplicate-header-merge | 3,494 | percent-decode-quadratic | 400 | ws-deflate-bomb | 2,335 |
+| empty-frame-flood | 117 | ping-flood | 110 | ws-fragment-bomb | 2,934 |
+| expect-100-continue | 190 | pipelining-flood | 2,881 | ws-giant-frame | 231 |
+| fd-exhaustion | 32 | qvalue-cpu-bomb | 528 | ws-pong-flood | 145 |
+| hashdos | 3,014 | range-bomb | 421 | | |
+| header-bomb | 2,328 | rapid-reset | 3,910 | | |
+
+Six attacks peak above 3 GiB. rapid-reset at 3,910 MiB and json-nesting-bomb at 3,790
+are close to the limit.
+
+Rate, wrk `-t8 -c256`, 6 alternating rounds, medians in req/s, `v0.8.5` against
+`v0.8.6`: `/baseline11` 211,976 and 211,533, `/echo` with 20 KB bodies 92,040 and
+91,759, and a 300 KiB static file 17,368 and 17,293, each within its rounds' spread.
+
+Released in `v0.8.6` (2026-12-18).

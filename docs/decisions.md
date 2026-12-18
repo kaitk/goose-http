@@ -2404,8 +2404,9 @@ waits, and the charge returns when it drains or closes. On `serve` the charge fo
 queued dynamic output, including TLS ciphertext, reaching `Config.max_queued`.
 On `serve_epoll` it follows `OUT` with buffered bytes left. Both are
 transitions the loops already have, so an ordinary request pays nothing more than a
-compare where the ring queued a send. The reservation is 3 MiB to start, about what one
-such connection held when few shared the CPU, and is to be set by measurement.
+compare where the ring queued a send. The reservation is 3 MiB, about what one such
+connection held when few shared the CPU: 1 MiB was no better, and the peaks and p99
+favoured 3 MiB (task 081).
 
 Why: such a connection holds the kernel's send and receive buffers, which autotuning
 grows to megabytes, outside anything the loop counts. Under HttpArena's
