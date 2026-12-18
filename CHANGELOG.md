@@ -2,6 +2,58 @@
 
 What each tag adds. Each release names the Goose compiler it was built and tested with.
 
+## v0.8.5 (2026-12-18)
+
+No `Server` field by default, h2 passes by worker count, gzip at level 2, a 16 KiB read
+buffer, and a file held back from a client that doesn't read. Goose `v2026.6`,
+goose-hash `v0.0.6`, goose-tls `v0.0.10`, and goose-compress `v0.1.7`, as in v0.8.4.
+
+Breaking:
+
+- Responses carry no `Server` field unless the program names one: `Config.server` is
+  empty by default, where it was `goose`. RFC 9110 makes the field optional, and it
+  cost every HTTP/1.1 response 15 bytes. To migrate, a program whose clients require
+  the field, as TechEmpower's verifier does, names it:
+  `http::Config { server: "goose", .. }`
+  ([decision](docs/decisions.md#no-server-field-by-default)).
+
+Changed:
+
+- `Config.h2_pass` 0, the default, is 2 MiB over the workers, from 64 KiB to 1 MiB in
+  whole 64 KiB pieces: 1 MiB up to 2 workers, 256 KiB at 8, and 64 KiB from 32. Each
+  pass of a burst but the last goes with `MSG_MORE`, and inside `ur_send` at any size,
+  so the ring copies only what the socket doesn't take. Plod's HttpArena entry,
+  static-h2 at 8 and 16 workers: a quarter to a half fewer fills from DRAM and 2% more
+  requests a second, with CPU a request within the runs' spread; unchanged at 1 and 2
+  workers ([decision](docs/decisions.md#an-h2-burst-is-sealed-in-pieces-and-sent-whole)).
+- `http::Compression`'s `level` for gzip and deflate is 2, where it was 1; zstd's stays
+  1. HttpArena's three json-comp bodies are 3 percent smaller, for 13 percent more time
+  a compression call. A program that wants level 1 sets it
+  ([decision](docs/decisions.md#gzip-level-2-by-default)).
+- A worker's read buffer is 16 KiB, or `Config.max_head` if that's larger, where it was
+  `max_head`, which stays 8 KiB and still bounds a head. A request of 8 to 16 KB, such
+  as a 10 KB upload, reaches the handler whole in `body` rather than in pieces. On
+  HttpArena's 8gbit request, Plod's entry at 8 workers: 67.0 to 64.5 µs of CPU a
+  request, for 8 KiB more a worker
+  ([decision](docs/decisions.md#a-workers-read-buffer-holds-16-kib-apart-from-max_head)).
+- Before the loop sends a file itself, it sets the socket's `TCP_NOTSENT_LOWAT` to
+  16 KiB. On Linux the kernel then takes about that much past what the client's window
+  lets out, and the rest of the file waits in the file for a client that doesn't read,
+  which `Config.write_ms` closes. Before, the kernel took each file whole, into a send
+  buffer that loopback grows to about 2.5 MiB, and the connection counted as idle. On
+  io_uring, a file's splice into a full socket waits on a poll of it, rather than hold
+  one of io_uring's worker threads. HttpArena's slow-read, Plod's entry in a 4 GiB box:
+  OOM-killed with v0.8.4, survived at about 2,000 MiB. macOS checks the mark only for
+  writability, so it bounds nothing there, and Windows has no such option
+  ([decision](docs/decisions.md#a-file-the-loop-sends-waits-in-the-file-while-its-client-doesnt-read)).
+
+Fixed:
+
+- On io_uring, an inline send that the socket refuses, as when the client has reset,
+  completes with its error, where the whole pass was copied into a send record for
+  io_uring to fail again. With the smaller h2 passes, at 8 workers and 1,024
+  connections, the peak was 76 to 108 MiB, and is 48 to 49 MiB.
+
 ## v0.8.4 (2026-12-17)
 
 A refused connection's linger is bounded. Goose `v2026.6`, goose-hash `v0.0.6`,
