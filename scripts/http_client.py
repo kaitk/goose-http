@@ -172,8 +172,13 @@ class Conn:
                 # select doesn't see bytes that TLS has decrypted already.
                 if reading and hold <= 0 and TLS and self.sock.pending():
                     return self.sock.recv(65536)
-                r, w, _ = select.select([self.sock] if reading and hold <= 0 else [],
-                                        [self.sock] if self.out else [], [], wait)
+                rl = [self.sock] if reading and hold <= 0 else []
+                wl = [self.sock] if self.out else []
+                # Windows' select refuses three empty lists.
+                if not rl and not wl:
+                    time.sleep(wait)
+                    continue
+                r, w, _ = select.select(rl, wl, [], wait)
                 try:
                     if w:
                         self.out = self.out[self.sock.send(self.out[:16384]):]
