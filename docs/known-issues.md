@@ -371,6 +371,14 @@ suite's last stage fails with "h3 isn't listening after 10 s". Run
   [development](development.md#windows) says.
 - `net_udp_open` fails on Windows, so `test/h3/send_stall.goose` is left out there
   (2026-12-10).
+- A file's modification time moves on the system clock's tick: 15.6 ms by default, but
+  0.5 ms on a machine where a program has raised the timer resolution. Two writes
+  within a tick leave the same time, so a test that rewrites a file in place at the same
+  size waits a tick first; on a fine tick, a test that forgets passes locally and fails
+  on the GitHub runner (`test/http/file_watch`, 2026-12-18).
+- On a loaded GitHub Windows runner, the first TLS handshake of a process took over
+  300 ms before its ClientHello was sent, and once more than a second
+  (`test/client/deadline`, 2026-12-18). A test that times a handshake makes one first.
 - h2spec v2.6.0 has a Windows release, `h2spec_windows_amd64.zip` (SHA-256
   `57b608578bd9c8c3b6b821c2ab64925a6caee16185b356fff611a7a86fe8e697`), but
   `scripts/test-h2spec.sh` fetches only the Linux and macOS ones, and the benchmark

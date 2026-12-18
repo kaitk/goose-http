@@ -108,7 +108,12 @@ fn main() {
     var patient = http::session(5000);
     patient.deadline = http::deadline(300);
     timed(patient, str(base, "/silent"), 250, 1000);
-    // The handshake waits for a server that never speaks TLS.
+    // The handshake waits for a server that never speaks TLS. A process's
+    // first ClientHello sets OpenSSL up, which on a loaded Windows runner took
+    // longer than the deadline: one made here keeps that out of the time.
+    let warm = tls::connect(patient.ctx, "127.0.0.1");
+    tls::handshake(warm);
+    tls::free(warm);
     patient.deadline = http::deadline(300);
     timed(patient, str("https://127.0.0.1:", port, "/"), 250, 1000);
 

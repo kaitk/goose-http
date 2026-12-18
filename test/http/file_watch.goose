@@ -66,6 +66,8 @@ fn main() {
     assert(rename_file("test_watch.new", a));
     get("a as br", a, "Accept-Encoding: br\r\n");
     get("a as br, again", a, "Accept-Encoding: br\r\n");
+    // The same length in place again, so the same tick.
+    if !file_exists("/proc/version") { sleep_ms(50); }
     assert(write_file(br, "b2"));
     get("a as br, the br edited", a, "Accept-Encoding: br\r\n");
     assert(delete_file(br));
