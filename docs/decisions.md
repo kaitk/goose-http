@@ -700,7 +700,8 @@ limit, and which ends when the system resolver's own timeouts do. A lookup costs
 thread's start, small beside a lookup, and only the blocking call makes one. Rejected
 for that: glibc's `getaddrinfo_a`, which Linux alone has. Rejected for now: a resolver for the loop, on a lane or with a DNS client of its
 own, which waits until a handler needs a name; and Happy Eyeballs, racing IPv6 against
-IPv4, for a call a lane makes once per connection.
+IPv4, for a call a lane makes once per connection. A handler on the loop now gets a name's
+addresses from a lane with `http::resolve` (2026-12-19, below).
 
 **`http::resolve`, and a bound on lookup threads (2026-12-19).** A proxy looks its
 upstreams' names up on a lane and connects on the worker's loop, so `http::resolve(host,

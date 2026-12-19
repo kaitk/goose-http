@@ -130,8 +130,8 @@ extern fn net_connect(addr: const u8[:], port: i32, flags: i32) -> i32;
 // name with none, -EAGAIN for a lookup that failed for now, or -EINVAL. It
 // blocks, so only a thread that may block calls it: for as long as the
 // lookup takes with ms -1, or else up to ms milliseconds, then -ETIMEDOUT,
-// while the lookup ends on a thread of its own. -EAGAIN at once while
-// threads such threads, process-wide, are still running.
+// while the lookup ends on a thread of its own. -EAGAIN at once while that
+// many such threads, process-wide, are still running.
 extern fn net_resolve(host: const u8[:], out: u8[:], ms: i32, threads: i32) -> i32;
 extern fn net_connected(fd: i32) -> i32;
 // Waits up to ms (-1: no limit) for fd to be ready for events, EPOLLIN and

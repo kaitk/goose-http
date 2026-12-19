@@ -760,8 +760,10 @@ http::wait_socket(out, st.s, http::READABLE, 1000);
   the handler, until `s` is ready for `http::READABLE`, `http::WRITABLE`, or both, or
   for at most `ms`. The handler is then called with `WAKE`, whose `ev.tag` is
   `http::SOCKET_READY`, or with `TIMEOUT`. A message to the exchange's address ends the
-  wait too, as after `later`. Its `http::Error` is 0, or `ENOSYS` on IOCP, where the
-  exchange doesn't wait and the handler answers. A socket has one wait at a time: on
+  wait too, as after `later`. Its `http::Error` is 0, or the error of watching the
+  socket, such as `ENOSYS` on IOCP, where the exchange doesn't wait and the handler
+  answers. Without waiting turned on, `TIMEOUT` comes at once and nothing watches the
+  socket. A socket has one wait at a time: on
   epoll, kqueue, and the emulated ring, a second `wait_socket` on it replaces the
   first's events and exchange.
 - A wait that ends another way, by `TIMEOUT`, by mail, or at `CLOSED`, leaves the
