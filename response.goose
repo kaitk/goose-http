@@ -58,10 +58,13 @@ struct ResponseReader {
     length: i64 = -1,
     // At RESPONSE_END: whether the connection may carry another request.
     keep_alive: bool = false,
+    // The body's bytes as sent so far, chunk framing and trailers included.
+    wire: i64 = 0,
     // At RESPONSE_ERROR: what was wrong.
     error:     const u8[:] = "",
     stage:     i32         = STAGE_HEAD,
     chunked:   bool        = false,
+    close:     bool        = false,
     body:      BodyReader  = BodyReader.None,
     interim:   i64         = 0,
     count:     i64         = 0,
@@ -72,7 +75,8 @@ struct ResponseReader {
 }
 
 // The value of the head's field name, compared ignoring ASCII case, and
-// whether it has it; the first, if it repeats. Valid until the next head.
+// whether it has it; the first, if it repeats. An interim head's fields last
+// until the next read_part, the final head's as long as the reader.
 fn header(r: const ResponseReader&, name: const u8[:]) -> const u8[:], bool {
     return field_in(head_fields(r), name);
 }
@@ -118,7 +122,11 @@ fn read_part(r: ResponseReader&, input: const u8[:]) -> ResponsePart {
         r.stage = STAGE_HEAD;
     }
     if r.stage == STAGE_HEAD { return read_head(r, input); }
-    if r.stage == STAGE_BODY { return read_body_part(r, input); }
+    if r.stage == STAGE_BODY {
+        let p = read_body_part(r, input);
+        r.wire += p.used;
+        return p;
+    }
     if r.stage == STAGE_DONE { return ResponsePart { kind: RESPONSE_END, .. }; }
     return ResponsePart { kind: RESPONSE_ERROR, .. };
 }
@@ -190,6 +198,8 @@ fn read_head(r: ResponseReader&, input: const u8[:]) -> ResponsePart {
     r.bytes.resize(end);
     let used = end - start;
     if r.status < 200 && r.status != 101 {
+        let length, codings, why = framing(r);
+        guard why.len == 0 else { return fail_response(r, why); }
         r.interim++;
         guard r.interim <= MAX_INTERIM else { return fail_response(r, "too many interim heads"); }
         r.stage = STAGE_INTERIM;
@@ -198,16 +208,17 @@ fn read_head(r: ResponseReader&, input: const u8[:]) -> ResponsePart {
     return final_head(r, used);
 }
 
-// Frames the final head's body (RFC 9112 §6.3), refusing what a proxy can't
-// pass on unchanged: both framings, a coding other than chunked, chunked
-// twice or in HTTP/1.0, and lengths that differ.
-fn final_head(r: ResponseReader&, used: i64) -> ResponsePart {
+// The head's Content-Length, or -1, and how many transfer codings it lists,
+// or what's wrong with them: what a proxy can't pass on unchanged (RFC 9112
+// §6.3) is refused, both framings, a coding other than chunked, chunked twice
+// or in HTTP/1.0, and lengths that differ. A close among a Connection field's
+// options, in any head, rules out reuse.
+fn framing(r: ResponseReader&) -> i64, i64, const u8[:] {
     let fields = head_fields(r);
     var length = -1;
     var codings = 0;
     var bad_length = false;
     var bad_coding = false;
-    var close = false;
     var pos = 0;
     while pos < fields.len {
         let name, value, next = field_at(fields, pos);
@@ -215,13 +226,11 @@ fn final_head(r: ResponseReader&, used: i64) -> ResponsePart {
         if same_name(name, "Content-Length") {
             each_split(value, ',') {
                 let v = trim_ows(it);
-                var n = 0;
-                if v.len == 0 || v.len > 18 { bad_length = true; }
-                for c in v {
-                    if ascii::is_digit(c) { n = n * 10 + (c - '0'); } else { bad_length = true; }
-                }
-                if length >= 0 && n != length { bad_length = true; }
-                length = n;
+                var digits = v.len > 0;
+                for c in v { if !ascii::is_digit(c) { digits = false; } }
+                let n, ok = parse_int(v);
+                if !digits || !ok || (length >= 0 && n != length) { bad_length = true; }
+                else { length = n; }
             };
         } else if same_name(name, "Transfer-Encoding") {
             each_split(value, ',') {
@@ -229,12 +238,19 @@ fn final_head(r: ResponseReader&, used: i64) -> ResponsePart {
                 codings++;
             };
         } else if same_name(name, "Connection") {
-            each_split(value, ',') { if same_name(trim_ows(it), "close") { close = true; } };
+            each_split(value, ',') { if same_name(trim_ows(it), "close") { r.close = true; } };
         }
     }
-    guard !bad_length else { return fail_response(r, "content length"); }
-    guard !bad_coding && codings <= 1 && (codings == 0 || r.minor > 0) else { return fail_response(r, "transfer coding"); }
-    guard codings == 0 || length < 0 else { return fail_response(r, "both framings"); }
+    if bad_length { return -1, 0, "content length"; }
+    if bad_coding || codings > 1 || (codings > 0 && r.minor == 0) { return -1, 0, "transfer coding"; }
+    if codings > 0 && length >= 0 { return -1, 0, "both framings"; }
+    return length, codings, "";
+}
+
+// Frames the final head's body.
+fn final_head(r: ResponseReader&, used: i64) -> ResponsePart {
+    let length, codings, why = framing(r);
+    guard why.len == 0 else { return fail_response(r, why); }
     r.stage = STAGE_BODY;
     r.chunked = false;
     let bodyless = r.head_request || r.status == 101 || r.status == 204 || r.status == 304;
@@ -253,7 +269,7 @@ fn final_head(r: ResponseReader&, used: i64) -> ResponsePart {
         r.body = BodyReader.Raw;
     }
     let raw = match r.body { Raw => true, _ => false };
-    r.keep_alive = r.minor > 0 && !close && r.status != 101 && !raw;
+    r.keep_alive = r.minor > 0 && !r.close && r.status != 101 && !raw;
     return ResponsePart { kind: RESPONSE_HEAD, used: used };
 }
 

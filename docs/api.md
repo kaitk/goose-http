@@ -854,7 +854,7 @@ loop {
 | `RESPONSE_INTERIM` | A 1xx head other than 101: `rr.status`, and its fields as for the final head |
 | `RESPONSE_HEAD` | The final head: `rr.status`, `rr.minor`, `rr.length`, and its fields |
 | `RESPONSE_BODY` | A piece of the body, decoded if chunked, in `p.data`, a view of the input |
-| `RESPONSE_END` | The end of the response; `rr.keep_alive` says whether the connection may carry another request, and `p.data` holds a chunked body's trailer fields |
+| `RESPONSE_END` | The end of the response; `rr.keep_alive` says whether the connection may carry another request, and `p.data` holds a chunked body's trailer fields, a view of the input |
 | `RESPONSE_ERROR` | A response it refuses, which `rr.error` names; it reads nothing more |
 
 - `http::read_part(rr, input)` reads one part from `input`, the bytes the program holds
@@ -867,20 +867,29 @@ loop {
 - The reader copies each head into its own storage, up to `MAX_RESPONSE_HEAD` (8 KB)
   and `rr.max_fields` fields (100 by default): `http::header(rr, name)`,
   `http::each_field(rr) { name, value => }`, and `http::head_fields(rr)`, the field
-  lines, read them until the next head. Up to `MAX_INTERIM` (16) 1xx heads may come
-  before the final one. A chunk's line and the trailers must end within 8 KB, and wait
-  whole in the program's bytes, so its buffer has room for 8 KB past what was used.
+  lines, read them: an interim head's until the next `read_part`, the final head's as
+  long as the reader. `p.data`, a body piece or the trailers, is a view of the input,
+  which lasts as long as the program keeps those bytes. Up to `MAX_INTERIM` (16) 1xx
+  heads may come before the final one. A chunk's line and the trailers must end within
+  8 KB, and wait whole in the program's bytes, so its buffer has room for 8 KB past
+  what was used.
 - `rr.length` is the body's `Content-Length`, 0 for a response without a body, or -1
   for a chunked body or one that ends with the connection, as `http::begin` takes it.
+  `rr.wire` counts the body's bytes as sent, chunk framing and trailers included, for
+  a limit on what a server may send beside the decoded body.
 - Framing follows RFC 9112 §6.3: a response to HEAD, a 1xx, a 204, and a 304 have no
   body, and a 101 ends at its head, the bytes after it the new protocol's. What a proxy
-  couldn't pass on unchanged is refused: a transfer coding other than one `chunked`,
-  or any in HTTP/1.0; both `Transfer-Encoding` and `Content-Length`; and lengths that
-  differ, in one field or several. A bare LF, a folded line, and whitespace before a
-  field's colon are refused, as in requests.
+  couldn't pass on unchanged is refused, in interim heads too: a transfer coding other
+  than one `chunked`, or any in HTTP/1.0; both `Transfer-Encoding` and
+  `Content-Length`; and lengths that differ, in one field or several, or aren't a
+  decimal number that fits. A bare LF, a folded line, and whitespace before a field's
+  colon are refused, as in requests.
+- A response to CONNECT isn't one it reads: it doesn't know the request's method but
+  HEAD, so a 2xx to CONNECT would be read as a body that ends with the connection.
 - `rr.keep_alive` is false after an HTTP/1.0 response, `close` in any `Connection`
-  field, a body that ended with the connection, a 101, and bytes in the input past the
-  response. Whether the request was all sent is the program's to add.
+  field of any head, interim ones included, a body that ended with the connection, a
+  101, and bytes in the input past the response. Whether the request was all sent is
+  the program's to add.
 
 ### An HTTP client
 
@@ -921,8 +930,9 @@ http::free(session);
 
 A `ClientResponse` holds `status`, `fields`, its header field lines, each ending in CRLF,
 and `body`. `Session.max_body`, 16 MB by default, is the most body a response may have,
-decoded. The head, the 1xx heads before it, and the framing have
-[the response reader's](#reading-a-response) limits. `Session.via` is an address to
+decoded; as sent, chunk framing and trailers may take 8 KB more. The head, the 1xx
+heads before it, and the framing have [the response reader's](#reading-a-response)
+limits. `Session.via` is an address to
 connect to in place of the URL's host and port, such as `unix:/run/app.sock`; TLS still
 checks the URL's host.
 

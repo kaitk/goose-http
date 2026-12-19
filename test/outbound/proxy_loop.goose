@@ -183,6 +183,7 @@ fn relay(st: St&, out: http::Reply, pool: http::Socket&) {
                 st.held.append(buf[..n]);
                 continue;
             }
+            guard n == 0 else { failed(st, out, "recv"); return; }
             p = http::read_closed(st.rr);
         }
         if p.kind == http::RESPONSE_INTERIM {

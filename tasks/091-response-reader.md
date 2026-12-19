@@ -20,14 +20,16 @@ the loop had nothing to read an upstream's response with.
   `http::header`, `http::each_field`, and `http::head_fields` read it.
 - Framing per RFC 9112 §6.3, with what a proxy couldn't pass on unchanged refused:
   any coding but one `chunked`, chunked in HTTP/1.0, both framings, and differing
-  lengths. A 101 ends at its head. `keep_alive` is false for HTTP/1.0 (with or without
-  `keep-alive`), `close` among any `Connection` field's options, a body to the close, a
-  101, and bytes past the response.
+  lengths or ones that don't fit, in interim heads too. A 101 ends at its head.
+  `keep_alive` is false for HTTP/1.0 (with or without `keep-alive`), `close` among any
+  `Connection` field's options in any head, a body to the close, a 101, and bytes past
+  the response. `rr.wire` counts the body as sent. CONNECT isn't supported.
 - `http.client` reads with it, so one parser serves both; `read_response` keeps its
   signature, and `exchange` keeps one reader across reads instead of reading the
   response again from its start at each one. The client now refuses both framings and
-  repeated `chunked`, which it took before, `max_body` counts the body decoded, and
-  1xx heads are limited by count rather than 8 KB together.
+  repeated `chunked`, which it took before; `max_body` counts the body decoded, with
+  8 KB more allowed as sent; 1xx heads are limited by count rather than 8 KB together;
+  and `read_response` with `closed` gives `READ_AT_CLOSE` for any whole response.
 - No pool and no idle watch in goose-http: the pool's limits are the program's, a
   pooled socket is checked with a one-byte `recv` that must give `-EAGAIN`, and a watch
   couldn't close the race with a server's close
@@ -36,17 +38,18 @@ the loop had nothing to read an upstream's response with.
 ## Acceptance criteria
 
 - [x] `test/outbound/response_reader.goose`: each framing, refusal, interim head,
-      reuse decision, close, and limit, read whole, cut at every byte, and in pieces of
-      1, 3, and 64 bytes, all finding the same
+      reuse decision, close, and limit, read whole and in pieces of 1, 3, and 64 bytes,
+      and, for inputs of up to 2,048 bytes, cut at every byte, all finding the same
 - [x] `test/outbound/proxy_loop.goose`: a proxy on `serve_epoll`, `serve`, and the
-      emulated ring streams a length, a chunked body with trailers, an interim head, a
-      body to the close, and a backend that closes mid-body or before its head, and
-      reuses a pooled connection after the `-EAGAIN` check, replacing one the backend
-      closed
+      emulated ring streams a length, a chunked body with trailers, a response after an
+      interim head, which it counts but can't forward (goose-http has no call that sends
+      a 1xx), a body to the close, and a backend that closes mid-body or before its
+      head, and reuses a pooled connection after the `-EAGAIN` check, replacing one the
+      backend closed
 - [x] `test/client/responses.goose` and `client.goose` updated for the stricter client
 - [x] `fuzz_response` in `fuzz/fuzz.goose`, with seeds, `fuzz/build.sh`, and CI;
       compiled with Apple clang under ASan and UBSan and driven by a small mutating
-      driver for 30 M inputs without a finding (2026-12-20)
+      driver for 40 M inputs without a finding (2026-12-20)
 - [x] `test/run_tests.py` passes on macOS at -O0 and -O2 (2026-12-20)
 - [ ] `test/run_tests.py` on Linux and Windows
 - [ ] A libFuzzer campaign of `fuzz_response`, which macOS's clang can't build

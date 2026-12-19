@@ -12,6 +12,9 @@ HEAD: head 200 [Content-Length=99;] length 0, body [], end, reuse, used 39
 no reason: head 200 [Content-Length=2;] length 2, body [ok], end, reuse, used 37
 interim heads:
 100, 103, 200: interim 100 [], interim 103 [Link=</a.css>;], head 200 [Content-Length=2;] length 2, body [ok], end, reuse, used 109
+a 103 that closes: interim 103 [Connection=close;], head 200 [Content-Length=2;] length 2, body [ok], end, used 87
+a 103 with both framings: error: both framings
+a 103 with a bad length: error: content length
 101: head 101 [Upgrade=x;Connection=Upgrade;] length 0, body [], end, used 69
 16 103s: interim 103 [], interim 103 [], interim 103 [], interim 103 [], interim 103 [], interim 103 [], interim 103 [], interim 103 [], interim 103 [], interim 103 [], interim 103 [], interim 103 [], interim 103 [], interim 103 [], interim 103 [], interim 103 [], head 200 [Content-Length=0;] length 0, body [], end, reuse, used 486
 17 103s: interim 103 [], interim 103 [], interim 103 [], interim 103 [], interim 103 [], interim 103 [], interim 103 [], interim 103 [], interim 103 [], interim 103 [], interim 103 [], interim 103 [], interim 103 [], interim 103 [], interim 103 [], interim 103 [], error: too many interim heads
@@ -26,6 +29,8 @@ refused:
 lengths differ: error: content length
 lengths differ in a list: error: content length
 an empty length: error: content length
+a length past i64: error: content length
+a length with 20 leading zeros: head 200 [Content-Length=000000000000000000005;] length 5, body [hello], end, reuse, used 63
 a signed length: error: content length
 another coding: error: transfer coding
 chunked twice: error: transfer coding

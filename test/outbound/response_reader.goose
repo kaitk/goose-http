@@ -104,6 +104,9 @@ fn main() {
 
     print("interim heads:");
     response("100, 103, 200", "HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 103 Early Hints\r\nLink: </a.css>\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+    response("a 103 that closes", "HTTP/1.1 103 Early Hints\r\nConnection: close\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+    response("a 103 with both framings", "HTTP/1.1 103 Early Hints\r\nTransfer-Encoding: chunked\r\nContent-Length: 2\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+    response("a 103 with a bad length", "HTTP/1.1 103 Early Hints\r\nContent-Length: x\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
     response("101", "HTTP/1.1 101 Switching Protocols\r\nUpgrade: x\r\nConnection: Upgrade\r\n\r\nnew protocol");
     response("16 103s", repeat("", "HTTP/1.1 103 Early Hints\r\n\r\n", 16, "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"));
     response("17 103s", repeat("", "HTTP/1.1 103 Early Hints\r\n\r\n", 17, "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"));
@@ -120,6 +123,8 @@ fn main() {
     response("lengths differ", "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nContent-Length: 6\r\n\r\nhello");
     response("lengths differ in a list", "HTTP/1.1 200 OK\r\nContent-Length: 5, 6\r\n\r\nhello");
     response("an empty length", "HTTP/1.1 200 OK\r\nContent-Length: 5,\r\n\r\nhello");
+    response("a length past i64", "HTTP/1.1 200 OK\r\nContent-Length: 9999999999999999999\r\n\r\nhello");
+    response("a length with 20 leading zeros", "HTTP/1.1 200 OK\r\nContent-Length: 000000000000000000005\r\n\r\nhello");
     response("a signed length", "HTTP/1.1 200 OK\r\nContent-Length: +5\r\n\r\nhello");
     response("another coding", "HTTP/1.1 200 OK\r\nTransfer-Encoding: gzip, chunked\r\n\r\n0\r\n\r\n");
     response("chunked twice", "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked, chunked\r\n\r\n0\r\n\r\n");

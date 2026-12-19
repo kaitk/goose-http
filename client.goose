@@ -39,7 +39,8 @@ struct Session {
     // past it fails with ETIMEDOUT, so a server that sends a byte at a time
     // can't hold a request longer.
     deadline: i64 = -1,
-    // The most body a response may have, in bytes as sent.
+    // The most body a response may have, decoded; as sent, chunk framing and
+    // trailers may take MAX_RESPONSE_HEAD bytes more.
     max_body: i64 = 16 << 20,
     // An address to connect to in place of the URL's host and port, such as
     // "unix:/run/app.sock"; TLS still checks the URL's host.
@@ -414,10 +415,11 @@ let READ_MALFORMED = -1;
 
 // Reads an HTTP/1.1 response from raw into r with a ResponseReader:
 // READ_COMPLETE, INCOMPLETE when more bytes are needed, or READ_MALFORMED,
-// also for a body past max_body. closed says the connection has ended, so a
-// body with neither a length nor chunks ends with raw. READ_AT_CLOSE is a
-// whole response after which the connection can't be reused: one that ended
-// with it, said Connection: close, was HTTP/1.0, or had bytes after it. A 1xx
+// also for a body past max_body, decoded, or past it by MAX_RESPONSE_HEAD as
+// sent. closed says the connection has ended, so a body with neither a
+// length nor chunks ends with raw. READ_AT_CLOSE is a whole response after
+// which the connection can't be reused: one on a connection that has ended,
+// or that said Connection: close, was HTTP/1.0, or had bytes after it. A 1xx
 // before the final response is skipped.
 fn read_response(raw: const u8[:], closed: bool, head: bool, max_body: i64, r: ClientResponse&) -> i64 {
     r.status = 0;
@@ -435,6 +437,7 @@ fn read_into(rr: ResponseReader&, raw: const u8[:], closed: bool, max_body: i64,
     loop {
         var p = read_part(rr, raw[at..]);
         at += p.used;
+        guard rr.wire - MAX_RESPONSE_HEAD <= max_body else { return READ_MALFORMED, at; }
         if p.kind == RESPONSE_MORE && closed { p = read_closed(rr); }
         if p.kind == RESPONSE_HEAD {
             guard rr.length <= max_body else { return READ_MALFORMED, at; }
@@ -444,7 +447,7 @@ fn read_into(rr: ResponseReader&, raw: const u8[:], closed: bool, max_body: i64,
             guard r.body.len + p.data.len <= max_body else { return READ_MALFORMED, at; }
             r.body.append(p.data);
         } else if p.kind == RESPONSE_END {
-            return if rr.keep_alive { READ_COMPLETE } else { READ_AT_CLOSE }, at;
+            return if rr.keep_alive && !closed { READ_COMPLETE } else { READ_AT_CLOSE }, at;
         } else if p.kind == RESPONSE_MORE {
             return INCOMPLETE, at;
         } else if p.kind == RESPONSE_ERROR {
