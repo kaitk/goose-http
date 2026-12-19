@@ -77,8 +77,8 @@ struct ClientRequest {
     lines:   u8[>..]&,
     payload: u8[>..]&,
     media:   const u8[:] = "",
-    // What the block did that fails the request: "header" for a field it
-    // refused, "body" for a second body.
+    // What the block did that fails the request: "header" for a field or a
+    // media type it refused, "body" for a second body.
     refused: const u8[:] = "",
 }
 
@@ -121,24 +121,32 @@ fn json(req: ClientRequest&, v) {
     req.media = "application/json";
 }
 
-// Makes bytes the body, with Content-Type: media.
+// Makes bytes the body, with Content-Type: media, or without the field for an
+// empty media. A media that header would refuse as a value fails the request
+// with call "header".
 fn body(req: ClientRequest&, media: const u8[:], bytes: const u8[:]) {
     guard first_body(req) else { return; }
+    let value = trim_ows(media);
+    guard is_field_value(value) else {
+        if req.refused.len == 0 { req.refused = "header"; }
+        return;
+    }
     req.payload.append(bytes);
-    req.media = media;
+    req.media = value;
 }
 
 fn first_body(req: ClientRequest&) -> bool {
-    guard req.media.len > 0 else { return true; }
+    guard req.media.len > 0 || req.payload.len > 0 else { return true; }
     if req.refused.len == 0 { req.refused = "body"; }
     return false;
 }
 
 // The request method makes to url, which is http:// or https://, after F has
 // added to it, and its response; an Error whose call says which step failed
-// and whose code is the socket's, or EINVAL for a URL, a field, a body, TLS,
-// or a response that couldn't be used, as call "url", "header", "body",
-// "tls", and "response" say. After "tls", tls::error_text() says why.
+// and whose code is the socket's, or EINVAL for a URL, a method, a field, a
+// body, TLS, or a response that couldn't be used, as call "url", "method",
+// "header", "body", "tls", and "response" say. After "tls",
+// tls::error_text() says why.
 fn request<F>(s: Session&, method: const u8[:], url: const u8[:]) -> ClientResponse, Error {
     var lines:   u8[>..] = [];
     var payload: u8[>..] = [];
@@ -244,6 +252,8 @@ fn exchange(s: Session&, method: const u8[:], url: const u8[:], req: const Clien
     var r = ClientResponse { .. };
     let u, ok = parse_url(url);
     guard ok else { return r, client_error("url"); }
+    // A method is a token, as a field's name is (RFC 9110 §9.1).
+    guard is_field(method, "") else { return r, client_error("method"); }
     guard req.refused.len == 0 else { return r, client_error(if req.refused == "body" { "body" } else { "header" }); }
     var wire: u8[>..] = [];
     write_request(wire, method, u, req);

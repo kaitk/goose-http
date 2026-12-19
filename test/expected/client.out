@@ -17,6 +17,20 @@ dev-9
 application/json
 {"user":"ann","password":"p\"w"}
 connection kept: true
+media type [text/plain]
+200, Content-Length 15:
+
+
+text/plain
+hi
+media type []
+200, Content-Length 5:
+
+
+
+hi
+404, Content-Length 0:
+
 200, Content-Length 99:
 hello
 connection kept after a response with a length and chunks: false
@@ -25,5 +39,11 @@ url true
 header true
 header true
 body true
+bad media type: header true
+second body after one with no media type: body true
+method of 0 bytes: method true
+method of 4 bytes: method true
+method of 27 bytes: method true
+connected for any of them: false
 == untrusted
 tls 0

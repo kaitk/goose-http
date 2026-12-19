@@ -805,7 +805,7 @@ http::free(session);
 | `http::header(req, name, value)` | Adds a header field |
 | `http::bearer(req, token)` | Adds `Authorization: Bearer token` |
 | `http::json(req, v)` | Makes `v` the body, as `v`'s `format` overload writes it, with `Content-Type: application/json` |
-| `http::body(req, media, bytes)` | Makes `bytes` the body, with `Content-Type: media` |
+| `http::body(req, media, bytes)` | Makes `bytes` the body, with `Content-Type: media`, or without the field if `media` is empty |
 | `http::header(r, name) -> const u8[:], bool` | A response field's value, as `field_of` finds a request's |
 
 A `ClientResponse` holds `status`, `fields`, its header field lines, each ending in CRLF,
@@ -840,7 +840,8 @@ A request that fails returns status 0 and an `http::Error`, whose `call` names t
 | `call` | When |
 |---|---|
 | `url` | The URL isn't `http://` or `https://` with a host, or has a user or a bad port |
-| `header` | A field name isn't a token, a value holds a control byte such as CR or LF, or the block set `Host`, `Content-Length`, `Transfer-Encoding`, or `Connection` |
+| `method` | The method is empty or isn't a token |
+| `header` | A field name isn't a token, a value or `body`'s media type holds a control byte such as CR or LF, or the block set `Host`, `Content-Length`, `Transfer-Encoding`, or `Connection` |
 | `body` | The block set a second body |
 | `resolve`, `connect`, `send`, `recv` | The socket's, with its code, as [on a thread without a loop](#on-a-thread-without-a-loop) |
 | `tls` | The handshake failed, such as for a certificate the session doesn't trust, or a TLS record did; `tls::error_text()` says why |

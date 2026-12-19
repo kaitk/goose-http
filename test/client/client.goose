@@ -134,6 +134,17 @@ fn main() {
     session.via.append(plain);
     login(session, "http://localhost:8080/v1/login");
     print("connection kept: ", session.s.fd >= 0);
+    // A media type is trimmed, as a field's value is, and an empty one sends
+    // no Content-Type.
+    for media in [" text/plain\t", " "] {
+        let sent, sent_err = http::post(session, "http://localhost/v1/login") { req =>
+            http::body(req, media, "hi");
+            print("media type [", req.media, "]");
+        };
+        show(sent, sent_err);
+    }
+    let found, found_err = http::request(session, "X-FIND", "http://localhost/") { req => };
+    show(found, found_err);
     let both, both_err = http::get(session, "http://localhost:8080/both");
     show(both, both_err);
     print("connection kept after a response with a length and chunks: ", session.s.fd >= 0);
@@ -150,6 +161,26 @@ fn main() {
         http::body(req, "text/plain", "two");
     };
     print(e4.call, " ", e4.code == http::EINVAL);
+    // The first error wins, and a body without a media type is still the one
+    // body.
+    let bad = "text/plain\r\nX-Injected: 1";
+    let r6, e6 = http::post(session, "http://localhost/") { req =>
+        http::body(req, bad, "one");
+        http::body(req, "text/plain", "two");
+        http::body(req, "text/plain", "three");
+    };
+    print("bad media type: ", e6.call, " ", e6.code == http::EINVAL);
+    let r7, e7 = http::post(session, "http://localhost/") { req =>
+        http::body(req, "", "one");
+        http::body(req, "text/plain", "two");
+        http::header(req, "X-Bad", "\n");
+    };
+    print("second body after one with no media type: ", e7.call, " ", e7.code == http::EINVAL);
+    for method in ["", "GE T", "GET / HTTP/1.1\r\nX-Injected:"] {
+        let r8, e8 = http::request(session, method, "http://localhost/") { req => };
+        print("method of ", method.len, " bytes: ", e8.call, " ", e8.code == http::EINVAL);
+    }
+    print("connected for any of them: ", session.s.fd >= 0);
 
     print("== untrusted");
     var stranger = http::session(5000);
