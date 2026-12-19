@@ -22,6 +22,8 @@ Fixed:
   for it. It was called, with `host:port` as the target. A malformed one still resets its
   stream, and HTTP/1.1 still answers 400
   ([decision](docs/decisions.md#h2-and-http3-answer-connect-with-501)).
+- A handler gets `CLOSED` when an HTTP/2 request's body ends short of its
+  `content-length`, which resets the stream as before.
 - An HTTP/2 HEADERS frame that depends on itself still resets its stream with
   `PROTOCOL_ERROR`, but its field block is decoded first. It was skipped, which left the
   HPACK table out of step with the client's, so a later request on the connection could

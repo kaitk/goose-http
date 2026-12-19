@@ -7,7 +7,7 @@
 // requests, a content-length and a Host as HTTP/1.1 takes them, and an http
 // request's authority in :authority, Host, or neither, CONNECT, HEADERS
 // that depend on themselves, a body without a content-length gathered, a gathered body refused partway by the
-// worker's budget, Expect, a handler that ends
+// worker's budget, bodies short of their content-length, Expect, a handler that ends
 // keep-alive, the flood guards, a request repeated, which frames move a
 // stream, and so the connection's deadline, and responses with trailers.
 // Each frame the server writes is printed, its Date left out.
@@ -818,6 +818,26 @@ fn budget_partway() {
     http::gather_budget(http::GATHER_BUDGET);
 }
 
+// A body whose END_STREAM comes short of its content-length resets its
+// stream, and the handler, called before, gets CLOSED once: what it gathered
+// goes back to the worker's budget.
+fn short_bodies() {
+    for gathered in [true, false] {
+        let path = if gathered { "/gather" } else { "/echo" };
+        print("a body of 20000 bytes for a content-length of 60000, ", path, ":");
+        session(http::Config { .. });
+        var input: u8[>..] = [];
+        opening(input, http::H2Settings { .. });
+        request(input, 1, "POST", path, "content-length: 60000", false);
+        var body: u8[>..] = [];
+        body.resize(20000, 'a');
+        http::h2_write_data(input, 1, body[..16384], false);
+        http::h2_write_data(input, 1, body[16384..], true);
+        feed(input);
+        print("  promised after: ", http::gather_promised);
+    }
+}
+
 // A stream answered and closed within its REQUEST call gives its runs back
 // to the spill pool once: freed twice, the pool handed the next stream's
 // body run out over its request's fields. First in main, so that the pool
@@ -1051,6 +1071,7 @@ fn main() {
     self_dependent();
     unknown_length();
     budget_partway();
+    short_bodies();
     expectations();
     floods();
     repeats();

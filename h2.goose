@@ -909,11 +909,12 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
     // or END, and the content-length checked (§8.1.1).
     fn remote_end(k: i64) {
         let st .= streams[k];
-        st.remote_closed = true;
+        // Before remote_closed, which tells h2_abandon that no CLOSED is owed.
         if st.length >= 0 && st.received != st.length {
             fault(k, H2_PROTOCOL_ERROR);
             return;
         }
+        st.remote_closed = true;
         if st.local_closed {
             close_stream(k);
             return;

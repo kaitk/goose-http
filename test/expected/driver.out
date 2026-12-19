@@ -351,6 +351,19 @@ a body of 60000 bytes past a gather budget of 20000:
   RST_STREAM 1 NO_ERROR
   GOAWAY 0 NO_ERROR last 1
   promised after: 0
+a body of 20000 bytes for a content-length of 60000, /gather:
+  SETTINGS 0 4 values
+  WINDOW_UPDATE 0 +983041
+  SETTINGS 0 ACK 0 values
+  RST_STREAM 1 PROTOCOL_ERROR
+  promised after: 0
+a body of 20000 bytes for a content-length of 60000, /echo:
+  SETTINGS 0 4 values
+  WINDOW_UPDATE 0 +983041
+  SETTINGS 0 ACK 0 values
+  (handler: CLOSED)
+  RST_STREAM 1 PROTOCOL_ERROR
+  promised after: 0
 100-continue, another expectation, and a handler that ends keep-alive:
   SETTINGS 0 4 values
   WINDOW_UPDATE 0 +983041
