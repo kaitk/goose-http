@@ -1,7 +1,8 @@
 # 091: An HTTP/1.1 response reader for a proxy on the loop
 
 Status: in-progress (asked for 2026-12-19, Waddle's change A, narrowed 2026-12-20).
-Built and tested on macOS; the Linux and Windows runs and a libFuzzer campaign remain.
+Built and tested on macOS and arm64 Linux; the Windows run and a libFuzzer campaign
+remain.
 
 Waddle, a reverse proxy on goose-http, asked for an HTTP/1.1 client on the worker's
 loop: a response head parser, a body read in pieces, and a pool per worker whose idle
@@ -51,5 +52,7 @@ the loop had nothing to read an upstream's response with.
       compiled with Apple clang under ASan and UBSan and driven by a small mutating
       driver for 40 M inputs without a finding (2026-12-20)
 - [x] `test/run_tests.py` passes on macOS at -O0 and -O2 (2026-12-20)
-- [ ] `test/run_tests.py` on Linux and Windows
+- [x] `test/run_tests.py` in an arm64 Linux container (`ubuntu:26.04`, seccomp
+      unconfined, native io_uring): 116 tests at -O0 and -O2 passed (2026-12-20)
+- [ ] `test/run_tests.py` on Windows
 - [ ] A libFuzzer campaign of `fuzz_response`, which macOS's clang can't build

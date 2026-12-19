@@ -89,7 +89,7 @@ goose-rest's first benchmark run on the desktop. The HTTP changes it needs are o
 | 088: hold upgraded input | `http::hold_input`; done but for the loops' instruction counts. |
 | 089: ring close after a WAKE | Fixed; the instruction counts remain. |
 | 090: take a body while waiting | `http::take_input`; `answer` measured (+4 on a wait's path); an early head for small bodies and an abort wait for a need. |
-| 091: response reader | `http::ResponseReader`, which `http.client` reads with too; Linux and Windows runs and a libFuzzer campaign remain. |
+| 091: response reader | `http::ResponseReader`, which `http.client` reads with too; the Windows run and a libFuzzer campaign remain. |
 
 Tasks 013 and 018 have completed acceptance criteria and are archived with the other
 completed work. Compression subtasks stay with their open parent. Completed platform
