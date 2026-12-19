@@ -121,6 +121,38 @@ fn test_limits() {
     print("limits: line 414, fields 431, head 431, body 413");
 }
 
+// A head of max_head bytes fits and one a byte longer doesn't, parsed or from
+// the memo, whatever follows it in the read, and however it's split.
+fn test_max_head() {
+    let head = "POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 4\r\n\r\n";
+    var read: u8[>..] = [];
+    read.append(head);
+    read.append("body");
+    read.append(GET);
+    for repeated in [false, true] {
+        for text in [head, read[..]] {
+            for over in 2 {
+                forget();
+                if repeated {
+                    remember(head);
+                    mark();
+                }
+                let r, s = http::parse(text, head.len - over);
+                assert(s == (if over == 0 { 200 } else { 431 }));
+                assert(s != 200 || (r.len == head.len && r.keep_alive != repeated));
+            }
+        }
+    }
+    for n in head.len {
+        let r, s = http::parse(head[..n], head.len);
+        assert(s == http::INCOMPLETE);
+        let r1, s1 = http::parse(head[..n], head.len - 1);
+        assert(s1 == (if n < head.len - 1 { http::INCOMPLETE } else { 431 }));
+    }
+    forget();
+    print("max_head: at it 200, a byte past it 431, whole, repeated, with a body, split");
+}
+
 // The field block parse remembers. A test sets keep_alive false in the memo
 // of an HTTP/1.1 block, which only a reuse gives back.
 fn forget() { http::fields_memo = http::FieldsMemo { .. }; }
@@ -205,5 +237,6 @@ fn main() {
     test_keep_alive();
     test_expect();
     test_limits();
+    test_max_head();
     test_memo();
 }

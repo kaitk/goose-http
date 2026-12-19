@@ -268,7 +268,7 @@ loop answers or closes rather than grow:
 
 | Bound | Field, default | Past it |
 |---|---|---|
-| A request head | `max_head`, 8 KB; `max_line`, `max_fields` | 414 for a long request line, 431 for too many fields |
+| A request head | `max_head`, 8 KB; `max_line`, `max_fields` | 414 for a long request line, 431 for a longer head or too many fields |
 | A body | `max_body`, 1 MB | 413 |
 | Time for a head to arrive, and between a body's pieces | `request_ms`, `body_ms`, 10 s each | 408, or the connection closes |
 | A client that stops taking its response | `write_ms`, 10 s; on h2, `idle_ms` from its streams' last move | the connection closes |

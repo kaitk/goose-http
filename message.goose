@@ -64,9 +64,9 @@ struct Request {
 // The last field block that parse accepted, of up to FIELDS_MEMO bytes with
 // its blank line, and what parse found in it with that minor version. A
 // client sends the same fields request after request, and what parse checks
-// in them depends on nothing else but max_body and max_fields, which a reuse
-// checks again. A global is a worker's own copy (spec §11.2), so this costs a
-// connection nothing, as serve_cached's cache doesn't.
+// in them depends on nothing else but max_head, max_body, and max_fields,
+// which a reuse checks again. A global is a worker's own copy (spec §11.2),
+// so this costs a connection nothing, as serve_cached's cache doesn't.
 let FIELDS_MEMO = 256;
 
 struct FieldsMemo {
@@ -142,7 +142,7 @@ inline fn parse(buf: const u8[:], max_head: i64 = MAX_HEAD, max_body: i64 = MAX_
     let f0 = pos;
     let mn = fields_memo.bytes.len;
     if mn > 0 && fields_memo.minor == minor && buf.len - pos >= mn && buf[pos..pos + mn] == fields_memo.bytes &&
-       fields_memo.body <= max_body && fields_memo.count <= max_fields {
+       fields_memo.body <= max_body && fields_memo.count <= max_fields && pos + mn <= max_head {
         return Request { method: method, target: target, minor: minor, keep_alive: fields_memo.keep_alive,
                          body: fields_memo.body, chunked: fields_memo.chunked, expect: fields_memo.expect,
                          len: pos + mn, fields: buf[f0..pos + mn - 2] }, 200;
@@ -236,6 +236,8 @@ inline fn parse(buf: const u8[:], max_head: i64 = MAX_HEAD, max_body: i64 = MAX_
             r.expect = true;
         }
     }
+    // A head that arrived whole, which short never saw.
+    guard pos <= max_head else { return Request { .. }, 431; }
     // HTTP/1.1 requires exactly one Host (RFC 9112 §3.2).
     guard hosts == 1 || (hosts == 0 && minor == 0) else { return Request { .. }, 400; }
     // Both framings at once are refused, as §6.3 allows, so that no two
