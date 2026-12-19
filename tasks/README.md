@@ -88,6 +88,7 @@ goose-rest's first benchmark run on the desktop. The HTTP changes it needs are o
 | 087: resolve | `http::resolve`, and 64 lookup threads at most; the Windows run remains. |
 | 088: hold upgraded input | `http::hold_input`; the instruction counts remain. |
 | 089: ring close after a WAKE | Fixed; the instruction counts remain. |
+| 090: take a body while waiting | `http::take_input`; the instruction counts remain, and an early head for small bodies and an abort wait for a need. |
 
 Tasks 013 and 018 have completed acceptance criteria and are archived with the other
 completed work. Compression subtasks stay with their open parent. Completed platform

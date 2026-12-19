@@ -212,6 +212,39 @@ sets again: no field is added, nothing clears it, and `holds_input` reads it onl
 exchange waits. Rejected: a `Framing` variant, which `after_drain`'s `RawDrain` and the
 loops' return to `Raw` would overwrite while both directions' flow control run at once.
 
+## A wait may take a request's body
+
+Decided 2026-12-20, task 090.
+
+A proxy that sends an upload on to its upstream must hear an upstream that answers
+before the upload ends, as one refusing it does. It waits on the upstream's socket,
+and a wait held the body back, so the upload stopped until the wait ended.
+`http::take_input(out)` is `hold_input`'s mirror, in the same sign of `wait_ms`: the
+wait the call began takes the body, as `BODY` and then `END`, on HTTP/1.1 and h2.
+`holds_input` reads the sign only when the exchange waits, and once the body has ended
+the bytes after it, the next request's, are held whatever the sign says. h2 streams,
+which have no upgrade, hold unless the sign says take (`h2_holds`). A body refused
+while a wait takes it now ends the wait, or `serve_epoll`'s sweep, which passes over a
+waiting connection, would keep it.
+
+Not changed, each with its reason:
+
+- A body that fits the read buffer, or h2's gathering limit, still comes whole at
+  `REQUEST`, which saves a `BODY` per request on the request path. An opt-in would have
+  to come before parsing, so `take_input` can't reach it: a per-listener choice is a
+  `Config` field, and the case it serves, an upstream that answers a short upload
+  before the client sends it, waits only until the body comes or the client's time
+  runs out.
+- `MORE` still comes only once the body has ended: a proxy driven by its upstream's
+  socket writes at `WAKE` and `BODY`, not at `MORE`.
+- An end at once, dropping output the client hasn't taken, isn't offered: `end` with
+  `keep_alive` cleared closes once the output is sent, and `Config.write_ms` closes a
+  client that takes none. An abort would discard the loops' queued sends, and on h2 send
+  `RST_STREAM`: a change of its own, for when a proxy shows it needs one.
+- A wait that a `BODY` call ends with a whole response keeps its timer until it falls
+  due, which `answer` can't cancel: the slot in `Config.max_waiting` comes back by the
+  wait's own limit, as after an upgraded exchange's `end`.
+
 ## Tests follow Goose's convention
 
 Decided 2026-10-15, task 041, for goose-http, goose-rest, and goose-compress alike.

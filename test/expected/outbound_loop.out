@@ -10,6 +10,7 @@
 /upgrade: HTTP/1.1 101 Switching Protocols: pongpongpong
 /cut: HTTP/1.1 200 OK: part, closed
 /held: HTTP/1.1 101 Switching Protocols: [a]T[b]
+/upload: HTTP/1.1 200 OK: heard during the upload
 /ping: HTTP/1.1 200 OK: pongpong
 h2 /reset: waiting
 h2 /ping: pongpong
@@ -17,6 +18,8 @@ h2 /answered: answered
 h2 /ping: pongpong
 h2 /big: 413
 h2 /ping: pongpong
+h2 /upload: 200
+h2 /open-big: reset 8
 serve /ping: HTTP/1.1 200 OK: pongpong
 serve /large: HTTP/1.1 200 OK: closed after "4194304"
 serve /closes: HTTP/1.1 200 OK: closed after ""
@@ -30,6 +33,7 @@ serve /ping: HTTP/1.1 200 OK: pongpong
 serve /upgrade: HTTP/1.1 101 Switching Protocols: pongpongpong
 serve /cut: HTTP/1.1 200 OK: part, closed
 serve /held: HTTP/1.1 101 Switching Protocols: [a]T[b]
+serve /upload: HTTP/1.1 200 OK: heard during the upload
 serve h2: true
 emulated /ping: HTTP/1.1 200 OK: pongpong
 emulated /large: HTTP/1.1 200 OK: closed after "4194304"
@@ -44,4 +48,5 @@ emulated /ping: HTTP/1.1 200 OK: pongpong
 emulated /upgrade: HTTP/1.1 101 Switching Protocols: pongpongpong
 emulated /cut: HTTP/1.1 200 OK: part, closed
 emulated /held: HTTP/1.1 101 Switching Protocols: [a]T[b]
+emulated /upload: HTTP/1.1 200 OK: heard during the upload
 emulated h2: true

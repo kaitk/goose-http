@@ -5,3 +5,6 @@ waiting: the pipelined request is held back
 upgraded: ping, pong, reply, bye
 upgraded at WAKE: held ping, then pong, as BODY
 hold_input: held while waiting, then BODY at the wait's end
+take_input: R B:abc B:defghij E
+  then WAKE answers, and the next request after it
+  a refused piece ends the wait: 413, closing

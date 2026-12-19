@@ -515,6 +515,22 @@ else { http::respond(out, 503, "text/plain", "busy"); return; }
   once, with the tag `http::NO_ROOM`, so a handler can answer 503 rather than 504.
 - Requests pipelined behind a waiting exchange wait in the read buffer, and reading
   stops once it's full.
+- A request's body waits too, unless the call that began the wait also called
+  `http::take_input(out)`: the body's pieces then come as `BODY`, and `END` after
+  them, while the wait stands, over HTTP/1.1 and h2. A proxy sends an upload on to its
+  upstream as it comes, and waits on the upstream's socket for an answer, which may
+  come before the upload ends. The wait still ends as any does: with `WAKE`,
+  `TIMEOUT`, a whole response, `end`, or `CLOSED`; its limit stands in for
+  `Config.body_ms` meanwhile. On HTTP/1.1 the next request waits for its end.
+  `Config.max_body` still holds: a body past it gets 413, or once the response has
+  begun, closes the connection, and on h2 resets the stream with `CANCEL`. On h2, the
+  pieces that come after a whole response, before its last DATA goes, still come as
+  `BODY`. `100 Continue` goes out as for any wait, unless the handler has begun its
+  response. The next wait holds the body again unless it takes it too. A body that
+  fits the read buffer with its head, or on h2 `Config.max_head` and half the
+  stream's window, is gathered before `REQUEST` as ever, so `take_input` matters for a
+  longer one
+  ([decision](decisions.md#a-wait-may-take-a-requests-body)). HTTP/3 can't wait yet.
 - An upgraded connection is read while it waits: the client's bytes still come as
   `BODY`, and the handler can answer them with `http::send`, then `WAKE` or `TIMEOUT`
   comes when the reply or the limit does. A `later` at `BODY` starts the limit again,

@@ -227,6 +227,10 @@ fn h2_live_keys(cfg: const Config&) -> i64 {
     return min(cfg.max_conns * clamp(cfg.h2_max_streams, 1, H2_STREAM_CAP), (1 << 20) - 1 - cfg.max_conns);
 }
 
+// Whether stream st waits with its body's pieces held back: unless its wait
+// takes them (take_input). An h2 stream isn't upgraded.
+fn h2_holds(st) -> bool { return st.x.stream.waiting && st.x.stream.wait_ms >= 0; }
+
 // Whether stream st waits for a message to key.
 fn h2_waits_for(st, key: u64) -> bool {
     return st.id > 0 && st.x.stream.waiting && st.x.stream.later.key == key;
@@ -884,11 +888,12 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
     }
 
     // The body's pieces held while the exchange waited, then END if the
-    // client's has come. Stops while the exchange waits.
+    // client's has come. Stops while the exchange waits, unless its wait
+    // takes them.
     fn pump(k: i64) {
         loop {
             let st .= streams[k];
-            guard st.id > 0 && st.called && !st.local_closed && !st.x.stream.waiting else { return; }
+            guard st.id > 0 && st.called && !st.local_closed && !h2_holds(st) else { return; }
             if st.held.len > 0 {
                 let id = st.id;
                 let n = st.held.len;
@@ -923,7 +928,10 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
         }
         if st.local_closed { return; }
         if st.received > cfg.max_body {
-            refuse_stream(k, 413);
+            // Once its response has begun, 413 can't go out: the stream is
+            // reset, so the handler isn't left with a body cut short.
+            if st.x.answered || st.x.stream.open || st.headers_sent { reset(k, H2_CANCEL); }
+            else { refuse_stream(k, 413); }
             return;
         }
         if st.gathering {
@@ -944,7 +952,7 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
             guard streams[k].id == id else { return; }
         }
         let s .= streams[k];
-        if s.x.stream.waiting || s.held.len > 0 {
+        if h2_holds(s) || s.held.len > 0 {
             let had = s.held.len;
             s.held = spill.realloc_slice(s.held, had + piece.len);
             s.held[had..].move_from(piece);

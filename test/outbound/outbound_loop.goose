@@ -123,6 +123,8 @@ let BIG:        u8 = 8;
 let TUNNEL:     u8 = 9;
 let CUT:        u8 = 10;
 let HELD:       u8 = 11;
+let UPLOAD:     u8 = 12;
+let OPEN_BIG:   u8 = 13;
 
 // A request's state: its backend socket, what it's doing, and what it got.
 struct St {
@@ -131,6 +133,7 @@ struct St {
     connecting: bool         = false,
     timed_out:  bool         = false,
     upgraded:   bool         = false,
+    connect_ms: i64          = 300,
     sent:       i64          = 0,
     got:        u8[..32]     = [],
 }
@@ -165,6 +168,16 @@ fn handle(ev: http::Event, st: St&, out: http::Reply, ports: Ports, large: const
         else if path == "/big" { st.route = BIG; }
         else if path == "/upgrade" { st.route = TUNNEL; }
         else if path == "/cut" { st.route = CUT; }
+        else if path == "/upload" { st.route = UPLOAD; }
+        else if path == "/open-big" {
+            // A response begun, then a wait that takes a body past max_body.
+            st.route = OPEN_BIG;
+            http::begin(out, 200, -1);
+            http::send(out, "started");
+            http::later(out, 5000);
+            http::take_input(out);
+            return;
+        }
         else if path == "/held" {
             st.route = HELD;
             http::upgrade(out, "held");
@@ -178,12 +191,33 @@ fn handle(ev: http::Event, st: St&, out: http::Reply, ports: Ports, large: const
         guard e.code == 0 else { failed(st, out, e); return; }
         st.s = s;
         st.connecting = true;
-        let w = http::wait_socket(out, st.s, http::WRITABLE, 300);
+        // Only /timeout's connect is meant to time out: the others have time
+        // to spare on a loaded machine.
+        st.connect_ms = if port == ports.full { 300 } else { 3000 };
+        let w = http::wait_socket(out, st.s, http::WRITABLE, st.connect_ms);
         guard w.code == 0 else { failed(st, out, w); return; }
+        if st.route == UPLOAD { http::take_input(out); }
+        return;
+    }
+    // /upload's first piece, taken while the exchange waits, asks the backend
+    // for its answer, which comes before the upload ends: the client sends
+    // the start of a long body and then nothing.
+    if ev.kind == http::BODY && st.route == UPLOAD {
+        if st.sent == 0 {
+            st.sent = 1;
+            if !st.connecting {
+                assert(http::send(st.s, "p") == 1);
+                st.sent = 2;
+            }
+        }
         return;
     }
     if ev.kind == http::CLOSED {
         http::hangup(st.s);
+        return;
+    }
+    if st.route == OPEN_BIG {
+        if ev.kind == http::TIMEOUT || ev.kind == http::END { http::end(out); }
         return;
     }
     // /held echoes each piece, then waits with the client's bytes held
@@ -244,7 +278,8 @@ fn handle(ev: http::Event, st: St&, out: http::Reply, ports: Ports, large: const
     if st.connecting {
         let c = http::connected(st.s);
         if c.code == http::EINPROGRESS {
-            http::wait_socket(out, st.s, http::WRITABLE, 300);
+            http::wait_socket(out, st.s, http::WRITABLE, st.connect_ms);
+            if st.route == UPLOAD { http::take_input(out); }
             return;
         }
         guard c.code == 0 else { failed(st, out, c); return; }
@@ -256,6 +291,10 @@ fn handle(ev: http::Event, st: St&, out: http::Reply, ports: Ports, large: const
             assert(http::send(st.s, "w") == 1);
         }
         if st.route == STALE { assert(http::send(st.s, "c") == 1); }
+        if st.route == UPLOAD && st.sent == 1 {
+            assert(http::send(st.s, "p") == 1);
+            st.sent = 2;
+        }
         // Its part goes out before the backend is asked to close.
         if st.route == CUT {
             http::begin(out, 200, 10);
@@ -302,6 +341,7 @@ fn handle(ev: http::Event, st: St&, out: http::Reply, ports: Ports, large: const
             // The backend answers neither of these yet.
             let quiet = st.route == HANGUP || st.route == STALE;
             http::wait_socket(out, st.s, http::READABLE, if quiet { 50 } else { 5000 });
+            if st.route == UPLOAD { http::take_input(out); }
             return;
         }
         guard n >= 0 else { failed(st, out, http::Error { call: "recv", code: -n }); return; }
@@ -329,6 +369,10 @@ fn handle(ev: http::Event, st: St&, out: http::Reply, ports: Ports, large: const
             http::upgrade(out, "tunnel");
             st.upgraded = true;
             continue;
+        }
+        if st.route == UPLOAD && st.got.len == 4 {
+            answer(st, out, 200, "heard during the upload");
+            return;
         }
         if st.route == PING && st.got.len == 8 {
             answer(st, out, 200, st.got);
@@ -472,6 +516,21 @@ fn cut(address: const u8[:]) -> u8[>..] {
     return text;
 }
 
+// /upload: the start of a body far longer than a read buffer, and then
+// nothing, while the response comes.
+fn upload(address: const u8[:]) -> u8[>..] {
+    let s = opened(address, "POST /upload HTTP/1.1\r\nHost: test\r\nContent-Length: 100000\r\n\r\nxxxx");
+    var got: u8[>..] = [];
+    read_until(s, got, "heard during the upload".len);
+    http::hangup(s);
+    let line = find(got, "\r\n");
+    let head = find(got, "\r\n\r\n");
+    var text: u8[>..] = [];
+    if line < 0 || head < line { format(text, "no head: \"", got, "\""); }
+    else { format(text, got[..line], ": ", got[head + 4..]); }
+    return text;
+}
+
 // /held: a piece sent while the handler waits with the bytes held comes
 // after the wait's T.
 fn held(address: const u8[:]) -> u8[>..] {
@@ -500,6 +559,7 @@ fn on_ring(label: const u8[:], address: const u8[:], h2_address: const u8[:]) {
     print(label, " /upgrade: ", tunnel(address));
     print(label, " /cut: ", cut(address));
     print(label, " /held: ", held(address));
+    print(label, " /upload: ", upload(address));
     let got = on_h2(h2_address);
     print(label, " h2: ", got == H2_WANT);
     if got != H2_WANT { print(got); }
@@ -564,6 +624,29 @@ fn h2_status(s: http::Socket, dec: http::HpackTable&, pending: u8[>..]&, id: i64
         }
         let n = http::recv(s, buf, 10000);
         assert(n > 0);
+        pending.append(buf[..n]);
+    }
+}
+
+// The error code of the RST_STREAM that ends stream id, or -1 if none comes
+// within 5 s.
+fn h2_reset_code(s: http::Socket, pending: u8[>..]&, id: i64) -> i64 {
+    var buf: u8[4096] = [0; 4096];
+    let until = http::deadline(5000);
+    loop {
+        let fr, size, err = http::h2_parse(pending, http::H2_MAX_FRAME_SIZE);
+        if size > 0 {
+            let code: i64 = if fr.kind == http::H2_RST_STREAM && fr.stream == id { fr.error as i64 } else { -1 };
+            let rest = pending.len - size;
+            for i in rest { pending[i] = pending[size + i]; }
+            pending.resize(rest, 0);
+            if code >= 0 { return code; }
+            continue;
+        }
+        let left = until - http::net_clock_ms();
+        if left <= 0 { return -1; }
+        let n = http::recv(s, buf, left);
+        if n <= 0 { return -1; }
         pending.append(buf[..n]);
     }
 }
@@ -634,6 +717,26 @@ fn on_h2(address: const u8[:]) -> u8[>..] {
     format(lines, "h2 /big: ", h2_status(b, bdec, bpending, 1), "\n");
     h2_whole(b, benc, bpending, 3, "/ping", lines);
     http::hangup(b);
+    // /upload: a first piece too long to gather, and then nothing, while the
+    // response comes.
+    let u = h2_open(address);
+    var uenc = http::hpack_table();
+    var udec = http::hpack_table();
+    var upending: u8[>..] = [];
+    h2_get(u, uenc, 1, "/upload", false);
+    h2_body(u, 1, 9000, false);
+    format(lines, "h2 /upload: ", h2_status(u, udec, upending, 1), "\n");
+    http::hangup(u);
+    // /open-big: a body past H2_MAX_BODY once the response has begun can't
+    // get 413, so the stream is reset.
+    let o = h2_open(address);
+    var oenc = http::hpack_table();
+    var opending: u8[>..] = [];
+    h2_get(o, oenc, 1, "/open-big", false);
+    h2_body(o, 1, H2_MAX_BODY / 2 + 1000, false);
+    h2_body(o, 1, H2_MAX_BODY / 2, false);
+    format(lines, "h2 /open-big: reset ", h2_reset_code(o, opending, 1), "\n");
+    http::hangup(o);
     return lines;
 }
 
@@ -650,7 +753,7 @@ fn h2_whole(s: http::Socket, enc: http::HpackTable&, pending: u8[>..]&, id: i64,
     format(lines, "h2 ", path, ": ", body, "\n");
 }
 
-let H2_WANT = "h2 /reset: waiting\nh2 /ping: pongpong\nh2 /answered: answered\nh2 /ping: pongpong\nh2 /big: 413\nh2 /ping: pongpong\n";
+let H2_WANT = "h2 /reset: waiting\nh2 /ping: pongpong\nh2 /answered: answered\nh2 /ping: pongpong\nh2 /big: 413\nh2 /ping: pongpong\nh2 /upload: 200\nh2 /open-big: reset 8\n";
 
 // The h2c listeners' Config.max_body, above the 8192 bytes of a body they
 // gather before the handler's REQUEST.
@@ -685,6 +788,7 @@ fn main() {
     print("/upgrade: ", tunnel(epoll));
     print("/cut: ", cut(epoll));
     print("/held: ", held(epoll));
+    print("/upload: ", upload(epoll));
     on_epoll(epoll, "/ping");
     let epoll_h2 = unix_address("epoll_h2.sock");
     let w2 = thread_spawn(worker, http::Config { address: epoll_h2, h2c: true, workers: 1, mail_slots: 16,

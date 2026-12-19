@@ -210,9 +210,63 @@ fn test_hold_input() {
     print("hold_input: held while waiting, then BODY at the wait's end");
 }
 
+// A wait that takes the request's body (take_input) gets its pieces and END
+// while it waits, holds the next request back until its WAKE, and ends when a
+// piece is refused.
+fn test_take_input() {
+    let nothing = http::Request { .. };
+    let cfg = http::Config { max_body: 100, .. };
+    let none = http::Event { kind: http::NO_EVENT, req: nothing, .. };
+    let fresh = false;
+    var out:   u8[>..] = [];
+    var input: u8[>..] = [];
+    var log:   u8[>..] = [];
+    var c = WaitingConn { fd: 1, state: http::OPEN, .. };
+    fn proxy(ev: http::Event, st: bool&, out: http::Reply) {
+        if ev.kind == http::REQUEST && ev.req.method == "GET" {
+            http::respond(out, 200, "text/plain", "next");
+        } else if ev.kind == http::REQUEST {
+            http::later(out, 1000);
+            http::take_input(out);
+            log.append("R");
+        } else if ev.kind == http::BODY {
+            format(log, " B:", ev.data);
+        } else if ev.kind == http::END {
+            log.append(" E");
+        } else if ev.kind == http::WAKE {
+            http::respond(out, 200, "text/plain", "early");
+        }
+    }
+    input.append("POST /up HTTP/1.1\r\nHost: x\r\nContent-Length: 10\r\n\r\nabc");
+    let r1, d1, f1 = http::answer(c, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, proxy) { false };
+    assert(r1 == 0 && d1 == 2 && c.x.stream.waiting && out.len == 0);
+    input.clear();
+    input.append("defghij");
+    input.append(GET);
+    let r2, d2, f2 = http::answer(c, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, proxy) { false };
+    assert(r2 == GET.len && d2 == 2 && c.x.stream.waiting && out.len == 0);
+    print("take_input: ", log);
+    c.x.stream.waiting = false;
+    let wake = http::Event { kind: http::WAKE, req: nothing, .. };
+    let r3, d3, f3 = http::answer(c, input, r2, out, check::COMMON, cfg, fresh, false, 0, wake, proxy) { false };
+    let first = find(out, "early");
+    assert(r3 == 0 && d3 == 2 && first > 0 && first < find(out, "next") && ends_with(out, "next") &&
+           c.state == http::OPEN);
+    print("  then WAKE answers, and the next request after it");
+    // A chunk too long for max_body, refused while the wait takes the body.
+    var d = WaitingConn { fd: 1, state: http::OPEN, .. };
+    input.clear();
+    input.append("POST /up HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\nffff\r\nab");
+    out.clear();
+    let r4, d4, f4 = http::answer(d, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, proxy) { false };
+    assert(d4 == 1 && d.state == http::CLOSING && !d.x.stream.waiting && starts_with(out, "HTTP/1.1 413 "));
+    print("  a refused piece ends the wait: 413, closing");
+}
+
 fn main() {
     test_wait_liveness();
     test_upgraded_wait();
     test_upgrade_at_wake();
     test_hold_input();
+    test_take_input();
 }

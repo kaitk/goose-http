@@ -400,7 +400,20 @@ fn later(out: Reply, ms: i64) -> MailAddress {
 // when the exchange doesn't wait.
 fn hold_input(out: Reply) {
     let s .= out.stream;
-    if s.waiting && s.wait_ms >= 0 { s.wait_ms = -1 - s.wait_ms; }
+    if s.waiting && s.wait_ms >= 0 && raw(s) { s.wait_ms = -1 - s.wait_ms; }
+}
+
+// Keeps a request's body coming while its exchange waits, until the wait
+// ends: its pieces as BODY, then END, on HTTP/1.1 and HTTP/2. A proxy that
+// sends an upload on to its upstream waits for the upstream's answer and
+// for room to send, and hears an answer that comes before the upload has
+// ended. The wait ends as any does, and on HTTP/1.1 the next request waits
+// for its end. Call after later or wait_socket in the same call; the next
+// wait holds the body again, unless asked to take it too. Does nothing when
+// the exchange doesn't wait, or is upgraded.
+fn take_input(out: Reply) {
+    let s .= out.stream;
+    if s.waiting && s.wait_ms >= 0 && !raw(s) { s.wait_ms = -1 - s.wait_ms; }
 }
 
 // Makes s's address stale once its exchange no longer waits. The key stays
@@ -443,10 +456,14 @@ fn waits_for(c, key: u64) -> bool {
     return c.fd >= 0 && c.state == OPEN && c.x.stream.waiting && c.x.stream.later.key == key;
 }
 
-// Whether exchange x waits with the bytes after it held back: any but an
-// upgraded one, whose client's bytes go on to the handler as BODY while it
-// waits, unless its wait holds them (hold_input).
-fn holds_input(x) -> bool { return x.stream.waiting && (x.body != BodyReader.Raw || x.stream.wait_ms < 0); }
+// Whether exchange x waits with the bytes after it held back. An upgraded
+// one's go on to the handler as BODY while it waits, unless its wait holds
+// them (hold_input); a request body still to come waits, unless the wait
+// takes it (take_input), which the sign of wait_ms says. Once the body has
+// ended, what follows is the next request's, which waits.
+fn holds_input(x) -> bool {
+    return x.stream.waiting && (x.body == BodyReader.None || (x.body == BodyReader.Raw) == (x.stream.wait_ms < 0));
+}
 
 // The box of a loop with cfg, on a waker that ends the loop's wait, which the
 // box then owns: none when cfg asks for no waiting, and then the loop closes
@@ -684,6 +701,9 @@ fn answer<S, H, ROOM, C>(c: C&, rbuf: u8[:], rlen: i64, wbuf: u8[>..]&, common: 
     // Refuses the request with status, unless its response has begun, and
     // closes.
     fn fail(status: i32) {
+        // A body refused while a wait takes it: the closing connection
+        // waits no more, or serve_epoll's sweep would keep it.
+        if x.stream.waiting { unwait(); }
         if !x.answered && !x.stream.open {
             let before = wbuf.len;
             refuse(wbuf, status, common);
