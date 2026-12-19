@@ -6,7 +6,7 @@ What each tag adds. Each release names the Goose compiler it was built and teste
 
 Fixed:
 
-- HTTP/2 and HTTP/3 refuse two kinds of request that HTTP/1.1 would, which every release
+- HTTP/2 and HTTP/3 refuse three kinds of request that HTTP/1.1 would, which every release
   up to v0.8.8 that serves them accepts. Each resets its stream, with `PROTOCOL_ERROR`
   or `H3_MESSAGE_ERROR`, and the handler isn't called for it:
   - A field name that isn't a token, in a head or in trailers. A name such as
@@ -16,6 +16,8 @@ Fixed:
   - A `content-length` above 0 on a request that ends with its head. The handler got an
     empty body beside a field that promised one, which misleads a server it forwards the
     field to.
+  - A control byte other than tab in a field value, such as an escape character. The RFCs
+    require refusing only NUL, CR, and LF, which were refused before.
 
 ## v0.8.8 (2026-12-18)
 

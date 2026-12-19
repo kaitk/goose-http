@@ -316,11 +316,21 @@ fn h2_name_ok(name: const u8[:]) -> bool {
            name != "transfer-encoding" && name != "upgrade";
 }
 
-// Whether a field value is one HTTP/2 allows: no NUL, CR, or LF, and no
-// whitespace at either end (§8.2.1).
+// Where find_any stops a field value of h2's: a control byte other than tab.
+let H2_VALUE_END = h2_value_end_set();
+
+fn h2_value_end_set() -> ByteSet {
+    var m = [false; 256];
+    for i in 256 { m[i] = i < 32 && i != '\t' || i == 127; }
+    return byte_set(m);
+}
+
+// Whether a field value is one this server takes: no whitespace at either
+// end (§8.2.1), and no control byte but tab, as parse has it. HTTP/2 itself
+// forbids only NUL, CR, and LF.
 fn h2_value_ok(value: const u8[:]) -> bool {
-    for c in value { guard c != 0 && c != '\r' && c != '\n' else { return false; } }
     guard value.len > 0 else { return true; }
+    guard find_any(value, H2_VALUE_END) < 0 else { return false; }
     let a = value[0];
     let z = value[value.len - 1];
     return a != ' ' && a != '\t' && z != ' ' && z != '\t';

@@ -41,6 +41,17 @@ serve:
     1: reset 1
   x!#$%&'*+-.^_`|~09az:
     1: 0 bytes, x!#$%&'*+-.^_`|~09az=1, host=a
+  values refused: 96
+  a value with bytes 97 1 98:
+    1: reset 1
+  a value with bytes 97 27 91 51 49 109 98:
+    1: reset 1
+  a value with bytes 97 127 98:
+    1: reset 1
+  a value with bytes 97 9 98:
+    1: 0 bytes, x=a	b, host=a
+  a value with bytes 99 97 102 195 169:
+    1: 0 bytes, x=café, host=a
   x(y in trailers:
     1: reset 1
   content-length 5, no body:
@@ -96,6 +107,17 @@ serve_epoll:
     1: reset 1
   x!#$%&'*+-.^_`|~09az:
     1: 0 bytes, x!#$%&'*+-.^_`|~09az=1, host=a
+  values refused: 96
+  a value with bytes 97 1 98:
+    1: reset 1
+  a value with bytes 97 27 91 51 49 109 98:
+    1: reset 1
+  a value with bytes 97 127 98:
+    1: reset 1
+  a value with bytes 97 9 98:
+    1: 0 bytes, x=a	b, host=a
+  a value with bytes 99 97 102 195 169:
+    1: 0 bytes, x=café, host=a
   x(y in trailers:
     1: reset 1
   content-length 5, no body:

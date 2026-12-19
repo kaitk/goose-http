@@ -2512,3 +2512,14 @@ Precompressed files need no codec. Dynamic compression is implemented in the opt
 HTTP. Programs without the module need no codec dependency. Compression remains part
 of measuring Goose; TLS crypto is outside this project's scope. Task 022 retains the
 split's unrecorded approval and remaining validation.
+
+## h2 and HTTP/3 refuse the control bytes HTTP/1.1 does
+
+Decided 2026-12-19, task 083.
+
+A field value with a control byte other than tab makes an h2 or HTTP/3 request
+malformed, as it gets 400 over HTTP/1.1. RFC 9113 section 8.2.1 requires refusing only
+NUL, CR, and LF, which was the rule before. A handler now has the same guarantee on
+every protocol, and an escape character can't reach a log or a server that the value is
+forwarded to. The trade-off: a client that sends such bytes has its stream reset, where
+it was served. Bytes past ASCII are still taken.

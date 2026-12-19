@@ -24,6 +24,11 @@ a field named transfer-encoding(x: reset 0x10e
 a field named host/x: reset 0x10e
 a field named x"y: reset 0x10e
 a field named x!#$%&'*+-.^_`|~09az: REQUEST GET /a, trailers 0 bytes, status 204
+a value with byte 1: reset 0x10e
+a value with byte 27: reset 0x10e
+a value with byte 127: reset 0x10e
+a value with byte 9: REQUEST GET /a, trailers 0 bytes, status 204
+a value with byte 255: REQUEST GET /a, trailers 0 bytes, status 204
 trailers with a field named x(y: reset 0x10e
 content-length 3, no body: reset 0x10e
 content-length 3 and 3 bytes: REQUEST POST /a, trailers 0 bytes, status 204

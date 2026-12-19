@@ -125,6 +125,11 @@ fn main() {
         headers(g, [":method", "GET", ":scheme", "https", ":path", "/a", ":authority", "x", name, "1"]);
         request(str("a field named ", name), g);
     }
+    for v in ["a\x01b", "a\x1bb", "a\x7fb", "a\tb", "a\xffb"] {
+        var g: u8[>..] = [];
+        headers(g, [":method", "GET", ":scheme", "https", ":path", "/a", ":authority", "x", "x", v]);
+        request(str("a value with byte ", v[1] as i64), g);
+    }
     f.clear();
     headers(f, get);
     headers(f, ["x(y", "1"]);

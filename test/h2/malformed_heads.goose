@@ -1,7 +1,8 @@
 // Heads that HTTP/1.1's parse would refuse, over h2 on serve and serve_epoll: a
 // field name that isn't a token, in a head or in trailers, and a content-length
 // above 0 on a request that ends with its head, also where the same block was
-// kept from a request with a body. Each resets its stream with PROTOCOL_ERROR
+// kept from a request with a body; and a control byte other than tab in a value.
+// Each resets its stream with PROTOCOL_ERROR
 // (1), and the handler isn't called for it.
 import std;
 import http from "../../";
@@ -113,6 +114,28 @@ fn check(port: i32) {
         var g: u8[>..] = [];
         head(g, 1, name, "1", true);
         run(port, name, g);
+    }
+    // Every control byte, at the start, the middle, and past the 16 bytes that
+    // find_any takes at a time.
+    var refused = 0;
+    for c in 128 {
+        guard c < 32 && c != '\t' || c == 127 else { continue; }
+        for at in [0, 3, 20] {
+            var v: u8[>..] = [];
+            push_n(v, 'v', 24);
+            v[at] = c as u8;
+            assert(!http::h2_value_ok(v));
+            refused++;
+        }
+    }
+    print("  values refused: ", refused);
+    for v in ["a\x01b", "a\x1b[31mb", "a\x7fb", "a\tb", "caf\xc3\xa9"] {
+        var g: u8[>..] = [];
+        head(g, 1, "x", v, true);
+        var label: u8[>..] = [];
+        label.append("a value with bytes");
+        for c in v { format(label, " ", c as i64); }
+        run(port, label, g);
     }
     f.clear();
     head(f, 1, "", "", false);
