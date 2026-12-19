@@ -157,6 +157,9 @@ On macOS it waits for `TIME_WAIT` to drain before each run
 Windows typecheck that [Edit on Windows](#edit-on-windows) describes. Git Bash leaves out
 the load runs and the fd-limit check.
 
+`git config blame.ignoreRevsFile .git-blame-ignore-revs` makes local `git blame` skip the
+formatting commit listed there (GitHub reads the file by itself).
+
 ### Run the tests in test/
 
 `test/run_tests.py` runs the tests in `test/`, which follow Goose's own convention
