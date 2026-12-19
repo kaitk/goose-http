@@ -22,7 +22,12 @@ A worker's read buffer was `Config.max_head`, 8 KiB, so HttpArena's 8gbit reques
 - [ ] HttpArena's resilience suite in the board's box, after the resilience work in
   progress lands: slow-body, slow-read, and pipelining-flood peaks against those
   before this change, since a waiting exchange may now hold 16 KiB before it stops
-  reading.
+  reading. Before the budget, `a03a7bd6` against `c7cdec06`, 3 alternating rounds in
+  the 4 GiB box with `tcp_mem` raised (setup as 081's run of 2026-12-19): all three
+  survived every round, and `c7cdec06`'s peaks stayed within its parent's spread:
+  pipelining-flood 2,617 to 2,922 MiB against 2,699 to 2,907, slow-read 2,014 to 2,054
+  against 2,021 to 2,051, slow-body 176 to 212 against 203 to 219. The run after the
+  budget remains.
 - [ ] 8gbit on the board, against Plod's earlier row.
 
 ## c7cdec06 against its parent (2026-12-17)

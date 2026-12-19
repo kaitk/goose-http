@@ -34,8 +34,10 @@ goes and bound it in goose-http, on both loops.
 - [x] slow-read and pipelining-flood: bound what a client that doesn't read holds,
   without capping send buffers (below), with decisions. The receive buffer is capped
   under a budget since 2026-12-18.
-- [ ] All 43 attacks at 32,768 connections in a 4 GiB box with `tcp_mem` raised, no
-  attack above about 3 GiB. With the budget, all 43 survive, and six peak at 3.0 to
+- [x] All 43 attacks at 32,768 connections in a 4 GiB box with `tcp_mem` raised, no
+  attack above about 3 GiB. At the harness's defaults on goose-http `12782241`: 43 of
+  43, the highest rapid-reset at 2,181 MiB, and 43 of 43 at the VM's default `tcp_mem`
+  ([below](#the-whole-suite-at-the-harnesss-defaults-2026-12-19)). With the budget, all 43 survive, and six peak at 3.0 to
   3.9 GiB (2026-12-18, below). With the WebSocket low-water mark and a 32 KiB listener
   `SO_RCVBUF` under the budget, one run on Enkidu (Ryzen 7 PRO 6850U, WSL2) with
   `RES_DURATION=20`: 43 of 43, the highest slow-read at 2,005 MiB and pipelining-flood
@@ -493,3 +495,27 @@ Rate, wrk `-t8 -c256`, 6 alternating rounds, medians in req/s, `v0.8.5` against
 91,759, and a 300 KiB static file 17,368 and 17,293, each within its rounds' spread.
 
 Released in `v0.8.6` (2026-12-18).
+
+## The whole suite at the harness's defaults (2026-12-19)
+
+Tiamat (Ryzen 7 5800X3D, WSL2 kernel 6.18.58.1, Ubuntu 26.04). Plod's entry at Plod
+`b8f84f36` with goose-http `12782241` in place of its pinned package (the image records
+the one commit of each its package cache resolved), Goose `v2026.6`. HttpArena at
+`f0225aa`, its resilience script with its defaults: 4 GiB box on CPUs 0-1 (2 workers),
+attack client on CPUs 2-15, 32,768 connections, at most 45 s an attack, an attack ending
+early once the server clearly survives (liveness 100% and its peak flat for 6 s, after
+at least 8 s). Peaks are the box's cgroup `memory.peak`.
+
+- The VM's default `tcp_mem` (190,437 253,919 380,874 pages): 43 of 43, no OOM kill.
+  Highest peaks: slow-read 1,975 MiB, pipelining-flood 1,845, rapid-reset 1,343,
+  window-stall 1,307.
+- `tcp_mem` raised to 1,500,000 2,000,000 2,500,000 pages: 43 of 43, no OOM kill, none
+  above 3 GiB. Highest peaks: rapid-reset 2,181 MiB, pipelining-flood 2,090, slow-read
+  2,019, json-bignum 1,919, json-nesting-bomb 1,738.
+
+Before each suite, TIME_WAIT and the TCP memory count were back at idle and `tcp_mem`
+matched what was recorded beforehand; afterwards the old values were restored and
+checked, and no container, listener or socket in TIME_WAIT was left. Against
+2026-12-18's run on `v0.8.6`, where six attacks peaked above 3 GiB, the highest peak is
+down from 3,910 MiB to 2,181; the WebSocket low-water mark and the listener's
+`SO_RCVBUF` cap are among the changes since.
