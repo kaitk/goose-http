@@ -82,7 +82,7 @@ fn start_multipart(req: const Request&, m: Multipart&) -> bool {
     guard found && ok && is_media(t, "multipart/form-data") && has && b.len >= 1 && b.len <= 70 &&
           b[b.len - 1] != ' ' else { return false; }
     for c in b {
-        guard is_digit(c) || (c | 32) >= 'a' && (c | 32) <= 'z' || position("'()+_,-./:=? ", c) >= 0 else { return false; }
+        guard ascii::is_digit(c) || (c | 32) >= 'a' && (c | 32) <= 'z' || position("'()+_,-./:=? ", c) >= 0 else { return false; }
     }
     m.delimiter.append("\r\n--");
     m.delimiter.append(b);

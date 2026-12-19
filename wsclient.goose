@@ -289,7 +289,7 @@ fn wsc_check_101(raw: const u8[:], key: const u8[:]) -> Error {
         return wsc_error("handshake");
     }
     let code, ok = parse_int(status[9..12]);
-    guard ok && is_digit(status[9]) && code == 101 else { return wsc_error("handshake"); }
+    guard ok && ascii::is_digit(status[9]) && code == 101 else { return wsc_error("handshake"); }
     let end = trailer_end(raw, eol);
     guard end >= eol + 2 else { return wsc_error("handshake"); }
     let fields = raw[eol..end - 2];

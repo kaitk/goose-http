@@ -61,7 +61,7 @@ fn token68_end_set() -> ByteSet {
     for i in 256 {
         let c = i as u8;
         let letter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
-        if letter || is_digit(c) || c == '-' || c == '.' || c == '_' || c == '~' || c == '+' || c == '/' {
+        if letter || ascii::is_digit(c) || c == '-' || c == '.' || c == '_' || c == '~' || c == '+' || c == '/' {
             m[i] = false;
         }
     }

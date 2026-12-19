@@ -278,7 +278,7 @@ fn ipv4_into(s: const u8[:], ip: u8[16]&) -> bool {
         }
         let d0 = i;
         var n = 0;
-        while i < s.len && is_digit(s[i]) && i - d0 < 3 {
+        while i < s.len && ascii::is_digit(s[i]) && i - d0 < 3 {
             n = n * 10 + (s[i] - '0');
             i++;
         }
@@ -305,8 +305,10 @@ fn ipv6_into(s: const u8[:], ip: u8[16]&) -> bool {
     while i < s.len {
         let g0 = i;
         var v = 0;
-        while i < s.len && is_hex(s[i]) && i - g0 < 4 {
-            v = v * 16 + hex(s[i]);
+        while i < s.len && i - g0 < 4 {
+            let d = ascii::hex_value(s[i]);
+            if d < 0 { break; }
+            v = v * 16 + d;
             i++;
         }
         guard i > g0 else { return false; }

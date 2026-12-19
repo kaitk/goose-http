@@ -214,7 +214,7 @@ fn parse_url(url: const u8[:]) -> Url, bool {
     if port_at >= 0 {
         let digits = u.authority[port_at..];
         let port, ok = parse_int(digits);
-        guard ok && is_digit(digits[0]) && port > 0 && port < 65536 else { return u, false; }
+        guard ok && ascii::is_digit(digits[0]) && port > 0 && port < 65536 else { return u, false; }
         u.port = port;
     }
     guard u.host.len > 0 && find_any(u.host, NOT_IN_HOST) < 0 else { return u, false; }
@@ -420,10 +420,10 @@ fn read_response(raw: const u8[:], closed: bool, head: bool, max_body: i64, r: C
         guard eol != 0 else { return short; }
         guard eol > 0 else { return READ_MALFORMED; }
         let status = rest[..eol - 2];
-        guard starts_with(status, "HTTP/1.") && status.len >= 12 && is_digit(status[7]) && status[8] == ' '
+        guard starts_with(status, "HTTP/1.") && status.len >= 12 && ascii::is_digit(status[7]) && status[8] == ' '
         else { return READ_MALFORMED; }
         let code, ok = parse_int(status[9..12]);
-        guard ok && is_digit(status[9]) && code >= 100 && code < 600 && (status.len == 12 || status[12] == ' ')
+        guard ok && ascii::is_digit(status[9]) && code >= 100 && code < 600 && (status.len == 12 || status[12] == ' ')
         else { return READ_MALFORMED; }
         let end = trailer_end(rest, eol);
         guard end != 0 else { return short; }
@@ -438,7 +438,7 @@ fn read_response(raw: const u8[:], closed: bool, head: bool, max_body: i64, r: C
             pos = next;
             if same_name(name, "Content-Length") {
                 let n, valid = parse_int(value);
-                guard valid && value.len > 0 && is_digit(value[0]) && (length < 0 || length == n) else { return READ_MALFORMED; }
+                guard valid && value.len > 0 && ascii::is_digit(value[0]) && (length < 0 || length == n) else { return READ_MALFORMED; }
                 length = n;
             } else if same_name(name, "Transfer-Encoding") {
                 guard same_name(value, "chunked") else { return READ_MALFORMED; }

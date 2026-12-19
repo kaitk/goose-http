@@ -128,7 +128,7 @@ inline fn parse(buf: const u8[:], max_head: i64 = MAX_HEAD, max_body: i64 = MAX_
         guard position(rest, '\n') < 0 else { return Request { .. }, 400; }
         return Request { .. }, short(buf, max_head);
     }
-    guard rest[..5] == "HTTP/" && is_digit(rest[5]) && rest[6] == '.' && is_digit(rest[7]) else {
+    guard rest[..5] == "HTTP/" && ascii::is_digit(rest[5]) && rest[6] == '.' && ascii::is_digit(rest[7]) else {
         return Request { .. }, 400;
     }
     guard rest[5] == '1' else { return Request { .. }, 505; }
@@ -201,7 +201,7 @@ inline fn parse(buf: const u8[:], max_head: i64 = MAX_HEAD, max_body: i64 = MAX_
             guard value.len > 0 && value.len <= 18 else { return Request { .. }, 400; }
             var n = 0;
             for c in value {
-                guard is_digit(c) else { return Request { .. }, 400; }
+                guard ascii::is_digit(c) else { return Request { .. }, 400; }
                 n = n * 10 + (c - '0');
             }
             guard !has_length || n == r.body else { return Request { .. }, 400; }
@@ -327,7 +327,7 @@ fn other_form(method: const u8[:], target: const u8[:]) -> bool {
     let s = position(target, ':');
     guard s > 0 && target[s..].len > 3 && target[s..s + 3] == "://" else { return false; }
     for c in target[..s] {
-        guard c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || is_digit(c) || c == '+' || c == '-' || c == '.' else {
+        guard c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || ascii::is_digit(c) || c == '+' || c == '-' || c == '.' else {
             return false;
         }
     }
@@ -357,7 +357,7 @@ fn host_stop_set() -> ByteSet {
     var m = [false; 256];
     for i in 256 {
         let c = i as u8;
-        m[i] = !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || is_digit(c) || position("-._~%!$&'()*+,;=:", c) >= 0);
+        m[i] = !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || ascii::is_digit(c) || position("-._~%!$&'()*+,;=:", c) >= 0);
     }
     return byte_set(m);
 }
@@ -422,10 +422,6 @@ fn short(buf: const u8[:], max_head: i64) -> i32 {
     if buf.len >= max_head { 431 } else { INCOMPLETE }
 }
 
-fn is_digit(c: u8) -> bool { c >= '0' && c <= '9' }
-
-fn is_hex(c: u8) -> bool { is_digit(c) || (c | 32) >= 'a' && (c | 32) <= 'f' }
-
 // Frames the body of req at the start of rest, the bytes after its head,
 // where a buffer of room bytes after the head must hold it whole. Returns the
 // body's length on the wire and 200 once it has all arrived, INCOMPLETE until
@@ -449,7 +445,7 @@ fn chunked_len(buf: const u8[:], room: i64 = 1 << 62) -> i64, i32 {
     var pos = 0;
     loop {
         let s0 = pos;
-        while pos < buf.len && is_hex(buf[pos]) { pos++; }
+        while pos < buf.len && ascii::hex_value(buf[pos]) >= 0 { pos++; }
         guard pos - s0 <= 15 else { return 0, 400; }
         guard pos < buf.len else { return 0, INCOMPLETE; }
         // Whitespace may come before an extension's ';' (BWS, RFC 9112 §7.1.1),
@@ -512,7 +508,7 @@ fn dechunk(buf: u8[:]) -> i64, i64 {
     var n = 0;
     loop {
         let s0 = pos;
-        while is_hex(buf[pos]) { pos++; }
+        while ascii::hex_value(buf[pos]) >= 0 { pos++; }
         let size, ok = parse_int(buf[s0..pos], 16);
         while buf[pos] != '\n' { pos++; }
         pos++;
@@ -589,7 +585,7 @@ fn read_body(buf: const u8[:], r: BodyReader&) -> i64, i64, i32 {
             ChunkSize => {
                 let s0 = pos;
                 var p = pos;
-                while p < buf.len && is_hex(buf[p]) { p++; }
+                while p < buf.len && ascii::hex_value(buf[p]) >= 0 { p++; }
                 guard p - s0 <= 15 else { return 0, 0, 400; }
                 guard p < buf.len else { break; }
                 guard p > s0 && (buf[p] == ';' || buf[p] == '\r' || buf[p] == ' ' || buf[p] == '\t')
@@ -1366,7 +1362,7 @@ fn range_of(req: const Request&, size: i64, etag: const u8[:]) -> i64, i64, i32 
 
 fn digits_only(s: const u8[:]) -> bool {
     guard s.len <= 18 else { return false; }
-    for c in s { if !is_digit(c) { return false; } }
+    for c in s { if !ascii::is_digit(c) { return false; } }
     return true;
 }
 

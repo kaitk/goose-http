@@ -359,7 +359,7 @@ fn h2_head_block(enc: HpackTable&, fb: u8[>..]&, text: u8[:]) -> i64 {
     hpack_begin(enc, fb);
     let line = if ends.len > 0 { text[..ends[0] as i64] } else { text[..0] };
     var status: i32 = 500;
-    if line.len >= 12 && is_digit(line[9]) && is_digit(line[10]) && is_digit(line[11]) {
+    if line.len >= 12 && ascii::is_digit(line[9]) && ascii::is_digit(line[10]) && ascii::is_digit(line[11]) {
         let d0: i32 = line[9] - '0';
         let d1: i32 = line[10] - '0';
         let d2: i32 = line[11] - '0';

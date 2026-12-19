@@ -310,7 +310,7 @@ fn qvalue(text: const u8[:]) -> i64, bool {
     var w = (text[0] - '0') as i64 * 1000;
     var scale = 100;
     for c in text[min(2, text.len)..] {
-        guard is_digit(c) else { return 0, false; }
+        guard ascii::is_digit(c) else { return 0, false; }
         w += (c - '0') * scale;
         scale /= 10;
     }

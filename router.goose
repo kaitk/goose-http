@@ -62,8 +62,10 @@ fn is_routable(path: const u8[:]) -> bool {
 // of path it took, 3 for an escape and 1 otherwise, a '%' without two hex
 // digits included.
 fn unescaped(path: const u8[:], i: i64) -> u8, i64 {
-    if path[i] == '%' && i + 2 < path.len && is_hex(path[i + 1]) && is_hex(path[i + 2]) {
-        return (hex(path[i + 1]) * 16 + hex(path[i + 2])) as! u8, 3;
+    if path[i] == '%' && i + 2 < path.len {
+        let hi = ascii::hex_value(path[i + 1]);
+        let lo = ascii::hex_value(path[i + 2]);
+        if hi >= 0 && lo >= 0 { return (hi * 16 + lo) as! u8, 3; }
     }
     return path[i], 1;
 }
