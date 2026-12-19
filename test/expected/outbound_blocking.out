@@ -10,3 +10,10 @@ no such name: resolve true, socket -1
 a name, port 0: connect true
 a name on a loop: resolve true
 port 0: connect_start true
+resolve 127.0.0.1: 127.0.0.1
+resolve [::1]: ::1
+resolve localhost: 127.0.0.1
+resolve LOCALHOST: loopback true, connected true
+resolve name.invalid: resolve true, 0
+no lookup threads left: true
+a thread left behind frees its place: true

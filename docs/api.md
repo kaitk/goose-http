@@ -710,6 +710,17 @@ http::hangup(s);
   waiting for at the limit and which ends alone when the resolver gives up. Its
   addresses are tried in the resolver's order, up to 8, all within `ms`, and the error
   is the last one's.
+- `http::resolve(host, ms)` returns a name's addresses, `http::Address[>..]`, without
+  connecting, for a lane that looks a name up for a worker's loop, whose
+  `http::connect_start(address, port)` takes each. An address or `localhost` is its
+  own, without a lookup. Its errors are `connect`'s for a name, and `EINVAL` for text
+  that can't be one. `http::format_address(text, a)` writes one as text.
+- At most `http::RESOLVE_THREADS` (64) lookups with a limit, `resolve`'s and
+  `connect`'s, run at once in the process, those whose calls timed out included: past
+  them, a lookup fails with `EAGAIN` at once. A resolver that hangs thus leaves 64
+  threads at most behind calls that timed out, and a caller treats the `EAGAIN` as a
+  failed lookup. A call with no limit (`ms` -1) looks up on its caller's thread,
+  uncounted, and blocks it until the resolver answers.
 - `http::send_all(s, data, ms)` sends all of `data` within `ms` in all, and returns an
   `http::Error` whose code is 0, `ETIMEDOUT`, or the send's, such as `EPIPE` once the
   server has closed.

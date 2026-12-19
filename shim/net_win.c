@@ -414,6 +414,9 @@ static void net_lookup_release(struct net_lookup *l) {
     if (last) free(l);
 }
 
+/* The lookup threads running in the process, as shim/net.c's. */
+static volatile LONG net_lookups;
+
 static DWORD WINAPI net_lookup_run(LPVOID arg) {
     struct net_lookup *l = arg;
     int32_t r = net_lookup_now(l->name, l->out, l->cap);
@@ -422,11 +425,12 @@ static DWORD WINAPI net_lookup_run(LPVOID arg) {
     l->done = 1;
     WakeConditionVariable(&l->ended);
     net_lookup_release(l);
+    InterlockedDecrement(&net_lookups);
     return 0;
 }
 
 /* The addresses host names, as shim/net.c's net_resolve gives them. */
-int32_t net_resolve(net_bytes host, net_bytes out, int32_t ms) {
+int32_t net_resolve(net_bytes host, net_bytes out, int32_t ms, int32_t threads) {
     int32_t r = net_win_init();
     if (r < 0) return r;
     char name[256];
@@ -435,8 +439,15 @@ int32_t net_resolve(net_bytes host, net_bytes out, int32_t ms) {
     memcpy(name, host.data, (size_t)host.len);
     name[host.len] = 0;
     if (ms < 0) return net_lookup_now(name, out.data, out.len);
+    if (InterlockedIncrement(&net_lookups) > threads) {
+        InterlockedDecrement(&net_lookups);
+        return -11;
+    }
     struct net_lookup *l = calloc(1, sizeof *l + (size_t)out.len);
-    if (!l) return -12;
+    if (!l) {
+        InterlockedDecrement(&net_lookups);
+        return -12;
+    }
     memcpy(l->name, name, sizeof name);
     l->cap = out.len;
     l->refs = 2;
@@ -445,6 +456,7 @@ int32_t net_resolve(net_bytes host, net_bytes out, int32_t ms) {
     ULONGLONG until = GetTickCount64() + (ULONGLONG)ms;
     HANDLE t = CreateThread(NULL, 0, net_lookup_run, l, 0, NULL);
     if (t) CloseHandle(t);
+    else InterlockedDecrement(&net_lookups);
     AcquireSRWLockExclusive(&l->lock);
     if (!t) l->refs = 1;
     while (t && !l->done) {

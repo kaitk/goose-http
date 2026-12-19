@@ -19,7 +19,8 @@
 //
 // A host is localhost, an IPv4 or IPv6 address, or unix:PATH for a Unix
 // socket on Linux and macOS. The blocking connect also takes a name, which it
-// resolves; connect_start doesn't, since resolving one blocks.
+// resolves; connect_start doesn't, since resolving one blocks. A lane
+// resolves one with resolve, and the loop connects to an address it gave.
 namespace http;
 
 import std;
@@ -64,6 +65,13 @@ fn connect_start(host: const u8[:], port: i64) -> Socket, Error {
     let a, ok = literal(host);
     // A name needs a resolver, which would block the loop.
     guard ok else { return Socket { .. }, Error { call: "resolve", code: ENOSYS }; }
+    return connect_start(a, port);
+}
+
+// connect_start to address a, such as one of resolve's, and port; a.port
+// isn't used.
+fn connect_start(a: Address, port: i64) -> Socket, Error {
+    guard port > 0 && port < 65536 else { return Socket { .. }, Error { call: "connect_start", code: EINVAL }; }
     let fd = net_connect(a.ip, port as i32, 0);
     guard fd >= 0 else { return Socket { .. }, Error { call: "connect", code: -fd }; }
     return Socket { fd: fd }, no_error();
@@ -126,8 +134,39 @@ fn wait_socket(out: Reply, s: Socket, events: u32, ms: i64) -> Error {
     return no_error();
 }
 
-// The most of a name's addresses connect tries.
+// The most of a name's addresses connect tries, and resolve gives.
 let RESOLVED_MAX = 8;
+
+// The most lookups with a time limit, process-wide, whose threads may run
+// at once: resolve's and connect's. getaddrinfo can't be stopped, so one
+// that outlasts its call's limit keeps its thread until it ends; past this
+// many, a lookup fails with EAGAIN at once.
+let RESOLVE_THREADS: i32 = 64;
+
+// The addresses host names, from the system's resolver, in its order, up to
+// RESOLVED_MAX, for a thread that may block, such as a lane's, waiting up
+// to ms milliseconds (-1: no limit). An address, bracketed or not, or
+// localhost, is its own, without a lookup. The error is ENOENT for a name
+// with no address, EAGAIN for a lookup that failed for now or one past
+// RESOLVE_THREADS, ETIMEDOUT, or EINVAL for text that can't be a name.
+// connect_start takes each address.
+fn resolve(host: const u8[:], ms: i64) -> Address[>..], Error {
+    var found: Address[>..] = [];
+    let a, numeric = literal(host);
+    if numeric {
+        found.push(a);
+        return found, no_error();
+    }
+    var addrs: u8[16 * RESOLVED_MAX] = [0; 16 * RESOLVED_MAX];
+    let n = net_resolve(host, addrs, if ms < 0 { -1 } else { min(ms, 1 << 30) as i32 }, RESOLVE_THREADS);
+    guard n > 0 else { return found, Error { call: "resolve", code: -n }; }
+    for i in n {
+        var x = Address { .. };
+        for j in 16 { x.ip[j] = addrs[i * 16 + j]; }
+        found.push(x);
+    }
+    return found, no_error();
+}
 
 // Connects to host and port, waiting up to ms milliseconds (-1: no limit),
 // for a thread that runs no loop. The socket doesn't block: recv and
@@ -135,7 +174,8 @@ let RESOLVED_MAX = 8;
 //
 // A host that is a name is resolved first, with the system's resolver,
 // within ms too: resolve's ENOENT for a name with no address, EAGAIN for a
-// lookup that failed for now, or ETIMEDOUT. Its addresses are tried in the
+// lookup that failed for now or one past RESOLVE_THREADS, or ETIMEDOUT. Its
+// addresses are tried in the
 // resolver's order, up to RESOLVED_MAX, all within ms; the error is the last
 // one's.
 fn connect(host: const u8[:], port: i64, ms: i64) -> Socket, Error {
@@ -148,7 +188,7 @@ fn connect(host: const u8[:], port: i64, ms: i64) -> Socket, Error {
     }
     guard port > 0 && port < 65536 else { return Socket { .. }, Error { call: "connect", code: EINVAL }; }
     var addrs: u8[16 * RESOLVED_MAX] = [0; 16 * RESOLVED_MAX];
-    let n = net_resolve(host, addrs, if ms < 0 { -1 } else { min(ms, 1 << 30) as i32 });
+    let n = net_resolve(host, addrs, if ms < 0 { -1 } else { min(ms, 1 << 30) as i32 }, RESOLVE_THREADS);
     guard n > 0 else { return Socket { .. }, Error { call: "resolve", code: -n }; }
     var e = no_error();
     for i in n {

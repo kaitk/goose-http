@@ -2,11 +2,70 @@
 // that runs no loop, against a server thread in the program: a connect and
 // a round trip, a large send, a server that closes, a refused connect, a
 // connect that times out against a full backlog, a name resolved, and one
-// that can't be.
+// that can't be; and resolve, with its bound on lookup threads.
 import std;
 import http from "../../";
 
 let LARGE = 8 << 20;
+
+// resolve's addresses, as text.
+fn addresses(host: const u8[:], ms: i64) -> u8[>..] {
+    let found, e = http::resolve(host, ms);
+    var text: u8[>..] = [];
+    guard e.code == 0 else {
+        format(text, e.call, " ", e.code);
+        return text;
+    }
+    for i in found.len {
+        if i > 0 { text.append(" "); }
+        http::format_address(text, found[i]);
+    }
+    return text;
+}
+
+// http::resolve, for a lane that connects on a worker's loop: addresses
+// without a lookup, a name and connect_start to each of its addresses, a
+// name with none, and the bound on lookup threads.
+fn resolving(port: i32) {
+    print("resolve 127.0.0.1: ", addresses("127.0.0.1", 0));
+    print("resolve [::1]: ", addresses("[::1]", 0));
+    print("resolve localhost: ", addresses("localhost", 0));
+    let found, e = http::resolve("LOCALHOST", 5000);
+    var loopback = e.code == 0 && found.len > 0;
+    var connected = false;
+    for i in found.len {
+        var text: u8[>..] = [];
+        http::format_address(text, found[i]);
+        loopback = loopback && (text == "127.0.0.1" || text == "::1");
+        // ::1 may come first, where nothing listens.
+        var s, ce = http::connect_start(found[i], port);
+        if ce.code != 0 { continue; }
+        if http::ready_by(s, http::WRITABLE, http::deadline(5000)) > 0 && http::connected(s).code == 0 {
+            assert(http::send_all(s, "x", 5000).code == 0);
+            connected = true;
+        }
+        http::hangup(s);
+    }
+    print("resolve LOCALHOST: loopback ", loopback, ", connected ", connected);
+    let none, ne = http::resolve("name.invalid", 5000);
+    print("resolve name.invalid: ", ne.call, " ", ne.code == http::ENOENT || ne.code == http::EAGAIN, ", ",
+          none.len);
+    // At the bound, a lookup fails at once, without a thread.
+    var buf: u8[16] = [0; 16];
+    print("no lookup threads left: ", http::net_resolve("LOCALHOST", buf, 5000, 0) == -http::EAGAIN);
+    // A lookup that outlasts its call's limit keeps its thread until it ends,
+    // then frees its place. The thread of the lookup before may still hold
+    // it, and that one's call may have returned in time: with no resolver
+    // that hangs on demand, only the place's return is checked.
+    http::net_resolve("LOCALHOST", buf, 0, 1);
+    var freed = false;
+    let until = http::deadline(5000);
+    while !freed && http::net_clock_ms() < until {
+        freed = http::net_resolve("LOCALHOST", buf, 5000, 1) > 0;
+        if !freed { sleep_ms(10); }
+    }
+    print("a thread left behind frees its place: ", freed);
+}
 
 // A blocking listener on 127.0.0.1, on a port the kernel picks.
 fn listener(backlog: i32) -> i32, i32 {
@@ -180,6 +239,7 @@ fn main() {
     print("a name on a loop: ", e.call, " ", e.code == http::ENOSYS);
     s, e = http::connect("127.0.0.1", 0, 5000);
     print("port 0: ", e.call, " ", e.code == http::EINVAL);
+    resolving(port);
 
     s, e = http::connect("127.0.0.1", port, 5000);
     assert(e.code == 0);

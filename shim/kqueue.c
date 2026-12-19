@@ -597,6 +597,9 @@ static void net_lookup_release(struct net_lookup *l) {
     free(l);
 }
 
+/* The lookup threads running in the process, as shim/net.c's. */
+static atomic_int net_lookups;
+
 static void *net_lookup_run(void *arg) {
     struct net_lookup *l = arg;
     int32_t r = net_lookup_now(l->name, l->out, l->cap);
@@ -605,21 +608,29 @@ static void *net_lookup_run(void *arg) {
     l->done = 1;
     pthread_cond_signal(&l->ended);
     net_lookup_release(l);
+    atomic_fetch_sub(&net_lookups, 1);
     return NULL;
 }
 
 /* The addresses host names, as shim/net.c's net_resolve gives them. macOS
    has no monotonic clock for a condition's wait, so it waits by the time
    left, on net_clock_ms's clock. */
-int32_t net_resolve(net_bytes host, net_bytes out, int32_t ms) {
+int32_t net_resolve(net_bytes host, net_bytes out, int32_t ms, int32_t threads) {
     char name[256];
     if (host.len <= 0 || host.len >= (int64_t)sizeof name || memchr(host.data, 0, (size_t)host.len))
         return -net_err(EINVAL);
     memcpy(name, host.data, (size_t)host.len);
     name[host.len] = 0;
     if (ms < 0) return net_lookup_now(name, out.data, out.len);
+    if (atomic_fetch_add(&net_lookups, 1) >= threads) {
+        atomic_fetch_sub(&net_lookups, 1);
+        return -net_err(EAGAIN);
+    }
     struct net_lookup *l = calloc(1, sizeof *l + (size_t)out.len);
-    if (!l) return -net_err(ENOMEM);
+    if (!l) {
+        atomic_fetch_sub(&net_lookups, 1);
+        return -net_err(ENOMEM);
+    }
     memcpy(l->name, name, sizeof name);
     l->cap = out.len;
     l->refs = 2;
@@ -632,6 +643,7 @@ int32_t net_resolve(net_bytes host, net_bytes out, int32_t ms) {
     pthread_t t;
     int started = pthread_create(&t, &attr, net_lookup_run, l) == 0;
     pthread_attr_destroy(&attr);
+    if (!started) atomic_fetch_sub(&net_lookups, 1);
     pthread_mutex_lock(&l->lock);
     if (!started) l->refs = 1;
     while (started && !l->done) {

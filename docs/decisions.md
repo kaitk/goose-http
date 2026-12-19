@@ -702,6 +702,16 @@ for that: glibc's `getaddrinfo_a`, which Linux alone has. Rejected for now: a re
 own, which waits until a handler needs a name; and Happy Eyeballs, racing IPv6 against
 IPv4, for a call a lane makes once per connection.
 
+**`http::resolve`, and a bound on lookup threads (2026-12-19).** A proxy looks its
+upstreams' names up on a lane and connects on the worker's loop, so `http::resolve(host,
+ms)` gives a name's addresses without connecting, and `connect_start` takes one. A
+lookup that outlasts its limit keeps its thread, so a resolver that hangs would leave
+one thread per call: the shims count the lookup threads running in the process, and past
+`RESOLVE_THREADS` (64), fixed, a lookup with a limit fails with `EAGAIN` at once. One
+with no limit runs on its caller's thread, which it blocks, and isn't counted. A fixed bound
+gives every caller the same rule and needs no setting; waiting for a place within `ms`
+was rejected as more code for a resolver that is failing anyway.
+
 Rejected: a lane that holds every worker's pool (above); the loop reading outbound
 sockets as it reads accepted ones (above); a blocking socket with `SO_RCVTIMEO` and
 `SO_SNDTIMEO`, which has no time limit for the connect; and a socket module separate
