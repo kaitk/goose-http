@@ -1,0 +1,52 @@
+# 091: An HTTP/1.1 response reader for a proxy on the loop
+
+Status: in-progress (asked for 2026-12-19, Waddle's change A, narrowed 2026-12-20).
+Built and tested on macOS; the Linux and Windows runs and a libFuzzer campaign remain.
+
+Waddle, a reverse proxy on goose-http, asked for an HTTP/1.1 client on the worker's
+loop: a response head parser, a body read in pieces, and a pool per worker whose idle
+sockets are watched. `http.client` blocks and reads whole responses, so a handler on
+the loop had nothing to read an upstream's response with.
+
+## The change
+
+- The optional module `http.response` (`response.goose`): `http::ResponseReader`,
+  `http::read_part(rr, input) -> ResponsePart`, and `http::read_closed(rr)`, pure and
+  in memory. Each call says how many of the input's bytes it used and what it found:
+  `RESPONSE_MORE`, `RESPONSE_INTERIM` (a 1xx but 101, at most `MAX_INTERIM`, 16),
+  `RESPONSE_HEAD`, `RESPONSE_BODY` (a view of the input), `RESPONSE_END` (with
+  `rr.keep_alive`, and a chunked body's trailers), or `RESPONSE_ERROR` (`rr.error`).
+  The head is copied once into the reader's 8 KB, with at most `max_fields` fields;
+  `http::header`, `http::each_field`, and `http::head_fields` read it.
+- Framing per RFC 9112 §6.3, with what a proxy couldn't pass on unchanged refused:
+  any coding but one `chunked`, chunked in HTTP/1.0, both framings, and differing
+  lengths. A 101 ends at its head. `keep_alive` is false for HTTP/1.0 (with or without
+  `keep-alive`), `close` among any `Connection` field's options, a body to the close, a
+  101, and bytes past the response.
+- `http.client` reads with it, so one parser serves both; `read_response` keeps its
+  signature, and `exchange` keeps one reader across reads instead of reading the
+  response again from its start at each one. The client now refuses both framings and
+  repeated `chunked`, which it took before, `max_body` counts the body decoded, and
+  1xx heads are limited by count rather than 8 KB together.
+- No pool and no idle watch in goose-http: the pool's limits are the program's, a
+  pooled socket is checked with a one-byte `recv` that must give `-EAGAIN`, and a watch
+  couldn't close the race with a server's close
+  ([decision](../docs/decisions.md#outbound-connections-blocking-on-a-lane-readiness-on-the-workers-loop)).
+
+## Acceptance criteria
+
+- [x] `test/outbound/response_reader.goose`: each framing, refusal, interim head,
+      reuse decision, close, and limit, read whole, cut at every byte, and in pieces of
+      1, 3, and 64 bytes, all finding the same
+- [x] `test/outbound/proxy_loop.goose`: a proxy on `serve_epoll`, `serve`, and the
+      emulated ring streams a length, a chunked body with trailers, an interim head, a
+      body to the close, and a backend that closes mid-body or before its head, and
+      reuses a pooled connection after the `-EAGAIN` check, replacing one the backend
+      closed
+- [x] `test/client/responses.goose` and `client.goose` updated for the stricter client
+- [x] `fuzz_response` in `fuzz/fuzz.goose`, with seeds, `fuzz/build.sh`, and CI;
+      compiled with Apple clang under ASan and UBSan and driven by a small mutating
+      driver for 30 M inputs without a finding (2026-12-20)
+- [x] `test/run_tests.py` passes on macOS at -O0 and -O2 (2026-12-20)
+- [ ] `test/run_tests.py` on Linux and Windows
+- [ ] A libFuzzer campaign of `fuzz_response`, which macOS's clang can't build

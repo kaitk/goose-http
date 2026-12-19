@@ -2,7 +2,8 @@
 // responses read whole and at every shorter prefix, which must stay
 // INCOMPLETE: lengths, chunks, a body that ends with the connection, a 1xx
 // before the final response, bodies that HEAD, 204, and 304 don't have, a
-// limit on the body, and responses it refuses.
+// limit on the body, responses it refuses, and ones after which the
+// connection isn't reused.
 import std;
 import http from "../../";
 import tls from "github.com/kaitk/goose-tls@v0.0.10";
@@ -132,6 +133,9 @@ fn main() {
     response("a signed length", "HTTP/1.1 200 OK\r\nContent-Length: +2\r\n\r\nab", false);
     response("a negative length", "HTTP/1.1 200 OK\r\nContent-Length: -1\r\n\r\n", false);
     response("another coding", "HTTP/1.1 200 OK\r\nTransfer-Encoding: gzip\r\n\r\n", false);
+    response("both framings", "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Length: 2\r\n\r\n2\r\nok\r\n0\r\n\r\n", false);
+    response("chunked twice", "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nok\r\n0\r\n\r\n", false);
+    response("close among options", "HTTP/1.1 200 OK\r\nConnection: keep-alive\r\nConnection: x, close\r\nContent-Length: 2\r\n\r\nok", false);
     response("a field without a colon", "HTTP/1.1 200 OK\r\nLocation\r\n\r\n", false);
     response("a space in a name", "HTTP/1.1 200 OK\r\nBad Name: x\r\n\r\n", false);
     response("a bare LF", "HTTP/1.1 200 OK\nContent-Length: 0\n\n", true);

@@ -26,7 +26,7 @@ server/        the benchmark server, importing the package from "../"
 examples/      small servers (examples/README.md); the API by topic is docs/api.md
 test/          the tests, a folder per area, their golden files (expected/), and the
                runner, run_tests.py (below)
-fuzz/          libFuzzer targets for the parsers of what a client sends, and their seeds
+fuzz/          libFuzzer targets for the parsers of what a peer sends, and their seeds
 bench/         competing servers, load scripts, recorded results
 scripts/       build, test, and Goose setup scripts
 docs/          the API, architecture, development setup, known issues, results, Goose findings
@@ -593,13 +593,14 @@ and a server port among them fails to bind with `EADDRINUSE`.
 
 ### Fuzz the parsers
 
-`fuzz/build.sh` builds four libFuzzer targets with AddressSanitizer and
+`fuzz/build.sh` builds five libFuzzer targets with AddressSanitizer and
 UndefinedBehaviorSanitizer into `build/fuzz/`, from `fuzz/fuzz.goose`, whose comment
 says what each feeds and checks: the HTTP/1.1 request head and chunked body
-(`fuzz_request`), HPACK (`fuzz_hpack`), h2 frames (`fuzz_h2frame`), and
-multipart/form-data (`fuzz_multipart`). Where two paths read the same bytes, as a
-chunked body whole and in pieces, the target asserts they agree. The parsers call no
-shim function, so the targets link only the program's C.
+(`fuzz_request`), HPACK (`fuzz_hpack`), h2 frames (`fuzz_h2frame`),
+multipart/form-data (`fuzz_multipart`), and an HTTP/1.1 response through
+`http::ResponseReader` (`fuzz_response`, 2026-12-20). Where two paths read the same
+bytes, as a chunked body whole and in pieces, the target asserts they agree. The
+parsers call no shim function, so the targets link only the program's C.
 
 It needs a clang with libFuzzer: on Linux, the distribution's `clang`; on macOS,
 Homebrew's `llvm`, since Apple's clang has none:

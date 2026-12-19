@@ -147,7 +147,7 @@ fn main() {
     show(found, found_err);
     let both, both_err = http::get(session, "http://localhost:8080/both");
     show(both, both_err);
-    print("connection kept after a response with a length and chunks: ", session.s.fd >= 0);
+    print("connection kept after a refused response with a length and chunks: ", session.s.fd >= 0);
 
     print("== refused");
     let r1, e1 = http::get(session, "ftp://localhost/");

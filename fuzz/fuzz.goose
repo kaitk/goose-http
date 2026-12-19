@@ -1,4 +1,4 @@
-// Fuzz targets for the package's parsers of what a client sends, for libFuzzer
+// Fuzz targets for the package's parsers of what a peer sends, for libFuzzer
 // through fuzz/build.sh, which compiles this file's C with a C entry point for
 // each target (targets.c). Each target takes the fuzzer's bytes:
 //
@@ -16,10 +16,16 @@
 //   fuzz_multipart  a multipart/form-data body through each_part, whole and
 //                   in pieces whose sizes the first bytes choose, which must
 //                   give the same parts, and through find_part
+//   fuzz_response   an HTTP/1.1 response through ResponseReader, whole and in
+//                   pieces whose sizes the first bytes choose, which must give
+//                   the same heads, body, trailers, end, and bytes used; the
+//                   first byte also says whether the request was HEAD and
+//                   whether the connection closes after the bytes
 //
 // A crash, a sanitizer report, or a failed assert is a finding.
 import std;
 import http from "../";
+import http.response;
 
 fn main() {}
 
@@ -235,4 +241,61 @@ export fn fuzz_multipart(data: const u8[:]) -> i64 {
     }
     http::find_part(req, body, "a");
     return 0;
+}
+
+// What reading data as a response finds, as bytes to compare: each head's
+// status and field lines, the decoded body, the trailers, the error or how
+// it ended, and the bytes used. data arrives whole, or with r in pieces of 1
+// to 64 bytes; closed says the connection ends after it.
+fn read_response_log(data: const u8[:], head: bool, closed: bool, r: rng&, pieces: bool) -> u8[>..] {
+    var log:  u8[>..] = [];
+    var body: u8[>..] = [];
+    var held: u8[>..] = [];
+    var rr = http::ResponseReader { head_request: head, .. };
+    var used = 0;
+    var at = 0;
+    loop {
+        var p = http::read_part(rr, held[used..]);
+        used += p.used;
+        assert(used <= held.len);
+        if p.kind == http::RESPONSE_MORE {
+            if at < data.len {
+                let n = if pieces { min(data.len - at, 1 + r.rand_int(64)) } else { data.len - at };
+                held.append(data[at..at + n]);
+                at += n;
+                continue;
+            }
+            guard closed else {
+                format(log, "more ", used);
+                return log;
+            }
+            p = http::read_closed(rr);
+        }
+        if p.kind == http::RESPONSE_INTERIM || p.kind == http::RESPONSE_HEAD {
+            format(log, "head ", rr.status, " ", rr.length, "\n", http::head_fields(rr));
+        } else if p.kind == http::RESPONSE_BODY {
+            assert(p.data.len > 0);
+            body.append(p.data);
+        } else if p.kind == http::RESPONSE_END {
+            // Bytes that haven't arrived yet are past the response too.
+            assert(!rr.keep_alive || used == held.len);
+            format(log, "body ", body, "\ntrailers ", p.data, "\nend ", rr.keep_alive && used == data.len, " ", used);
+            return log;
+        } else {
+            assert(p.kind == http::RESPONSE_ERROR);
+            format(log, "error ", rr.error);
+            return log;
+        }
+    }
+}
+
+export fn fuzz_response(data: const u8[:]) -> i64 {
+    guard data.len >= 2 else { return 0; }
+    var r = rng { (data[0] as u64) << 8 | data[1] | 1 };
+    let head = data[0] & 1 != 0;
+    let closed = data[0] & 2 != 0;
+    let whole = read_response_log(data[2..], head, closed, r, false);
+    let split = read_response_log(data[2..], head, closed, r, true);
+    assert(whole == split);
+    return whole.len;
 }

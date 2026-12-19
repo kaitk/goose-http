@@ -1,0 +1,6 @@
+HTTP/1.1 204 No Content
+Content-Length: 3
+
+HTTP/1.1 101 Switching Protocols
+Upgrade: x
+

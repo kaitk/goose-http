@@ -809,10 +809,78 @@ http::wait_socket(out, st.s, http::READABLE, 1000);
   `TIMEOUT`, or when the loop returns, for one kept across requests, such as a pool's.
   A socket kept between requests is read by whichever exchange waits on it next; the
   loop reads nothing of it meanwhile.
+- A socket kept for another request, as a pool keeps one, is reused only while a
+  one-byte `http::recv(s, byte)` gives `-EAGAIN`; anything else, a byte or the
+  server's close, means it can't be, and the program hangs it up. A server that closes
+  it after that check fails the request it carried, which the program doesn't send
+  again. goose-http keeps no pool and doesn't watch idle sockets: how many a worker
+  keeps, and for how long, is the program's choice
+  ([decision](decisions.md#outbound-connections-blocking-on-a-lane-readiness-on-the-workers-loop)).
 
 `http::serve` watches sockets on io_uring and on its emulation, which macOS always runs
 and Linux runs where io_uring is blocked. On IOCP `wait_socket` fails with `ENOSYS`, and
 only the blocking calls work.
+
+### Reading a response
+
+The module `http.response` reads an HTTP/1.1 response from bytes as they arrive, for a
+handler that drives its own socket, such as a proxy's on the worker's loop. It makes no
+system call: the program reads the socket and gives the reader what it holds, and the
+reader says what it found and how many of the bytes it used. `http.client` reads its
+responses with it. Shown in `test/outbound/`: `response_reader.goose` on bytes alone,
+and `proxy_loop.goose`, a proxy on `serve_epoll` and `serve`.
+
+```rust
+import http.response;
+
+// In the exchange's state: the reader, the bytes read, and how many it used.
+st.rr = http::ResponseReader { head_request: method == "HEAD", .. };
+
+// At each WAKE, after http::recv appended to st.held:
+loop {
+    let p = http::read_part(st.rr, st.held[st.used..]);
+    st.used += p.used;
+    if p.kind == http::RESPONSE_MORE { break; }   // recv more; at its 0, http::read_closed(st.rr)
+    if p.kind == http::RESPONSE_HEAD { http::begin(out, st.rr.status as i32, st.rr.length); }
+    else if p.kind == http::RESPONSE_BODY { http::send(out, p.data); }
+    else if p.kind == http::RESPONSE_END { http::end(out, p.data); break; }
+    else if p.kind == http::RESPONSE_ERROR { /* st.rr.error */ break; }
+}
+```
+
+| `p.kind` | What it found |
+|---|---|
+| `RESPONSE_MORE` | Nothing more yet: the bytes after `p.used` are the start of a part, which the program keeps |
+| `RESPONSE_INTERIM` | A 1xx head other than 101: `rr.status`, and its fields as for the final head |
+| `RESPONSE_HEAD` | The final head: `rr.status`, `rr.minor`, `rr.length`, and its fields |
+| `RESPONSE_BODY` | A piece of the body, decoded if chunked, in `p.data`, a view of the input |
+| `RESPONSE_END` | The end of the response; `rr.keep_alive` says whether the connection may carry another request, and `p.data` holds a chunked body's trailer fields |
+| `RESPONSE_ERROR` | A response it refuses, which `rr.error` names; it reads nothing more |
+
+- `http::read_part(rr, input)` reads one part from `input`, the bytes the program holds
+  that no call has used. After the final head, call it again even with nothing new: a
+  body with no bytes still ends with `RESPONSE_END`. A reader serves one response;
+  make a fresh one for the next.
+- `http::read_closed(rr)` says what the connection's end means once `read_part` wants
+  more: `RESPONSE_END` for a body that ends with the connection, or `RESPONSE_ERROR`,
+  "closed early", for a response cut short.
+- The reader copies each head into its own storage, up to `MAX_RESPONSE_HEAD` (8 KB)
+  and `rr.max_fields` fields (100 by default): `http::header(rr, name)`,
+  `http::each_field(rr) { name, value => }`, and `http::head_fields(rr)`, the field
+  lines, read them until the next head. Up to `MAX_INTERIM` (16) 1xx heads may come
+  before the final one. A chunk's line and the trailers must end within 8 KB, and wait
+  whole in the program's bytes, so its buffer has room for 8 KB past what was used.
+- `rr.length` is the body's `Content-Length`, 0 for a response without a body, or -1
+  for a chunked body or one that ends with the connection, as `http::begin` takes it.
+- Framing follows RFC 9112 §6.3: a response to HEAD, a 1xx, a 204, and a 304 have no
+  body, and a 101 ends at its head, the bytes after it the new protocol's. What a proxy
+  couldn't pass on unchanged is refused: a transfer coding other than one `chunked`,
+  or any in HTTP/1.0; both `Transfer-Encoding` and `Content-Length`; and lengths that
+  differ, in one field or several. A bare LF, a folded line, and whitespace before a
+  field's colon are refused, as in requests.
+- `rr.keep_alive` is false after an HTTP/1.0 response, `close` in any `Connection`
+  field, a body that ended with the connection, a 101, and bytes in the input past the
+  response. Whether the request was all sent is the program's to add.
 
 ### An HTTP client
 
@@ -853,9 +921,10 @@ http::free(session);
 
 A `ClientResponse` holds `status`, `fields`, its header field lines, each ending in CRLF,
 and `body`. `Session.max_body`, 16 MB by default, is the most body a response may have,
-as sent, and a chunk's line or the trailers may take 8 KB past it. The 1xx responses
-before the final one may take 8 KB together. `Session.via` is an address to connect to in place of the URL's host and port,
-such as `unix:/run/app.sock`; TLS still checks the URL's host.
+decoded. The head, the 1xx heads before it, and the framing have
+[the response reader's](#reading-a-response) limits. `Session.via` is an address to
+connect to in place of the URL's host and port, such as `unix:/run/app.sock`; TLS still
+checks the URL's host.
 
 `Session.ms` limits each wait, the lookup and connect, the TLS handshake's reads, each
 send, and each read, so a server that sends a byte at a time can hold a request for as
@@ -870,11 +939,14 @@ session.deadline = http::deadline(10000);   // these requests, all within 10 s
 ```
 
 - A session keeps its connection, and reuses it for the next request to the same scheme,
-  host, and port, unless the server answered with `Connection: close` or has closed it
-  since. It doesn't send a request again on a connection that fails.
+  host, and port, unless the response ruled that out, as `rr.keep_alive` says, such as
+  one that said `Connection: close` or was HTTP/1.0, or the server has closed it since.
+  It doesn't send a request again on a connection that fails.
 - It writes `Host`, `User-Agent: goose-http`, `Accept: */*`, `Content-Type`, and
   `Content-Length` itself, and decodes a chunked body. It skips a 1xx before the final
-  response. It doesn't follow redirects, keep cookies, or decode a compressed body.
+  response, and refuses the framing the response reader refuses, such as both
+  `Transfer-Encoding` and `Content-Length` (since 2026-12-20). It doesn't follow
+  redirects, keep cookies, or decode a compressed body.
 - Under TLS, a connection that ends without close_notify fails with `recv`, so a body
   that ends with the connection can't be cut short unnoticed.
 
@@ -894,8 +966,9 @@ The calls are compositions of parts a program can call on its own:
 `http::parse_url(url) -> Url, bool`, `http::write_request(out, method, u, req)`, which
 appends the request's bytes, `http::read_response(raw, closed, head, max_body, r)`, which
 reads a response from the bytes so far (`READ_COMPLETE`, `READ_AT_CLOSE` for one after
-which the connection can't be reused, `INCOMPLETE`, or `READ_MALFORMED`), and `http::exchange(s, method, url, req)`, which carries one
-request on the session's connection.
+which the connection can't be reused, `INCOMPLETE`, or `READ_MALFORMED`), and
+`http::exchange(s, method, url, req)`, which carries one request on the session's
+connection.
 
 ### A WebSocket client
 

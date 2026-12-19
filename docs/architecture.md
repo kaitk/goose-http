@@ -572,6 +572,11 @@ be closed and its number reused by then; a later event finds no record polling f
 socket, and is dropped. A thread with neither loop nor ring, or one running IOCP, gets
 `ENOSYS`.
 
+What comes back on an outbound socket is the program's to read. For HTTP/1.1, the
+optional module `http.response` (`response.goose`) reads a response from bytes alone,
+as `message.goose` reads a request, with `message.goose`'s line checks and body reader;
+`http.client` reads with it too.
+
 ## The store
 
 `import http.store` gives a program byte blobs that one thread writes at startup and

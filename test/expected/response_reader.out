@@ -1,0 +1,59 @@
+framing:
+length: head 200 [Content-Length=5;X-A=b;] length 5, body [hello], end, reuse, used 53
+length, repeated: head 200 [Content-Length=5, 5;content-length=05;] length 5, body [hello], end, reuse, used 66
+length 0: head 200 [Content-Length=0;] length 0, body [], end, reuse, used 38
+chunked: head 200 [Transfer-Encoding=Chunked;] length -1, body [hello world], end, reuse, used 77
+chunked, trailers: head 200 [Transfer-Encoding=chunked;] length -1, body [ok], end, reuse, trailers [16 bytes], used 75
+to the close: head 200 [] length -1, body [until the end], end, used 32
+to the close, still open: head 200 [] length -1, more, used 25
+HEAD: head 200 [Content-Length=99;] length 0, body [], end, reuse, used 39
+204: head 204 [Content-Length=3;] length 0, body [], end, reuse, used 46
+304: head 304 [Transfer-Encoding=chunked;] length 0, body [], end, reuse, used 57
+no reason: head 200 [Content-Length=2;] length 2, body [ok], end, reuse, used 37
+interim heads:
+100, 103, 200: interim 100 [], interim 103 [Link=</a.css>;], head 200 [Content-Length=2;] length 2, body [ok], end, reuse, used 109
+101: head 101 [Upgrade=x;Connection=Upgrade;] length 0, body [], end, used 69
+16 103s: interim 103 [], interim 103 [], interim 103 [], interim 103 [], interim 103 [], interim 103 [], interim 103 [], interim 103 [], interim 103 [], interim 103 [], interim 103 [], interim 103 [], interim 103 [], interim 103 [], interim 103 [], interim 103 [], head 200 [Content-Length=0;] length 0, body [], end, reuse, used 486
+17 103s: interim 103 [], interim 103 [], interim 103 [], interim 103 [], interim 103 [], interim 103 [], interim 103 [], interim 103 [], interim 103 [], interim 103 [], interim 103 [], interim 103 [], interim 103 [], interim 103 [], interim 103 [], interim 103 [], error: too many interim heads
+reuse:
+HTTP/1.0: head 200 [Content-Length=2;] length 2, body [ok], end, used 40
+HTTP/1.0, keep-alive: head 200 [Connection=keep-alive;Content-Length=2;] length 2, body [ok], end, used 64
+close among options: head 200 [Connection=keep-alive, close;Content-Length=2;] length 2, body [ok], end, used 71
+close in a second field: head 200 [Connection=x;Connection=Close;Content-Length=2;] length 2, body [ok], end, used 74
+bytes after it: head 200 [Content-Length=2;] length 2, body [ok], end, used 40
+bytes after a chunked one: head 200 [Transfer-Encoding=chunked;] length -1, body [], end, used 52
+refused:
+lengths differ: error: content length
+lengths differ in a list: error: content length
+an empty length: error: content length
+a signed length: error: content length
+another coding: error: transfer coding
+chunked twice: error: transfer coding
+chunked in two fields: error: transfer coding
+both framings: error: both framings
+chunked in HTTP/1.0: error: transfer coding
+a bad chunk: head 200 [Transfer-Encoding=chunked;] length -1, error: chunk
+a bad chunk size: head 200 [Transfer-Encoding=chunked;] length -1, error: chunk
+HTTP/2: error: status line
+a short status: error: status line
+status 600: error: status line
+a bare LF: error: status line
+a bare LF in a field: error: field
+a folded field: error: field
+a space before the colon: error: field
+a control byte: error: field
+closed early:
+nothing: error: closed early
+in the head: error: closed early
+in a length: head 200 [Content-Length=9;] length 9, error: closed early
+in chunks: head 200 [Transfer-Encoding=chunked;] length -1, error: closed early
+after a HEAD's head: head 200 [Content-Length=9;] length 0, body [], end, reuse, used 38
+limits:
+a head of 8,192 bytes: head 200 [ 1 fields, 8168 bytes of values] length -1, more, used 8192
+a head of 8,193 bytes: error: head too long
+100 fields: head 200 [X=y;X=y;X=y;X=y; 100 fields, 100 bytes of values] length 0, body [], end, reuse, used 632
+101 fields: error: too many fields
+a chunk line of 8,192 bytes: head 200 [Transfer-Encoding=chunked;] length -1, body [x], end, reuse, used 8247
+a chunk line of 8,193 bytes: head 200 [Transfer-Encoding=chunked;] length -1, error: chunk line too long
+trailers of 8,192 bytes: head 200 [Transfer-Encoding=chunked;] length -1, body [], end, reuse, trailers [8190 bytes], used 8242
+trailers of 8,193 bytes: head 200 [Transfer-Encoding=chunked;] length -1, error: chunk line too long

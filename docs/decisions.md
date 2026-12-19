@@ -757,6 +757,32 @@ with no limit runs on its caller's thread, which it blocks, and isn't counted. A
 gives every caller the same rule and needs no setting; waiting for a place within `ms`
 was rejected as more code for a resolver that is failing anyway.
 
+**A response reader, and no pool (2026-12-20, task 091).** A proxy on the worker's loop
+needs to read an upstream's HTTP/1.1 response in pieces as `wait_socket` wakes it.
+The optional module `http.response` gives `http::ResponseReader`, which takes the bytes
+the program holds and gives back one part at a time, a head, a piece of the body, or
+the end, with how many bytes it used. It's pure: no socket and no change to any loop,
+so a program that doesn't import it pays nothing, and every byte cut can be tested. It
+copies each head, at most 8 KB, into its own storage, so the program's buffer is free
+for the body once the head is read; body pieces are views of the program's bytes.
+`http.client` reads its responses with it, so one parser serves both. The blocking
+client thus now refuses both `Transfer-Encoding` and `Content-Length`, which it took
+as a body that ended the connection's use, and `chunked` in two fields; it takes a list
+of equal lengths, `5, 5`, which it refused; and it doesn't reuse a connection after
+`close` among a `Connection` field's options, after an HTTP/1.0 response, even with
+`keep-alive`, or after bytes past the response. Refusing rather than decoding the
+framings a proxy can't pass on unchanged keeps two parsers on the path from disagreeing
+where a response ends.
+
+The pool, its limits per upstream, and the state machine stay in the program, which
+knows what they are; goose-http documents the check before reuse, a one-byte `recv`
+that must give `-EAGAIN`, which needs no new call. Idle sockets aren't watched: a
+watch would need an event kind and keys owned by the worker in epoll, io_uring, and the
+emulated ring, on every loop, and it still couldn't close the race between the check
+and a server's close, which fails the one request the program doesn't send again. An
+idle socket's bytes, or its close, wait in the kernel until the program checks it,
+as above.
+
 Rejected: a lane that holds every worker's pool (above); the loop reading outbound
 sockets as it reads accepted ones (above); a blocking socket with `SO_RCVTIMEO` and
 `SO_SNDTIMEO`, which has no time limit for the connect; and a socket module separate
@@ -770,8 +796,10 @@ Decided 2026-10-22.
 the blocking `connect`, `send_all`, and `recv`. It's here because goose-http already
 holds what a client needs: the socket and its resolver, and the HTTP/1.1 parts a
 response reuses (`line_end`, `trailer_end`, and `field_at` for its fields,
-`chunked_len` and `dechunk` for a chunked body). As `http.tls` does, it costs a
-program that doesn't import it nothing, and only one that does needs goose-tls.
+`chunked_len` and `dechunk` for a chunked body; since 2026-12-20, `http.response`'s
+reader, [above](#outbound-connections-blocking-on-a-lane-readiness-on-the-workers-loop)).
+As `http.tls` does, it costs a program that doesn't import it nothing, and only one that
+does needs goose-tls.
 goose-rest's client and goose-acme's `https.goose` each wrote half of it; both use this
 one instead.
 

@@ -82,7 +82,7 @@ jobs:
       - run: fuzz/build.sh
       - name: Fuzz each target for 2 minutes
         run: |
-          for t in request hpack h2frame multipart; do
+          for t in request hpack h2frame multipart response; do
             mkdir -p build/fuzz/corpus-$t
             build/fuzz/fuzz_$t -max_total_time=120 build/fuzz/corpus-$t fuzz/seeds/$t
           done

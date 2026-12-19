@@ -29,9 +29,9 @@ a 100 first: complete, 201, [ok]
 a 103 first: complete, 200, [ok]
 a chunk line without an end: incomplete, then malformed
 trailers without an end: incomplete, then malformed
-1xx responses without an end: incomplete, then malformed
+1xx responses without an end: malformed, then malformed
 a HEAD: complete, 200, [], nonce [n1]
-204: complete, 204, [], nonce [n2]
+204: complete at close, 204, [], nonce [n2]
 304: complete, 304, []
 no reason: complete, 200, []
 the head, cut at the close: malformed
@@ -41,6 +41,9 @@ two lengths: malformed
 a signed length: malformed
 a negative length: malformed
 another coding: malformed
+both framings: malformed
+chunked twice: malformed
+close among options: complete at close, 200, [ok]
 a field without a colon: malformed
 a space in a name: malformed
 a bare LF: malformed

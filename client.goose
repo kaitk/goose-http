@@ -26,6 +26,7 @@ import tls from "github.com/kaitk/goose-tls@v0.0.10";
 import sys;
 import message;
 import socket;
+import response;
 
 // A client's settings and its open connection, which the next request to the
 // same scheme, host, and port reuses.
@@ -265,9 +266,11 @@ fn exchange(s: Session&, method: const u8[:], url: const u8[:], req: const Clien
         hangup(s);
         return r, e;
     }
-    let head = method == "HEAD";
-    var raw: u8[>..]   = [];
-    var buf: u8[16384] = [0; 16384];
+    var rr = ResponseReader { head_request: method == "HEAD", .. };
+    // What has come that rr hasn't used: at most a chunk's line or the
+    // trailers, and a read.
+    var held: u8[>..]   = [];
+    var buf:  u8[16384] = [0; 16384];
     loop {
         let n, got = take(s, buf);
         guard got.code == 0 else {
@@ -275,11 +278,10 @@ fn exchange(s: Session&, method: const u8[:], url: const u8[:], req: const Clien
             r.status = 0;
             return r, got;
         }
-        if n > 0 { raw.append(buf[..n]); }
-        let read = read_response(raw, n == 0, head, s.max_body, r);
+        held.append(buf[..n]);
+        let read, used = read_into(rr, held, n == 0, s.max_body, r);
         if read == READ_COMPLETE || read == READ_AT_CLOSE {
-            let connection, has = header(r, "Connection");
-            if read == READ_AT_CLOSE || (has && same_name(connection, "close")) { hangup(s); }
+            if read == READ_AT_CLOSE { hangup(s); }
             return r, no_error();
         }
         guard read == INCOMPLETE && n > 0 else {
@@ -287,6 +289,9 @@ fn exchange(s: Session&, method: const u8[:], url: const u8[:], req: const Clien
             r.status = 0;
             return r, client_error("response");
         }
+        let rest = held.len - used;
+        held[..rest].move_from(held[used..]);
+        held.resize(rest);
     }
 }
 
@@ -407,89 +412,43 @@ let READ_COMPLETE = 1;
 let READ_AT_CLOSE = 2;
 let READ_MALFORMED = -1;
 
-// The most a response's status line and fields may take, the 1xx responses
-// before it together, and a chunk's line or the trailers past max_body.
-let MAX_RESPONSE_HEAD = 8192;
-
-// Reads an HTTP/1.1 response from raw into r: READ_COMPLETE, INCOMPLETE when
-// more bytes are needed, or READ_MALFORMED, also for a body past max_body as
-// sent. closed says the connection has ended, so a body with neither a
-// length nor chunks ends with raw: READ_AT_CLOSE, as does a chunked one that
-// also has a Content-Length, whose connection can't be reused. The body is
-// copied into r once it has all come. A response to a HEAD, a 204, and a 304
-// have no body, whatever their fields say, and a 1xx before the final
-// response is skipped.
+// Reads an HTTP/1.1 response from raw into r with a ResponseReader:
+// READ_COMPLETE, INCOMPLETE when more bytes are needed, or READ_MALFORMED,
+// also for a body past max_body. closed says the connection has ended, so a
+// body with neither a length nor chunks ends with raw. READ_AT_CLOSE is a
+// whole response after which the connection can't be reused: one that ended
+// with it, said Connection: close, was HTTP/1.0, or had bytes after it. A 1xx
+// before the final response is skipped.
 fn read_response(raw: const u8[:], closed: bool, head: bool, max_body: i64, r: ClientResponse&) -> i64 {
+    r.status = 0;
+    r.fields.clear();
+    r.body.clear();
+    var rr = ResponseReader { head_request: head, .. };
+    let read, used = read_into(rr, raw, closed, max_body, r);
+    return read;
+}
+
+// Reads what raw holds of rr's response into r, as read_response does, and
+// returns how many of raw's bytes rr used.
+fn read_into(rr: ResponseReader&, raw: const u8[:], closed: bool, max_body: i64, r: ClientResponse&) -> i64, i64 {
     var at = 0;
     loop {
-        r.status = 0;
-        r.fields.clear();
-        let rest = raw[at..];
-        let short = if closed || rest.len > MAX_RESPONSE_HEAD { READ_MALFORMED } else { INCOMPLETE };
-        let eol = line_end(rest, 0);
-        guard eol != 0 else { return short; }
-        guard eol > 0 else { return READ_MALFORMED; }
-        let status = rest[..eol - 2];
-        guard starts_with(status, "HTTP/1.") && status.len >= 12 && ascii::is_digit(status[7]) && status[8] == ' '
-        else { return READ_MALFORMED; }
-        let code, ok = parse_int(status[9..12]);
-        guard ok && ascii::is_digit(status[9]) && code >= 100 && code < 600 && (status.len == 12 || status[12] == ' ')
-        else { return READ_MALFORMED; }
-        let end = trailer_end(rest, eol);
-        guard end != 0 else { return short; }
-        guard end > 0 && end <= MAX_RESPONSE_HEAD else { return READ_MALFORMED; }
-        let fields = rest[eol..end - 2];
-
-        var length = -1;
-        var chunked = false;
-        var pos = 0;
-        while pos < fields.len {
-            let name, value, next = field_at(fields, pos);
-            pos = next;
-            if same_name(name, "Content-Length") {
-                let n, valid = parse_int(value);
-                guard valid && value.len > 0 && ascii::is_digit(value[0]) && (length < 0 || length == n) else { return READ_MALFORMED; }
-                length = n;
-            } else if same_name(name, "Transfer-Encoding") {
-                guard same_name(value, "chunked") else { return READ_MALFORMED; }
-                chunked = true;
-            }
+        var p = read_part(rr, raw[at..]);
+        at += p.used;
+        if p.kind == RESPONSE_MORE && closed { p = read_closed(rr); }
+        if p.kind == RESPONSE_HEAD {
+            guard rr.length <= max_body else { return READ_MALFORMED, at; }
+            r.status = rr.status;
+            r.fields.append(head_fields(rr));
+        } else if p.kind == RESPONSE_BODY {
+            guard r.body.len + p.data.len <= max_body else { return READ_MALFORMED, at; }
+            r.body.append(p.data);
+        } else if p.kind == RESPONSE_END {
+            return if rr.keep_alive { READ_COMPLETE } else { READ_AT_CLOSE }, at;
+        } else if p.kind == RESPONSE_MORE {
+            return INCOMPLETE, at;
+        } else if p.kind == RESPONSE_ERROR {
+            return READ_MALFORMED, at;
         }
-        r.status = code;
-        r.fields.append(fields);
-
-        let body = rest[end..];
-        if code < 200 {
-            at += end;
-            guard at <= MAX_RESPONSE_HEAD else { return READ_MALFORMED; }
-            continue;
-        }
-        if head || code == 204 || code == 304 { return READ_COMPLETE; }
-        if chunked {
-            let n, verdict = chunked_len(body, max_body);
-            // chunked_len bounds the chunks it has the sizes of, but not a
-            // chunk's line or the trailers.
-            if verdict == INCOMPLETE {
-                return if closed || body.len - MAX_RESPONSE_HEAD > max_body { READ_MALFORMED } else { INCOMPLETE };
-            }
-            guard verdict == 200 && n - MAX_RESPONSE_HEAD <= max_body else { return READ_MALFORMED; }
-            r.body.append(body[..n]);
-            let len, trailers = dechunk(r.body);
-            r.body.resize(len);
-            // With both framings, whoever passed the response on may have
-            // ended it elsewhere, and the next response with it (RFC 9112
-            // §6.3).
-            return if length >= 0 { READ_AT_CLOSE } else { READ_COMPLETE };
-        }
-        if length >= 0 {
-            guard length <= max_body else { return READ_MALFORMED; }
-            guard body.len >= length else { return if closed { READ_MALFORMED } else { INCOMPLETE }; }
-            r.body.append(body[..length]);
-            return READ_COMPLETE;
-        }
-        guard body.len <= max_body else { return READ_MALFORMED; }
-        guard closed else { return INCOMPLETE; }
-        r.body.append(body);
-        return READ_AT_CLOSE;
     }
 }

@@ -31,9 +31,8 @@ media type []
 hi
 404, Content-Length 0:
 
-200, Content-Length 99:
-hello
-connection kept after a response with a length and chunks: false
+failed: response 22
+connection kept after a refused response with a length and chunks: false
 == refused
 url true
 header true
