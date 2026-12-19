@@ -392,6 +392,17 @@ fn later(out: Reply, ms: i64) -> MailAddress {
     return s.later;
 }
 
+// Holds an upgraded exchange's client's bytes back while it waits, as any
+// other exchange's are, until the wait ends: a proxy whose upstream can't
+// take more stops reading its client, and the client's sends then wait on
+// the socket. Call after later or wait_socket in the same call; the next
+// wait takes the bytes again, unless asked to hold them too. Does nothing
+// when the exchange doesn't wait.
+fn hold_input(out: Reply) {
+    let s .= out.stream;
+    if s.waiting && s.wait_ms >= 0 { s.wait_ms = -1 - s.wait_ms; }
+}
+
 // Makes s's address stale once its exchange no longer waits. The key stays
 // live through WAKE until the handler returns, so a sender of a reply in
 // pieces doesn't find it stale between one piece and the handler's next
@@ -434,8 +445,8 @@ fn waits_for(c, key: u64) -> bool {
 
 // Whether exchange x waits with the bytes after it held back: any but an
 // upgraded one, whose client's bytes go on to the handler as BODY while it
-// waits.
-fn holds_input(x) -> bool { return x.stream.waiting && x.body != BodyReader.Raw; }
+// waits, unless its wait holds them (hold_input).
+fn holds_input(x) -> bool { return x.stream.waiting && (x.body != BodyReader.Raw || x.stream.wait_ms < 0); }
 
 // The box of a loop with cfg, on a waker that ends the loop's wait, which the
 // box then owns: none when cfg asks for no waiting, and then the loop closes
@@ -542,7 +553,8 @@ fn start_wait(c, timers: Timers&) -> bool {
     cancel(timers, c.x.timer);
     // The clock is read now, not at the pass's start, and counts whole
     // microseconds down: the extra one keeps the wait from ending early.
-    c.x.timer = arm(timers, s.later.key, timer_clock() + 1 + s.wait_ms * 1000);
+    let ms = if s.wait_ms < 0 { -1 - s.wait_ms } else { s.wait_ms };
+    c.x.timer = arm(timers, s.later.key, timer_clock() + 1 + ms * 1000);
     return c.x.timer.slot < 0;
 }
 

@@ -160,8 +160,59 @@ fn test_upgrade_at_wake() {
     print("upgraded at WAKE: held ping, then pong, as BODY");
 }
 
+// An upgraded exchange whose wait holds its client's bytes (hold_input) gets
+// none while it waits, and gets them at the wait's end. The next wait, which
+// doesn't ask, takes them, and its timer keeps the time it was given.
+fn test_hold_input() {
+    let nothing = http::Request { .. };
+    let cfg = http::Config { .. };
+    let none = http::Event { kind: http::NO_EVENT, req: nothing, .. };
+    let fresh = false;
+    var out:   u8[>..] = [];
+    var input: u8[>..] = [];
+    var c = WaitingConn { fd: 1, state: http::OPEN, .. };
+    input.append("GET /chat HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: echo\r\n\r\n");
+    fn relay(ev: http::Event, st: bool&, out: http::Reply) {
+        if ev.kind == http::REQUEST { http::upgrade(out, "echo"); }
+        else if ev.kind == http::BODY {
+            http::send(out, ev.data);
+            http::later(out, 250);
+            if ev.data == "hold" { http::hold_input(out); }
+        }
+    }
+    http::answer(c, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, relay) { false };
+    input.clear();
+    input.append("hold");
+    out.clear();
+    let r1, d1, f1 = http::answer(c, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, relay) { false };
+    assert(r1 == 0 && d1 == 1 && out == "hold" && c.x.stream.waiting && c.x.stream.wait_ms == -251);
+    // The held wait's timer falls due 250 ms on, as an unheld one's would.
+    var timers = http::timer_table(1);
+    let before = http::timer_clock();
+    assert(!http::start_wait(c, timers));
+    let after = http::timer_clock();
+    let at, any = http::next_due(timers);
+    assert(any && at >= before + 1 + 250000 && at <= after + 1 + 250000);
+    input.clear();
+    input.append("more");
+    out.clear();
+    let r2, d2, f2 = http::answer(c, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, relay) { false };
+    assert(r2 == 4 && d2 == 0 && out.len == 0);
+    c.x.stream.waiting = false;
+    let tick = http::Event { kind: http::TIMEOUT, req: nothing, .. };
+    let r3, d3, f3 = http::answer(c, input, input.len, out, check::COMMON, cfg, fresh, false, 0, tick, relay) { false };
+    assert(r3 == 0 && d3 == 2 && out == "more" && c.x.stream.waiting && c.x.stream.wait_ms == 250);
+    input.clear();
+    input.append("free");
+    out.clear();
+    let r4, d4, f4 = http::answer(c, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, relay) { false };
+    assert(r4 == 0 && d4 == 1 && out == "free");
+    print("hold_input: held while waiting, then BODY at the wait's end");
+}
+
 fn main() {
     test_wait_liveness();
     test_upgraded_wait();
     test_upgrade_at_wake();
+    test_hold_input();
 }

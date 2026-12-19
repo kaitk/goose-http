@@ -4,3 +4,4 @@ a reply in pieces: live through WAKE, stale once answered
 waiting: the pipelined request is held back
 upgraded: ping, pong, reply, bye
 upgraded at WAKE: held ping, then pong, as BODY
+hold_input: held while waiting, then BODY at the wait's end

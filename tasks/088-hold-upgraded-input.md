@@ -1,0 +1,33 @@
+# 088: An upgraded exchange holds its client's bytes while it waits
+
+Status: in-progress (asked for 2026-12-19, Waddle's change D). Built and tested; the
+instruction counts remain.
+
+An upgraded exchange gets its client's bytes as `BODY` while it waits
+([decision](../docs/decisions.md#an-upgraded-connection-is-read-while-it-waits)). A
+proxy relaying a WebSocket waits for its upstream to take more with
+`wait_socket(out, up, WRITABLE, ms)`, and meanwhile the client's bytes keep coming:
+it had to hold them without a bound, or close.
+
+## The change
+
+`http::hold_input(out)`, called in the call that began a wait, makes that wait hold the
+client's bytes back, as a wait holds them for any exchange that isn't upgraded, until
+its `WAKE` or `TIMEOUT`. The loops' path for held input is unchanged: `serve_epoll`
+stops reading at a full read buffer, and `serve` stops receiving once it holds a read
+buffer's worth, past it by the receives already completed, as for any held input. The hold lives in the sign of `Stream.wait_ms`, which each `later` sets
+again ([decision](../docs/decisions.md#an-upgraded-connection-is-read-while-it-waits)):
+no field, and no code on a path that doesn't wait. HTTP/1.1 only, as upgrades are.
+
+## Acceptance criteria
+
+- [x] A unit test: a held wait gets no `BODY`, gets it at its `TIMEOUT`, and the next
+      wait, unasked, takes the bytes; the held wait's timer falls due at its time
+      (`test/http/wait.goose`). With the hold ignored, or its time not decoded, it
+      fails.
+- [x] `/held` in `test/outbound/outbound_loop.goose` on `serve_epoll`, `serve`'s own
+      ring, and its emulation: a piece sent during a held wait comes after the wait's
+      end
+- [x] `test/run_tests.py` passes on macOS and in an arm64 Linux container (2026-12-20)
+- [ ] Instructions per request unchanged (`bench/gate.sh`); see task 086 for why it
+      couldn't run on 2026-12-19

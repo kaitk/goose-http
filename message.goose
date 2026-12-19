@@ -837,7 +837,8 @@ struct Stream {
     // later's: the exchange waits for a WAKE or its TIMEOUT, and rearm says
     // the loop has yet to start wait_ms's timer. later is the exchange's
     // address, which the loop sets when it has a box (Config.mail_slots),
-    // and live says the box accepts sends to it.
+    // and live says the box accepts sends to it. A wait that holds its
+    // client's bytes (hold_input) keeps wait_ms as -1 - wait_ms.
     waiting: bool        = false,
     rearm:   bool        = false,
     wait_ms: i64         = 0,

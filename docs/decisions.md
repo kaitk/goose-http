@@ -201,6 +201,17 @@ wait stands (`holds_input`). The wait still ends only with `WAKE`, `TIMEOUT`, `e
 or `CLOSED`, so this adds no state, and the handler sees bytes and the reply in the
 order they reached the worker.
 
+**A wait may hold them (2026-12-20, task 088).** A proxy relaying an upgraded
+connection must stop reading its client while the upstream can't take more, or hold
+what arrives without a bound. `http::hold_input(out)` makes the wait the call began
+hold them, as any other exchange's wait does, until it ends. The hold belongs to the
+wait, not the connection, so a pause can't outlive the wait that asked for it, and a
+handler that forgets to resume can't stall the connection. It's kept in the sign of
+`Stream.wait_ms` (`-1 - ms`), which only `start_wait` takes as a time and each `later`
+sets again: no field is added, nothing clears it, and `holds_input` reads it only when the
+exchange waits. Rejected: a `Framing` variant, which `after_drain`'s `RawDrain` and the
+loops' return to `Raw` would overwrite while both directions' flow control run at once.
+
 ## Tests follow Goose's convention
 
 Decided 2026-10-15, task 041, for goose-http, goose-rest, and goose-compress alike.
