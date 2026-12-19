@@ -898,7 +898,7 @@ fn h3_free(ci: i64) {
     }
     tls::free(c.t);
     h3by_cid.remove(c.cid);
-    let o = h3by_odcid.get(c.odcid_key);
+    let o = ::get(h3by_odcid, c.odcid_key);
     if o && o == ci as i32 { h3by_odcid.remove(c.odcid_key); }
     c.live = false;
     c.t = tls::Conn { .. };
@@ -906,14 +906,15 @@ fn h3_free(ci: i64) {
     h3open--;
 }
 
-// The connection a packet's Destination Connection ID names, or -1.
+// The connection a packet's Destination Connection ID names, or -1. ::get is
+// the dictionary's, which http.client's get would hide.
 fn h3_lookup(dcid: const u8[:], long: bool) -> i64 {
     if dcid.len == H3_CID_LEN {
-        let k = h3by_cid.get(h3_cid_of(dcid));
+        let k = ::get(h3by_cid, h3_cid_of(dcid));
         if k { return k; }
     }
     guard long else { return -1; }
-    let o = h3by_odcid.get(h3_odcid_key(dcid));
+    let o = ::get(h3by_odcid, h3_odcid_key(dcid));
     guard o else { return -1; }
     let ci: i64 = o;
     guard h3conns[ci].live && h3conns[ci].odcid == dcid else { return -1; }
