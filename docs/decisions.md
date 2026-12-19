@@ -2533,11 +2533,12 @@ as before. A waiting WebSocket whose output is stuck closes at `write_ms` too.
   `idle_ms`, and its connection's deadline with it. Without this, the connection closed
   at once when the window then held its DATA. The stream can't repeat it until that DATA
   has gone.
-- **The cost,** in user instructions a request on arm64 Linux, medians of three under
-  callgrind, gcc 15.2, Goose `v2026.6`: 10 on epoll and 7 on io_uring for a route that
-  waits once; on io_uring 4 to 5 for a request alone on its connection, and none beyond
-  the runs' spread for pipelined ones; on epoll, 0 to 1 without a wait. Not measured on
-  x86-64.
+- **The cost,** in user instructions a request on arm64 Linux, medians of nine under
+  callgrind, gcc 15.2, Goose `v2026.6`: 9 on epoll for a route that waits once, and 0 to
+  2 without a wait, within the runs' spread. On io_uring, a route that waits once pays
+  about 10, and gcc's inlining cost a request alone on its connection 7 more; a check
+  that a send's completion now skips saves at least as much on both (task 062). Not
+  measured on x86-64.
 
 ## Not yet decided
 

@@ -798,7 +798,9 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         c.queued -= res as i64;
         progress = true;
         drain(c);
-        if c.x.stream.framing == Framing.RawDrain && c.queued == 0 && c.state == OPEN && c.x.stream.open {
+        // open first: it's false once a response is whole, which spares most
+        // completions the enum comparison, a call where gcc doesn't inline it.
+        if c.x.stream.open && c.x.stream.framing == Framing.RawDrain && c.queued == 0 && c.state == OPEN {
             c.x.stream.framing = Framing.Raw;
             let ev = Event { kind: DRAINED, req: nothing, data: "", whole: false, trailers: "" };
             resume(c, ev);
