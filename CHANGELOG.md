@@ -2,7 +2,13 @@
 
 What each tag adds. Each release names the Goose compiler it was built and tested with.
 
-## Unreleased
+## v0.8.9 (2026-12-19)
+
+Fixes from a security audit. HTTP/2 and HTTP/3 refuse malformed heads that HTTP/1.1
+refused already, HTTP/2 closes clients that stop reading and those that flood with
+resets, and large responses on io_uring reach slow readers whole. A program that serves
+h2, h2c, or HTTP/3 should upgrade. Goose `v2026.6`, goose-hash `v0.0.6`, goose-tls
+`v0.0.10`, and goose-compress `v0.1.7`, as in v0.8.8.
 
 Changed:
 
