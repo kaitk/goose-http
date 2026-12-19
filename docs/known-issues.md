@@ -241,6 +241,12 @@ suite's last stage fails with "h3 isn't listening after 10 s". Run
 
 ## macOS
 
+- A macOS CI job that GitHub cancels after 15 minutes, with no runner, no steps, and no
+  log, never started. Its annotation reads "The job was not acquired by Runner of type
+  hosted even after multiple attempts". GitHub tries for a runner at 0, 5, and 10
+  minutes, then gives up. Between 2026-12-10 and 2026-12-18 this happened to one macOS
+  job in nine, mostly between 09:00 and 21:00 UTC. Rerun it with
+  `gh run rerun <run id> --failed`.
 - macOS holds closed client ports in `TIME_WAIT` for 30 s. Wait between large client
   runs; `scripts/test.sh` drains between stages. Count remaining sockets with
   `netstat -an -p tcp | grep -c TIME_WAIT`.

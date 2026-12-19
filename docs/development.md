@@ -645,6 +645,12 @@ change to the workflow (2026-12-10). Only a pull request shares a concurrency gr
 one pending run per group and cancels the waiting one when a third push to `main`
 arrives, which left commits without a full run (2026-12-10).
 
+A push that changes only Markdown gets no run, since no test reads it; the nightly run
+still covers it. About four commits to `main` in ten are Markdown only, and GitHub's
+hosted macOS arm64 runners are often short in the daytime, so each run saved is one
+fewer macOS job that can be cancelled without a runner (2026-12-19).
+[Known issues](known-issues.md#macos) says what to do when one is.
+
 ## Benchmarks
 
 Benchmarks run on Linux. [bench/README.md](../bench/README.md) sets them up: the
