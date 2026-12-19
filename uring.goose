@@ -862,7 +862,7 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     fn sweep() {
         for i in conns.len {
             let c .= conns[i];
-            if c.fd < 0 || c.deadline > now || (c.x.stream.waiting && c.queued == 0) { continue; }
+            if c.fd < 0 || c.deadline > now || (c.x.stream.waiting && c.queued == 0 && c.state == OPEN) { continue; }
             if c.h2 >= 0 {
                 let h .= h2conns[c.h2];
                 if c.state == OPEN && c.queued == 0 {
