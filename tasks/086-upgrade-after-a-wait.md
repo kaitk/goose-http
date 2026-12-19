@@ -35,3 +35,5 @@ each would put a check on a path that requests without a wait take.
       under callgrind, v0.8.9's server, unchanged, failed to reserve its data stack at
       startup (`docs/known-issues.md`), and the pinned Goose has no option to reserve
       less. B's check runs only on the path of a wait's `WAKE` or `TIMEOUT`.
+      `http::answer`, counted in-process instead (task 090's table): GET 1,391 to
+      1,388, a wait's `WAKE` 1,738 to 1,740, 2026-12-20.

@@ -29,5 +29,6 @@ no field, and no code on a path that doesn't wait. HTTP/1.1 only, as upgrades ar
       ring, and its emulation: a piece sent during a held wait comes after the wait's
       end
 - [x] `test/run_tests.py` passes on macOS and in an arm64 Linux container (2026-12-20)
-- [ ] Instructions per request unchanged (`bench/gate.sh`); see task 086 for why it
-      couldn't run on 2026-12-19
+- [x] Instructions per request: `http::answer`'s, counted in-process, unchanged but for
+      gcc's layout, and +1 on a wait's path (task 090's table). `bench/gate.sh`
+      couldn't run (task 086).

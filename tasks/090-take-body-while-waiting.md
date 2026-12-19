@@ -41,7 +41,22 @@ hasn't taken.
 - [x] `/open-big` there over h2c: a body past `max_body` after the response began
       gets `RST_STREAM` with `CANCEL` on each loop; before the fix, nothing.
 - [x] `test/run_tests.py` passes on macOS and in an arm64 Linux container (2026-12-20)
-- [ ] Instructions per request unchanged (`holds_input` and `h2_holds` test `waiting`
-      first, as before)
+- [x] Instructions per request: `http::answer`'s, which B, C, and D change, counted
+      in-process, since `bench/gate.sh`'s server didn't start under callgrind here
+      (task 086). A program called `answer` 20,000 and 40,000 times on one keep-alive
+      connection, and the difference of cachegrind's totals (`--cache-sim=no`) over
+      20,000 gave the count, exact to 0.1 across runs: M1 Pro, Docker Desktop's arm64
+      VM (kernel 7.0.14-linuxkit), `ubuntu:26.04`'s gcc and valgrind 3.26, Goose
+      v2026.6, one thread, 2026-12-20.
+
+      | Request | v0.8.9 | after B | after D | after C |
+      |---|---|---|---|---|
+      | GET, answered at once | 1,391 | 1,388 | 1,390 | 1,391 |
+      | POST with a body that came whole | 1,465 | 1,462 | 1,465 | 1,466 |
+      | `later` at `REQUEST`, then `WAKE` | 1,738 | 1,740 | 1,741 | 1,742 |
+
+      GET's path runs none of the changed lines, and moves by 3 with gcc's layout of
+      `answer`; the wait's path gains 4, the checks B, C, and D added there. Not
+      measured: the loops' own costs on epoll and io_uring, and x86-64.
 - [ ] An opt-in for a small body's head before its body, and an abort, if Waddle's
       proxy shows it needs them
