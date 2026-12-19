@@ -244,6 +244,69 @@ content-length 0, +0, -0, then :authority and host x:443, u@x, x/y, then host y 
   RST_STREAM 25 PROTOCOL_ERROR
   RST_STREAM 27 PROTOCOL_ERROR
   RST_STREAM 29 PROTOCOL_ERROR
+HEADERS that depend on themselves, whole and then with a CONTINUATION, each before a request with its fields:
+  (handler: GET /seen | user: alice host: example.test)
+  (handler: GET /seen | user: bob host: example.test)
+  (handler: GET /seen | user: carol host: example.test)
+  SETTINGS 0 4 values
+  WINDOW_UPDATE 0 +983041
+  SETTINGS 0 ACK 0 values
+  HEADERS 1 :status=200 server=goose content-type=text/plain content-length=4
+  DATA 1 4 'seen' END_STREAM
+  RST_STREAM 3 PROTOCOL_ERROR
+  HEADERS 5 :status=200 server=goose content-type=text/plain content-length=4
+  DATA 5 4 'seen' END_STREAM
+  RST_STREAM 7 PROTOCOL_ERROR
+  HEADERS 9 :status=200 server=goose content-type=text/plain content-length=4
+  DATA 9 4 'seen' END_STREAM
+one without END_STREAM, whose DATA is ignored, then trailers:
+  (handler: GET /seen | user: dave x-sum: erin0 x-sum: erin1 host: example.test)
+  RST_STREAM 11 PROTOCOL_ERROR
+  RST_STREAM 13 PROTOCOL_ERROR
+  RST_STREAM 15 PROTOCOL_ERROR
+  HEADERS 17 :status=200 server=goose content-type=text/plain content-length=4
+  DATA 17 4 'seen' END_STREAM
+one whose block leaves the table as it was, then the same block without the dependency, twice:
+  (handler: GET /seen | host: example.test)
+  SETTINGS 0 4 values
+  WINDOW_UPDATE 0 +983041
+  SETTINGS 0 ACK 0 values
+  HEADERS 1 :status=200 server=goose content-type=text/plain content-length=4
+  DATA 1 4 'seen' END_STREAM
+  RST_STREAM 3 PROTOCOL_ERROR
+  kept: 0
+  (handler: GET /seen?b | host: example.test)
+  HEADERS 5 :status=200 server=goose content-type=text/plain content-length=4
+  DATA 5 4 'seen' END_STREAM
+  kept: 1
+  RST_STREAM 7 PROTOCOL_ERROR
+  kept: 1
+  (handler: GET /seen?b | host: example.test)
+  HEADERS 9 :status=200 server=goose content-type=text/plain content-length=4
+  DATA 9 4 'seen' END_STREAM
+  kept: 1
+one past the most streams, then one after the client's GOAWAY:
+  (handler: POST /seen | host: example.test)
+  SETTINGS 0 4 values
+  WINDOW_UPDATE 0 +983041
+  SETTINGS 0 ACK 0 values
+  RST_STREAM 3 REFUSED_STREAM
+  HEADERS 1 :status=200 server=goose content-type=text/plain content-length=4
+  DATA 1 4 'seen' END_STREAM
+  (handler: GET /seen | user: frank host: example.test)
+  HEADERS 5 :status=200 server=goose content-type=text/plain content-length=4
+  DATA 5 4 'seen' END_STREAM
+  entries added: 1
+one whose block doesn't decode:
+  SETTINGS 0 4 values
+  WINDOW_UPDATE 0 +983041
+  SETTINGS 0 ACK 0 values
+  GOAWAY 0 COMPRESSION_ERROR last 1
+one whose block doesn't decode, with a CONTINUATION:
+  SETTINGS 0 4 values
+  WINDOW_UPDATE 0 +983041
+  SETTINGS 0 ACK 0 values
+  GOAWAY 0 COMPRESSION_ERROR last 1
 a body of 65536 bytes without a content-length, gathered:
   SETTINGS 0 4 values
   WINDOW_UPDATE 0 +983041

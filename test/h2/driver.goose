@@ -5,8 +5,8 @@
 // stream that waits while another is answered, a begun response owed
 // TIMEOUT, streams that wait at once, upgrade answering 501, malformed
 // requests, a content-length and a Host as HTTP/1.1 takes them, and an http
-// request's authority in :authority, Host, or neither, a body
-// without a content-length gathered, a gathered body refused partway by the
+// request's authority in :authority, Host, or neither, HEADERS that depend
+// on themselves, a body without a content-length gathered, a gathered body refused partway by the
 // worker's budget, Expect, a handler that ends
 // keep-alive, the flood guards, a request repeated, which frames move a
 // stream, and so the connection's deadline, and responses with trailers.
@@ -299,6 +299,12 @@ fn code_name(c: u32) -> const u8[:] {
 // A client's HEADERS for path, with fields given as "name: value" lines.
 fn request(out: u8[>..]&, id: i64, method: const u8[:], path: const u8[:], extra: const u8[:], end: bool) {
     var fb: u8[>..] = [];
+    block_of(fb, method, path, extra);
+    http::h2_write_headers(out, id, fb, end);
+}
+
+// The field block of such a request.
+fn block_of(fb: u8[>..]&, method: const u8[:], path: const u8[:], extra: const u8[:]) {
     http::hpack_encode(cenc, fb, ":method", method);
     http::hpack_encode(cenc, fb, ":scheme", "http");
     http::hpack_encode(cenc, fb, ":path", path, path_how);
@@ -307,7 +313,6 @@ fn request(out: u8[>..]&, id: i64, method: const u8[:], path: const u8[:], extra
         let colon = find(it, ": ");
         if colon > 0 { http::hpack_encode(cenc, fb, it[..colon], it[colon + 2..]); }
     };
-    http::h2_write_headers(out, id, fb, end);
 }
 
 fn opening(out: u8[>..]&, s: http::H2Settings) {
@@ -629,6 +634,110 @@ fn host_and_length() {
     }
 }
 
+// HEADERS for stream id that depends on itself, padded by 3 bytes, with fb's
+// first bytes in it and any others in a CONTINUATION.
+fn own_parent(out: u8[>..]&, id: i64, fb: const u8[:], end: bool, first: i64) {
+    var flags = http::H2_PRIORITY_FLAG | http::H2_PADDED;
+    if end { flags |= http::H2_END_STREAM; }
+    if first == fb.len { flags |= http::H2_END_HEADERS; }
+    http::h2_head(out, 1 + 5 + first + 3, http::H2_HEADERS, flags, id);
+    out.push(3);
+    http::h2_put32(out, id);
+    out.push(15);
+    out.append(fb[..first]);
+    out.append("\0\0\0");
+    guard first < fb.len else { return; }
+    http::h2_head(out, fb.len - first, http::H2_CONTINUATION, http::H2_END_HEADERS, id);
+    out.append(fb[first..]);
+}
+
+// A HEADERS that depends on itself is a stream error, but its block changes
+// the HPACK table as any other's: the next request's user is an index to what
+// the refused one added.
+fn self_dependent() {
+    print("HEADERS that depend on themselves, whole and then with a CONTINUATION, each before a request with its fields:");
+    session(http::Config { .. });
+    var input: u8[>..] = [];
+    opening(input, http::H2Settings { .. });
+    request(input, 1, "GET", "/seen", "user: alice", true);
+    let users = ["user: bob", "user: carol"];
+    for i in users.len {
+        var fb: u8[>..] = [];
+        block_of(fb, "GET", "/seen", users[i]);
+        own_parent(input, 4 * i + 3, fb, true, if i == 0 { fb.len } else { 4 });
+        request(input, 4 * i + 5, "GET", "/seen", users[i], true);
+    }
+    feed(input);
+
+    print("one without END_STREAM, whose DATA is ignored, then trailers:");
+    input.clear();
+    var fb: u8[>..] = [];
+    block_of(fb, "POST", "/echo", "user: dave");
+    own_parent(input, 11, fb, false, fb.len);
+    http::h2_write_data(input, 11, "body", true);
+    for cut in [0, 1] {
+        let id = 13 + 2 * cut;
+        request(input, id, "POST", "/echo", "", false);
+        fb.clear();
+        http::hpack_encode(cenc, fb, "x-sum", str("erin", cut));
+        own_parent(input, id, fb, true, fb.len - cut);
+    }
+    request(input, 17, "GET", "/seen", "user: dave\nx-sum: erin0\nx-sum: erin1", true);
+    feed(input);
+
+    // Literals only, so that the request is one the server would keep.
+    print("one whose block leaves the table as it was, then the same block without the dependency, twice:");
+    session(http::Config { .. });
+    input.clear();
+    opening(input, http::H2Settings { .. });
+    path_how = http::HPACK_NO_INDEX;
+    request(input, 1, "GET", "/seen", "", true);
+    feed(input);
+    for id in [3, 5, 7, 9] {
+        input.clear();
+        fb.clear();
+        block_of(fb, "GET", "/seen?b", "");
+        if id == 3 || id == 7 { own_parent(input, id, fb, true, fb.len); }
+        else { http::h2_write_headers(input, id, fb, true); }
+        feed(input);
+        let c = conns[h];
+        print("  kept: ", kept(c.seen_block.len, c.before_count, c.seen_changes, c.dec.changes));
+    }
+    path_how = http::HPACK_INDEX;
+
+    print("one past the most streams, then one after the client's GOAWAY:");
+    session(http::Config { h2_max_streams: 1, .. });
+    input.clear();
+    opening(input, http::H2Settings { .. });
+    request(input, 1, "POST", "/seen", "", false);
+    fb.clear();
+    block_of(fb, "GET", "/seen", "user: frank");
+    own_parent(input, 3, fb, true, fb.len);
+    http::h2_write_data(input, 1, "", true);
+    feed(input);
+    input.clear();
+    request(input, 5, "GET", "/seen", "user: frank", true);
+    feed(input);
+    input.clear();
+    http::h2_write_goaway(input, 0, http::H2_NO_ERROR);
+    fb.clear();
+    block_of(fb, "GET", "/seen", "user: grace");
+    own_parent(input, 7, fb, true, fb.len);
+    let before = conns[h].dec.changes;
+    feed(input);
+    print("  entries added: ", conns[h].dec.changes - before);
+
+    for cut in [0, 1] {
+        print("one whose block doesn't decode", if cut > 0 { ", with a CONTINUATION:" } else { ":" });
+        session(http::Config { .. });
+        input.clear();
+        opening(input, http::H2Settings { .. });
+        // An index past the table's end.
+        own_parent(input, 1, "\x82\xfe", true, 2 - cut);
+        feed(input);
+    }
+}
+
 // A body without a content-length, its length known only at its end, is
 // gathered up to the handler's limit as HTTP/1.1's chunked body is, and
 // refused with 413 past it.
@@ -909,6 +1018,7 @@ fn main() {
     refusals();
     field_limits();
     host_and_length();
+    self_dependent();
     unknown_length();
     budget_partway();
     expectations();

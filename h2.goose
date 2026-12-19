@@ -81,10 +81,11 @@ struct H2Conn {
     big:     u8[:],
     big_got: i64 = 0,
     // A field block gathered from a HEADERS frame and its CONTINUATIONs: its
-    // stream, whether the HEADERS ended the stream, and the bytes, a run of
-    // the spill pool.
+    // stream, whether the HEADERS ended the stream, whether it was a stream
+    // error, and the bytes, a run of the spill pool.
     fb_stream: i64  = 0,
     fb_end:    bool = false,
+    fb_broken: bool = false,
     fb:        u8[:],
     // The flood budgets, and when they last grew, and the streams this side
     // reset lately.
@@ -938,14 +939,15 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
         pump(k);
     }
 
-    // A whole field block for stream id: a request, or a stream's trailers.
-    fn field_block(id: i64, fb: const u8[:], end_stream: bool) {
+    // A whole field block for stream id: a request, or a stream's trailers. A
+    // broken one, whose HEADERS was a stream error, is decoded and refused.
+    fn field_block(id: i64, fb: const u8[:], end_stream: bool, broken: bool) {
         let k = stream_at(id);
         bfields.clear();
         bpseudo.clear();
         bcookie.clear();
         bhuff.clear();
-        var bad = false;
+        var bad = broken;
         var regular = false;
         var size = 0;
         var m0 = -1; var m1 = -1;
@@ -1084,7 +1086,7 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
             bad = true;
         }
         // A head past max_head was kept only in part, and gets 431 below.
-        if bad && size <= cfg.max_head {
+        if broken || bad && size <= cfg.max_head {
             fault_unopened(id, H2_PROTOCOL_ERROR);
             return;
         }
@@ -1218,18 +1220,20 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
     // A whole frame other than DATA.
     fn frame(buf: const u8[:]) {
         let f, size, err = h2_parse(buf, max_frame);
-        if err.code != 0 {
-            if err.stream == 0 {
-                conn_error(err.code);
-                return;
-            }
-            let k = stream_at(err.stream);
-            if k >= 0 { fault(k, err.code); } else { fault_unopened(err.stream, err.code); }
+        if err.code != 0 && err.stream == 0 {
+            conn_error(err.code);
             return;
         }
         let id = f.stream;
         if h.fb_stream != 0 && (f.kind != H2_CONTINUATION || id != h.fb_stream) {
             conn_error(H2_PROTOCOL_ERROR);
+            return;
+        }
+        // A stream error in HEADERS waits for its block, which is decoded
+        // first, as it may change the HPACK table (§4.3).
+        if err.code != 0 && f.kind != H2_HEADERS {
+            let k = stream_at(id);
+            if k >= 0 { fault(k, err.code); } else { fault_unopened(id, err.code); }
             return;
         }
         match f.kind {
@@ -1246,10 +1250,11 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
                 }
                 let end = f.flags & H2_END_STREAM != 0;
                 if f.flags & H2_END_HEADERS != 0 {
-                    field_block(id, f.data, end);
+                    field_block(id, f.data, end, err.code != 0);
                 } else {
                     h.fb_stream = id;
                     h.fb_end = end;
+                    h.fb_broken = err.code != 0;
                     h.fb = spill.alloc_slice(f.data.len);
                     h.fb.move_from(f.data);
                 }
@@ -1267,7 +1272,7 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
                 if f.flags & H2_END_HEADERS != 0 {
                     let sid = h.fb_stream;
                     h.fb_stream = 0;
-                    field_block(sid, h.fb, h.fb_end);
+                    field_block(sid, h.fb, h.fb_end, h.fb_broken);
                     if h.fb.len > 0 { spill.free_slice(h.fb); }
                     h.fb = h.fb[..0];
                 }
