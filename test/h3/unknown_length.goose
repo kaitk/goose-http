@@ -1,6 +1,7 @@
 // A request body on HTTP/3 without a content-length, its length known only
 // at its end, is gathered by http::gather as HTTP/1.1's chunked body is: up
-// to the handler's limit, and refused with 413 past it.
+// to the handler's limit, and refused with 413 past it. A handler that
+// answers at REQUEST gets none of it.
 import std;
 import http from "../../";
 import tls from "github.com/kaitk/goose-tls@v0.0.10";
@@ -18,9 +19,13 @@ fn frame(out: u8[>..]&, kind: i64, payload: const u8[:]) {
     out.append(payload);
 }
 
+// The BODY calls a handler that answered at REQUEST got.
+var late_bodies = 0;
+
 // A POST of n bytes in DATA frames of 16 KB, with FIN: the response's status
-// and body.
-fn post(n: i64) {
+// and body. With early, the handler answers at REQUEST, and gets no BODY
+// after.
+fn post(n: i64, early: bool = false) {
     let fields = [":method", "POST", ":scheme", "https", ":path", "/", ":authority", "x"];
     var fb: u8[>..] = [];
     http::qpack_begin(fb);
@@ -45,10 +50,16 @@ fn post(n: i64) {
     http::qv_put(b, frames.len);
     b.append(frames);
     http::h3_frames(ci, 2, b, 0);
+    late_bodies = 0;
     http::h3_serve_conn(q, ci, cfg, fresh, "", 0) { ev, st, out =>
-        http::gather(ev, st.body, out, LIMIT) { req, data, o =>
-            http::respond(o, 200, "text/plain", str("gathered ", data.len, ", ", if data == body { "same" } else { "differs" }));
-        };
+        if early {
+            if ev.kind == http::REQUEST { http::respond(out, 200, "text/plain", "early"); }
+            else if ev.kind == http::BODY { late_bodies++; }
+        } else {
+            http::gather(ev, st.body, out, LIMIT) { req, data, o =>
+                http::respond(o, 200, "text/plain", str("gathered ", data.len, ", ", if data == body { "same" } else { "differs" }));
+            };
+        }
     };
     let st .= http::h3strms[http::strm_find(http::h3conns[ci], 0)];
     let sent = http::tx_bytes(st.tx, 0, st.tx.end);
@@ -69,9 +80,11 @@ fn post(n: i64) {
         }
     }
     print(n, " bytes: ", got);
+    if early { print("  BODY after the response: ", late_bodies); }
 }
 
 fn main() {
     post(LIMIT);
     post(LIMIT + 1);
+    post(LIMIT, true);
 }

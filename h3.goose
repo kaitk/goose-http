@@ -2572,6 +2572,14 @@ fn h3_emit<S>(q: H3ServerOf<S>&, k: i64, all: u8[:]) {
         _ => {},
     }
     guard !e.ended && !st.tx_stopped else { return; }
+    // Ended by http::cut: reset, so the client doesn't take what went for
+    // the whole response (RFC 9114, section 4.1.1). The handler ended the
+    // exchange itself, so it's owed no CLOSED, as h3_reset's would be.
+    if e.x.stream.framing == Framing.Cut {
+        h3_stop_both(k, H3_REQUEST_CANCELLED);
+        e.ended = true;
+        return;
+    }
     if !e.headers_sent {
         if e.head.len > 0 {
             let had = e.head.len;
@@ -2688,6 +2696,13 @@ fn h3_stop_request(k: i64) {
 // or one refused.
 fn h3_reset<S, H>(q: H3ServerOf<S>&, k: i64, code: i64) {
     h3_abandon(q, k, H);
+    h3_stop_both(k, code);
+    q.ex[k].ended = true;
+}
+
+// Owes RESET_STREAM and STOP_SENDING with code for stream k, as far as each
+// side isn't stopped already.
+fn h3_stop_both(k: i64, code: i64) {
     let st .= h3strms[k];
     if !st.tx_stopped {
         st.tx_stopped = true;
@@ -2701,7 +2716,6 @@ fn h3_reset<S, H>(q: H3ServerOf<S>&, k: i64, code: i64) {
         st.stop_code = code;
     }
     strm_owes(k);
-    q.ex[k].ended = true;
 }
 
 // The request kept while its body gathered. A body without a content-length
@@ -2905,6 +2919,10 @@ fn h3_field_section<S, H>(q: H3ServerOf<S>&, ci: i64, k: i64, fb: const u8[:], e
     e.rq[method.len + target.len..].move_from(fields[..]);
 }
 
+// Whether the handler still takes the body: not once its response has ended,
+// whole or cut, as HTTP/1.1 drops the rest of a body then.
+fn h3_takes_body<S>(e: H3Ex<S>&) -> bool { return !(e.ended || e.x.answered && !e.x.stream.open); }
+
 // A piece of stream k's body.
 fn h3_body<S, H>(q: H3ServerOf<S>&, ci: i64, k: i64, piece: const u8[:], cfg: const Config&,
                  common: const u8[:]) {
@@ -2915,7 +2933,7 @@ fn h3_body<S, H>(q: H3ServerOf<S>&, ci: i64, k: i64, piece: const u8[:], cfg: co
         h3_reset(q, k, H3_MESSAGE_ERROR, H);
         return;
     }
-    if e.ended || e.x.answered && !e.x.stream.open { return; }
+    guard h3_takes_body(e) else { return; }
     if e.received > cfg.max_body {
         h3_refuse(q, k, 413, common, H);
         return;
@@ -2934,14 +2952,18 @@ fn h3_body<S, H>(q: H3ServerOf<S>&, ci: i64, k: i64, piece: const u8[:], cfg: co
         let req = h3_kept_request(e);
         h3_call(q, ci, k, Event { kind: REQUEST, req: req, data: "", whole: false, trailers: "" }, common, H);
         let e2 .= q.ex[k];
-        if e2.held.len > 0 {
+        if e2.held.len > 0 && h3_takes_body(e2) {
             h3_call(q, ci, k, Event { kind: BODY, req: gone, data: e2.held, whole: false, trailers: "" }, common, H);
-            let e3 .= q.ex[k];
+        }
+        let e3 .= q.ex[k];
+        if e3.held.len > 0 {
             run_free(e3.held);
             e3.held = h3bytes[..0];
         }
     }
-    h3_call(q, ci, k, Event { kind: BODY, req: gone, data: piece, whole: false, trailers: "" }, common, H);
+    if h3_takes_body(q.ex[k]) {
+        h3_call(q, ci, k, Event { kind: BODY, req: gone, data: piece, whole: false, trailers: "" }, common, H);
+    }
     // A response that ended before the request needs none of the rest, as
     // h2's local_end resets the stream (RFC 9114, section 4.1).
     if q.ex[k].ended { h3_stop_request(k); }

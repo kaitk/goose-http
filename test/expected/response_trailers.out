@@ -7,3 +7,9 @@
   HEADERS :status=200 content-type=application/grpc
   DATA 'body'
   end: true
+/cut:
+  end: false
+  reset: 268 owed: true, stop: 268 owed: true
+/cut-early:
+  end: false
+  reset: 268 owed: true, stop: 268 owed: true

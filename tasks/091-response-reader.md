@@ -44,9 +44,9 @@ the loop had nothing to read an upstream's response with.
 - [x] `test/outbound/proxy_loop.goose`: a proxy on `serve_epoll`, `serve`, and the
       emulated ring streams a length, a chunked body with trailers, a response after an
       interim head, which it counts but can't forward (goose-http has no call that sends
-      a 1xx), a body to the close, and a backend that closes mid-body or before its
-      head, and reuses a pooled connection after the `-EAGAIN` check, replacing one the
-      backend closed
+      a 1xx), a body to the close, and a backend that closes mid-body, with a length or
+      chunked, which `http::cut` (task 092) passes on, or before its head, and reuses
+      a pooled connection after the `-EAGAIN` check, replacing one the backend closed
 - [x] `test/client/responses.goose` and `client.goose` updated for the stricter client
 - [x] `fuzz_response` in `fuzz/fuzz.goose`, with seeds, `fuzz/build.sh`, and CI;
       compiled with Apple clang under ASan and UBSan and driven by a small mutating

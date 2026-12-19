@@ -120,6 +120,15 @@ a response in pieces, through MORE:
   DATA 1 5 'more '
   DATA 1 5 'more '
   DATA 1 0 '' END_STREAM
+a response cut short:
+  SETTINGS 0 4 values
+  WINDOW_UPDATE 0 +983041
+  SETTINGS 0 ACK 0 values
+  HEADERS 1 :status=200 server=goose
+  DATA 1 6 'first '
+  RST_STREAM 1 INTERNAL_ERROR
+  HEADERS 3 :status=200 server=goose content-type=text/plain content-length=18
+  DATA 3 18 'hello example.test' END_STREAM
 a response's fields lowercased, HTTP/1.1's connection fields dropped, and a head held open:
   SETTINGS 0 4 values
   WINDOW_UPDATE 0 +983041

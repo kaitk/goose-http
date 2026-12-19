@@ -1,6 +1,7 @@
 // A response's trailers on HTTP/3 go as a HEADERS frame after its DATA,
 // before the stream's end, their names lowercased and HTTP/1.1's connection
 // fields dropped; a response without them ends after its DATA, as before.
+// One that http::cut ends is reset instead, whether or not its head went.
 import std;
 import http from "../../";
 import tls from "github.com/kaitk/goose-tls@v0.0.10";
@@ -39,7 +40,8 @@ fn get(path: const u8[:]) {
         guard ev.kind == http::REQUEST else { return; }
         http::begin(out, 200, -1);
         http::field(out, "Content-Type", "application/grpc");
-        http::send(out, "body");
+        if ev.req.target != "/cut-early" { http::send(out, "body"); }
+        if ev.req.target == "/cut" || ev.req.target == "/cut-early" { http::cut(out); }
         http::end(out, if ev.req.target == "/trailers" { "Grpc-Status: 0\r\nGrpc-Message: ok\r\nConnection: x\r\n" }
                        else { "" });
     };
@@ -66,9 +68,17 @@ fn get(path: const u8[:]) {
         print(line);
     }
     print("  end: ", st.tx.fin);
+    // H3_REQUEST_CANCELLED, 268, both ways, and no GOAWAY: the connection
+    // stays for its other streams.
+    if st.tx_stopped {
+        print("  reset: ", st.reset_code, " owed: ", st.owe_reset, ", stop: ", st.stop_code, " owed: ", st.owe_stop);
+    }
+    if http::h3conns[ci].goaway_owed { print("  goaway"); }
 }
 
 fn main() {
     get("/trailers");
     get("/none");
+    get("/cut");
+    get("/cut-early");
 }

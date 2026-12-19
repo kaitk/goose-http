@@ -309,6 +309,14 @@ thread_fn worker(cfg: http::Config) {
   `http::end(out, trailers)` adds trailer fields to a chunked one, and on h2 and
   HTTP/3 to any response with a body, as a HEADERS frame after its DATA, as gRPC's
   `grpc-status` needs. HTTP/1.1 drops them from a response with a `Content-Length`.
+- `http::cut(out)` ends a begun response as failed, as a proxy does when its backend
+  fails partway, so the client doesn't take what it got for the whole response.
+  HTTP/1.1 closes the connection once what was sent has gone, without a chunked body's
+  last chunk. On h2 and HTTP/3, the stream is reset (`INTERNAL_ERROR`,
+  `H3_REQUEST_CANCELLED`): what the stream holds unsent is dropped, and the connection
+  carries on. After an upgrade it is `end`. On HTTP/1.x, a response with a
+  `Content-Length` that has all its bytes, or one that ends with the connection, as on
+  HTTP/1.0, looks whole whatever ends it (since 2026-12-20).
 - The loop calls `MORE` only while the client takes what it's sent, so a slow client
   can't make the worker hold a whole response. A `MORE` that neither sends, ends, nor
   waits closes the connection. The client has fallen behind once the output queued for
@@ -844,7 +852,7 @@ loop {
     if p.kind == http::RESPONSE_HEAD { http::begin(out, st.rr.status as i32, st.rr.length); }
     else if p.kind == http::RESPONSE_BODY { http::send(out, p.data); }
     else if p.kind == http::RESPONSE_END { http::end(out, p.data); break; }
-    else if p.kind == http::RESPONSE_ERROR { /* st.rr.error */ break; }
+    else if p.kind == http::RESPONSE_ERROR { break; }   // st.rr.error: 502 before the head, http::cut after
 }
 ```
 

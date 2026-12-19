@@ -81,6 +81,27 @@ fn test_stream() {
     http::end(c, "A:1\r\nB C: 2\r\nD: 3\nE: 4\r\nno colon\r\n\r\nF:\t5 \r\nG: \x01\r\n");
     check::same(out[m7..], "HTTP/1.1 200 OK\r\nServer: goose\r\nDate: Sat, 10 Oct 2026 12:00:00 GMT\r\nTransfer-Encoding: chunked\r\n\r\n0\r\nA: 1\r\nF: 5\r\n\r\n");
     print("trailers, and those dropped");
+
+    // cut ends a chunked body without its last chunk, and the connection
+    // with it; send, end, and cut after it write nothing.
+    let m8 = out.len;
+    keep = true;
+    http::begin(c, 200, -1);
+    http::send(c, "ab");
+    http::cut(c);
+    http::send(c, "late");
+    http::end(c);
+    http::cut(c);
+    check::same(out[m8..], "HTTP/1.1 200 OK\r\nServer: goose\r\nDate: Sat, 10 Oct 2026 12:00:00 GMT\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nab\r\n");
+    assert(!keep && !st.open);
+    // Cut before any send, the head still ends.
+    let m9 = out.len;
+    keep = true;
+    http::begin(c, 200, 10);
+    http::cut(c);
+    check::same(out[m9..], "HTTP/1.1 200 OK\r\nServer: goose\r\nDate: Sat, 10 Oct 2026 12:00:00 GMT\r\nContent-Length: 10\r\n\r\n");
+    assert(!keep);
+    print("cut: no last chunk, and the connection closes");
 }
 
 fn test_upgrade() {
@@ -103,7 +124,12 @@ fn test_upgrade() {
     assert(st.open && keep);
     http::end(c);
     assert(!st.open && !keep);
-    print("upgrade: ", http::upgrade_of(r), ", 101, and end closes");
+    // After an upgrade, cut is end: no framing to leave out.
+    keep = true;
+    http::upgrade(c, "websocket");
+    http::cut(c);
+    assert(!st.open && !keep && st.framing == http::Framing.Raw);
+    print("upgrade: ", http::upgrade_of(r), ", 101, and end or cut closes");
 }
 
 fn main() {

@@ -3,6 +3,7 @@
 // wait_socket, and the backend's response comes back through
 // http::ResponseReader, streamed to the client as it arrives: a length, a
 // chunked body with trailers, an interim head, a backend that closes
+// mid-body, with a length or chunked, which http::cut passes on as a close
 // mid-body, one that closes before its head, and one whose body ends with
 // the connection. A reusable connection waits in a pool of one per worker,
 // checked before reuse with a recv that must give -EAGAIN, so the one the
@@ -71,6 +72,9 @@ thread_fn backend(lfd: i32) {
                 open = false;
             } else if path == "/early" {
                 send_text(fd, "HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\npartial");
+                open = false;
+            } else if path == "/early-chunked" {
+                send_text(fd, "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n7\r\npartial\r\n");
                 open = false;
             } else if path == "/until" {
                 send_text(fd, "HTTP/1.1 200 OK\r\n\r\nuntil the close");
@@ -214,10 +218,10 @@ fn relay(st: St&, out: http::Reply, pool: http::Socket&) {
 }
 
 // Ends the exchange for a backend that failed: 502, or, once the response
-// has begun, its end, which closes a body left short of its length.
+// has begun, a cut, so the client sees it short, chunked or not.
 fn failed(st: St&, out: http::Reply, why: const u8[:]) {
     http::hangup(st.s);
-    if st.begun { http::end(out); }
+    if st.begun { http::cut(out); }
     else { http::respond(out, 502, "text/plain", why); }
 }
 
@@ -286,8 +290,13 @@ fn get(address: const u8[:], path: const u8[:]) -> u8[>..] {
 }
 
 fn run(label: const u8[:], address: const u8[:]) {
-    for path in ["/length", "/length", "/chunked", "/interim", "/bye", "/length", "/early", "/nothing", "/until"] {
+    for path in ["/length", "/length", "/chunked", "/interim", "/bye", "/length", "/early", "/early-chunked", "/nothing",
+                 "/until"] {
         print(label, " ", path, ": ", get(address, path));
+        // The backend closes after /bye's response: the check before reuse
+        // sees that close only once it has come, and a request sent before it
+        // would meet a reset instead, which a proxy would retry.
+        if path == "/bye" { sleep_ms(100); }
     }
 }
 

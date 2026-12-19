@@ -5,6 +5,7 @@ epoll /interim: 200 length, interim 1, reused yes, [ok]
 epoll /bye: 200 length, interim 0, reused yes, [bye]
 epoll /length: 200 length, interim 0, reused no, [hello 1]
 epoll /early: 200 length, interim 0, reused yes, [partial], closed early
+epoll /early-chunked: 200 chunked, interim 0, reused no, [partial], closed early
 epoll /nothing: 502 length, interim , reused , [closed early]
 epoll /until: 200 chunked, interim 0, reused no, [until the close]
 serve /length: 200 length, interim 0, reused no, [hello 1]
@@ -14,6 +15,7 @@ serve /interim: 200 length, interim 1, reused yes, [ok]
 serve /bye: 200 length, interim 0, reused yes, [bye]
 serve /length: 200 length, interim 0, reused no, [hello 1]
 serve /early: 200 length, interim 0, reused yes, [partial], closed early
+serve /early-chunked: 200 chunked, interim 0, reused no, [partial], closed early
 serve /nothing: 502 length, interim , reused , [closed early]
 serve /until: 200 chunked, interim 0, reused no, [until the close]
 emulated /length: 200 length, interim 0, reused no, [hello 1]
@@ -23,5 +25,6 @@ emulated /interim: 200 length, interim 1, reused yes, [ok]
 emulated /bye: 200 length, interim 0, reused yes, [bye]
 emulated /length: 200 length, interim 0, reused no, [hello 1]
 emulated /early: 200 length, interim 0, reused yes, [partial], closed early
+emulated /early-chunked: 200 chunked, interim 0, reused no, [partial], closed early
 emulated /nothing: 502 length, interim , reused , [closed early]
 emulated /until: 200 chunked, interim 0, reused no, [until the close]

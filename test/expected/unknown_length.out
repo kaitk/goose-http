@@ -1,2 +1,4 @@
 65536 bytes: status 200, 'gathered 65536, same'
 65537 bytes: status 413
+65536 bytes: status 200, 'early'
+  BODY after the response: 0

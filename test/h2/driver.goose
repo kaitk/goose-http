@@ -1,7 +1,7 @@
 // The h2c driver, h2_answer, fed a client's bytes without a socket: the
 // preface and settings, a stream's runs freed once when it closes in its
 // handler's call, requests whole and with bodies, a response sent in
-// pieces, a response's fields translated, flow control at a small window, a
+// pieces, one cut short, a response's fields translated, flow control at a small window, a
 // stream that waits while another is answered, a begun response owed
 // TIMEOUT, streams that wait at once, upgrade answering 501, malformed
 // requests, a content-length and a Host as HTTP/1.1 takes them, and an http
@@ -18,7 +18,7 @@ import http.h2frame;
 import check from "../";
 
 struct St { n: i64 = 0, open: bool = false, gathering: bool = false, trailing: bool = false, stalled: bool = false,
-            body: http::Gather = http::Gather { .. } }
+            cutting: bool = false, body: http::Gather = http::Gather { .. } }
 
 // The grpc-status the next /trailers response ends with, so that each one's
 // trailers change the server's HPACK table.
@@ -89,6 +89,10 @@ fn handle(ev: http::Event, st: St&, out: http::Reply) {
     }
     if ev.kind == http::MORE {
         guard !st.stalled else { return; }
+        if st.cutting {
+            http::cut(out);
+            return;
+        }
         st.n++;
         if st.n < 3 { http::send(out, "more ") } else { http::end(out, if st.trailing { "Grpc-Status: 0\r\n" } else { "" }); }
         return;
@@ -105,6 +109,10 @@ fn handle(ev: http::Event, st: St&, out: http::Reply) {
     } else if path == "/echo" {
         if ev.whole { http::respond(out, 200, "text/plain", str("whole ", ev.data.len)); }
     } else if path == "/stream" {
+        http::begin(out, 200, -1);
+        http::send(out, "first ");
+    } else if path == "/cut" {
+        st.cutting = true;
         http::begin(out, 200, -1);
         http::send(out, "first ");
     } else if path == "/wait" {
@@ -304,7 +312,7 @@ fn kind_name(k: u8) -> const u8[:] {
 
 fn code_name(c: u32) -> const u8[:] {
     match c {
-        0 => "NO_ERROR", 1 => "PROTOCOL_ERROR", 3 => "FLOW_CONTROL_ERROR", 5 => "STREAM_CLOSED",
+        0 => "NO_ERROR", 1 => "PROTOCOL_ERROR", 2 => "INTERNAL_ERROR", 3 => "FLOW_CONTROL_ERROR", 5 => "STREAM_CLOSED",
         6 => "FRAME_SIZE_ERROR", 7 => "REFUSED_STREAM", 9 => "COMPRESSION_ERROR",
         11 => "ENHANCE_YOUR_CALM", _ => "other",
     }
@@ -362,6 +370,20 @@ fn streamed() {
     var input: u8[>..] = [];
     opening(input, http::H2Settings { .. });
     request(input, 1, "GET", "/stream", "", true);
+    feed(input);
+}
+
+// A response http::cut ends partway: RST_STREAM with INTERNAL_ERROR after
+// its first piece, and no GOAWAY, so the connection answers the next stream.
+fn cut_short() {
+    print("a response cut short:");
+    session(http::Config { .. });
+    var input: u8[>..] = [];
+    opening(input, http::H2Settings { .. });
+    request(input, 1, "GET", "/cut", "", true);
+    feed(input);
+    input.clear();
+    request(input, 3, "GET", "/", "", true);
     feed(input);
 }
 
@@ -1079,6 +1101,7 @@ fn main() {
     closed_in_call();
     basics();
     streamed();
+    cut_short();
     translation();
     flow_control();
     waiting();

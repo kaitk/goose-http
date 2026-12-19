@@ -825,6 +825,9 @@ enum Framing {
     Raw,
     RawDrain,
     Trailers { at: i64 },
+    // Ended by cut: HTTP/1.1 closes without the body's end, and an HTTP/2 or
+    // HTTP/3 stream is reset.
+    Cut,
 }
 
 struct Stream {
@@ -959,7 +962,7 @@ fn begin(out: Reply, status: i32, length: i64) {
             format(out.buf, length);
             out.buf.append("\r\n");
         },
-        Close, Raw, RawDrain, Trailers => {},
+        Close, Raw, RawDrain, Trailers, Cut => {},
     }
 }
 
@@ -993,6 +996,7 @@ fn send(out: Reply, data: const u8[:]) {
             if k < data.len { out.keep_alive = false; }
         },
         Close, Raw, RawDrain, Trailers => { out.buf.append(data); },
+        Cut => {},
     }
 }
 
@@ -1029,7 +1033,7 @@ fn end(out: Reply, trailers: const u8[:] = "") {
             out.buf.append("\r\n");
         },
         Length l => { if l.left > 0 { out.keep_alive = false; } },
-        Close, Raw, RawDrain, Trailers => {},
+        Close, Raw, RawDrain, Trailers, Cut => {},
     }
     guard trailers.len > 0 && out.minor == H2_MINOR else { return; }
     let at = out.buf.len;
@@ -1037,6 +1041,26 @@ fn end(out: Reply, trailers: const u8[:] = "") {
     guard out.buf.len > at else { return; }
     out.buf.append("\r\n");
     s.framing = Framing.Trailers { at: at };
+}
+
+// Ends the response begin started as failed, so the client sees it cut
+// short rather than whole, as a proxy does when its upstream fails partway:
+// HTTP/1.1 closes the connection, without a chunked body's end, once what
+// was sent has gone; HTTP/2 and HTTP/3 reset the stream, and drop what they
+// hold of it. After an upgrade, as end. Does nothing once the response has
+// ended, or before begin.
+fn cut(out: Reply) {
+    let s .= out.stream;
+    guard s.open else { return; }
+    if raw(s) {
+        end(out);
+        return;
+    }
+    send(out, "");
+    s.open = false;
+    // On HTTP/2 and HTTP/3, the reset ends the stream alone.
+    if out.minor != H2_MINOR { out.keep_alive = false; }
+    s.framing = Framing.Cut;
 }
 
 // Answers a request that asked to switch to protocol (upgrade_of) with 101,

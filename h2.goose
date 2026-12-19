@@ -765,6 +765,14 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
             _ => {},
         }
         guard !st.local_closed else { return; }
+        // Ended by http::cut: reset, so the client doesn't take what went
+        // for the whole response. The handler ended the exchange, so an END
+        // it's owed goes, rather than become CLOSED.
+        if st.x.stream.framing == Framing.Cut {
+            st.end_owed = false;
+            reset(k, H2_INTERNAL_ERROR);
+            return;
+        }
         let ended = !st.x.stream.open;
         if st.headers_sent {
             if cut < bytes.len { hold_trailers(st, bytes[cut..]); }
