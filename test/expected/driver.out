@@ -244,6 +244,26 @@ content-length 0, +0, -0, then :authority and host x:443, u@x, x/y, then host y 
   RST_STREAM 25 PROTOCOL_ERROR
   RST_STREAM 27 PROTOCOL_ERROR
   RST_STREAM 29 PROTOCOL_ERROR
+CONNECT three times, then with a body to come, and a GET:
+  (handler: GET /seen | host: example.test)
+  SETTINGS 0 4 values
+  WINDOW_UPDATE 0 +983041
+  SETTINGS 0 ACK 0 values
+  HEADERS 1 :status=501 server=goose content-length=0 END_STREAM
+  HEADERS 3 :status=501 server=goose content-length=0 END_STREAM
+  HEADERS 5 :status=501 server=goose content-length=0 END_STREAM
+  HEADERS 7 :status=501 server=goose content-length=0 END_STREAM
+  RST_STREAM 7 NO_ERROR
+  HEADERS 9 :status=200 server=goose content-type=text/plain content-length=4
+  DATA 9 4 'seen' END_STREAM
+CONNECT with a :path, with a :scheme, with neither and no :authority, and with u@x, then a GET:
+  (handler: GET /seen | host: example.test)
+  RST_STREAM 11 PROTOCOL_ERROR
+  RST_STREAM 13 PROTOCOL_ERROR
+  RST_STREAM 15 PROTOCOL_ERROR
+  RST_STREAM 17 PROTOCOL_ERROR
+  HEADERS 19 :status=200 server=goose content-type=text/plain content-length=4
+  DATA 19 4 'seen' END_STREAM
 HEADERS that depend on themselves, whole and then with a CONTINUATION, each before a request with its fields:
   (handler: GET /seen | user: alice host: example.test)
   (handler: GET /seen | user: bob host: example.test)

@@ -2523,3 +2523,15 @@ NUL, CR, and LF, which was the rule before. A handler now has the same guarantee
 every protocol, and an escape character can't reach a log or a server that the value is
 forwarded to. The trade-off: a client that sends such bytes has its stream reset, where
 it was served. Bytes past ASCII are still taken.
+
+## h2 and HTTP/3 answer CONNECT with 501
+
+Decided 2026-12-19.
+
+A well-formed CONNECT gets 501 over h2 and HTTP/3, and the handler isn't called for it.
+The server makes no tunnels, and a handler that took `host:port` for a target with a
+path would misread it. The request is valid (RFC 9113 section 8.5, RFC 9114 section
+4.4), so it isn't a stream error; one with a `:path` or a `:scheme`, or without an
+`:authority`, is malformed and resets its stream as before. HTTP/1.1 keeps its 400,
+which its parser gives any target in authority form. The trade-off: a handler can't
+serve as a CONNECT proxy over h2 or HTTP/3, as it already couldn't over HTTP/1.1.

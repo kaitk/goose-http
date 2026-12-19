@@ -339,11 +339,10 @@ fn h2_value_ok(value: const u8[:]) -> bool {
 
 // Whether a request's :method and :path, as HTTP/1.1's request line has
 // them (parse): a token, and visible ASCII with whole escapes, from '/' or
-// "*" for OPTIONS (§8.3.1); a CONNECT has no :path.
-fn h2_request_ok(method: const u8[:], path: const u8[:], connect: bool) -> bool {
+// "*" for OPTIONS (§8.3.1). Not for a CONNECT, which has no :path.
+fn h2_request_ok(method: const u8[:], path: const u8[:]) -> bool {
     guard method.len > 0 else { return false; }
     for c in method { guard is_tchar(c) else { return false; } }
-    guard !connect else { return true; }
     for c in path { guard c > ' ' && c < 0x7f else { return false; } }
     return escapes_ok(path) && (path[0] == '/' || path == "*" && method == "OPTIONS");
 }
@@ -1082,7 +1081,7 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
         if end_stream && length > 0 { bad = true; }
         if m0 < 0 || (connect && (a0 < 0 || scheme || p0 >= 0)) || (!connect && (!scheme || p0 < 0 || p1 == p0)) {
             bad = true;
-        } else if !seen && !h2_request_ok(bpseudo[m0..m1], if connect { bpseudo[..0] } else { bpseudo[p0..p1] }, connect) {
+        } else if !seen && !connect && !h2_request_ok(bpseudo[m0..m1], bpseudo[p0..p1]) {
             bad = true;
         }
         // A head past max_head was kept only in part, and gets 431 below.
@@ -1092,6 +1091,11 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
         }
         if size > cfg.max_head {
             refuse_new(id, 431, end_stream);
+            return;
+        }
+        // Valid (§8.5), but this server makes no tunnels.
+        if connect {
+            refuse_new(id, 501, end_stream);
             return;
         }
         if p1 - p0 > cfg.max_line {
@@ -1112,8 +1116,8 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
             bfields.append("\r\n");
         }
         let method = bpseudo[m0..m1];
-        let target = if connect { bpseudo[a0..a1] } else { bpseudo[p0..p1] };
-        if !seen && !connect && !expect && h.dec.changes == changes && fb.len <= H2_REPLAY_BLOCK &&
+        let target = bpseudo[p0..p1];
+        if !seen && !expect && h.dec.changes == changes && fb.len <= H2_REPLAY_BLOCK &&
            method.len + target.len + bfields.len <= H2_REPLAY_HEAD {
             if changes != h.seen_changes {
                 h.before_count = 0;

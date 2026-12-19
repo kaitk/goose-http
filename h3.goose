@@ -2851,7 +2851,7 @@ fn h3_field_section<S, H>(q: H3ServerOf<S>&, ci: i64, k: i64, fb: const u8[:], e
     if ended && length > 0 { bad = true; }
     if m0 < 0 || (connect && (a0 < 0 || scheme || p0 >= 0)) || (!connect && (!scheme || p0 < 0 || p1 == p0)) {
         bad = true;
-    } else if !h2_request_ok(pseudo[m0..m1], if connect { pseudo[..0] } else { pseudo[p0..p1] }, connect) {
+    } else if !connect && !h2_request_ok(pseudo[m0..m1], pseudo[p0..p1]) {
         bad = true;
     }
     // A head past max_head was kept only in part, and gets 431 below.
@@ -2874,6 +2874,8 @@ fn h3_field_section<S, H>(q: H3ServerOf<S>&, ci: i64, k: i64, fb: const u8[:], e
     e.x.stream.later.key = later_base(cfg.max_conns) | later_draw();
     e.length = length;
     if size > cfg.max_head { h3_refuse(q, k, 431, common, H); return; }
+    // Valid (section 4.4), but this server makes no tunnels.
+    if connect { h3_refuse(q, k, 501, common, H); return; }
     if p1 - p0 > cfg.max_line { h3_refuse(q, k, 414, common, H); return; }
     if length > cfg.max_body { h3_refuse(q, k, 413, common, H); return; }
     if unmet { h3_refuse(q, k, 417, common, H); return; }
@@ -2883,7 +2885,7 @@ fn h3_field_section<S, H>(q: H3ServerOf<S>&, ci: i64, k: i64, fb: const u8[:], e
         fields.append("\r\n");
     }
     let method = pseudo[m0..m1];
-    let target = if connect { pseudo[a0..a1] } else { pseudo[p0..p1] };
+    let target = pseudo[p0..p1];
     e.x.head = method == "HEAD";
     if ended {
         e.called = true;

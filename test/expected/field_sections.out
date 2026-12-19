@@ -44,6 +44,15 @@ neither :authority nor Host: reset 0x10e
   again: reset 0x10e
 two hosts: reset 0x10e
   again: reset 0x10e
+CONNECT: status 501
+  again: status 501
+  with 3 bytes: status 501
+CONNECT with a :path: reset 0x10e
+  again: reset 0x10e
+CONNECT with a :scheme: reset 0x10e
+  again: reset 0x10e
+CONNECT without :authority: reset 0x10e
+GET after CONNECT: REQUEST GET /a, trailers 0 bytes, status 204
 a section to remember: REQUEST GET /m, trailers 0 bytes, status 204
   fields: content-length: 0\r\ncookie: a=1\r\nhost: x\r\n
 the same section: REQUEST GET /m, trailers 0 bytes, status 204

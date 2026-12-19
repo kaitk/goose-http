@@ -3,7 +3,8 @@
 // HTTP/1.1's request line, a token and visible ASCII from '/'. A
 // content-length is digits only, and :authority and Host are a Host field's
 // value, as HTTP/1.1 takes them; an https request has one of the two. A
-// malformed request's stream is reset with H3_MESSAGE_ERROR (0x10e). The
+// malformed request's stream is reset with H3_MESSAGE_ERROR (0x10e), and a
+// well-formed CONNECT gets 501, the handler not called for either. The
 // last request section accepted is remembered, and the same bytes again take
 // what was found in it where max_head still holds it; trailers never do.
 import std;
@@ -159,6 +160,30 @@ fn main() {
     headers(f, [":method", "GET", ":scheme", "https", ":path", "/a", "host", "x", "host", "x"]);
     request("two hosts", f);
     request("  again", f);
+
+    f.clear();
+    headers(f, [":method", "CONNECT", ":authority", "x:443"]);
+    request("CONNECT", f);
+    request("  again", f);
+    body.clear();
+    body.append(f);
+    http::qv_put(body, 0x00);
+    http::qv_put(body, 3);
+    body.append("abc");
+    request("  with 3 bytes", body);
+    let connects = [":path", "/", ":scheme", "https"];
+    for i in connects.len / 2 {
+        var g: u8[>..] = [];
+        headers(g, [":method", "CONNECT", ":authority", "x:443", connects[2 * i], connects[2 * i + 1]]);
+        request(str("CONNECT with a ", connects[2 * i]), g);
+        request("  again", g);
+    }
+    f.clear();
+    headers(f, [":method", "CONNECT"]);
+    request("CONNECT without :authority", f);
+    f.clear();
+    headers(f, get);
+    request("GET after CONNECT", f);
 
     // The last request section decoded is remembered. Its fields are marked
     // in the memo, which only a reuse gives back.

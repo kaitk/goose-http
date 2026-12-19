@@ -5,8 +5,8 @@
 // stream that waits while another is answered, a begun response owed
 // TIMEOUT, streams that wait at once, upgrade answering 501, malformed
 // requests, a content-length and a Host as HTTP/1.1 takes them, and an http
-// request's authority in :authority, Host, or neither, HEADERS that depend
-// on themselves, a body without a content-length gathered, a gathered body refused partway by the
+// request's authority in :authority, Host, or neither, CONNECT, HEADERS
+// that depend on themselves, a body without a content-length gathered, a gathered body refused partway by the
 // worker's budget, Expect, a handler that ends
 // keep-alive, the flood guards, a request repeated, which frames move a
 // stream, and so the connection's deadline, and responses with trailers.
@@ -634,6 +634,35 @@ fn host_and_length() {
     }
 }
 
+// A CONNECT with its other pseudo-header fields as "name: value" lines.
+fn connect(out: u8[>..]&, id: i64, pseudo: const u8[:], end: bool) {
+    var fb: u8[>..] = [];
+    http::hpack_encode(cenc, fb, ":method", "CONNECT");
+    each_split(pseudo, '\n') {
+        let colon = find(it, ": ");
+        if colon > 0 { http::hpack_encode(cenc, fb, it[..colon], it[colon + 2..]); }
+    };
+    http::h2_write_headers(out, id, fb, end);
+}
+
+fn connects() {
+    print("CONNECT three times, then with a body to come, and a GET:");
+    session(http::Config { .. });
+    var input: u8[>..] = [];
+    opening(input, http::H2Settings { .. });
+    for id in [1, 3, 5] { connect(input, id, ":authority: x:443", true); }
+    connect(input, 7, ":authority: x:443", false);
+    http::h2_write_data(input, 7, "body", true);
+    request(input, 9, "GET", "/seen", "", true);
+    feed(input);
+    print("CONNECT with a :path, with a :scheme, with neither and no :authority, and with u@x, then a GET:");
+    input.clear();
+    let bad = [":authority: x:443\n:path: /", ":authority: x:443\n:scheme: http", "", ":authority: u@x"];
+    for i in bad.len { connect(input, 11 + 2 * i, bad[i], true); }
+    request(input, 19, "GET", "/seen", "", true);
+    feed(input);
+}
+
 // HEADERS for stream id that depends on itself, padded by 3 bytes, with fb's
 // first bytes in it and any others in a CONTINUATION.
 fn own_parent(out: u8[>..]&, id: i64, fb: const u8[:], end: bool, first: i64) {
@@ -1018,6 +1047,7 @@ fn main() {
     refusals();
     field_limits();
     host_and_length();
+    connects();
     self_dependent();
     unknown_length();
     budget_partway();
