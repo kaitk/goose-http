@@ -519,3 +519,65 @@ checked, and no container, listener or socket in TIME_WAIT was left. Against
 2026-12-18's run on `v0.8.6`, where six attacks peaked above 3 GiB, the highest peak is
 down from 3,910 MiB to 2,181; the WebSocket low-water mark and the listener's
 `SO_RCVBUF` cap are among the changes since.
+
+## Admission at 256 MiB, with the budget (2026-12-19)
+
+**No admission setting meets the gates at 256 MiB, so none changes.** A cap of 342 a
+worker with backlog 32 ends the OOM kills on five of the six attacks, and the clients
+already connected keep 100% service. New connections fail on every attack, though, and
+rapid-reset still kills the box.
+
+Setup: the setup of "Small boxes" above, with goose-http `12782241` and Plod `b8f84f36`,
+and Plod's entry patched for the lab only to read `max_conns` and `backlog`.
+`memory_budget` stays at its default, three quarters of the box over the workers. The box
+is 256 MiB, with `tcp_mem` raised and restored afterwards. Each trial adds a second attack
+of 32,768 connections 15 s in. Three repetitions, rotated. The conditions:
+
+- d: the entry's defaults, 65,536 a worker and backlog 4,096;
+- b: backlog 32;
+- c: a cap of 342 a worker;
+- cb: both.
+
+The gates are those of "Small boxes", plus one: new clients' p99 is at most 3 s during
+the attack, leaving out the class that reads 3 s late on purpose. A failed attempt
+counts as the 10 s deadline. An attack counts as passed when 2 of 3 trials pass and
+none is OOM-killed.
+
+OOM kills in 3 trials:
+
+| Attack | d | b | c | cb |
+|---|---:|---:|---:|---:|
+| slow-read | 3 | 3 | 0 | 0 |
+| pipelining-flood | 3 | 2 | 1 | 0 |
+| json-nesting-bomb | 2 | 2 | 2 | 0 |
+| json-bignum | 3 | 3 | 2 | 0 |
+| large-upload | 3 | 2 | 0 | 0 |
+| rapid-reset | 2 | 1 | 0 of 2 | 3 |
+
+No condition passes any attack. c's third rapid-reset trial didn't start: the box
+killed before it still held the port. cb per attack, over its 3 trials:
+
+| Attack | Peak MiB | Healthy, during | Connected / new | Longest without a new success |
+|---|---|---|---|---|
+| slow-read | 103 to 110 | 93 to 97% | 100 / 78 to 91% | 8.5 to 8.8 s |
+| pipelining-flood | 232 to 238 | 96 to 97% | 100 / 84 to 91% | 1.0 to 1.4 s |
+| large-upload | 50 to 53 | 97 to 98% | 100 / 89 to 93% | 1.0 s |
+| json-nesting-bomb | 135 | 72 to 74% | 100 / 17 to 21% | 42 to 43 s |
+| json-bignum | 60 to 64 | 73% | 100 / 19% | 43 s |
+| rapid-reset | 242 to 259, killed | 26 to 73% | | 46 to 70 s |
+
+New clients are those that connect for each request, without the class that reads late.
+
+- **Against 2026-12-17's B, without the budget:** cb now survives pipelining-flood,
+  which killed every box then, at 232 to 238 MiB.
+- **The cap makes new clients wait.** Under the JSON attacks, attack connections hold
+  all 684 slots for about 38 s, and new clients time out connecting.
+- **rapid-reset grows the queues of connections that aren't blocked writers**, which the
+  budget doesn't charge: 240 MiB and more of `sock` among at most 684 connections.
+- **The defaults fail at 256 MiB before any memory of the server's:** under slow-read
+  they accept all 32,768 connections, and the kernel's memory for them fills the box.
+
+The burst gate (500 and 2,000 clients, at once and over 1 s) wasn't run: it is for
+settings that pass the attacks, and none did. A run with cb's backlog set by mistake to
+4,096 was discarded. Open: why rapid-reset still grows the queues, and the same grid at
+512 MiB.
