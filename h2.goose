@@ -659,6 +659,8 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
             if st.out.len > 0 { spill.free_slice(st.out); }
             st.out = spill.alloc_slice(data.len - sent);
             st.out.move_from(data[sent..]);
+            // It has idle_ms from here: the deadline may have passed while the stream waited.
+            streamed = true;
             st.out_at = 0;
             st.out_end = end;
             return;

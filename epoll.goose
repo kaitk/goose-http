@@ -566,8 +566,8 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         // An h2 connection's deadline is idle_ms from a stream's last move
         // (h2_answer): PINGs and other control frames, which cost a client
         // nothing, don't keep a stalled stream, and a client that stops
-        // reading stops its streams. A stream that waits has later's limit
-        // instead (sweep).
+        // reading stops its streams. A stream that waits with nothing
+        // unsent has later's limit instead (sweep).
         if c.h2 >= 0 {
             if streamed { c.deadline = now + cfg.idle_ms; }
             return true;
@@ -580,16 +580,16 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
 
     // Closes the connections past their deadline. One still waiting for the
     // rest of a request is sent a 408 first, if its socket takes it, and then
-    // shut down and drained as any refusal is. An exchange that waits has its
-    // own time limit instead.
+    // shut down and drained as any refusal is. An exchange that waits with
+    // nothing unsent has its own time limit instead.
     fn sweep() {
         for i in conns.len {
             let c .= conns[i];
-            if c.fd < 0 || c.deadline > now || c.x.stream.waiting { continue; }
+            if c.fd < 0 || c.deadline > now || (c.x.stream.waiting && c.out.len == 0) { continue; }
             if c.h2 >= 0 {
                 let h .= h2conns[c.h2];
                 var waits = false;
-                for k in h.streams { waits = waits || h2streams[k].x.stream.waiting; }
+                for k in h.streams { waits = waits || (h2streams[k].x.stream.waiting && h2streams[k].out.len == 0); }
                 if waits { continue; }
                 // An idle one is sent GOAWAY (RFC 9113 §9.1).
                 if c.state == OPEN && h.streams.len == 0 && c.out.len == 0 {
@@ -656,8 +656,16 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     }
 
     // Goes on with the exchange of connection i, which waited, with ev, its
-    // WAKE or TIMEOUT, and then with what it holds.
-    fn resume(i: i64, ev: const Event&) { go(i, false, ev); }
+    // WAKE or TIMEOUT, and then with what it holds. The handler's call isn't
+    // progress where output was unsent already and the socket took none of it
+    // (woff), or a handler that pauses its response would keep a client that
+    // doesn't read. h2's deadline moves with its streams alone.
+    fn resume(i: i64, ev: const Event&) {
+        let stuck = conns[i].h2 < 0 && conns[i].out.len > 0;
+        let due = conns[i].deadline;
+        go(i, false, ev);
+        if stuck && woff == 0 && conns[i].fd >= 0 && conns[i].out.len > 0 { conns[i].deadline = min(due, conns[i].deadline); }
+    }
 
     // Drives connection i, and lists it for another turn after cfg.max_read
     // or a drain credit: neither needs another socket edge to resume.

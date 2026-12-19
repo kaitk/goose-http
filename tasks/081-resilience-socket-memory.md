@@ -261,7 +261,9 @@ pipelined a large response, or a cap on the receive window (`TCP_WINDOW_CLAMP`),
 would serve the json attacks too.
 
 Out of scope here, recorded for later: the sweep skips an h2 connection while any of its
-streams waits, and h2 keeps `idle_ms` where HTTP/1.1 moves to `write_ms`.
+streams waits, and h2 keeps `idle_ms` where HTTP/1.1 moves to `write_ms`. Since
+2026-12-19 a stream counts as waiting only while its window holds none of its DATA; task
+085 has the rest.
 
 ## Small boxes, and the receive window (2026-12-17)
 

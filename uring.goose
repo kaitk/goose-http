@@ -623,7 +623,12 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         let src = c.held;
         c.held = c.held[..0];
         rlen = 0;
+        // The handler's call isn't progress while a send is unfinished, or a
+        // handler that pauses its response would keep a client that doesn't
+        // read: only its sends are (sent).
+        let stuck = c.queued > 0;
         feed(c, -1, src, src.len, ev);
+        if stuck { progress = false; }
         if src.len > 0 { spill.free_slice(src); }
         if c.state != DRAINING && !c.reading && !c.stalled {
             ring_recv(r, c.fd, c.tag);
@@ -819,8 +824,8 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         // An h2 connection's deadline is idle_ms from a stream's last move
         // (h2_answer): PINGs and other control frames, which cost a client
         // nothing, don't keep a stalled stream, and a client that stops
-        // reading stops its streams. A stream that waits has later's limit
-        // instead (sweep).
+        // reading stops its streams. A stream that waits with nothing unsent
+        // has later's limit instead (sweep).
         if c.h2 >= 0 {
             let moved = streamed;
             streamed = false;
@@ -840,15 +845,16 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     // rest of a request is refused with a 408 instead, which closes it as
     // any refusal does; cfg.linger_ms bounds the send. A close aborts a send in
     // flight on Windows, and io_uring's cancels one that hasn't gone out.
-    // An exchange that waits has its own time limit instead.
+    // An exchange that waits with nothing unsent has its own time limit
+    // instead.
     fn sweep() {
         for i in conns.len {
             let c .= conns[i];
-            if c.fd < 0 || c.deadline > now || c.x.stream.waiting { continue; }
+            if c.fd < 0 || c.deadline > now || (c.x.stream.waiting && c.queued == 0) { continue; }
             if c.h2 >= 0 {
                 let h .= h2conns[c.h2];
                 var waits = false;
-                for k in h.streams { waits = waits || h2streams[k].x.stream.waiting; }
+                for k in h.streams { waits = waits || (h2streams[k].x.stream.waiting && h2streams[k].out.len == 0); }
                 if waits { continue; }
                 // An idle one is sent GOAWAY (RFC 9113 §9.1).
                 if c.state == OPEN && h.streams.len == 0 && c.queued == 0 {

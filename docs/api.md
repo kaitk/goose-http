@@ -1156,12 +1156,15 @@ the connection with a GOAWAY once its open streams are done, and at a stop each 
 connection gets a GOAWAY. `upgrade` answers 501 on a stream.
 
 A connection closes `Config.idle_ms` after its streams last moved: a HEADERS frame or a
-DATA payload taken, or a HEADERS or DATA frame sent. PING, SETTINGS, WINDOW_UPDATE, and
+DATA payload taken, a HEADERS or DATA frame sent, or DATA that begins to wait for the
+client's window. PING, SETTINGS, WINDOW_UPDATE, and
 other control frames don't extend it, nor do CONTINUATIONs, so a stream that stops
 moving, a response that a window of 0 holds, or a header block sent a byte at a time
 ends there. `Config.write_ms` doesn't apply: a client that stops reading stops its
-streams. While a stream waits (`later`), its own limit applies instead
-([why](decisions.md#only-a-streams-progress-keeps-an-h2-or-h3-connection)).
+streams. While a stream waits (`later`) with no DATA held by its window, its own limit
+applies instead
+([why](decisions.md#only-a-streams-progress-keeps-an-h2-or-h3-connection),
+[and while DATA is held](decisions.md#a-wait-doesnt-keep-a-client-that-takes-nothing)).
 
 The benchmark server serves h2c on its port + 2, 8082 beside 8080, on every loop but
 IOCP. `H2C_PORT` names another port, and `H2C_PORT=0` turns it off.

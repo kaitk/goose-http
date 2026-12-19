@@ -2501,6 +2501,36 @@ so there's no shared ledger or atomic operation.
   cgroup limit, or a limit too small to budget) the buffers autotune as before, so
   benchmarks without a limit are unchanged. HTTP/3's UDP sockets keep their own sizes.
 
+## A wait doesn't keep a client that takes nothing
+
+Decided 2026-12-19.
+
+`write_ms` closes an HTTP/1.1 client that takes none of its response while the handler
+pauses it with `later`, as it does any other. The sweep skipped every exchange that
+waits, since a wait has its own time limit, and each TIMEOUT's call to the handler moved
+the deadline. Now the sweep skips one only while nothing is unsent, and a WAKE or TIMEOUT
+that finds output unsent isn't progress by itself. On h2, a stream that waits keeps its
+connection only while the client's window holds none of its DATA, and `idle_ms` applies
+as before. A waiting WebSocket whose output is stuck closes at `write_ms` too.
+
+- **What the socket takes is progress.** On epoll, a WAKE or TIMEOUT sends what it can,
+  and moves the deadline if the socket took any. It uses the room that a slow reader
+  makes before enough is free for EPOLLOUT, so a rule that ignored those sends closed
+  readers at 320 KB/s to 2.5 MB/s (`write_ms` 2 s, Linux 7.0 on arm64), which a response
+  without pauses kept at 640 KB/s and above. On `serve`, a send's completion is progress,
+  and none comes inside a WAKE or TIMEOUT.
+- **No close for bytes queued alone**, as in [a client that pipelines without
+  reading](#a-client-that-pipelines-without-reading-waits-for-the-write-deadline).
+- **DATA that begins to wait for an h2 window moves its stream.** A stream can wait past
+  `idle_ms`, and its connection's deadline with it. Without this, the connection closed
+  at once when the window then held its DATA. The stream can't repeat it until that DATA
+  has gone.
+- **The cost,** in user instructions a request on arm64 Linux, medians of three under
+  callgrind, gcc 15.2, Goose `v2026.6`: 10 on epoll and 7 on io_uring for a route that
+  waits once; on io_uring 4 to 5 for a request alone on its connection, and none beyond
+  the runs' spread for pipelined ones; on epoll, 0 to 1 without a wait. Not measured on
+  x86-64.
+
 ## Not yet decided
 
 ### Compression in an optional module

@@ -11,6 +11,10 @@ Changed:
   starts with `/` included. A URL such as `/static//app.js`, which got the file, gets 404
   from a program that answers so for a refused name
   ([files](docs/api.md#files)).
+- A response paused with `later` has `Config.write_ms` for its client to take some of what
+  was sent, as any other has, and on h2 `idle_ms` once the client's window holds its
+  DATA. A WebSocket that waits with output its client doesn't take closes at `write_ms`
+  too ([decision](docs/decisions.md#a-wait-doesnt-keep-a-client-that-takes-nothing)).
 
 Fixed:
 
