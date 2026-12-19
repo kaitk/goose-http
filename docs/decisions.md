@@ -677,10 +677,13 @@ and bytes that arrive while no exchange waits wait in the kernel, not in a buffe
 loop's that someone must drain. The cost is the readiness pattern's: a `WAKE` may find
 nothing to read, so a handler treats `SOCKET_READY` as "try again".
 
-**Where it doesn't run yet.** The emulated ring and IOCP (`ConnectEx`) fail
-`wait_socket` with `ENOSYS`, and the exchange doesn't wait; io_uring runs it with a
-one-shot poll (2026-10-22, [io_uring cancels a socket's poll when its wait
-ends](#io_uring-cancels-a-sockets-poll-when-its-wait-ends)). The failure comes at the
+**Where it doesn't run yet.** IOCP (`ConnectEx`) fails `wait_socket` with `ENOSYS`,
+and the exchange doesn't wait; io_uring runs it with a one-shot poll (2026-10-22, [io_uring
+cancels a socket's poll when its wait
+ends](#io_uring-cancels-a-sockets-poll-when-its-wait-ends)), and the emulated ring with a
+one-shot registration and the same records, whose readiness a disarm drops
+(2026-12-19), so a proxy on `serve` runs on macOS and under Docker's default seccomp
+profile. The failure comes at the
 call, not at startup as for an h2c or TLS listener, since `serve` can't know whether a
 handler will call `wait_socket`. The blocking calls work on every platform, Windows included, where a Unix socket
 is `EAFNOSUPPORT`.

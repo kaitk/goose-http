@@ -3365,7 +3365,7 @@ fn serve_epoll<H>(cfg: Config, t: TlsServer&, q: H3Server&) -> Error {
 }
 
 // serve(cfg, fresh, t), with the listeners with h3 serving it with q. On
-// io_uring only: the emulated ring has no socket readiness (net_arm), and
+// io_uring and its emulation; IOCP has no socket readiness (net_arm), and
 // fails with ENOSYS on an h3 listener.
 fn serve<S, C, H>(cfg: Config, fresh: S, t: TlsServerOf<C>&, q: H3ServerOf<S>&) -> Error {
     var p = H3Pair<C, S> { t: t, h: q };

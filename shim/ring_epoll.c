@@ -51,9 +51,11 @@
 /* The most listeners a ring accepts on, ring.goose's ring_listeners. */
 #define RP_LISTENERS 4
 
-/* Listener k's epoll tag, and the waker's. A connection's is its fd. */
+/* Listener k's epoll tag, the waker's, and an armed socket's (RP(bind)),
+   above every connection's, which is its fd. */
 #define RP_LISTENER(k) (UINT64_MAX - (uint64_t)(k))
 #define RP_WAKER (UINT64_MAX - RP_LISTENERS)
+#define RP_ARMED ((uint64_t)1 << 32)
 
 /* The layouts shared with Goose, packed as Goose packs them (spec C.2): a
    u8[:], http::PollEvent, http::Completion, and slices of the last two. */
@@ -80,6 +82,8 @@ int32_t net_epoll_wait(int32_t ep, rp_events out, int32_t timeout_ms);
 int64_t net_waker(int32_t ep, uint64_t tag);
 int64_t net_sendfile(int32_t s, int64_t fd, int64_t off, int64_t len);
 void net_file_close(int64_t fd);
+int32_t net_arm_on(int32_t ep, int32_t fd, uint32_t events, uint64_t tag);
+void net_loop_ring(int32_t (*arm)(int32_t fd, uint32_t events, uint64_t tag), void (*disarm)(uint64_t tag));
 
 /* From shim/shared.c: a gathered send's claim on its bytes. */
 struct shared_claim *shared_claim_take(const uint8_t *data, int64_t len);
@@ -127,6 +131,22 @@ struct rp_fd {
     uint8_t queued;                 /* on the ready list */
 };
 
+/* A socket net_arm armed on the ring (rp_arm), as in shim/uring.c: a one-shot
+   registration of fd, tagged RP_ARMED | fd, whose event becomes a completion
+   of the bound tag with the record's index in buf, for RP(socket) to turn
+   into the key. One record polls for an fd at a time: the poller keeps one
+   registration per fd, so arming it again replaces the record's key and
+   events. The registration isn't removed at a disarm, since fd may be
+   closed and reused by then: its event finds no record polling for fd, and
+   is dropped. A record reported, whose completion is queued, stays taken
+   until RP(socket) reads it, stale if disarmed meanwhile. */
+enum { RP_ARM_FREE, RP_ARM_POLLING, RP_ARM_REPORTED, RP_ARM_STALE };
+struct rp_arm {
+    uint64_t key;
+    int32_t fd, state;
+    int32_t next;           /* the next free record, or -1 */
+};
+
 /* A listener the ring accepts on. */
 struct rp_listener {
     int32_t fd;                     /* -1 while unused */
@@ -152,7 +172,16 @@ struct rp {
     int32_t err;                    /* -ENOMEM once the bookkeeping ran out, for ur_wait */
     struct rp_send *small[RP_CLASSES], *big;  /* sent records, to reuse */
     uint32_t kept;                  /* the bytes of big's records */
+    /* The armed sockets' records, those in use below narms, how many are
+       polling or reported, and their completions' tag (RP(bind)). */
+    struct rp_arm *arms;
+    int32_t narms, caparms, freearm, live;
+    uint64_t stag;
 };
+
+/* The ring net_arm arms sockets on: the calling thread's, once RP(bind)
+   binds it. */
+static _Thread_local struct rp *rp_bound;
 
 static struct rp_send *rp_send_alloc(struct rp *u, int64_t len) {
     struct rp_send *s = NULL;
@@ -498,15 +527,100 @@ int64_t RP(waker)(int64_t h, uint64_t tag) {
     return net_waker(u->ep, RP_WAKER);
 }
 
+/* Registers fd once for events on the bound ring, for key: net_arm's, while
+   RP(bind) binds it. */
+static int32_t rp_arm(int32_t fd, uint32_t events, uint64_t key) {
+    struct rp *u = rp_bound;
+    for (int32_t k = 0; u->live && k < u->narms; k++) {
+        struct rp_arm *a = &u->arms[k];
+        if (a->state != RP_ARM_POLLING || a->fd != fd) continue;
+        int32_t r = net_arm_on(u->ep, fd, events, RP_ARMED | (uint32_t)fd);
+        if (r < 0) return r;
+        a->key = key;
+        return 0;
+    }
+    int32_t k;
+    if (u->freearm) {
+        k = u->freearm - 1;
+    } else {
+        if (u->narms == u->caparms) {
+            int32_t cap = u->caparms ? u->caparms * 2 : 16;
+            struct rp_arm *g = realloc(u->arms, (size_t)cap * sizeof *g);
+            if (!g) return -RP_ENOMEM;
+            u->arms = g;
+            u->caparms = cap;
+        }
+        k = u->narms;
+    }
+    int32_t r = net_arm_on(u->ep, fd, events, RP_ARMED | (uint32_t)fd);
+    if (r < 0) return r;
+    if (u->freearm) u->freearm = u->arms[k].next + 1;
+    else u->narms++;
+    u->arms[k] = (struct rp_arm){ .key = key, .fd = fd, .state = RP_ARM_POLLING, .next = -1 };
+    u->live++;
+    return 0;
+}
+
+static void rp_arm_free(struct rp *u, int32_t k) {
+    u->arms[k].state = RP_ARM_FREE;
+    u->arms[k].next = u->freearm - 1;
+    u->freearm = k + 1;
+}
+
+/* Drops the readiness of every socket armed for a key whose bits under mask
+   are key's: frees a record still polling, and makes stale one whose
+   completion is queued, for which RP(socket) then gives 0. */
+void RP(disarm)(int64_t h, uint64_t key, uint64_t mask) {
+    struct rp *u = (struct rp *)(intptr_t)h;
+    if (!u->live) return;
+    for (int32_t k = 0; k < u->narms; k++) {
+        struct rp_arm *a = &u->arms[k];
+        if ((a->state != RP_ARM_POLLING && a->state != RP_ARM_REPORTED) || ((a->key ^ key) & mask)) continue;
+        if (a->state == RP_ARM_POLLING) rp_arm_free(u, k);
+        else a->state = RP_ARM_STALE;
+        u->live--;
+    }
+}
+
+/* net_disarm's: the sockets armed for key on the bound ring. */
+static void rp_disarm_bound(uint64_t key) {
+    RP(disarm)((int64_t)(intptr_t)rp_bound, key, ~(uint64_t)0);
+}
+
+/* Makes net_arm and net_disarm, on the calling thread, arm sockets on ring
+   h, with completions of tag, until h is destroyed. */
+void RP(bind)(int64_t h, uint64_t tag) {
+    struct rp *u = (struct rp *)(intptr_t)h;
+    u->stag = tag;
+    rp_bound = u;
+    net_loop_ring(rp_arm, rp_disarm_bound);
+}
+
+/* The key of the armed socket whose completion had buf k, or 0 when it was
+   disarmed since. Frees the record. */
+uint64_t RP(socket)(int64_t h, int32_t k) {
+    struct rp *u = (struct rp *)(intptr_t)h;
+    uint64_t key = u->arms[k].state == RP_ARM_REPORTED ? u->arms[k].key : 0;
+    if (key) u->live--;
+    rp_arm_free(u, k);
+    return key;
+}
+
+/* fd's registration raised its event: a completion for the record polling
+   for it, if any. */
+static void rp_armed_ready(struct rp *u, rp_completions out, int32_t *n, int32_t fd) {
+    for (int32_t k = 0; k < u->narms; k++) {
+        struct rp_arm *a = &u->arms[k];
+        if (a->state != RP_ARM_POLLING || a->fd != fd) continue;
+        a->state = RP_ARM_REPORTED;
+        rp_emit(u, out, n, u->stag, 0, k, 0, 0);
+        return;
+    }
+}
+
 #ifdef RING_EPOLL_ONLY
 /* There's no io_uring to probe for: the ring is always this emulation. */
 int32_t ur_probe(void) { return -RP_ENOSYS; }
-
-/* net_arm arms no socket on the emulation: shim/kqueue.c's stays ENOSYS on
-   it. */
-void ur_bind(int64_t h, uint64_t tag) {}
-uint64_t ur_socket(int64_t h, int32_t k) { return 0; }
-void ur_disarm(int64_t h, uint64_t key, uint64_t mask) {}
 
 /* shim/uring.c's pass of a burst is an ordinary send here. */
 int32_t ur_send_pass(int64_t h, int32_t fd, uint64_t tag, rp_bytes data, uint8_t more) {
@@ -653,12 +767,10 @@ int32_t RP(wait)(int64_t h, rp_completions out, int32_t timeout_us, int32_t batc
     int32_t got = net_epoll_wait(u->ep, in, n > 0 ? 0 : timeout_us < 0 ? -1 : (timeout_us + 999) / 1000);
     if (got < 0) return got;
     for (int32_t i = 0; i < got; i++) {
-        if (evs[i].tag > RP_WAKER) {
-            u->l[UINT64_MAX - evs[i].tag].acceptable = 1;
-            continue;
-        }
-        if (evs[i].tag == RP_WAKER) {
-            rp_emit(u, out, &n, u->wtag, 0, -1, 1, 0);
+        if (evs[i].tag >= RP_ARMED) {
+            if (evs[i].tag > RP_WAKER) u->l[UINT64_MAX - evs[i].tag].acceptable = 1;
+            else if (evs[i].tag == RP_WAKER) rp_emit(u, out, &n, u->wtag, 0, -1, 1, 0);
+            else rp_armed_ready(u, out, &n, (int32_t)(evs[i].tag - RP_ARMED));
             continue;
         }
         int32_t fd = (int32_t)evs[i].tag;
@@ -703,5 +815,10 @@ void RP(destroy)(int64_t h) {
     free(u->fds);
     free(u->ready);
     free(u->done);
+    free(u->arms);
+    if (rp_bound == u) {
+        rp_bound = NULL;
+        net_loop_ring(NULL, NULL);
+    }
     free(u);
 }

@@ -158,8 +158,8 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     }
     let waiting = box.handle.slot >= 0;
     if waiting || h3_serves(tls) { ring_bind(r, RING_SOCKET); }
-    // HTTP/3's UDP sockets are armed on the ring (net_arm), which the
-    // emulated ring can't do: ENOSYS there.
+    // HTTP/3's UDP sockets are armed on the ring (net_arm), which IOCP can't
+    // do: ENOSYS there.
     if h3_serves(tls) {
         for k in lfds.len {
             if !h3_at[k] { continue; }

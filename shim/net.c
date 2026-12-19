@@ -600,9 +600,9 @@ void net_loop_bind(int32_t ep) {
     net_loop_ep = ep;
 }
 
-/* How the io_uring ring the calling thread runs arms a socket and disarms a
-   key, if it runs one: shim/uring.c's ur_bind sets them, so a program
-   without uring.c, such as a mail test, links. */
+/* How the ring the calling thread runs arms a socket and disarms a key, if
+   it runs one: shim/uring.c's ur_bind sets them, for io_uring or its
+   emulation, so a program without uring.c, such as a mail test, links. */
 static _Thread_local int32_t (*net_loop_arm)(int32_t fd, uint32_t events, uint64_t tag);
 static _Thread_local void (*net_loop_disarm)(uint64_t tag);
 
@@ -611,25 +611,29 @@ void net_loop_ring(int32_t (*arm)(int32_t fd, uint32_t events, uint64_t tag), vo
     net_loop_disarm = disarm;
 }
 
-/* Cancels what net_arm armed for tag on the calling thread's io_uring ring,
-   whose poll would hold the socket open. Nothing on epoll: closing a socket
-   takes it out of the poller. */
+/* Cancels what net_arm armed for tag on the calling thread's ring: io_uring's
+   poll would hold the socket open, and the emulation drops its record. Nothing
+   on epoll: closing a socket takes it out of the poller. */
 void net_disarm(uint64_t tag) {
     if (net_loop_disarm) net_loop_disarm(tag);
 }
 
-/* Watches fd on the calling thread's loop for events once: its next event
-   carries tag, and then fd raises none until it is armed again. Level-
-   triggered, so a socket ready already raises it at once. On an io_uring
-   loop, a one-shot poll (net_loop_arm). -ENOSYS on a thread that runs
-   neither. */
-int32_t net_arm(int32_t fd, uint32_t events, uint64_t tag) {
-    if (net_loop_ep < 0) return net_loop_arm ? net_loop_arm(fd, events, tag) : -ENOSYS;
+/* Watches fd on epoll instance ep for events once: its next event carries
+   tag, and then fd raises none until it is armed again. Level-triggered, so
+   a socket ready already raises it at once. */
+int32_t net_arm_on(int32_t ep, int32_t fd, uint32_t events, uint64_t tag) {
     struct epoll_event ev = { .events = (events & (EPOLLIN | EPOLLOUT)) | EPOLLRDHUP | EPOLLONESHOT,
                               .data.u64 = tag };
-    if (epoll_ctl(net_loop_ep, EPOLL_CTL_MOD, fd, &ev) == 0) return 0;
+    if (epoll_ctl(ep, EPOLL_CTL_MOD, fd, &ev) == 0) return 0;
     if (errno != ENOENT) return -errno;
-    return epoll_ctl(net_loop_ep, EPOLL_CTL_ADD, fd, &ev) < 0 ? -errno : 0;
+    return epoll_ctl(ep, EPOLL_CTL_ADD, fd, &ev) < 0 ? -errno : 0;
+}
+
+/* net_arm_on the calling thread's epoll loop, or on its ring (net_loop_arm).
+   -ENOSYS on a thread that runs neither. */
+int32_t net_arm(int32_t fd, uint32_t events, uint64_t tag) {
+    if (net_loop_ep < 0) return net_loop_arm ? net_loop_arm(fd, events, tag) : -ENOSYS;
+    return net_arm_on(net_loop_ep, fd, events, tag);
 }
 
 int32_t net_epoll_create(void) {

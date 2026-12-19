@@ -143,12 +143,12 @@ extern fn net_poll(fd: i32, events: u32, ms: i32) -> i32;
 extern fn net_loop_bind(ep: i32);
 // Watches fd on that poller for events once: the next event carries tag,
 // and fd raises none after it until it's armed again. Without one, on the
-// io_uring ring that ring_bind bound on Linux, with a one-shot poll. -ENOSYS
-// on a thread that runs neither.
+// ring that ring_bind bound: io_uring's, with a one-shot poll, or its
+// emulation's. -ENOSYS on a thread that runs neither.
 extern fn net_arm(fd: i32, events: u32, tag: u64) -> i32;
-// Cancels what net_arm armed for tag on that io_uring ring, whose poll holds
-// the socket open until its event. Nothing elsewhere: closing a socket takes
-// it out of an epoll or kqueue poller.
+// Cancels what net_arm armed for tag on that ring: io_uring's poll holds the
+// socket open until its event, and the emulation drops its record. Nothing
+// on epoll_loop's poller: closing a socket takes it out.
 extern fn net_disarm(tag: u64);
 
 extern fn net_epoll_create() -> i32;

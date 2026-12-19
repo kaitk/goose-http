@@ -717,8 +717,8 @@ http::hangup(s);
 
 ### On the worker's loop
 
-A handler with state on `serve_epoll`, or on `serve` with io_uring, drives a socket
-without blocking: the worker that
+A handler with state on `serve_epoll`, or on `serve`, drives a socket without blocking:
+the worker that
 asked owns it, and the exchange waits for it as it waits for mail
 ([answers that wait](#answers-that-wait)), so `Config.mail_slots` and
 `Config.max_waiting` must turn waiting on:
@@ -746,14 +746,17 @@ http::wait_socket(out, st.s, http::READABLE, 1000);
   the handler, until `s` is ready for `http::READABLE`, `http::WRITABLE`, or both, or
   for at most `ms`. The handler is then called with `WAKE`, whose `ev.tag` is
   `http::SOCKET_READY`, or with `TIMEOUT`. A message to the exchange's address ends the
-  wait too, as after `later`. Its `http::Error` is 0, or `ENOSYS` on `serve`'s
-  emulated ring and on IOCP, where the exchange doesn't wait and the handler answers.
+  wait too, as after `later`. Its `http::Error` is 0, or `ENOSYS` on IOCP, where the
+  exchange doesn't wait and the handler answers. A socket has one wait at a time: on
+  epoll, kqueue, and the emulated ring, a second `wait_socket` on it replaces the
+  first's events and exchange.
 - A wait that ends another way, by `TIMEOUT`, by mail, or at `CLOSED`, leaves the
-  socket armed on epoll and kqueue: its event can still come as a `WAKE` with
+  socket armed on `serve_epoll`'s loop: its event can still come as a `WAKE` with
   `SOCKET_READY` in the exchange's next wait, which the handler treats as "try again".
-  io_uring cancels the socket's poll as the wait ends, as the handler answers in the
-  call that waited, and as an h2 stream that waits is reset or refused, so no such
-  `WAKE` comes there, and a socket hung up then closes at once.
+  `serve`'s ring, io_uring or its emulation, drops the socket's readiness as the wait
+  ends, as the handler answers in the call that waited, and as an h2 stream that waits
+  is reset or refused, so no such `WAKE` comes there; io_uring cancels its poll, so a
+  socket hung up then closes at once.
 - `SOCKET_READY` means the socket was ready: by the time the handler reads, it may not
   be, so `recv` and `send` can still give `-EAGAIN`, and the handler waits again. A
   socket closed or failed is readable, and its `recv` gives 0 or `-code`. Keep
@@ -769,8 +772,9 @@ http::wait_socket(out, st.s, http::READABLE, 1000);
   A socket kept between requests is read by whichever exchange waits on it next; the
   loop reads nothing of it meanwhile.
 
-`http::serve` watches sockets on io_uring only: on its emulation and on IOCP,
-`wait_socket` fails with `ENOSYS`, and only the blocking calls work.
+`http::serve` watches sockets on io_uring and on its emulation, which macOS always runs
+and Linux runs where io_uring is blocked. On IOCP `wait_socket` fails with `ENOSYS`, and
+only the blocking calls work.
 
 ### An HTTP client
 
@@ -1359,7 +1363,7 @@ fn main() {
   a client's datagrams on one worker; runs of datagrams to one client go out
   together with GSO where the kernel can segment them. On macOS, `SO_REUSEPORT` gives
   every datagram to one of the workers' sockets. `http::serve` serves h3 over
-  io_uring only: on the ring it emulates it fails with `ENOSYS`, and so does Windows.
+  io_uring and its emulation; on Windows it fails with `ENOSYS`.
 - Not yet: an exchange can't wait, so `later` gets `TIMEOUT` with `NO_ROOM` at once;
   no 0-RTT, no connection migration, no Retry, and no QPACK dynamic table, which
   this side gives no capacity.

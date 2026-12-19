@@ -685,17 +685,25 @@ void net_loop_bind(int32_t ep) {
     net_loop_kq = ep;
 }
 
-/* Watches fd on the calling thread's loop for events once: EV_ONESHOT
-   filters, whose next event carries tag, and which go once it fires. A
-   socket ready already raises it at once. A filter not asked for is
-   deleted. -ENOSYS on a thread that runs no kqueue loop. */
-int32_t net_arm(int32_t fd, uint32_t events, uint64_t tag) {
-    if (net_loop_kq < 0) return -net_err(ENOSYS);
+/* How the emulated ring the calling thread runs arms a socket and disarms a
+   key, if it runs one: shim/ring_epoll.c's ur_bind sets them. */
+static _Thread_local int32_t (*net_loop_arm)(int32_t fd, uint32_t events, uint64_t tag);
+static _Thread_local void (*net_loop_disarm)(uint64_t tag);
+
+void net_loop_ring(int32_t (*arm)(int32_t fd, uint32_t events, uint64_t tag), void (*disarm)(uint64_t tag)) {
+    net_loop_arm = arm;
+    net_loop_disarm = disarm;
+}
+
+/* Watches fd on kqueue kq for events once: EV_ONESHOT filters, whose next
+   event carries tag, and which go once it fires. A socket ready already
+   raises it at once. A filter not asked for is deleted. */
+int32_t net_arm_on(int32_t kq, int32_t fd, uint32_t events, uint64_t tag) {
     struct kevent ch[2], res[2];
     uint16_t add = EV_ADD | EV_ONESHOT | EV_RECEIPT, del = EV_DELETE | EV_RECEIPT;
     EV_SET(&ch[0], fd, EVFILT_READ, events & NET_IN ? add : del, 0, 0, (void *)tag);
     EV_SET(&ch[1], fd, EVFILT_WRITE, events & NET_OUT ? add : del, 0, 0, (void *)tag);
-    int got = kevent(net_loop_kq, ch, 2, res, 2, NULL);
+    int got = kevent(kq, ch, 2, res, 2, NULL);
     if (got < 0) return -net_err(errno);
     for (int i = 0; i < got; i++) {
         int err = res[i].flags & EV_ERROR ? (int)res[i].data : 0;
@@ -705,8 +713,18 @@ int32_t net_arm(int32_t fd, uint32_t events, uint64_t tag) {
     return 0;
 }
 
-/* Nothing to cancel: closing a socket deletes its filters. */
-void net_disarm(uint64_t tag) { (void)tag; }
+/* net_arm_on the calling thread's kqueue loop, or on its emulated ring
+   (net_loop_arm). -ENOSYS on a thread that runs neither. */
+int32_t net_arm(int32_t fd, uint32_t events, uint64_t tag) {
+    if (net_loop_kq < 0) return net_loop_arm ? net_loop_arm(fd, events, tag) : -net_err(ENOSYS);
+    return net_arm_on(net_loop_kq, fd, events, tag);
+}
+
+/* The emulated ring drops its record of what net_arm armed for tag. Nothing
+   on a kqueue loop: closing a socket deletes its filters. */
+void net_disarm(uint64_t tag) {
+    if (net_loop_disarm) net_loop_disarm(tag);
+}
 
 int32_t net_epoll_create(void) {
     int r = kqueue();

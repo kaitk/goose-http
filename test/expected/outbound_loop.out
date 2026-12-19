@@ -13,14 +13,25 @@ h2 /answered: answered
 h2 /ping: pongpong
 h2 /big: 413
 h2 /ping: pongpong
-serve /ping: true
-serve /large: true
-serve /closes: true
-serve /refused: true
-serve /timeout: true
-serve /stale: true
-serve /hangup: true
-serve /ping: true
-serve /answered: true
-serve /ping: true
+serve /ping: HTTP/1.1 200 OK: pongpong
+serve /large: HTTP/1.1 200 OK: closed after "4194304"
+serve /closes: HTTP/1.1 200 OK: closed after ""
+serve /refused: HTTP/1.1 502 Bad Gateway: connect refused
+serve /timeout: HTTP/1.1 504 Gateway Timeout: connect timed out
+serve /stale: HTTP/1.1 200 OK: no stale wake
+serve /hangup: HTTP/1.1 200 OK: hung up
+serve /ping: HTTP/1.1 200 OK: pongpong
+serve /answered: HTTP/1.1 200 OK: answered
+serve /ping: HTTP/1.1 200 OK: pongpong
 serve h2: true
+emulated /ping: HTTP/1.1 200 OK: pongpong
+emulated /large: HTTP/1.1 200 OK: closed after "4194304"
+emulated /closes: HTTP/1.1 200 OK: closed after ""
+emulated /refused: HTTP/1.1 502 Bad Gateway: connect refused
+emulated /timeout: HTTP/1.1 504 Gateway Timeout: connect timed out
+emulated /stale: HTTP/1.1 200 OK: no stale wake
+emulated /hangup: HTTP/1.1 200 OK: hung up
+emulated /ping: HTTP/1.1 200 OK: pongpong
+emulated /answered: HTTP/1.1 200 OK: answered
+emulated /ping: HTTP/1.1 200 OK: pongpong
+emulated h2: true
