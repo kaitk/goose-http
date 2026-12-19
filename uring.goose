@@ -500,7 +500,12 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
                     return;
                 }
                 rlen = 0;
-                break;
+                // A close with nothing more to send, as at a WAKE that ends a
+                // response cut short, or with a send the socket took at once,
+                // has no send left to complete and drain it (sent).
+                flush(c);
+                drain(c);
+                return;
             }
             if blocked(c) || holds_input(&c.x) {
                 hold(c, buf, src, off, n);
@@ -888,6 +893,7 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
                 c.state = CLOSING;
                 c.deadline = now + cfg.linger_ms;
                 flush(c);
+                drain(c);
                 continue;
             }
             // An idle TLS connection is sent close_notify, as at a stop.

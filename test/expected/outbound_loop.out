@@ -8,6 +8,8 @@
 /answered: HTTP/1.1 200 OK: answered
 /ping: HTTP/1.1 200 OK: pongpong
 /upgrade: HTTP/1.1 101 Switching Protocols: pongpongpong
+/cut: HTTP/1.1 200 OK: part, closed
+/held: HTTP/1.1 101 Switching Protocols: [a]T[b]
 /ping: HTTP/1.1 200 OK: pongpong
 h2 /reset: waiting
 h2 /ping: pongpong
@@ -26,6 +28,8 @@ serve /ping: HTTP/1.1 200 OK: pongpong
 serve /answered: HTTP/1.1 200 OK: answered
 serve /ping: HTTP/1.1 200 OK: pongpong
 serve /upgrade: HTTP/1.1 101 Switching Protocols: pongpongpong
+serve /cut: HTTP/1.1 200 OK: part, closed
+serve /held: HTTP/1.1 101 Switching Protocols: [a]T[b]
 serve h2: true
 emulated /ping: HTTP/1.1 200 OK: pongpong
 emulated /large: HTTP/1.1 200 OK: closed after "4194304"
@@ -38,4 +42,6 @@ emulated /ping: HTTP/1.1 200 OK: pongpong
 emulated /answered: HTTP/1.1 200 OK: answered
 emulated /ping: HTTP/1.1 200 OK: pongpong
 emulated /upgrade: HTTP/1.1 101 Switching Protocols: pongpongpong
+emulated /cut: HTTP/1.1 200 OK: part, closed
+emulated /held: HTTP/1.1 101 Switching Protocols: [a]T[b]
 emulated h2: true

@@ -31,4 +31,7 @@ each would put a check on a path that requests without a wait take.
       Without the change it fails.
 - [x] `test/run_tests.py` passes on macOS and in an arm64 Linux container (2026-12-19)
 - [ ] Instructions per request unchanged on epoll (`bench/gate.sh`, arm64 Linux in
-      Docker) and on x86-64 Linux
+      Docker) and on x86-64 Linux. On 2026-12-19 the gate couldn't count on an M1 Pro:
+      under callgrind, v0.8.9's server, unchanged, failed to reserve its data stack at
+      startup (`docs/known-issues.md`), and the pinned Goose has no option to reserve
+      less. B's check runs only on the path of a wait's `WAKE` or `TIMEOUT`.

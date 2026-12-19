@@ -121,6 +121,8 @@ let RESET:      u8 = 6;
 let ANSWERED:   u8 = 7;
 let BIG:        u8 = 8;
 let TUNNEL:     u8 = 9;
+let CUT:        u8 = 10;
+let HELD:       u8 = 11;
 
 // A request's state: its backend socket, what it's doing, and what it got.
 struct St {
@@ -162,6 +164,12 @@ fn handle(ev: http::Event, st: St&, out: http::Reply, ports: Ports, large: const
         else if path == "/answered" { st.route = ANSWERED; }
         else if path == "/big" { st.route = BIG; }
         else if path == "/upgrade" { st.route = TUNNEL; }
+        else if path == "/cut" { st.route = CUT; }
+        else if path == "/held" {
+            st.route = HELD;
+            http::upgrade(out, "held");
+            return;
+        }
         else if path == "/refused" { st.route = PING; port = ports.refused; }
         else if path == "/timeout" { st.route = PING; port = ports.full; }
         else { http::respond(out, 404, "text/plain", ""); return; }
@@ -176,6 +184,29 @@ fn handle(ev: http::Event, st: St&, out: http::Reply, ports: Ports, large: const
     }
     if ev.kind == http::CLOSED {
         http::hangup(st.s);
+        return;
+    }
+    // /held echoes each piece, then waits with the client's bytes held
+    // back, and marks the wait's end with T: a piece sent during the wait
+    // comes after the T. The wait is long enough that only a client stalled
+    // for a second sends its piece after it, or reads a second T.
+    if st.route == HELD {
+        if ev.kind == http::BODY {
+            http::send(out, "[");
+            http::send(out, ev.data);
+            http::send(out, "]");
+            http::later(out, 1000);
+            http::hold_input(out);
+        } else if ev.kind == http::TIMEOUT {
+            http::send(out, "T");
+        }
+        return;
+    }
+    // /cut's response, part sent, ends short at the backend's close, as a
+    // proxy's does when its upstream fails: the connection closes with it.
+    if st.route == CUT && ev.kind == http::TIMEOUT {
+        assert(http::send(st.s, "x") == 1);
+        http::wait_socket(out, st.s, http::READABLE, 5000);
         return;
     }
     // A tunnel's client bytes, after the 101, go on to the backend while the
@@ -225,6 +256,13 @@ fn handle(ev: http::Event, st: St&, out: http::Reply, ports: Ports, large: const
             assert(http::send(st.s, "w") == 1);
         }
         if st.route == STALE { assert(http::send(st.s, "c") == 1); }
+        // Its part goes out before the backend is asked to close.
+        if st.route == CUT {
+            http::begin(out, 200, 10);
+            http::send(out, "part");
+            http::later(out, 100);
+            return;
+        }
         // The backend answers neither. The first sends a part of the
         // response, so the client knows to reset the stream while it waits;
         // the second answers in the call that waited, which ends the wait,
@@ -270,6 +308,11 @@ fn handle(ev: http::Event, st: St&, out: http::Reply, ports: Ports, large: const
         // The backend's first pong lets the tunnel upgrade, as a proxy does
         // once its upstream has answered 101; what it sends after goes to
         // the client.
+        if st.route == CUT && n == 0 {
+            http::hangup(st.s);
+            http::end(out);
+            return;
+        }
         if st.route == TUNNEL && st.upgraded {
             if n == 0 { http::end(out); return; }
             http::send(out, buf[..n]);
@@ -387,6 +430,67 @@ fn tunnel(address: const u8[:]) -> u8[>..] {
     return text;
 }
 
+// A connection to the loop at address, with req sent.
+fn opened(address: const u8[:], req: const u8[:]) -> http::Socket {
+    var s = http::Socket { .. };
+    for i in 500 {
+        let c, e = http::connect(address, 0, 1000);
+        if e.code == 0 { s = c; break; }
+        sleep_ms(10);
+    }
+    assert(s.fd >= 0);
+    assert(http::send_all(s, req, 5000).code == 0);
+    return s;
+}
+
+// /cut, on a connection the client keeps alive: what came before the close,
+// or that none came within 3 s.
+fn cut(address: const u8[:]) -> u8[>..] {
+    let s = opened(address, "GET /cut HTTP/1.1\r\nHost: test\r\n\r\n");
+    var got: u8[>..] = [];
+    var buf: u8[256] = [0; 256];
+    let until = http::deadline(3000);
+    var closed = false;
+    loop {
+        let left = until - http::net_clock_ms();
+        if left <= 0 { break; }
+        let n = http::recv(s, buf, left);
+        if n <= 0 {
+            closed = n == 0;
+            break;
+        }
+        got.append(buf[..n]);
+    }
+    http::hangup(s);
+    let line = find(got, "\r\n");
+    let head = find(got, "\r\n\r\n");
+    var text: u8[>..] = [];
+    if line < 0 || head < line { format(text, "no head: \"", got, "\""); }
+    else {
+        format(text, got[..line], ": ", got[head + 4..], ", ", if closed { "closed" } else { "still open" });
+    }
+    return text;
+}
+
+// /held: a piece sent while the handler waits with the bytes held comes
+// after the wait's T.
+fn held(address: const u8[:]) -> u8[>..] {
+    let s = opened(address, "GET /held HTTP/1.1\r\nHost: test\r\nConnection: Upgrade\r\nUpgrade: held\r\n\r\n");
+    var got: u8[>..] = [];
+    read_until(s, got, 0);
+    assert(http::send_all(s, "a", 5000).code == 0);
+    read_until(s, got, 3);
+    assert(http::send_all(s, "b", 5000).code == 0);
+    read_until(s, got, 7);
+    http::hangup(s);
+    let line = find(got, "\r\n");
+    let head = find(got, "\r\n\r\n");
+    var text: u8[>..] = [];
+    if line < 0 || head < line { format(text, "no head: \"", got, "\""); }
+    else { format(text, got[..line], ": ", got[head + 4..]); }
+    return text;
+}
+
 // serve's routes on the loop at address, which label names.
 fn on_ring(label: const u8[:], address: const u8[:], h2_address: const u8[:]) {
     for path in ["/ping", "/large", "/closes", "/refused", "/timeout", "/stale", "/hangup", "/ping", "/answered",
@@ -394,6 +498,8 @@ fn on_ring(label: const u8[:], address: const u8[:], h2_address: const u8[:]) {
         print(label, " ", path, ": ", get(address, path));
     }
     print(label, " /upgrade: ", tunnel(address));
+    print(label, " /cut: ", cut(address));
+    print(label, " /held: ", held(address));
     let got = on_h2(h2_address);
     print(label, " h2: ", got == H2_WANT);
     if got != H2_WANT { print(got); }
@@ -577,6 +683,8 @@ fn main() {
     on_epoll(epoll, "/answered");
     on_epoll(epoll, "/ping");
     print("/upgrade: ", tunnel(epoll));
+    print("/cut: ", cut(epoll));
+    print("/held: ", held(epoll));
     on_epoll(epoll, "/ping");
     let epoll_h2 = unix_address("epoll_h2.sock");
     let w2 = thread_spawn(worker, http::Config { address: epoll_h2, h2c: true, workers: 1, mail_slots: 16,

@@ -86,6 +86,8 @@ goose-rest's first benchmark run on the desktop. The HTTP changes it needs are o
 | 084: parity audit leftovers | Eight smaller gaps between HTTP/1.1, h2, HTTP/3, and the clients; fix each with a test, or record why it stays. |
 | 086: upgrade after a wait | Built and tested on macOS and arm64 Linux; the cost on x86-64 Linux remains. |
 | 087: resolve | `http::resolve`, and 64 lookup threads at most; the Windows run remains. |
+| 088: hold upgraded input | `http::hold_input`; the instruction counts remain. |
+| 089: ring close after a WAKE | Fixed; the instruction counts remain. |
 
 Tasks 013 and 018 have completed acceptance criteria and are archived with the other
 completed work. Compression subtasks stay with their open parent. Completed platform
