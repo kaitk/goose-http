@@ -59,6 +59,12 @@ drain() {
     done
 }
 
+# Not on Windows, where a checkout's \r\n line breaks would flag every file.
+if [ "$loops" != iocp ]; then
+    step "goose format --check"
+    git -C "$root" ls-files '*.goose' | (cd "$root" && xargs "$goose" format --check)
+fi
+
 for f in "$root"/server/server.goose "$root"/server/server_epoll.goose "$root"/server/server_tls.goose \
     "$root"/examples/hello/hello.goose "$root"/examples/routes/routes.goose \
     "$root"/examples/api/api.goose "$root"/examples/upload/upload.goose \

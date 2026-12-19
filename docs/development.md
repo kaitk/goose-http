@@ -111,6 +111,8 @@ port + 363 (`H2_PORT`, 8443 beside 8080).
 
 `scripts/test.sh` runs the whole suite, and stops at the first failure:
 
+0. `goose format --check` of every `.goose` file, but on Windows, where `\r\n` line
+   breaks would flag them all. Fix a report with `goose format <files>`.
 1. `goose --check` of each root file: `server/server.goose`, `server/server_epoll.goose`,
    `server/server_tls.goose`, and the examples listed in `scripts/test.sh`.
 2. `test/run_tests.py`: the tests in `test/` ([below](#run-the-tests-in-test)). Then, but
