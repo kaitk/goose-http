@@ -581,5 +581,50 @@ New clients are those that connect for each request, without the class that read
 
 The burst gate (500 and 2,000 clients, at once and over 1 s) wasn't run: it is for
 settings that pass the attacks, and none did. A run with cb's backlog set by mistake to
-4,096 was discarded. Open: why rapid-reset still grows the queues, and the same grid at
-512 MiB.
+4,096 was discarded. Open: the same grid at 512 MiB. Why rapid-reset grew the queues is
+in the next section.
+
+## rapid-reset: every client reset spends (2026-12-19)
+
+**Fixed in `b4e906dc`: rapid-reset passes at 256 MiB with the defaults, and peaks at
+133 MiB at most at 4 GiB, from 2.2 GiB.**
+
+The cause was in the code, with no capture needed. The attack sends each request's
+HEADERS with END_STREAM and then its RST_STREAM, and never reads. The handler answers
+when the HEADERS arrive, so the reset finds a stream already answered, or already
+closed, and spent nothing. The reset budget never ran out, and every answer's HEADERS
+frame, which flow control doesn't hold back, queued in a send buffer the client never
+read. At the peak, 207 to 217 MiB of the box's 242 to 259 MiB was the accepted sockets'
+send queues, about 310 KiB each.
+
+The change: every RST_STREAM the client sends spends the budget (burst 512, 32 a
+second). The resets this side makes still spend only for streams not yet answered.
+
+P is `b6618385`, Q is `b4e906dc` on it, both with Plod `0ad7026a`, and the lab build of
+the entry. Set up as in "Admission at 256 MiB".
+
+At 256 MiB, rapid-reset, 3 trials each, rotated:
+
+| Build | Setting | OOM kills | Peak MiB | Healthy, during | New clients |
+|---|---|---:|---|---|---|
+| P | defaults | 3 | 244 to 256 | 21 to 35% | 28 to 39% |
+| P | cap 342, backlog 32 | 3 | 251 to 254 | 34 to 83% | 11 to 65% |
+| Q | defaults | 0 | 134 to 173 | 100% | 100%, p99 12 to 23 ms |
+| Q | cap 342, backlog 32 | 0 | 16 to 18 | 99 to 100% | 96 to 100% |
+
+Q with the defaults passes every gate in all 3 trials. With the cap it passes 1 of 3:
+2 and 4 of its 94 new clients were refused at the cap. Under Q the attack established
+19,071 to 25,673 connections, and the server ended 11,711 to 12,401 of them while it
+ran.
+
+HttpArena's script at its defaults, 4 GiB box, `tcp_mem` raised, 3 rounds alternating
+P and Q, peak MiB:
+
+| Attack | P | Q |
+|---|---|---|
+| rapid-reset | 2,220, 2,160, 2,109 | 133, 42, 92 |
+| madeyoureset | 41, 57, 77 | 82, 117, 67 |
+| settings-flood | 92, 105, 149 | 128, 120, 147 |
+
+Every run passed. madeyoureset and settings-flood stay near 100 MiB on both. The
+small-box harness has no setup for madeyoureset, so it ran only here.

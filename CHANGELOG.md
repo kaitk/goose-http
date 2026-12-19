@@ -36,6 +36,12 @@ Fixed:
   ([decision](docs/decisions.md#h2-and-http3-answer-connect-with-501)).
 - A handler gets `CLOSED` when an HTTP/2 request's body ends short of its
   `content-length`, which resets the stream as before.
+- Every `RST_STREAM` an HTTP/2 client sends spends its connection's budget for resets, also
+  for a stream already answered or closed. A client that sent each request with its reset
+  and read nothing had each answer queued with no limit, and a box could run out of
+  memory: HttpArena's rapid-reset reached 2.2 GiB in its 4 GiB box, and now at most
+  133 MiB. Past the budget the connection ends with `ENHANCE_YOUR_CALM`, as a
+  burst of other resets does.
 - An HTTP/2 HEADERS frame that depends on itself still resets its stream with
   `PROTOCOL_ERROR`, but its field block is decoded first. It was skipped, which left the
   HPACK table out of step with the client's, so a later request on the connection could
