@@ -2,6 +2,21 @@
 
 What each tag adds. Each release names the Goose compiler it was built and tested with.
 
+## Unreleased
+
+Fixed:
+
+- HTTP/2 and HTTP/3 refuse two kinds of request that HTTP/1.1 would, which every release
+  up to v0.8.8 that serves them accepts. Each resets its stream, with `PROTOCOL_ERROR`
+  or `H3_MESSAGE_ERROR`, and the handler isn't called for it:
+  - A field name that isn't a token, in a head or in trailers. A name such as
+    `transfer-encoding(x` reached the handler as `transfer-encoding`, with a value that
+    started `x: `, and so got past the checks on that name; `host(x` and
+    `content-length(x` did the same.
+  - A `content-length` above 0 on a request that ends with its head. The handler got an
+    empty body beside a field that promised one, which misleads a server it forwards the
+    field to.
+
 ## v0.8.8 (2026-12-18)
 
 gzip and deflate at level 1 again, and the io_uring loop's buffers kept from running dry

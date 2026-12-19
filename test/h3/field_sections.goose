@@ -120,6 +120,26 @@ fn main() {
         headers(g, [":method", "GET", ":scheme", "https", ":path", "/a", "host", v]);
         request(str("host ", v), g);
     }
+    for name in ["transfer-encoding(x", "host/x", "x\"y", "x!#$%&'*+-.^_`|~09az"] {
+        var g: u8[>..] = [];
+        headers(g, [":method", "GET", ":scheme", "https", ":path", "/a", ":authority", "x", name, "1"]);
+        request(str("a field named ", name), g);
+    }
+    f.clear();
+    headers(f, get);
+    headers(f, ["x(y", "1"]);
+    request("trailers with a field named x(y", f);
+    // The same section with a body, which leaves it in the memo, and without.
+    f.clear();
+    headers(f, [":method", "POST", ":scheme", "https", ":path", "/a", ":authority", "x", "content-length", "3"]);
+    request("content-length 3, no body", f);
+    var body: u8[>..] = [];
+    body.append(f);
+    http::qv_put(body, 0x00);
+    http::qv_put(body, 3);
+    body.append("abc");
+    request("content-length 3 and 3 bytes", body);
+    request("  again, no body", f);
     f.clear();
     headers(f, [":method", "GET", ":scheme", "https", ":path", "/a"]);
     request("neither :authority nor Host", f);

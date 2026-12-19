@@ -297,14 +297,21 @@ fn h2_free<S>(st: H2Stream<S>&, spill: u8[>..]&, timers: Timers&) {
     st.slot = -1;
 }
 
-// Whether a request's field name, not a pseudo-field, is one HTTP/2 allows:
-// no uppercase, no byte at or below space, no colon, nothing past ASCII
+// Where find_any stops a field name of h2's: a byte that isn't a token
+// character, or is uppercase.
+let H2_NAME_END = h2_name_end_set();
+
+fn h2_name_end_set() -> ByteSet {
+    var m = [false; 256];
+    for i in 256 { m[i] = !is_tchar(i as u8) || i >= 'A' && i <= 'Z'; }
+    return byte_set(m);
+}
+
+// Whether a request's field name, not a pseudo-field, is one HTTP/2 allows: a
+// token (RFC 9110 §5.1), which field_at relies on, without uppercase
 // (§8.2.1), and none of the fields of HTTP/1.1's connection (§8.2.2).
 fn h2_name_ok(name: const u8[:]) -> bool {
-    guard name.len > 0 else { return false; }
-    for c in name {
-        guard c > ' ' && c < 0x7f && !(c >= 'A' && c <= 'Z') && c != ':' else { return false; }
-    }
+    guard name.len > 0 && find_any(name, H2_NAME_END) < 0 else { return false; }
     return name != "connection" && name != "keep-alive" && name != "proxy-connection" &&
            name != "transfer-encoding" && name != "upgrade";
 }
@@ -1058,6 +1065,9 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
         // An http or https request names its authority, in :authority or Host
         // (§8.3.1).
         if web && a0 < 0 && !host { bad = true; }
+        // No body follows (§8.1.1). A replayed head is checked too, since its
+        // block doesn't say whether one does.
+        if end_stream && length > 0 { bad = true; }
         if m0 < 0 || (connect && (a0 < 0 || scheme || p0 >= 0)) || (!connect && (!scheme || p0 < 0 || p1 == p0)) {
             bad = true;
         } else if !seen && !h2_request_ok(bpseudo[m0..m1], if connect { bpseudo[..0] } else { bpseudo[p0..p1] }, connect) {

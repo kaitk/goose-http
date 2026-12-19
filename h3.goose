@@ -2845,6 +2845,9 @@ fn h3_field_section<S, H>(q: H3ServerOf<S>&, ci: i64, k: i64, fb: const u8[:], e
     // An http or https request names its authority, in :authority or Host
     // (section 4.3.1).
     if web && a0 < 0 && !host { bad = true; }
+    // No body follows (section 4.1.2). A remembered head is checked too, since
+    // its section doesn't say whether one does.
+    if ended && length > 0 { bad = true; }
     if m0 < 0 || (connect && (a0 < 0 || scheme || p0 >= 0)) || (!connect && (!scheme || p0 < 0 || p1 == p0)) {
         bad = true;
     } else if !h2_request_ok(pseudo[m0..m1], if connect { pseudo[..0] } else { pseudo[p0..p1] }, connect) {

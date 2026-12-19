@@ -20,6 +20,14 @@ host x:443: REQUEST GET /a, trailers 0 bytes, status 204
 host u@x: reset 0x10e
 :authority x/y: reset 0x10e
 host x/y: reset 0x10e
+a field named transfer-encoding(x: reset 0x10e
+a field named host/x: reset 0x10e
+a field named x"y: reset 0x10e
+a field named x!#$%&'*+-.^_`|~09az: REQUEST GET /a, trailers 0 bytes, status 204
+trailers with a field named x(y: reset 0x10e
+content-length 3, no body: reset 0x10e
+content-length 3 and 3 bytes: REQUEST POST /a, trailers 0 bytes, status 204
+  again, no body: reset 0x10e
 neither :authority nor Host: reset 0x10e
 :authority x and host x: REQUEST GET /a, trailers 0 bytes, status 204
   again: REQUEST GET /a, trailers 0 bytes, status 204
