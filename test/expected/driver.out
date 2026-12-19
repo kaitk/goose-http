@@ -390,6 +390,9 @@ a body of 20000 bytes for a content-length of 60000, /echo:
 600 waiting streams, each reset for the client's WINDOW_UPDATE of 0:
   GOAWAY 0 ENHANCE_YOUR_CALM last 1025
   RST_STREAMs 513, CLOSED calls 513, budget left -1 of 512
+600 requests, each answered, then reset by the client:
+  GOAWAY 0 ENHANCE_YOUR_CALM last 1025
+  RST_STREAMs 0, CLOSED calls 0, budget left -1 of 512
 600 malformed requests:
   GOAWAY 0 ENHANCE_YOUR_CALM last 1025
   RST_STREAMs 513, CLOSED calls 0, budget left -1 of 512

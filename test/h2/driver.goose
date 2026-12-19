@@ -919,6 +919,11 @@ fn floods() {
         request(out, id, "GET", "/wait", "", true);
         http::h2_write_window_update(out, id, 0);
     };
+    print("600 requests, each answered, then reset by the client:");
+    resets_left(600) { out, id =>
+        request(out, id, "GET", "/", "", true);
+        http::h2_write_rst_stream(out, id, http::H2_CANCEL);
+    };
     print("600 malformed requests:");
     resets_left(600) { out, id => request(out, id, "GET", "a", "", true); };
     print("resets that spend nothing: an answer before the body's end, a stream past the most, a handler that stalls:");

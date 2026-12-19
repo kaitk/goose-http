@@ -22,8 +22,8 @@ let H2_STREAM_CAP = 256;
 // The control frames a client may send in a burst, PING, SETTINGS, PRIORITY,
 // RST_STREAM, WINDOW_UPDATE, and empty DATA and CONTINUATION, and how many
 // a second it gets back, against floods of them (RFC 9113 §10.5). The same
-// for resets of streams that hadn't been answered, the 2023 rapid reset
-// attack, whether the client sent them or its errors made this side. Past either, the connection ends with ENHANCE_YOUR_CALM. h2load,
+// for resets, the 2023 rapid reset attack: each the client sends, and each
+// its errors made this side send for a stream not yet answered. Past either, the connection ends with ENHANCE_YOUR_CALM. h2load,
 // nghttp, and curl spend one control frame a connection, their SETTINGS, and
 // a client that leaves a page resets every stream it has open, up to
 // H2_STREAM_CAP: the bursts allow 100 times the one, and twice the other
@@ -1287,10 +1287,13 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
             H2_PRIORITY => { spend_control(); },
             H2_RST_STREAM => {
                 guard id <= h.last_stream else { conn_error(H2_PROTOCOL_ERROR); return; }
+                // Every reset the client sends spends, of a stream answered or
+                // gone too: a client that sends each request with its reset,
+                // and reads nothing, has its answers queued with no other limit.
+                spend_reset();
+                guard !dead else { return; }
                 let k = stream_at(id);
                 guard k >= 0 else { return; }
-                if !streams[k].x.answered { spend_reset(); }
-                guard !dead else { return; }
                 // The client's frames after its own reset are STREAM_CLOSED
                 // (§5.1), so the stream isn't remembered as one this side
                 // reset.
