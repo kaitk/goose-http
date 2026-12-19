@@ -4,6 +4,14 @@ What each tag adds. Each release names the Goose compiler it was built and teste
 
 ## Unreleased
 
+Changed:
+
+- `http::file_path` returns false for a name with an escaped `/` or an empty segment other
+  than the last, and `http::is_safe_path` for a path with such a segment, one that
+  starts with `/` included. A URL such as `/static//app.js`, which got the file, gets 404
+  from a program that answers so for a refused name
+  ([files](docs/api.md#files)).
+
 Fixed:
 
 - HTTP/2 and HTTP/3 refuse three kinds of request that HTTP/1.1 would, which every release

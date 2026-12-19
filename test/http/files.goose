@@ -7,10 +7,12 @@ import check from "../";
 
 fn main() {
     assert(http::is_safe_path("a/b.txt") && http::is_safe_path("a..b/.c") && http::is_safe_path("x"));
-    for p in ["../a", "a/..", "a/./b", ".", "a\\b", "c:x"] { assert(!http::is_safe_path(p)); }
+    assert(http::is_safe_path("") && http::is_safe_path("a/"));
+    for p in ["../a", "a/..", "a/./b", ".", "a\\b", "c:x", "/", "/a", "a//b", "a//"] { assert(!http::is_safe_path(p)); }
     // file_path joins a directory and a decoded path that stays in it, and
-    // leaves out as it was otherwise, escaped separators and dots included.
-    let outside = ["..", "a/../b", "a/%2e%2E/b", "a%2F..%2Fb", "%00", "a%zz", "c%3Ax", "a%5Cb"];
+    // leaves out as it was otherwise, escaped dots included. A '/' that a
+    // route's pattern doesn't see, escaped or beside another, is refused.
+    let outside = ["..", "a/../b", "a/%2e%2E/b", "a%2F..%2Fb", "a//b", "/a/b", "a%2Fb", "a%2fb", "%2Fa", "%00", "a%zz", "c%3Ax", "a%5Cb"];
     var path: u8[>..] = [];
     assert(http::file_path("www", "a%20b/c.txt", path) && path == "www/a b/c.txt");
     path.clear();
@@ -20,6 +22,12 @@ fn main() {
     for e in outside {
         assert(!http::file_path("www", e, path) && path == "x");
     }
+    path.clear();
+    assert(http::file_path("www", "a/", path) && path == "www/a/");
+    path.clear();
+    assert(http::file_path("www", "100%25.txt", path) && path == "www/100%.txt");
+    path.clear();
+    path.append("x");
     // In the working directory, a path from '/' would be absolute.
     let rooted = ["/etc/x", "%2Fetc%2Fx", "//host/x"];
     for e in rooted {

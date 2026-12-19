@@ -522,14 +522,15 @@ fn send_file(out: Reply, b: FileBody&) -> bool {
 }
 
 // Whether path, a decoded request path, names a file below the directory it
-// is joined to without leaving it: no "." or ".." segment, and no NUL,
+// is joined to without leaving it: no "." or ".." segment, no empty one but
+// the last, so that a path has one spelling and none starts at '/', and no NUL,
 // backslash, or colon, which Windows takes as separators and drive letters.
 fn is_safe_path(path: const u8[:]) -> bool {
     var seg = 0;
     for i in path.len + 1 {
         if i == path.len || path[i] == '/' {
             let s = path[seg..i];
-            guard s != "." && s != ".." else { return false; }
+            guard s != "." && s != ".." && (s.len > 0 || i == path.len) else { return false; }
             seg = i + 1;
         } else {
             let c = path[i];
@@ -542,15 +543,16 @@ fn is_safe_path(path: const u8[:]) -> bool {
 // Appends to out the path of the file in dir that encoded names, a request
 // path still percent-encoded, such as a router's *name parameter: dir, a '/'
 // unless dir is empty or ends in one, and encoded decoded. False, with out
-// as it was, for a bad escape or a decoded path is_safe_path refuses. An
-// empty dir is the working directory, where a decoded path from '/' is
-// refused: it would name a file anywhere.
+// as it was, for a bad escape, a decoded path is_safe_path refuses, or an
+// escaped '/', which a router takes as part of a segment: the file would be in
+// a directory that the route's pattern didn't see. An empty dir is the working
+// directory.
 fn file_path(dir: const u8[:], encoded: const u8[:], out: u8[>..]&) -> bool {
     let start = out.len;
     out.append(dir);
     if dir.len > 0 && dir[dir.len - 1] != '/' { out.push('/'); }
     let at = out.len;
-    guard decode(encoded, out) && (at > start || out.len == at || out[at] != '/') && is_safe_path(out[at..]) else {
+    guard find(encoded, "%2F") < 0 && find(encoded, "%2f") < 0 && decode(encoded, out) && is_safe_path(out[at..]) else {
         out.resize(start);
         return false;
     }
