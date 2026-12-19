@@ -126,7 +126,42 @@ fn test_upgraded_wait() {
     print("upgraded: ping, pong, reply, bye");
 }
 
+// An exchange that waits, then upgrades at its WAKE, as a proxy does once
+// its upstream has answered 101: the bytes held while it waited, and those
+// after, come as BODY.
+fn test_upgrade_at_wake() {
+    let nothing = http::Request { .. };
+    let cfg = http::Config { .. };
+    let none = http::Event { kind: http::NO_EVENT, req: nothing, .. };
+    let fresh = false;
+    var out:   u8[>..] = [];
+    var input: u8[>..] = [];
+    var c = WaitingConn { fd: 1, state: http::OPEN, .. };
+    input.append("GET /chat HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: echo\r\n\r\nping");
+    fn late(ev: http::Event, st: bool&, out: http::Reply) {
+        if ev.kind == http::REQUEST { http::later(out, 1000); }
+        else if ev.kind == http::WAKE { http::upgrade(out, "echo"); }
+        else if ev.kind == http::BODY { http::send(out, ev.data); }
+    }
+    let r1, d1, f1 = http::answer(c, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, late) { false };
+    assert(r1 == 4 && d1 == 1 && c.x.stream.waiting && out.len == 0);
+    // As the loop does: the held bytes at rbuf's front, then WAKE.
+    input.clear();
+    input.append("ping");
+    c.x.stream.waiting = false;
+    let wake = http::Event { kind: http::WAKE, req: nothing, data: "101", .. };
+    let r2, d2, f2 = http::answer(c, input, input.len, out, check::COMMON, cfg, fresh, false, 0, wake, late) { false };
+    assert(r2 == 0 && starts_with(out, "HTTP/1.1 101 ") && ends_with(out, "\r\n\r\nping"));
+    input.clear();
+    input.append("pong");
+    out.clear();
+    let r3, d3, f3 = http::answer(c, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, late) { false };
+    assert(r3 == 0 && d3 == 1 && out == "pong" && c.state == http::OPEN);
+    print("upgraded at WAKE: held ping, then pong, as BODY");
+}
+
 fn main() {
     test_wait_liveness();
     test_upgraded_wait();
+    test_upgrade_at_wake();
 }

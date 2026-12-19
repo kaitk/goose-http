@@ -748,6 +748,10 @@ fn answer<S, H, ROOM, C>(c: C&, rbuf: u8[:], rlen: i64, wbuf: u8[>..]&, common: 
     var go = !holds_input(x);
     if wake.kind != NO_EVENT {
         call(wake);
+        // An upgrade answered at the wake, as a proxy answers once its
+        // upstream has: the client's bytes come as BODY from here on. Only
+        // after the request's body, whose framing and limit still hold.
+        if raw(x.stream) && x.body == BodyReader.None { x.body = BodyReader.Raw; }
         go = settle();
     }
     while go {

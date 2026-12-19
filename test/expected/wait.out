@@ -3,3 +3,4 @@ an answer at once: the key goes stale
 a reply in pieces: live through WAKE, stale once answered
 waiting: the pipelined request is held back
 upgraded: ping, pong, reply, bye
+upgraded at WAKE: held ping, then pong, as BODY

@@ -1042,7 +1042,8 @@ fn end(out: Reply, trailers: const u8[:] = "") {
 // and switches the connection to it (RFC 9110 §7.8): the bytes after the
 // request go to the handler as BODY, and send writes bytes as they are,
 // until end, which closes the connection, or the client closes it. The
-// connection then waits idle_ms for the client, not body_ms. HTTP/2 has no
+// connection then waits idle_ms for the client, not body_ms. At REQUEST, or
+// at a WAKE or TIMEOUT once the request's body has ended. HTTP/2 has no
 // upgrade (RFC 9113 §8.6), so on an h2 stream it answers 501.
 fn upgrade(out: Reply, protocol: const u8[:]) {
     if out.minor == H2_MINOR {

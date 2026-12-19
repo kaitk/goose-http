@@ -319,7 +319,10 @@ thread_fn worker(cfg: http::Config) {
 - `http::upgrade_of(req)`: the protocol asked for, such as `websocket`.
   `http::upgrade(out, protocol)` answers 101. After that, bytes come as `BODY`,
   `http::send` writes them raw, and `http::end` closes. `BODY` keeps coming while the
-  exchange waits with `later` ([answers that wait](#answers-that-wait)).
+  exchange waits with `later` ([answers that wait](#answers-that-wait)). It answers at
+  `REQUEST`, or at the `WAKE` or `TIMEOUT` of a wait that began there, once the
+  request's body has ended, as a proxy answers after its upstream's 101: the bytes the
+  client sent meanwhile then come as `BODY` too.
   [WebSocket](#websocket) is built on this.
 
 ### WebSocket
