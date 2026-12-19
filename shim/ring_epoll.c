@@ -765,6 +765,9 @@ int32_t RP(wait)(int64_t h, rp_completions out, int32_t timeout_us, int32_t batc
     rp_event evs[256];
     rp_events in = { evs, 256 };
     int32_t got = net_epoll_wait(u->ep, in, n > 0 ? 0 : timeout_us < 0 ? -1 : (timeout_us + 999) / 1000);
+    /* A signal found no events: out keeps the completions already taken
+       from the queue, which a retry would lose. */
+    if (got == -RP_EINTR) got = 0;
     if (got < 0) return got;
     for (int32_t i = 0; i < got; i++) {
         if (evs[i].tag >= RP_ARMED) {
