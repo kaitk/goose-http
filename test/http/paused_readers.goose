@@ -12,9 +12,11 @@ import http.h2frame;
 
 let WRITE_MS = 2000;
 let IDLE_MS = 2500;
-// When /late sends what its window holds, and when the test looks: after a
-// sweep or two, and before that DATA's idle_ms ends.
+// When /late sends what its window holds. A sweep that gave that DATA no
+// time of its own would end it within a second, and the test runs past that:
+// EARLY_MS is between a second and idle_ms.
 let LATE_MS = IDLE_MS + 500;
+let EARLY_MS = 1750;
 let RUN_MS = LATE_MS + 1800;
 let SLOW = 8;
 // More than a socket's buffers take, in pieces, and then a little each time.
@@ -23,9 +25,10 @@ let PIECE = 65536;
 
 enum Path { Other, Stalled, Slow, Quiet, Late }
 
-struct St { path: Path = Path.Other, h2: bool = false, sent: i64 = 0 }
+struct St { path: Path = Path.Other, h2: bool = false, sent: i64 = 0, held: i64 = 0 }
 
-// The worker's paused responses that ended with CLOSED.
+// The worker's paused responses that ended with CLOSED, /late's where it came
+// early.
 var stalled = 0;
 var stalled_h2 = 0;
 var slow = 0;
@@ -60,6 +63,7 @@ fn handle(ev: http::Event, st: St&, out: http::Reply) {
                 http::end(out);
             },
             Late => {
+                st.held = http::net_clock_ms();
                 send(st, out, 10);
                 http::later(out, 60000);
             },
@@ -72,7 +76,7 @@ fn handle(ev: http::Event, st: St&, out: http::Reply) {
         match st.path {
             Stalled => { if st.h2 { stalled_h2++; } else { stalled++; } },
             Slow => { slow++; },
-            Late => { late++; },
+            Late => { if st.held == 0 || http::net_clock_ms() - st.held < EARLY_MS { late++; } },
             _ => {},
         }
     }
@@ -96,15 +100,12 @@ fn dial(port: i32) -> http::Socket {
     return http::Socket { .. };
 }
 
-fn get(port: i32, path: const u8[:]) -> http::Socket {
-    let s = dial(port);
+fn get(s: http::Socket, path: const u8[:]) {
     assert(http::send_all(s, str("GET ", path, " HTTP/1.1\r\nHost: x\r\n\r\n"), 1000).code == 0);
-    return s;
 }
 
 // A GET for path on h2's stream 1, whose window takes window bytes.
-fn get_h2(port: i32, path: const u8[:], window: i64) -> http::Socket {
-    let s = dial(port);
+fn get_h2(s: http::Socket, path: const u8[:], window: i64) {
     var out: u8[>..] = [];
     out.append(http::H2_PREFACE);
     http::h2_write_settings(out, http::H2Settings { initial_window_size: window, .. });
@@ -116,11 +117,11 @@ fn get_h2(port: i32, path: const u8[:], window: i64) -> http::Socket {
     http::hpack_encode(enc, fb, ":authority", "localhost");
     http::h2_write_headers(out, 1, fb, true);
     assert(http::send_all(s, out, 1000).code == 0);
-    return s;
 }
 
 fn closed(port: i32) -> u8[>..] {
-    var s = get(port, "/closed");
+    var s = dial(port);
+    get(s, "/closed");
     var buf: u8[4096] = [0; 4096];
     let n = http::recv(s, buf, 3000);
     http::hangup(s);
@@ -134,9 +135,17 @@ struct Clients { port: i32, stalled: http::Socket, stalled_h2: http::Socket, qui
 
 fn open(port: i32) -> Clients {
     var slow: http::Socket[..SLOW] = [];
-    for i in SLOW { slow.push(get(port, "/slow")); }
-    return Clients { port: port, stalled: get(port, "/stalled"), stalled_h2: get_h2(port, "/stalled-h2", 100),
-                     quiet: get(port, "/quiet"), late: get_h2(port, "/late", 10), slow: slow };
+    for i in SLOW { slow.push(dial(port)); }
+    return Clients { port: port, stalled: dial(port), stalled_h2: dial(port), quiet: dial(port), late: dial(port),
+                     slow: slow };
+}
+
+fn ask(l: const Clients&) {
+    for s in l.slow { get(s, "/slow"); }
+    get(l.stalled, "/stalled");
+    get_h2(l.stalled_h2, "/stalled-h2", 100);
+    get(l.quiet, "/quiet");
+    get_h2(l.late, "/late", 10);
 }
 
 fn main() {
@@ -153,7 +162,10 @@ fn main() {
     loops.push(open(port));
     loops.push(open(port + 1));
     var buf: u8[98304] = [0; 98304];
+    // Once every client has connected, which can take long on a busy machine:
+    // one that has asked must be read from in time.
     let start = http::net_clock_ms();
+    for &l in loops { ask(l); }
     while http::net_clock_ms() - start < RUN_MS {
         sleep_ms(50);
         for &l in loops {
