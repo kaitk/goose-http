@@ -18,6 +18,26 @@ Fixed:
     field to.
   - A control byte other than tab in a field value, such as an escape character. The RFCs
     require refusing only NUL, CR, and LF, which were refused before.
+- HTTP/2 and HTTP/3 answer a well-formed `CONNECT` with 501, and the handler isn't called
+  for it. It was called, with `host:port` as the target. A malformed one still resets its
+  stream, and HTTP/1.1 still answers 400
+  ([decision](docs/decisions.md#h2-and-http3-answer-connect-with-501)).
+- An HTTP/2 HEADERS frame that depends on itself still resets its stream with
+  `PROTOCOL_ERROR`, but its field block is decoded first. It was skipped, which left the
+  HPACK table out of step with the client's, so a later request on the connection could
+  get another's field values or end the connection.
+- HTTP/3 takes a request's trailers when the stream's end comes in a later packet or after
+  an unknown frame. It reset the stream with `H3_MESSAGE_ERROR`. DATA or HEADERS after the
+  trailers now closes the connection with `H3_FRAME_UNEXPECTED`.
+- A request head longer than `Config.max_head` gets 431 on HTTP/1.1 also when it arrives
+  in one read. The server's 16 KiB read buffer let one through.
+- The HTTP client refuses a method that isn't a token, with call `method`, and a media
+  type given to `http::body` that holds a control byte, with call `header`. A CR and LF in
+  either could add header fields to the request.
+- A second `http::body` or `http::json` after a body with an empty media type fails with
+  call `body`, rather than joining the two.
+- A program can import both `http.h3` and `http.client`. It didn't compile: the client's
+  `get` hid the dictionary's, which HTTP/3 looks its connections up with.
 
 ## v0.8.8 (2026-12-18)
 
