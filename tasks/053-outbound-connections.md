@@ -2,8 +2,8 @@
 
 Status: in-progress (asked for 2026-10-19). The blocking socket and the epoll, kqueue,
 and io_uring loops' half are built, io_uring's on 2026-10-22, h2 streams that wait
-included, and so are the fixes for items 7 and 8 found then. See "Handover" at the end
-for what remains.
+included, and so are the fixes for items 7 and 8 found then; the emulated ring's on
+2026-12-19 (see "The emulated ring"). See "Handover" at the end for what remains.
 
 The loop opens TCP connections to other servers, not only accepts them. goose-postgres
 needs them (its task 001), and so do the ACME package's requests to its directory over
@@ -39,7 +39,8 @@ goose-postgres's blocking facade (its task 002) takes that socket as its transpo
 - [ ] Connect, read, write, and close work on epoll, io_uring, kqueue, and IOCP, each
       with a test (epoll, kqueue, and io_uring done, io_uring with a test of its
       stale poll and of a socket hung up at `TIMEOUT`, and each over h2c with a stream
-      reset while it waits; the emulated ring and IOCP fail with `ENOSYS`)
+      reset while it waits; the emulated ring done 2026-12-19, with the same tests;
+      IOCP fails with `ENOSYS`)
 - [x] A refused connection and a connect timeout reach the program as errors
 - [ ] A blocking socket for lanes, with a test, on Linux, macOS, and Windows (Linux and
       macOS pass; Windows's shim compiles, with Zig's MinGW target, but hasn't run)
@@ -99,8 +100,8 @@ On 2026-10-19, at Goose `dcc2747`, the pin:
 1. goose-postgres's task 002 builds its facade on the blocking calls (below), and task
    005 its pool on `wait_socket`.
 2. ~~io_uring~~: built 2026-10-22; see "io_uring" below.
-3. The emulated ring and IOCP: the emulation can arm its own epoll instance or kqueue
-   as `net_arm` does; IOCP needs `ConnectEx` and a zero-byte `WSARecv` for readability.
+3. ~~The emulated ring~~: built 2026-12-19; see "The emulated ring" below. IOCP needs
+   `ConnectEx` and a zero-byte `WSARecv` for readability.
 4. ~~Name resolution in the blocking `connect`~~: built 2026-10-22, with `getaddrinfo`
    in each shim (`net_resolve`), its addresses tried in order. `test/run_tests.py`
    passed on macOS, and the branch's runs on Windows and on Linux in WSL passed
@@ -178,6 +179,36 @@ Built 2026-10-22
   each difference in `http_answer`, where gcc lays the function out differently. The
   call in `retire` instead, which every wait's end passes, cost 1 more on each.
 
+### The emulated ring
+
+Built 2026-12-19, for Waddle's change F: a proxy on `serve` failed with `ENOSYS` on macOS
+and under Docker's default seccomp profile.
+
+- `shim/ring_epoll.c` takes `ur_bind`, and keeps records as `shim/uring.c` does:
+  `net_arm` registers the socket once, `EPOLLONESHOT` or `EV_ONESHOT`, on the
+  emulation's own epoll instance or kqueue (`net_arm_on`, factored out of each shim's
+  `net_arm`), tagged `RP_ARMED | fd`, above every connection's tag. Its event becomes the
+  `RING_SOCKET` completion with the record's index, as on io_uring, so `uring.goose` is
+  unchanged.
+- A disarm frees a record still polling and makes stale one whose completion is queued,
+  which `ur_socket` then frees and answers 0 for. The registration stays in the poller,
+  since the fd may be closed and reused by then; its event finds no record polling for
+  the fd, and is dropped. One record polls an fd at a time, and arming it again replaces
+  the key and events, so an upgraded exchange that calls `wait_socket` at each `BODY`
+  holds one record, not one per call (found in review).
+- `shim/kqueue.c` gets the `net_loop_ring` hooks `shim/net.c` had; `shim/uring.c`
+  hands `ur_bind`, `ur_socket`, and `ur_disarm` to the emulation for an emulated ring.
+- HTTP/3 on `serve`, which arms its UDP sockets with `net_arm`, works on the emulation
+  too: `scripts/test-h3.sh` with `LOOP=uring` passed 13 of 13 on macOS, and
+  `scripts/test.sh` now runs it there. Linux's emulation isn't run with h3.
+- `test/outbound/outbound_loop.goose` runs `serve`'s routes twice, on its own ring and
+  with `Config.emulate_ring`, and expects the same answers, `/stale` and h2c included.
+  With the emulation's disarm made a no-op, `/stale` fails on it.
+- Passed: `test/run_tests.py` on macOS 27 (M1 Pro, kqueue) and in an arm64
+  `ubuntu:26.04` container on it (seccomp unconfined: native io_uring, the epoll
+  emulation, and `serve_epoll`), 2026-12-19. Not run: x86-64 Linux, and Windows, whose
+  shims this doesn't change beyond `net_resolve` (task 087).
+
 ### What goose-postgres's facade calls
 
 ```rust
@@ -214,7 +245,8 @@ Postgres 18 is recorded under "What passes".
 - The names (2026-10-19): `dial` became `connect_start`; `http::Socket`, `connected`,
   `wait_socket`, `READABLE`, `WRITABLE`, `SOCKET_READY`, `recv` and `send` on a socket
   (overloads beside the reply's `send`), `connect`, `send_all`, and `hangup` stay.
-- `wait_socket` on io_uring, the emulated ring, and IOCP keeps failing with `ENOSYS`
-  when it's called (2026-10-19): `serve` can't know at startup whether a handler will
-  call it, unlike an h2c or TLS listener. io_uring and IOCP support is to be done on
-  the Windows desktop next.
+- A loop without socket readiness fails `wait_socket` with `ENOSYS` when it's called,
+  not at startup (2026-10-19): `serve` can't know at startup whether a handler will call
+  it, unlike an h2c or TLS listener. On 2026-10-19 that was io_uring, the emulated ring,
+  and IOCP; io_uring gained readiness on 2026-10-22 and the emulated ring on
+  2026-12-19, and IOCP remains.
