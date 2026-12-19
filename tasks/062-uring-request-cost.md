@@ -21,8 +21,14 @@ about +20 on its bare tier F server, where gcc stopped inlining `answer` into `p
 Task 071's one-worker profile of a request on io_uring (2026-12-13) covers the same
 path: do this task's count with it.
 
+`resume`'s check for unsent output (2026-12-19, [decision](../docs/decisions.md#a-wait-doesnt-keep-a-client-that-takes-nothing))
+added 4 to 5 instructions to a request alone on its connection, which doesn't run `resume`,
+and none to pipelined ones: 3,289 to 3,293 or 3,294 on arm64 Linux, medians of three under
+callgrind, gcc 15.2, in a server of two routes.
+
 ## Acceptance criteria
 
 - [ ] `7590b1ff`'s saving counted on Linux with one compiler on both sides
 - [ ] The +22 on `/api/me` explained from the generated code and machine code, and
       removed, or recorded here with the reason it stays
+- [ ] The 4 to 5 from `resume`'s check removed, or recorded here with the reason they stay
