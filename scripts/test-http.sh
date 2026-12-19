@@ -388,8 +388,10 @@ else
     grep -q 'status codes: 50000 2xx, 0 3xx, 0 4xx, 0 5xx' "$out" || { cat "$out"; fail "h2load tls"; }
     grep -q 'Application protocol: http/1.1' "$out" || { cat "$out"; fail "h2load tls: ALPN wasn't http/1.1"; }
     grep -E '^requests:' "$out"
+    # A shell's printf may write line by line, and s_client takes a read that
+    # starts with C for its reconnect command, so connection is in lowercase.
     { printf 'GET /json HTTP/1.1\r\nHost: x\r\n\r\n'; sleep 0.3; echo k; sleep 0.3; echo K; sleep 0.3
-      printf 'GET /json HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n'; sleep 0.5; } |
+      printf 'GET /json HTTP/1.1\r\nHost: x\r\nconnection: close\r\n\r\n'; sleep 0.5; } |
         openssl s_client -connect "127.0.0.1:$tls" -alpn http/1.1 >"$out" 2>&1 || true
     # The first KEYUPDATE follows the first body on its line.
     [ "$(grep -o 'KEYUPDATE' "$out" | wc -l | tr -d ' ')" = 2 ] && [ "$(grep -c '^HTTP/1.1 200' "$out")" = 2 ] ||
