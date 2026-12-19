@@ -92,21 +92,27 @@ static void reused_slot(void) {
             stale++;
         }
     }
-    /* y's bytes, each once and in order, and both its completions. */
+    /* y's bytes, each once and in order, and both its completions, after
+       one of 0 bytes for each part of the first before its last. */
     static unsigned char got[(1 << 20) + 16];
     int64_t n = 0;
-    int done = 0;
+    int done = 0, parts = 0;
     for (int tries = 0; tries < 200 && done < 2; tries++) {
         int32_t k = ur_wait(h, (ur_completions){c, 4}, 10, 0);
         for (int32_t i = 0; i < k; i++) {
             assert(c[i].tag == TAG(2, 0) && c[i].send);
+            if (c[i].more) {
+                assert(c[i].res == 0 && !done);
+                parts++;
+                continue;
+            }
             assert(c[i].res == (done ? 5 : (int32_t)sizeof big));
             done++;
         }
         n += drain(y[1], got + n, sizeof got - (size_t)n);
     }
     n += drain(y[1], got + n, sizeof got - (size_t)n);
-    assert(done == 2 && n == (int64_t)sizeof big + 5 && memcmp(got + sizeof big, "world", 5) == 0);
+    assert(done == 2 && parts > 0 && n == (int64_t)sizeof big + 5 && memcmp(got + sizeof big, "world", 5) == 0);
     assert(ur_wait(h, (ur_completions){c, 4}, 50, 0) == 0);
     ur_destroy(h);
     close(y[0]);

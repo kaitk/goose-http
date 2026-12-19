@@ -785,7 +785,8 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         }
     }
 
-    // A send's completion. False when the connection is done.
+    // A send's completion, or a part's, whose res is 0: progress, while the
+    // bytes stay queued. False when the connection is done.
     fn sent(c: RingConn<S>&, res: i32, file: bool) -> bool {
         guard res >= 0 else { return false; }   // EPIPE, ECONNRESET: the client left
         let i = (c.tag & 0xFFFFFFFF) as i64;

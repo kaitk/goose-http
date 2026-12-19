@@ -10,10 +10,12 @@ namespace http;
 // buf is the provided buffer holding its res bytes, or -1 for none, and the
 // buffer goes back to the ring with ring_give. more is whether a multishot
 // request goes on. A send's completion has send set, and res is every byte
-// it was given, or its error: the shim queues a short send's rest itself. A
-// send waiting behind another on its fd may take in the ones after it, and
-// then res counts their bytes too. A file's send (ring_send_file) completes
-// once per piece that went out, with buf = -2 and more set until its last.
+// it was given, or its error. The shim queues a short send's rest itself, and
+// each part before the last completes with more set and res 0, as progress;
+// Windows reports no parts. A send waiting behind another on its fd may take
+// in the ones after it, and then res counts their bytes too. A file's send
+// (ring_send_file) completes once per piece that went out, with buf = -2 and
+// more set until its last.
 struct Completion { tag: u64, res: i32, buf: i32, more: bool, send: bool }
 
 // The errno values of completions, beyond sys.goose's. shim/uring.c asserts

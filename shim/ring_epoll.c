@@ -577,7 +577,11 @@ static void rp_work(struct rp *u, rp_completions out, int32_t *n) {
             }
             if (r == -RP_EINTR) continue;
             if (r >= 0) s->off += (uint32_t)r;
-            if (r >= 0 && s->off < s->len) continue;
+            if (r >= 0 && s->off < s->len) {
+                /* Progress, as in shim/uring.c: the last completion has the bytes. */
+                rp_emit(u, out, n, s->tag, 0, -1, 1, 1);
+                continue;
+            }
             rp_emit(u, out, n, s->tag, r < 0 ? (int32_t)r : (int32_t)s->len, -1, 0, 1);
             f->sends = s->next;
             if (!f->sends) f->last = NULL;

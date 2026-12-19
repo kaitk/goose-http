@@ -18,6 +18,12 @@ Changed:
 
 Fixed:
 
+- `http::serve` on Linux and macOS keeps an HTTP/1.1 client that goes on reading a large
+  response handed over in one piece. It closed one that took longer than
+  `Config.write_ms` to read what the socket's buffer didn't take at first, however
+  steadily it read. A client so slow that the socket takes nothing more within `write_ms`
+  is still closed, as on `serve_epoll`
+  ([decision](docs/decisions.md#a-wait-doesnt-keep-a-client-that-takes-nothing)).
 - HTTP/2 and HTTP/3 refuse three kinds of request that HTTP/1.1 would, which every release
   up to v0.8.8 that serves them accepts. Each resets its stream, with `PROTOCOL_ERROR`
   or `H3_MESSAGE_ERROR`, and the handler isn't called for it:

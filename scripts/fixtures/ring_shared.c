@@ -88,8 +88,9 @@ static void run(int64_t h, const char *name) {
         int32_t k = ur_wait(h, (completions){ c, 4 }, 1, 0);
         for (int32_t i = 0; i < k; i++) {
             assert(c[i].tag == 7ull << 32 && c[i].send && !done);
-            assert(c[i].res == N + 2);
-            done = 1;
+            /* 0 for each part before the last, which has every byte. */
+            assert(c[i].res == (c[i].more ? 0 : N + 2));
+            done = !c[i].more;
         }
         ssize_t r;
         while (n < N + 2 && (r = recv(sv[1], got + n, (size_t)(N + 2 - n), MSG_DONTWAIT)) > 0) n += r;
@@ -107,7 +108,11 @@ static void run(int64_t h, const char *name) {
     shared_gather(0, w);
     assert(refs(b) == 3);
     completion c[4];
-    assert(ur_wait(h, (completions){ c, 4 }, 50, 0) == 0);
+    /* Nothing ends, though the socket may take a part of the first. */
+    for (int tries = 0; tries < 5; tries++) {
+        int32_t k = ur_wait(h, (completions){ c, 4 }, 10, 0);
+        for (int32_t i = 0; i < k; i++) assert(c[i].tag == 8ull << 32 && c[i].more && c[i].res == 0);
+    }
     ur_close(h, sv[0], 9ull << 32, 0);
     deadline = ms() + 5000;
     while (refs(b) > 1) {

@@ -621,8 +621,9 @@ static void ur_enqueue(struct ur *u, struct ur_fd *f, struct ur_send *s) {
 /* Copies data and queues a send of it, with MSG_NOSIGNAL, behind the sends
    on fd before it. One that waits takes data into its own record when it
    has room, and then reports both: one copy, one send. A short send is
-   queued again for the rest inside ur_wait, which reports the send once,
-   and one the socket refuses reports its error, uncopied.
+   queued again for the rest inside ur_wait, which reports 0 bytes with more
+   set for it, and every byte with the last, as the record holds them until
+   then. One the socket refuses reports its error, uncopied.
    Returns 1 where the socket took every byte at once: its completion then
    reports 0 bytes, as the caller has nothing of it waiting. */
 static int32_t ur_send_at(struct ur *u, int32_t fd, uint64_t tag, ur_bytes data, int64_t at_once, int flags);
@@ -1256,6 +1257,8 @@ static int32_t ur_reap(struct ur *u, int32_t ri, ur_completions out, int32_t n) 
             if (rest && live) {
                 s->off += (uint32_t)cqe->res;
                 ur_prep_send(u, s);
+                *c = (ur_completion){ .tag = s->tag, .res = 0, .buf = -1, .more = 1, .send = 1 };
+                n++;
                 continue;
             }
             c->tag = s->tag;

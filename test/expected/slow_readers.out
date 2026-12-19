@@ -1,0 +1,2 @@
+serve_epoll: a slow reader: every byte; of shared bytes: every byte; one that doesn't read: closed early
+serve: a slow reader: every byte; of shared bytes: every byte; one that doesn't read: closed early

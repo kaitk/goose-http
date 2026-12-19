@@ -2518,7 +2518,15 @@ as before. A waiting WebSocket whose output is stuck closes at `write_ms` too.
   makes before enough is free for EPOLLOUT, so a rule that ignored those sends closed
   readers at 320 KB/s to 2.5 MB/s (`write_ms` 2 s, Linux 7.0 on arm64), which a response
   without pauses kept at 640 KB/s and above. On `serve`, a send's completion is progress,
-  and none comes inside a WAKE or TIMEOUT.
+  and none comes inside a WAKE or TIMEOUT. A send the socket takes in parts completes for
+  each part, so a large response handed over in one piece has `write_ms` from its last
+  part, not to go whole. A part reports 0 bytes, and the last completion all of them: the
+  ring's record holds every byte until then, so `max_queued` and the memory budget go on
+  counting them, where bytes given back part by part would let a client hold a large
+  record uncharged. On Windows a send still completes once, when it's whole.
+- **A very slow reader is still closed**, on both loops. Linux gives a full socket more
+  only once about a third of its send buffer is free. With `write_ms` at 2 s, a reader at
+  320 KB/s was cut and one at 640 KB/s kept (task 085).
 - **No close for bytes queued alone**, as in [a client that pipelines without
   reading](#a-client-that-pipelines-without-reading-waits-for-the-write-deadline).
 - **DATA that begins to wait for an h2 window moves its stream.** A stream can wait past
