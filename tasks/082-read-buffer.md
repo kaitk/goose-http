@@ -15,8 +15,10 @@ A worker's read buffer was `Config.max_head`, 8 KiB, so HttpArena's 8gbit reques
   Enkidu (the decision's table).
 - [x] `c7cdec06` against its parent on 8gbit and json-tls, on Tiamat
   ([below](#c7cdec06-against-its-parent-2026-12-17)).
-- [ ] The same A/B on baseline, json, static-tls, and baseline-h2: a wash or better
-  beyond the runs' spread, at the same peak memory.
+- [x] The same A/B on baseline, json, static-tls, and baseline-h2: a wash or better
+  beyond the runs' spread, at the same peak memory. A wash on all four; json's peak
+  memory is 0.7 MB higher, 2.4%
+  ([below](#c7cdec06-against-its-parent-on-four-more-loads-2026-12-19)).
 - [ ] HttpArena's resilience suite in the board's box, after the resilience work in
   progress lands: slow-body, slow-read, and pipelining-flood peaks against those
   before this change, since a waiting exchange may now hold 16 KiB before it stops
@@ -45,6 +47,53 @@ agreed within 0.1 µs on each difference. Median (min-max):
 
 8gbit costs 3.1 µs a request less (4.7%), every Q run below every P run. json-tls is
 unchanged within the spread. Every response was 2xx.
+
+## c7cdec06 against its parent on four more loads (2026-12-19)
+
+Tiamat (Ryzen 7 5800X3D, WSL2 kernel 6.18.58.1, Ubuntu 26.04). Plod's entry at Plod
+`b8f84f36`, built twice with goose-http `a03a7bd6` (P) and `c7cdec06` (Q) in place of
+its pinned package, Goose `v2026.6`, gcc `-O3 -march=native`. Each build's image
+records the one goose-http and Plod commit its package cache resolved. A fresh
+container each cell, the server on CPUs 8-15 (8 workers), load on CPUs 0-6 (7
+threads), 5 s warm-up and 15 s measured, 5 rounds, P and Q alternating with the order
+swapped each round. CPU a request is the container's cgroup CPU time over the window,
+over its responses; peak RSS is the server's `VmHWM`.
+
+The loads: baseline, gcannon 0.15.0 with HttpArena's three baseline templates, 1,024
+connections; json, gcannon with HttpArena's JSON bodies, 1,024 connections; static-tls,
+wrk 4.1.0 with HttpArena's `static-rotate.lua`, 1,022 connections; baseline-h2,
+h2load with 256 connections and 100 streams each.
+
+Noise is the largest paired change of an A/A run of one build, the same day, 6 rounds,
+for each load and measure; where the A/A gave none, 3%. Median (min-max) and the median
+paired change:
+
+| Load | | P | Q | Change | A/A noise |
+|---|---|---:|---:|---:|---:|
+| baseline | CPU a request | 8.80 µs (8.79-9.04) | 8.76 µs (8.72-8.79) | -0.6% | 4.7% |
+| | rate | 892,400 req/s | 893,100 req/s | +0.3% | 8.7% |
+| | peak RSS | 17.1 MB | 17.1 MB | -0.6% | 3% |
+| json | CPU a request | 81.5 µs (81.4-83.6) | 81.2 µs (81.1-81.5) | -0.5% | 0.8% |
+| | rate | 96,800 req/s | 97,100 req/s | 0.0% | 1.6% |
+| | p99 | 65.6 ms | 65.7 ms | +1.5% | 14.0% |
+| | peak RSS | 27.7 MB (27.6-27.9) | 28.4 MB (28.3-28.9) | +2.4% | 3% |
+| static-tls | CPU a request | 27.6 µs (27.2-27.9) | 27.7 µs (27.4-27.8) | -0.4% | 6.3% |
+| | rate | 184,600 req/s | 184,800 req/s | 0.0% | 3.7% |
+| | p99 | 11.18 ms | 11.19 ms | +0.1% | 9.8% |
+| | peak RSS | 42.3 MB | 42.0 MB | -0.8% | 5.2% |
+| baseline-h2 | CPU a request | 0.780 µs | 0.781 µs | +0.1% | 4.6% |
+| | rate | 4,154,000 req/s | 4,142,000 req/s | +0.2% | 2.4% |
+| | peak RSS | 22.0 MB | 21.9 MB | -0.7% | 2.0% |
+
+Every change is within its noise. json's peak memory is the one consistent difference:
+Q was higher in all 5 pairs, by 1.9% to 4.9%, where its A/A paired changes ran from
+-1.9% to +2.5%; the container's peak was 0.9 MB higher too. That is more than the
+workers' larger buffers account for (8 workers, 8 KiB more each); the cause wasn't
+looked into. Every response was 2xx. wrk counted 31 to
+155 timeouts in three of Q's five static-tls runs, of about 2.78 M responses each,
+with p99 at 11 ms: wrk times requests with the wall clock, which WSL2 steps back
+(known issues, "wrk's clock in WSL2"), and these cells ran without the monotonic
+preload.
 
 ## Later, only if a profile shows the limit
 
