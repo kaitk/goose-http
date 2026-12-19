@@ -1,0 +1,74 @@
+a body of 3 bytes:
+  no trailers:
+    REQUEST, 3 bytes, whole
+  trailers with FIN:
+    REQUEST, 3 bytes, whole, trailers x-t: v
+  trailers, then FIN:
+    REQUEST, 3 bytes, whole, trailers x-t: v
+  no trailers again:
+    REQUEST, 3 bytes, whole
+  empty trailers, then FIN:
+    REQUEST, 3 bytes, whole
+  trailers, then an unknown frame in two parts:
+    REQUEST, 3 bytes, whole, trailers x-t: v
+  trailers, then an unknown frame cut short:
+    reset 0x106
+  trailers, then DATA:
+    closed 0x105
+  trailers, an unknown frame, then DATA of 0 bytes:
+    closed 0x105
+  empty trailers, then DATA:
+    closed 0x105
+  trailers twice:
+    closed 0x105
+  empty trailers, then trailers:
+    closed 0x105
+  malformed trailers, then FIN:
+    reset 0x10e
+a body of 9000 bytes:
+  no trailers:
+    REQUEST, 0 bytes
+    END
+  trailers with FIN:
+    REQUEST, 0 bytes
+    END, trailers x-t: v
+  trailers, then FIN:
+    REQUEST, 0 bytes
+    END, trailers x-t: v
+  no trailers again:
+    REQUEST, 0 bytes
+    END
+  empty trailers, then FIN:
+    REQUEST, 0 bytes
+    END
+  trailers, then an unknown frame in two parts:
+    REQUEST, 0 bytes
+    END, trailers x-t: v
+  trailers, then an unknown frame cut short:
+    REQUEST, 0 bytes
+    CLOSED
+    reset 0x106
+  trailers, then DATA:
+    REQUEST, 0 bytes
+    closed 0x105
+    CLOSED
+  trailers, an unknown frame, then DATA of 0 bytes:
+    REQUEST, 0 bytes
+    closed 0x105
+    CLOSED
+  empty trailers, then DATA:
+    REQUEST, 0 bytes
+    closed 0x105
+    CLOSED
+  trailers twice:
+    REQUEST, 0 bytes
+    closed 0x105
+    CLOSED
+  empty trailers, then trailers:
+    REQUEST, 0 bytes
+    closed 0x105
+    CLOSED
+  malformed trailers, then FIN:
+    REQUEST, 0 bytes
+    CLOSED
+    reset 0x10e

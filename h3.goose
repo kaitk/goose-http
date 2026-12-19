@@ -2404,6 +2404,7 @@ struct H3Ex<S> {
     data_left:    i64  = 0,
     skip_left:    i64  = 0,
     headers:      bool = false,
+    trailed:      bool = false, // its trailers came, which may be empty
     called:       bool = false,
     gathering:    bool = false,
     length:       i64  = -1,
@@ -2832,12 +2833,13 @@ fn h3_field_section<S, H>(q: H3ServerOf<S>&, ci: i64, k: i64, fb: const u8[:], e
         }
     }
     if trailers {
-        guard !bad && ended && size <= cfg.max_head else {
+        guard !bad && size <= cfg.max_head else {
             h3_reset(q, k, H3_MESSAGE_ERROR, H);
             return;
         }
+        // The handler gets them at the request's end, which may come later.
         let e .= q.ex[k];
-        run_free(e.trailers);
+        e.trailed = true;
         e.trailers = h3bytes.alloc_slice(fields.len);
         e.trailers.move_from(fields[..]);
         return;
@@ -3021,11 +3023,13 @@ fn h3_request_in<S, H>(q: H3ServerOf<S>&, ci: i64, k: i64, cfg: const Config&, f
         let kind = qv(bytes, r);
         let len = qv(bytes, r);
         guard !r.bad else { break; }
+        // DATA comes after the request's HEADERS, and neither comes after the
+        // trailers (section 4.1).
+        if kind == H3F_DATA && !e.headers || (kind == H3F_DATA || kind == H3F_HEADERS) && e.trailed {
+            h3_close_conn(ci, true, H3_FRAME_UNEXPECTED, 0, now);
+            return;
+        }
         if kind == H3F_DATA {
-            guard e.headers else {
-                h3_close_conn(ci, true, H3_FRAME_UNEXPECTED, 0, now);
-                return;
-            }
             rx_take(h3strms[k].rx, r.at);
             h3_consumed(ci, k, r.at);
             e.data_left = len;
