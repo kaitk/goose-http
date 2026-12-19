@@ -24,3 +24,16 @@ either fixed with a test or closed with the reason it stays.
   response.
 - [ ] The HTTP client finds `close` in a `Connection` field that lists other options or
   repeats. It matches only a field that is exactly `close` now.
+
+## Cost of the main fixes
+
+Apple M1 Pro, macOS 27.3 (Darwin 27.3.0), Apple clang 21.0.0, Goose `v2026.6` at `-O2`,
+medians of five runs of each build in turn, under `/usr/bin/time -l` (2026-12-19), from
+`596145f5` to the fixes. Not measured on x86-64.
+
+| Per request | Instructions | Cycles |
+|---|---|---|
+| h2, 2 fields, decoded, as in task 083 | 7,449 to 7,455 | 1,303 to 1,328 |
+| h2, 10 fields, decoded, as in task 083 | 14,091 to 14,109 | 2,409 to 2,460 |
+| `parse`, `bench/parse/wrk.goose`, 10 M parses a run | 401 to 403 | 82.6 to 83.4 |
+| `parse`, `bench/parse/chrome.goose`, 10 M parses a run | 4,992 to 4,993 | 1,222 to 1,223 |
