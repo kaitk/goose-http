@@ -12,9 +12,9 @@ Changed:
   from a program that answers so for a refused name
   ([files](docs/api.md#files)).
 - A response paused with `later` has `Config.write_ms` for its client to take some of what
-  was sent, as any other has, and on h2 `idle_ms` once the client's window holds its
-  DATA. A WebSocket that waits with output its client doesn't take closes at `write_ms`
-  too ([decision](docs/decisions.md#a-wait-doesnt-keep-a-client-that-takes-nothing)).
+  was sent, as any other has. A WebSocket that waits with output its client doesn't take
+  closes at `write_ms` too
+  ([decision](docs/decisions.md#a-wait-doesnt-keep-a-client-that-takes-nothing)).
 
 Fixed:
 
@@ -24,6 +24,17 @@ Fixed:
   steadily it read. A client so slow that the socket takes nothing more within `write_ms`
   is still closed, as on `serve_epoll`
   ([decision](docs/decisions.md#a-wait-doesnt-keep-a-client-that-takes-nothing)).
+- HTTP/2 closes a client that stops reading a response paused with `later`, after
+  `Config.idle_ms`, on both loops, over h2c and TLS. With large flow-control windows such
+  a client kept its connection, whose unsent output grew for as long as the handler wrote.
+  Any program that pauses responses (`later`), such as for Server-Sent Events, and serves
+  h2 or h2c should upgrade. PINGs no longer keep a connection whose output its client
+  doesn't take, though a stream waits. A client that goes on reading, however far behind,
+  is kept while its socket takes some of the response within `idle_ms`
+  ([decision](docs/decisions.md#an-h2-response-has-idle_ms-for-the-socket-to-take-some-of-it)).
+- `http::serve` closes a TLS connection whose client sends close_notify while its exchange
+  waits with `later`, after `Config.linger_ms`. It stayed for as long as the client kept
+  the TCP connection open. `http::serve_epoll` already closed it.
 - HTTP/2 and HTTP/3 refuse three kinds of request that HTTP/1.1 would, which every release
   up to v0.8.8 that serves them accepts. Each resets its stream, with `PROTOCOL_ERROR`
   or `H3_MESSAGE_ERROR`, and the handler isn't called for it:

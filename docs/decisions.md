@@ -1759,8 +1759,9 @@ byte per CONTINUATION.
 `write_ms` goes for h2 because the deadline is moved only at a stream's move: a deadline
 of `write_ms` set while output waited would stay that short once the output drained,
 and an idle connection would close at `write_ms` after a long response rather than at
-`idle_ms`, unless the time of the move were kept. A client that stops reading stops
-its streams' output, so `idle_ms` bounds it.
+`idle_ms`, unless the time of the move were kept. For a client that
+stops reading, see [a later
+decision](#an-h2-response-has-idle_ms-for-the-socket-to-take-some-of-it).
 
 Rejected: a time limit of its own for each stream, which needs a field in each stream
 and a timer, where a stalled stream of a connection whose other streams move is real
@@ -2509,9 +2510,9 @@ Decided 2026-12-19.
 pauses it with `later`, as it does any other. The sweep skipped every exchange that
 waits, since a wait has its own time limit, and each TIMEOUT's call to the handler moved
 the deadline. Now the sweep skips one only while nothing is unsent, and a WAKE or TIMEOUT
-that finds output unsent isn't progress by itself. On h2, a stream that waits keeps its
-connection only while the client's window holds none of its DATA, and `idle_ms` applies
-as before. A waiting WebSocket whose output is stuck closes at `write_ms` too.
+that finds output unsent isn't progress by itself. On h2, see [the next
+decision](#an-h2-response-has-idle_ms-for-the-socket-to-take-some-of-it). A
+waiting WebSocket whose output is stuck closes at `write_ms` too.
 
 - **What the socket takes is progress.** On epoll, a WAKE or TIMEOUT sends what it can,
   and moves the deadline if the socket took any. It uses the room that a slow reader
@@ -2539,6 +2540,58 @@ as before. A waiting WebSocket whose output is stuck closes at `write_ms` too.
   about 10, and gcc's inlining cost a request alone on its connection 7 more; a check
   that a send's completion now skips saves at least as much on both (task 062). Not
   measured on x86-64.
+
+## An h2 response has idle_ms for the socket to take some of it
+
+Decided 2026-12-19. Replaces, for h2, what [only a stream's progress keeps an h2 or h3
+connection](#only-a-streams-progress-keeps-an-h2-or-h3-connection) and [a wait doesn't
+keep a client that takes nothing](#a-wait-doesnt-keep-a-client-that-takes-nothing) say of
+a client that stops reading.
+
+1. While HEADERS or DATA that the server wrote wait for the socket, trailers, refusals,
+   and 1xx included, only what the socket takes, up to the last of them, restarts the
+   connection's `idle_ms`. Control frames queued before that point count, and later ones
+   don't. A frame written, or HEADERS or DATA from the client, doesn't restart it then.
+2. While none wait, a stream's move restarts it, as before. The first HEADERS or DATA to
+   wait have a fresh `idle_ms`, as does DATA that a window first holds.
+3. A stream that waits (`later`) keeps its connection past `idle_ms` only while the
+   connection is open and nothing is unsent: no output of any kind waits for the socket,
+   and no stream holds DATA for its window. Control frames that end this have one fresh
+   `idle_ms`, which more of them don't renew.
+
+Before, a client could advertise windows of up to 2 GB and stop reading its socket. The
+windows took every frame a paused response wrote, so no stream held DATA, the sweep left
+the connection to `later`, and each frame written moved the deadline. The connection was
+never closed, and its unsent bytes grew for as long as the handler wrote.
+
+- **The point is a place in the output, not a count of response bytes.** TLS changes
+  sizes and merges frames, so a count of a response's bytes can't be matched with what the
+  socket took. `H2Conn.after` is how many of the unsent bytes were queued after the last
+  HEADERS or DATA, and `H2Conn.owes` whether any waited after the last turn. On `serve`, a
+  send that merged control frames behind a response completes with them, so reading those
+  few bytes counts too.
+- **It limits inactivity, not memory.** A client that takes a little every `idle_ms`
+  stays, and a handler that writes faster than its client reads still grows the output.
+- **Two more clients are closed.** One that uploads for over `idle_ms` and reads nothing,
+  while a response waits for it. And one that holds a stream's DATA with a closed window
+  for `idle_ms` while no stream moves, though another stream waits quietly.
+- **A slow reader is kept where it wasn't.** A response written whole, inside a large
+  window, had `idle_ms` from the write to reach the client. Now what the socket takes
+  restarts it.
+- **On Windows** a send completes only when it's whole, so the socket's progress counts
+  once a send, as for `write_ms` on HTTP/1.1.
+- **The cost,** in user instructions per request on arm64 Linux: an h2c request costs 30
+  more on io_uring (5081 to 5111, 0.6%) and 36 more on `serve_epoll` (4570 to 4606,
+  0.8%). HTTP/1.1 costs no more.
+
+Rejected: counting response bytes, as above; a deadline for each stream, which needs a
+timer in each; and holding back the handler, which is a separate decision.
+
+A TLS client that sends close_notify and keeps its TCP connection open ended its
+connection at once on `serve_epoll`, but on `serve` an exchange that waited kept the
+connection, over HTTP/1.1 and h2: it stopped being open, so nothing resumed the wait, and
+the sweep went on skipping it. The sweep now skips only an open connection, so this one
+closes after `linger_ms`, with `CLOSED` to its handler.
 
 ## Not yet decided
 

@@ -84,7 +84,6 @@ goose-rest's first benchmark run on the desktop. The HTTP changes it needs are o
 | 081: socket memory under attack | A refused connection drops 64 KiB, then is reset; a file waits in the file for a client that doesn't read; blocked writers are charged 3 MiB each to a per-worker budget from the cgroup, the oldest reset when it's full (`v0.8.6`). The whole suite in a 4 GiB box: 43 of 43 survive, six peak at 3.0 to 3.9 GiB, at the same rate. The small boxes, the Windows and macOS tests, and HttpArena's own run remain. |
 | 082: read buffer | 16 KiB apart from `max_head`, on `main`: 8gbit 4.7% less CPU a request, json-tls unchanged. The other profiles' A/B, the resilience suite, and the board's 8gbit remain. |
 | 084: parity audit leftovers | Eight smaller gaps between HTTP/1.1, h2, HTTP/3, and the clients; fix each with a test, or record why it stays. |
-| 085: a client taking its response | Count a large send's partial progress on io_uring, and settle what `idle_ms` bounds on h2 while a stream waits. |
 
 Tasks 013 and 018 have completed acceptance criteria and are archived with the other
 completed work. Compression subtasks stay with their open parent. Completed platform

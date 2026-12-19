@@ -1160,11 +1160,14 @@ DATA payload taken, a HEADERS or DATA frame sent, or DATA that begins to wait fo
 client's window. PING, SETTINGS, WINDOW_UPDATE, and
 other control frames don't extend it, nor do CONTINUATIONs, so a stream that stops
 moving, a response that a window of 0 holds, or a header block sent a byte at a time
-ends there. `Config.write_ms` doesn't apply: a client that stops reading stops its
-streams. While a stream waits (`later`) and the connection has nothing unsent, its own
-limit applies instead
-([why](decisions.md#only-a-streams-progress-keeps-an-h2-or-h3-connection),
-[and while DATA is held](decisions.md#a-wait-doesnt-keep-a-client-that-takes-nothing)).
+ends there. While part of a response waits for the socket, only the socket taking some of
+it extends the time: a client that reads slowly stays, and one that stops reading is
+closed, whatever the handler writes or the client sends meanwhile. `Config.write_ms`
+doesn't apply. While a stream waits (`later`) and the connection has nothing unsent, its
+own limit applies instead
+([why](decisions.md#an-h2-response-has-idle_ms-for-the-socket-to-take-some-of-it)).
+This limits inactivity, not memory: a handler that writes faster than its client reads
+grows the connection's output.
 
 The benchmark server serves h2c on its port + 2, 8082 beside 8080, on every loop but
 IOCP. `H2C_PORT` names another port, and `H2C_PORT=0` turns it off.
