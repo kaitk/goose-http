@@ -1,0 +1,10 @@
+serve_epoll h2c, TLS; serve h2c, TLS. A client that
+  takes nothing, resumed by TIMEOUT: closed, closed, closed, closed
+  takes nothing, resumed by WAKE: closed, closed, closed, closed
+  takes nothing, sends PINGs: closed, closed, closed, closed
+  takes nothing of a response after a long wait: closed after idle_ms, closed after idle_ms, closed after idle_ms, closed after idle_ms
+  takes nothing but control frames wait, sends PINGs: closed, closed, closed, closed
+  holds another stream's DATA with its window: closed, closed, closed, closed
+  reads slowly, always behind: open, open, open, open
+  has nothing to take: open, open, open, open
+  has nothing to take, sends PINGs: open, open, open, open

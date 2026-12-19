@@ -1161,8 +1161,8 @@ client's window. PING, SETTINGS, WINDOW_UPDATE, and
 other control frames don't extend it, nor do CONTINUATIONs, so a stream that stops
 moving, a response that a window of 0 holds, or a header block sent a byte at a time
 ends there. `Config.write_ms` doesn't apply: a client that stops reading stops its
-streams. While a stream waits (`later`) with no DATA held by its window, its own limit
-applies instead
+streams. While a stream waits (`later`) and the connection has nothing unsent, its own
+limit applies instead
 ([why](decisions.md#only-a-streams-progress-keeps-an-h2-or-h3-connection),
 [and while DATA is held](decisions.md#a-wait-doesnt-keep-a-client-that-takes-nothing)).
 

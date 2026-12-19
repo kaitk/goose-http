@@ -1,0 +1,21 @@
+control frames, with a stream that waits
+  the first: restarts
+  more behind it: doesn't
+  a request taken: restarts
+  all sent: doesn't
+  the next: restarts
+  all sent: doesn't
+  one more, as the connection closes: doesn't
+control frames, with DATA held by a window
+  the first: doesn't
+a response
+  a control frame before it: restarts
+  its first frame: restarts
+  more of it, with nothing sent: doesn't
+  a control frame after it: doesn't
+  a request taken, with nothing sent: doesn't
+  some sent: restarts
+  the last of it sent: restarts
+  a control frame behind the other: doesn't
+  a control frame sent: doesn't
+  a request taken: restarts

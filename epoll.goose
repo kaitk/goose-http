@@ -208,8 +208,8 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     var wake_at:  i64     = -1;
     // The slot go drives.
     var driving: i64 = -1;
-    // Whether a stream moved on the h2 connection drive drives (h2_answer).
-    var streamed = false;
+    // Whether the socket took output of the h2 connection drive drives.
+    var took = false;
     // Whether files go out with sendfile: on Linux and macOS, whose shims
     // refuse fd -1 with EBADF.
     let direct = net_sendfile(-1, -1, 0, 0) != -ENOSYS;
@@ -341,15 +341,27 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         // function of its own, which cost an HTTP/1.1 request about 170
         // instructions (task 056).
         let going = if c.h2 >= 0 {
-            streamed = false;
-            advance(c, hup, wake) { c, ev =>
+            // Whether a stream moved (h2_answer), and how far into wbuf the
+            // last HEADERS or DATA left from before reaches.
+            var streamed = false;
+            var owed = wbuf.len - h2conns[c.h2].after;
+            let going = advance(c, hup, wake) { c, ev =>
+                // advance empties wbuf once the socket has taken all of it.
+                if wbuf.len == 0 {
+                    owed = 0;
+                    h2conns[c.h2].after = 0;
+                    h2conns[c.h2].wrote = false;
+                }
                 let rest, full, moved = h2_answer(c, driving, h2conns[c.h2], h2streams, spill, rbuf, rlen, wbuf,
                                                   cfg.write_buffer, false, h2out, h2fields, h2pseudo, h2cookie, h2huff, h2fb, common,
                                                   cfg, h2blank, stopping, now, ev, wake_at, timers, overdue, H);
                 if moved { streamed = true; }
                 rlen = rest;
-                EpollTurn { moved: moved, full: full }
-            }
+                // advance's progress is then the socket's alone (wait).
+                EpollTurn { moved: false, full: full }
+            };
+            if going && c.state != DRAINING { time_h2(c, owed, streamed); }
+            going
         } else {
             advance(c, hup, wake) { c, ev =>
                 let rest, done, full = answer(c, rbuf, rlen, wbuf, common, cfg, fresh, stopping, now, ev, H) { false };
@@ -555,23 +567,35 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         }
     }
 
+    // Moves the deadline of an h2 connection that's waiting on its socket:
+    // idle_ms from a stream's last move (h2_answer), since PINGs and other
+    // control frames, which cost a client nothing, don't keep a stalled
+    // stream. While a response's frames wait for the socket, it's from when
+    // the socket last took some (h2_moves). A stream that waits with nothing
+    // unsent has later's limit instead (sweep).
+    fn time_h2(c: EpollConn<S>&, owed: i64, streamed: bool) {
+        let h .= h2conns[c.h2];
+        let left = wbuf.len - woff;
+        let first = !h.owes && h.after == 0;
+        h.after = if h.wrote { 0 } else { left - max(min(owed, wbuf.len) - woff, 0) };
+        h.wrote = false;
+        // Control frames that end what h2_waits gives c have idle_ms from here.
+        let ends = first && left > 0 && h.after == left && h2_waits(h, h2streams);
+        if h2_moves(h, left, took, streamed || ends) { c.deadline = now + cfg.idle_ms; }
+    }
+
     // Moves the deadline of a connection that's waiting on its socket.
     // Progress restarts the clock; the first bytes of a request after an
-    // idle spell shorten it.
+    // idle spell shorten it. drive moves an h2 connection's (time_h2).
     fn wait(c: EpollConn<S>&, progress: bool) -> bool {
+        if c.h2 >= 0 {
+            took = progress;
+            return true;
+        }
         guard c.state != DRAINING else { return true; }
         // A handshake has request_ms from the accept, however it progresses.
         guard c.tls < 0 || tls_ready(tls, c.tls) else { return true; }
         let writing = woff < wbuf.len + shared_pending() || c.x.stream.file >= 0;
-        // An h2 connection's deadline is idle_ms from a stream's last move
-        // (h2_answer): PINGs and other control frames, which cost a client
-        // nothing, don't keep a stalled stream, and a client that stops
-        // reading stops its streams. A stream that waits with nothing
-        // unsent has later's limit instead (sweep).
-        if c.h2 >= 0 {
-            if streamed { c.deadline = now + cfg.idle_ms; }
-            return true;
-        }
         let idle = rlen == 0 && c.x.body == BodyReader.None && !c.x.stream.open && !c.x.stream.waiting && !writing;
         if progress { c.deadline = now + (if idle { cfg.idle_ms } else { busy_ms(c, writing, cfg) }); }
         else if !idle { c.deadline = min(c.deadline, now + busy_ms(c, writing, cfg)); }
@@ -588,15 +612,15 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             if c.fd < 0 || c.deadline > now || (c.x.stream.waiting && c.out.len == 0) { continue; }
             if c.h2 >= 0 {
                 let h .= h2conns[c.h2];
-                var waits = false;
-                for k in h.streams { waits = waits || (h2streams[k].x.stream.waiting && h2streams[k].out.len == 0); }
-                if waits { continue; }
-                // An idle one is sent GOAWAY (RFC 9113 §9.1).
-                if c.state == OPEN && h.streams.len == 0 && c.out.len == 0 {
-                    wbuf.clear();
-                    h2_write_goaway(wbuf, h.last_stream, H2_NO_ERROR);
-                    h.goaway = true;
-                    if bye(c) { continue; }
+                if c.state == OPEN && c.out.len == 0 {
+                    if h2_waits(h, h2streams) { continue; }
+                    // An idle one is sent GOAWAY (RFC 9113 §9.1).
+                    if h.streams.len == 0 {
+                        wbuf.clear();
+                        h2_write_goaway(wbuf, h.last_stream, H2_NO_ERROR);
+                        h.goaway = true;
+                        if bye(c) { continue; }
+                    }
                 }
                 close_conn(i);
                 continue;

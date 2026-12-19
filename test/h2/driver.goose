@@ -224,15 +224,29 @@ fn feed(bytes: const u8[:], ev_kind: u8 = http::NO_EVENT, at: i64 = -1) {
         rlen += n;
         pos += n;
         guard conn.state == http::OPEN else { break; }
+        conns[h].wrote = false;
         let rest, full, m = http::h2_answer(conn, 0, conns[h], streams, spill, rbuf, rlen, wbuf, cfg.write_buffer, false,
                                             o, f, p, ck, hf, fbuf, check::COMMON, cfg, blank, false, 0, ev, at, timers, overdue, handle);
         if m { moved = true; }
+        assert(conns[h].wrote == has_response(wbuf));
         ev.kind = http::NO_EVENT;
         rlen = rest;
         show(wbuf);
         wbuf.clear();
         if !full && pos == bytes.len { break; }
     }
+}
+
+// Whether out, whole frames, has a HEADERS or DATA one: a response's, its
+// trailers, a refusal, or 100 Continue.
+fn has_response(out: const u8[:]) -> bool {
+    var at = 0;
+    while at < out.len {
+        let kind = out[at + 3];
+        if kind == http::H2_HEADERS || kind == http::H2_DATA { return true; }
+        at += http::H2_HEAD + http::h2_be24(out, at);
+    }
+    return false;
 }
 
 fn show(out: const u8[:]) {

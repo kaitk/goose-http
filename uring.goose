@@ -245,8 +245,8 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     var sealed: u8[>..] = [];
     // Whether the driven connection answered a request or sent a response.
     var progress = false;
-    // Whether a stream of an h2 connection moved (h2_answer) since its
-    // last touch.
+    // Whether a stream of an h2 connection moved (h2_answer), or h2_queued
+    // gives it idle_ms, since its last touch.
     var streamed = false;
 
     // Cancels the accepts queued, at cfg.max_conns.
@@ -433,7 +433,9 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     fn notify(c: RingConn<S>&) {
         c.state = CLOSING;
         c.deadline = now + cfg.linger_ms;
+        let had = c.queued;
         flush(c);
+        if c.h2 >= 0 { h2_queued(c, h2conns[c.h2], h2streams, had, c.queued); }
         drain(c);
     }
 
@@ -561,12 +563,14 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
                 }
                 if c.queued + sealed.len < pass { continue; }
             }
-            if c.queued == 0 && (full || corked) {
+            let had = c.queued;
+            if had == 0 && (full || corked) {
                 corked = flush_pass(c, full) && full;
             } else {
                 flush(c);
                 corked = false;
             }
+            if h2_queued(c, h2conns[c.h2], h2streams, had, c.queued) { streamed = true; }
             if c.state != OPEN {
                 rlen = 0;
                 break;
@@ -750,7 +754,11 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
                 }
                 take(c, -1, plain, plain.len);
             }
-            if !going && c.state == OPEN { notify(c); } else { flush(c); }
+            if !going && c.state == OPEN { notify(c); } else {
+                let had = c.queued;
+                flush(c);
+                if c.h2 >= 0 && h2_queued(c, h2conns[c.h2], h2streams, had, c.queued) { streamed = true; }
+            }
         } else if cq.res > 0 && c.state == DRAINING {
             ring_give(r, cq.buf);
             c.x.taken += cq.res as i64;
@@ -826,13 +834,14 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     fn touch(c: RingConn<S>&) {
         // An h2 connection's deadline is idle_ms from a stream's last move
         // (h2_answer): PINGs and other control frames, which cost a client
-        // nothing, don't keep a stalled stream, and a client that stops
-        // reading stops its streams. A stream that waits with nothing unsent
-        // has later's limit instead (sweep).
+        // nothing, don't keep a stalled stream. While a response's frames
+        // wait for the socket, it's from when the socket last took some
+        // (h2_moves): progress is the sends' alone here (sent). A stream that
+        // waits with nothing unsent has later's limit instead (sweep).
         if c.h2 >= 0 {
-            let moved = streamed;
+            let moves = h2_moves(h2conns[c.h2], c.queued, progress, streamed);
             streamed = false;
-            if moved && c.state != DRAINING { c.deadline = now + cfg.idle_ms; }
+            if moves && c.state != DRAINING { c.deadline = now + cfg.idle_ms; }
             return;
         }
         guard c.state != DRAINING else { return; }
@@ -856,16 +865,16 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             if c.fd < 0 || c.deadline > now || (c.x.stream.waiting && c.queued == 0) { continue; }
             if c.h2 >= 0 {
                 let h .= h2conns[c.h2];
-                var waits = false;
-                for k in h.streams { waits = waits || (h2streams[k].x.stream.waiting && h2streams[k].out.len == 0); }
-                if waits { continue; }
-                // An idle one is sent GOAWAY (RFC 9113 §9.1).
-                if c.state == OPEN && h.streams.len == 0 && c.queued == 0 {
-                    wbuf.clear();
-                    h2_write_goaway(wbuf, h.last_stream, H2_NO_ERROR);
-                    h.goaway = true;
-                    notify(c);
-                    continue;
+                if c.state == OPEN && c.queued == 0 {
+                    if h2_waits(h, h2streams) { continue; }
+                    // An idle one is sent GOAWAY (RFC 9113 §9.1).
+                    if h.streams.len == 0 {
+                        wbuf.clear();
+                        h2_write_goaway(wbuf, h.last_stream, H2_NO_ERROR);
+                        h.goaway = true;
+                        notify(c);
+                        continue;
+                    }
                 }
                 close_conn(i);
                 continue;

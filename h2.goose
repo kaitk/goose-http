@@ -134,6 +134,14 @@ struct H2Conn {
     before_lengths:    i64[H2_OLDER] = [0; H2_OLDER],
     before_count:      i64           = 0,
     before_next:       i64           = 0,
+    // Whether h2_answer wrote HEADERS or DATA, until the loop has queued or
+    // sent them; whether some waited for the socket after the loop's last
+    // turn (h2_moves); and how many of the bytes waiting were queued after
+    // the last of them, all where none does. On the completion loop it can
+    // be more than is left.
+    wrote: bool = false,
+    owes:  bool = false,
+    after: i64  = 0,
 }
 
 // A stream, in the stream pool: its exchange, and what its frames left.
@@ -246,6 +254,42 @@ fn h2_release<S, H>(h: H2Conn&, streams: H2Stream<S>[>..]&, spill: u8[>..]&, tim
     h.before = h.before[..0];
     hpack_free(h.dec);
     hpack_free(h.enc);
+}
+
+// Whether h's connection waits for its handlers alone, as far as its streams
+// say: one waits (later), and none holds DATA for a window. With nothing
+// unsent, the sweep then leaves it to later's limit.
+fn h2_waits<S>(h: const H2Conn&, streams: H2Stream<S>[>..]&) -> bool {
+    var waits = false;
+    for k in h.streams {
+        if streams[k].out.len > 0 { return false; }
+        waits = waits || streams[k].x.stream.waiting;
+    }
+    return waits;
+}
+
+// Counts output queued behind the had bytes that wait for connection c's
+// socket, total with it. Returns whether it's control frames that end what
+// h2_waits gives c, which then has idle_ms from here, as a stream's move
+// does: its deadline may have passed.
+fn h2_queued<S, C>(c: C&, h: H2Conn&, streams: H2Stream<S>[>..]&, had: i64, total: i64) -> bool {
+    let response = h.wrote;
+    h.wrote = false;
+    guard total > had else { return false; }
+    h.after = if response { 0 } else { min(h.after, had) + total - had };
+    return had == 0 && !response && c.state == OPEN && h2_waits(h, streams);
+}
+
+// Whether a loop's turn on h's connection restarts its idle_ms. left is what
+// waits for the socket after it, took whether the socket took any, and moved
+// whether a stream moved (h2_answer). While a response's frames wait, only
+// what the socket takes counts, up to the last of them: the handler can go on
+// writing, and the client sending, without it. The turn that wrote the first
+// of them to wait moved.
+fn h2_moves(h: H2Conn&, left: i64, took: bool, moved: bool) -> bool {
+    let owed = h.owes;
+    h.owes = left > h.after;
+    return if owed { took } else { moved };
 }
 
 // Grows run, a run of spill in slots of size bytes, to hold slot k, at most
@@ -503,10 +547,10 @@ fn h2_head(h: H2Conn&, spill: u8[>..]&, fb: u8[>..]&, text: u8[:], trailers: boo
 // stopped waiting. A connection error writes GOAWAY and leaves c CLOSING.
 // Returns the bytes left in rbuf, whether wbuf filled with output still to
 // write, and whether a stream moved: the preface, a HEADERS frame's or a
-// DATA payload's bytes taken, or a HEADERS or DATA frame written. Only that
-// moves the connection's deadline: control frames, CONTINUATIONs, and
-// output queued behind a closed window don't. The worker's scratch, which
-// this reuses: bout, the handler's
+// DATA payload's bytes taken, or a HEADERS or DATA frame written (h.wrote).
+// Only that, or what the socket takes (h2_moves), moves the connection's
+// deadline: control frames, CONTINUATIONs, and output queued behind a closed
+// window don't. The worker's scratch, which this reuses: bout, the handler's
 // response; bfields and bpseudo, the request's field lines and its
 // pseudo-fields' values; bcookie, its cookies joined; bhuff, HPACK's
 // Huffman-decoded strings; and bfb, a field block to send. A new stream
@@ -617,7 +661,7 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
             let last = end && at + max(n, 0) == data.len;
             guard n > 0 || (fin && data.len == at) else { return at; }
             h2_write_data(wbuf, st.id, data[at..at + n], last && fin);
-            streamed = true;
+            h.wrote = true;
             at += n;
             st.send_window -= n;
             h.send_window -= n;
@@ -634,7 +678,10 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
     fn local_end(k: i64) {
         let st .= streams[k];
         // close_stream frees them.
-        if st.head.len > 0 { h2_write_trailers(h, spill, wbuf, bfb, st.id, st.head); }
+        if st.head.len > 0 {
+            h2_write_trailers(h, spill, wbuf, bfb, st.id, st.head);
+            h.wrote = true;
+        }
         st.local_closed = true;
         if st.remote_closed {
             close_stream(k);
@@ -682,7 +729,7 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
     fn head_done(k: i64, body: const u8[:], ended: bool) {
         let st .= streams[k];
         h2_write_headers(wbuf, st.id, bfb, ended && body.len == 0 && st.head.len == 0, h.peer.max_frame_size);
-        streamed = true;
+        h.wrote = true;
         st.headers_sent = true;
         if ended && body.len == 0 {
             local_end(k);
@@ -800,6 +847,7 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
         bfb.clear();
         h2_head_block(h.enc, bfb, bout);
         h2_write_headers(wbuf, id, bfb, true, h.peer.max_frame_size);
+        h.wrote = true;
         bout.clear();
         if !end_stream {
             h2_write_rst_stream(wbuf, id, H2_NO_ERROR);
@@ -1195,6 +1243,7 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
             bfb.clear();
             hpack_encode(h.enc, bfb, ":status", "100");
             h2_write_headers(wbuf, id, bfb, false, h.peer.max_frame_size);
+            h.wrote = true;
         }
     }
 
@@ -1465,7 +1514,7 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
                     if room > 0 {
                         let last = st.out_end && room == left && st.head.len == 0;
                         h2_write_data(wbuf, st.id, st.out[st.out_at..st.out_at + room], last);
-                        streamed = true;
+                        h.wrote = true;
                         st.out_at += room;
                         st.send_window -= room;
                         h.send_window -= room;
@@ -1590,5 +1639,5 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
     }
     let rest = if dead { 0 } else { rlen - off };
     if rest > 0 && off > 0 { rbuf[..rest].move_from(rbuf[off..rlen]); }
-    return rest, full, streamed;
+    return rest, full, streamed || h.wrote;
 }
