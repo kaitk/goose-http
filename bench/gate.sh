@@ -80,7 +80,13 @@ count() {
     WORKERS=1 taskset -c 0 valgrind --tool=callgrind --callgrind-out-file="$out" \
         "/$rev/build/server" http "$port" </dev/null >/tmp/server 2>&1 &
     pid=$!
-    until nc -z 127.0.0.1 "$port" 2>/dev/null; do sleep 0.1; done
+    # A server that dies at startup, as under valgrind it can, never listens.
+    tries=0
+    until nc -z 127.0.0.1 "$port" 2>/dev/null; do
+        tries=$((tries + 1))
+        [ "$tries" -lt 600 ] || { tail -5 /tmp/server >&2; exit 2; }
+        sleep 0.1
+    done
     load -n 200 "$@"
     callgrind_control -z "$pid" >/dev/null 2>&1
     load -n "$N" "$@"
