@@ -20,7 +20,7 @@ var client_pn: i64 = 0;
 // over.
 fn ping(ci: i64, now: i64) {
     let c .= http::h3conns[ci];
-    var p: u8[>..] = [0xe3, 0, 0, 0, 1];
+    var p:   u8[>..]  = [0xe3, 0, 0, 0, 1];
     var cid: u8[..20] = [];
     http::h3_cid_bytes(c.cid, cid);
     p.push(cid.len as! u8);
@@ -61,7 +61,7 @@ fn accept(ctx: tls::Context, now: i64) -> i64 {
 
 fn main() {
     var chain: u8[>..] = [];
-    var key: u8[>..] = [];
+    var key:   u8[>..] = [];
     let failed = tls::run() {
         let k = tls::key_generate(tls::P256);
         chain = tls::self_signed(k, ["localhost"], 1);

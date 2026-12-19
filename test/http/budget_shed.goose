@@ -6,7 +6,7 @@
 import std;
 import http from "../../";
 
-let MIB: i64 = 1048576;
+let MIB:      i64 = 1048576;
 let REQUESTS: i64 = 32;
 let BIG = "GET /big HTTP/1.1\r\nHost: x\r\n\r\n";
 let HUGE = "GET /huge HTTP/1.1\r\nHost: x\r\n\r\n";
@@ -61,7 +61,7 @@ fn ask(port: i32, request: const u8[:], n: i64) -> http::Socket {
 // whether a reset ended it.
 fn take(s: http::Socket, want: i64) -> i64, bool {
     var buf: u8[65536] = [0; 65536];
-    var got: i64 = 0;
+    var got: i64       = 0;
     let until = http::net_clock_ms() + 10000;
     while got < want && http::net_clock_ms() < until {
         let n = http::recv(s, buf, 1000);
@@ -75,8 +75,8 @@ fn take(s: http::Socket, want: i64) -> i64, bool {
 // The size of request's response, from one on a connection that reads.
 fn size_of(port: i32, request: const u8[:]) -> i64 {
     var probe = ask(port, request, 1);
-    var head: u8[>..] = [];
-    var buf: u8[4096] = [0; 4096];
+    var head: u8[>..]  = [];
+    var buf:  u8[4096] = [0; 4096];
     while find(head, "\r\n\r\n") < 0 {
         let n = http::recv(probe, buf, 1000);
         assert(n > 0);

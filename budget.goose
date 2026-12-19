@@ -18,7 +18,7 @@ let BLOCKED_RESERVE: i64 = 3145728;
 
 // What the process-wide share holds besides a share, or -1 for no budget:
 // no share worked out, outside run, and a budget the loops refuse.
-let BUDGET_UNSET: i64 = -2;
+let BUDGET_UNSET:   i64 = -2;
 let BUDGET_INVALID: i64 = -3;
 
 // The share run worked out for its workers (shim/shared.c): set before it
@@ -29,7 +29,7 @@ extern fn budget_share_get() -> i64;
 // The worker's share in bytes, or -1 for no budget, and what its blocked
 // writers hold of it.
 var blocked_share: i64 = -1;
-var blocked_held: i64 = 0;
+var blocked_held:  i64 = 0;
 
 // Circular FIFO indexed by connection slot. A slot leaves before reuse,
 // so even a writer that drains and blocks again goes to the back.

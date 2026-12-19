@@ -57,8 +57,8 @@ let H2_BEFORE_SLOT = H2_REPLAY_BLOCK + H2_REPLAY_HEAD;
 struct H2Conn {
     ours: H2Settings = H2Settings { .. },
     peer: H2Settings = H2Settings { .. },
-    dec: HpackTable = HpackTable { .. },
-    enc: HpackTable = HpackTable { .. },
+    dec:  HpackTable = HpackTable { .. },
+    enc:  HpackTable = HpackTable { .. },
     // What this side may still send, and what the client may.
     send_window: i64 = H2_INITIAL_WINDOW,
     recv_window: i64 = H2_INITIAL_WINDOW,
@@ -66,124 +66,123 @@ struct H2Conn {
     taken: i64 = 0,
     // The highest stream the client opened, and the preface, read with this
     // side's SETTINGS sent.
-    last_stream: i64 = 0,
-    started: bool = false,
+    last_stream: i64  = 0,
+    started:     bool = false,
     // A GOAWAY went out: no new streams.
     goaway: bool = false,
     // A DATA frame whose payload is still arriving: its stream, the bytes to
     // come with its padding, the padding, and whether END_STREAM ends it.
-    data_stream: i64 = 0,
-    data_left: i64 = 0,
-    data_pad: i64 = 0,
-    data_end: bool = false,
+    data_stream: i64  = 0,
+    data_left:   i64  = 0,
+    data_pad:    i64  = 0,
+    data_end:    bool = false,
     // A frame longer than the read buffer, other than DATA, gathered: a run
     // of the spill pool, and how much of it has arrived.
-    big: u8[:],
+    big:     u8[:],
     big_got: i64 = 0,
     // A field block gathered from a HEADERS frame and its CONTINUATIONs: its
     // stream, whether the HEADERS ended the stream, and the bytes, a run of
     // the spill pool.
-    fb_stream: i64 = 0,
-    fb_end: bool = false,
-    fb: u8[:],
+    fb_stream: i64  = 0,
+    fb_end:    bool = false,
+    fb:        u8[:],
     // The flood budgets, and when they last grew, and the streams this side
     // reset lately.
-    control: i64 = H2_CONTROL_BURST,
-    resets: i64 = H2_RESET_BURST,
-    refilled: i64 = 0,
-    recent: i64[H2_RECENT_RESETS] = [0; H2_RECENT_RESETS],
-    recent_at: i64 = 0,
+    control:   i64                   = H2_CONTROL_BURST,
+    resets:    i64                   = H2_RESET_BURST,
+    refilled:  i64                   = 0,
+    recent:    i64[H2_RECENT_RESETS] = [0; H2_RECENT_RESETS],
+    recent_at: i64                   = 0,
     // The streams open, as indexes into the stream pool, and where the
     // scheduler's turn starts.
     streams: i32[..H2_STREAM_CAP] = [],
-    turn: i64 = 0,
+    turn:    i64                  = 0,
     // The last response head or trailers whose block left enc as it found
     // it, with the block and enc.changes then: a head or trailers of the
     // same bytes take the block while the count holds (h2_head).
-    replay_head: u8[..H2_KEPT_HEAD] = [],
-    replay_block: u8[..H2_REPLAY_BLOCK] = [],
-    replay_changes: i64 = -1,
+    replay_head:    u8[..H2_KEPT_HEAD]    = [],
+    replay_block:   u8[..H2_REPLAY_BLOCK] = [],
+    replay_changes: i64                   = -1,
     // The heads kept before it, while the count holds, and their blocks: a
     // run of the spill pool of up to H2_KEPT_OLDER slots, each a head and
     // then its block, H2_KEPT_HEAD bytes in. older_count of them, the
     // newest in the slot before older_next, which the oldest leaves first.
-    older: u8[:],
-    older_head_lens: i32[H2_KEPT_OLDER] = [0; H2_KEPT_OLDER],
+    older:            u8[:],
+    older_head_lens:  i32[H2_KEPT_OLDER] = [0; H2_KEPT_OLDER],
     older_block_lens: i32[H2_KEPT_OLDER] = [0; H2_KEPT_OLDER],
-    older_count: i64 = 0,
-    older_next: i64 = 0,
+    older_count:      i64                = 0,
+    older_next:       i64                = 0,
     // The same for the last request whose block left dec as it found it: the
     // block, the request's method, path, and field lines, the lengths of the
     // first two, its content-length, and dec.changes then (field_block).
-    seen_block: u8[..H2_REPLAY_BLOCK] = [],
-    seen_request: u8[..H2_REPLAY_HEAD] = [],
-    seen_method: i64 = 0,
-    seen_path: i64 = 0,
-    seen_length: i64 = -1,
-    seen_changes: i64 = -1,
+    seen_block:   u8[..H2_REPLAY_BLOCK] = [],
+    seen_request: u8[..H2_REPLAY_HEAD]  = [],
+    seen_method:  i64                   = 0,
+    seen_path:    i64                   = 0,
+    seen_length:  i64                   = -1,
+    seen_changes: i64                   = -1,
     // And for those kept before it: the blocks and the requests, a run of
     // the spill pool as older is, each slot a block and then its request,
     // H2_REPLAY_BLOCK bytes in; their lengths, the requests' parts' lengths,
     // method, path, and all, and their content-lengths.
-    before: u8[:],
+    before:            u8[:],
     before_block_lens: i32[H2_OLDER] = [0; H2_OLDER],
-    before_methods: i32[H2_OLDER] = [0; H2_OLDER],
-    before_paths: i32[H2_OLDER] = [0; H2_OLDER],
-    before_ends: i32[H2_OLDER] = [0; H2_OLDER],
-    before_lengths: i64[H2_OLDER] = [0; H2_OLDER],
-    before_count: i64 = 0,
-    before_next: i64 = 0,
+    before_methods:    i32[H2_OLDER] = [0; H2_OLDER],
+    before_paths:      i32[H2_OLDER] = [0; H2_OLDER],
+    before_ends:       i32[H2_OLDER] = [0; H2_OLDER],
+    before_lengths:    i64[H2_OLDER] = [0; H2_OLDER],
+    before_count:      i64           = 0,
+    before_next:       i64           = 0,
 }
 
 // A stream, in the stream pool: its exchange, and what its frames left.
 struct H2Stream<S> {
     id: i64 = 0,
     // The connection's slot in the loop's pool.
-    slot: i64 = -1,
+    slot:        i64 = -1,
     send_window: i64 = 0,
     recv_window: i64 = 0,
-    taken: i64 = 0,
+    taken:       i64 = 0,
     // END_STREAM came from the client, or went to it.
     remote_closed: bool = false,
-    local_closed: bool = false,
-    headers_sent: bool = false,
+    local_closed:  bool = false,
+    headers_sent:  bool = false,
     // REQUEST was called, and whether the body is still being gathered for
     // it, as HTTP/1.1 gathers one that fits in the read buffer.
-    called: bool = false,
+    called:    bool = false,
     gathering: bool = false,
     // END is owed, after the body held while the exchange waited.
     end_owed: bool = false,
     // content-length, or -1, and the body's bytes so far.
-    length: i64 = -1,
+    length:   i64 = -1,
     received: i64 = 0,
     // While gathering, the request's method, target, and field lines, end
     // to end, which REQUEST's Request points into.
     method_len: i64 = 0,
     target_len: i64 = 0,
-    rq: u8[:],
+    rq:         u8[:],
     // The response's head while begin keeps it open, and once HEADERS went,
     // its trailer lines, which carry END_STREAM in place of the body's last
     // frame; DATA waiting for window from out_at on, with END_STREAM after it
     // where out_end; the body gathered or held while the exchange waits; and
     // the request's trailers, held.
-    head: u8[:],
-    out: u8[:],
-    out_at: i64 = 0,
-    out_end: bool = false,
-    held: u8[:],
+    head:     u8[:],
+    out:      u8[:],
+    out_at:   i64  = 0,
+    out_end:  bool = false,
+    held:     u8[:],
     trailers: u8[:],
-    x: Exchange<S>,
+    x:        Exchange<S>,
 }
-
 
 // The settings this side sends, from cfg.
 fn h2_settings_of(cfg: const Config&) -> H2Settings {
     return H2Settings {
-        enable_push: false,
+        enable_push:            false,
         max_concurrent_streams: clamp(cfg.h2_max_streams, 1, H2_STREAM_CAP),
-        initial_window_size: clamp(cfg.h2_stream_window, 0, H2_MAX_WINDOW),
-        max_header_list_size: cfg.max_head,
-        no_rfc7540_priorities: true,
+        initial_window_size:    clamp(cfg.h2_stream_window, 0, H2_MAX_WINDOW),
+        max_header_list_size:   cfg.max_head,
+        no_rfc7540_priorities:  true,
         ..
     };
 }
@@ -496,10 +495,10 @@ fn h2_head(h: H2Conn&, spill: u8[>..]&, fb: u8[>..]&, text: u8[:], trailers: boo
 // Huffman-decoded strings; and bfb, a field block to send. A new stream
 // starts as a copy of blank, the loop's h2_blank.
 fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, spill: u8[>..]&,
-                      rbuf: u8[:], rlen: i64, wbuf: u8[>..]&, limit: i64, hold: bool, bout: u8[>..]&, bfields: u8[>..]&,
+                      rbuf:    u8[:], rlen: i64, wbuf: u8[>..]&, limit: i64, hold: bool, bout: u8[>..]&, bfields: u8[>..]&,
                       bpseudo: u8[>..]&, bcookie: u8[>..]&, bhuff: u8[>..]&, bfb: u8[>..]&,
-                      common: const u8[:],
-                      cfg: const Config&, blank: const H2Stream<S>&, stopping: bool, now: i64, wake: const Event&,
+                      common:  const u8[:],
+                      cfg:     const Config&, blank: const H2Stream<S>&, stopping: bool, now: i64, wake: const Event&,
                       wake_at: i64, timers: Timers&, overdue: u64[>..]&) -> i64, bool, bool {
     var off = 0;
     var dead = false;

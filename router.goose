@@ -20,10 +20,10 @@ struct Param { name: const u8[:], value: const u8[:] }
 
 struct Router {
     method: const u8[:],
-    path: const u8[:],           // the target's path, still encoded
+    path:   const u8[:],         // the target's path, still encoded
     params: Param[..MAX_PARAMS],  // the last matched route's
-    allow: u8[..96],             // methods of routes whose path matched, ", " between
-    bad: bool,                   // a path no route takes: otherwise answers 400
+    allow:  u8[..96],            // methods of routes whose path matched, ", " between
+    bad:    bool,                // a path no route takes: otherwise answers 400
 }
 
 // A router for req, whose slices it keeps: it lasts until the handler returns.

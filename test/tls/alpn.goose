@@ -15,9 +15,9 @@ fn driver(server: http::TlsServer&, cctx: tls::Context) -> const u8[:] {
     assert(k >= 0);
     let c = tls::connect(cctx, "localhost");
     assert(tls::ok(c));
-    var buf: u8[16384] = [0; 16384];
-    var plain: u8[>..] = [];
-    var w: u8[>..] = [];
+    var buf:   u8[16384] = [0; 16384];
+    var plain: u8[>..]   = [];
+    var w:     u8[>..]   = [];
     var going = true;
     for round in 8 {
         tls::handshake(c);
@@ -64,7 +64,7 @@ fn serve(chain: const u8[:], key: const u8[:], label: const u8[:], protocols: co
 
 fn main() {
     var chain: u8[>..] = [];
-    var key: u8[>..] = [];
+    var key:   u8[>..] = [];
     let failed = tls::run() {
         let k = tls::key_generate(tls::P256);
         chain = tls::self_signed(k, ["localhost"], 1);

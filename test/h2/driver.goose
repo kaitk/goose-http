@@ -32,7 +32,7 @@ reusable var conns: http::H2Conn[>..] = [];
 reusable var streams: http::H2Stream<St>[>..] = [];
 let fresh = St { .. };
 let blank = http::h2_blank(fresh);
-var conn =Conn { x: http::Exchange<St> { state: St { .. }, .. }, .. };
+var conn = Conn { x: http::Exchange<St> { state: St { .. }, .. }, .. };
 var h = 0;
 var rbuf: u8[>..] = [];
 var rlen = 0;
@@ -208,11 +208,11 @@ fn session(c: http::Config) {
 // writes. ev, unless NO_EVENT, is a WAKE or TIMEOUT for stream pool index at.
 fn feed(bytes: const u8[:], ev_kind: u8 = http::NO_EVENT, at: i64 = -1) {
     var wbuf: u8[>..] = [];
-    var o: u8[>..] = [];
-    var f: u8[>..] = [];
-    var p: u8[>..] = [];
-    var ck: u8[>..] = [];
-    var hf: u8[>..] = [];
+    var o:    u8[>..] = [];
+    var f:    u8[>..] = [];
+    var p:    u8[>..] = [];
+    var ck:   u8[>..] = [];
+    var hf:   u8[>..] = [];
     var fbuf: u8[>..] = [];
     let nothing = http::Request { .. };
     var ev = http::Event { kind: ev_kind, req: nothing, data: "", whole: false, trailers: "" };

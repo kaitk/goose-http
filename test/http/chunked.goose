@@ -66,8 +66,8 @@ fn test_chunked() {
 // arriving k bytes at a time, into out. Returns the status, and how many of
 // text's bytes the body took.
 fn read_in_pieces(text: const u8[:], k: i64, out: u8[>..]&) -> i32, i64 {
-    var r: http::BodyReader = http::BodyReader.ChunkSize;
-    var buf: u8[>..] = [];
+    var r:   http::BodyReader = http::BodyReader.ChunkSize;
+    var buf: u8[>..]          = [];
     var pos = 0;
     while r != http::BodyReader.None {
         let d0, d1, s = http::read_body(buf[pos..], r);
@@ -92,7 +92,7 @@ fn test_read_body() {
         var want: u8[>..] = [];
         assert(dechunked(b, want) == 200);
         for k in 1..b.len + 1 {
-            var got: u8[>..] = [];
+            var got:  u8[>..] = [];
             var text: u8[>..] = [];
             text.append(b);
             text.append("GET");

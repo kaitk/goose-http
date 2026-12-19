@@ -21,7 +21,7 @@ import http.h2frame;
 // A Unix socket can't be made on every filesystem, such as WSL's /mnt/c.
 fn unix_address(name: const u8[:]) -> u8[>..] {
     var dir: u8[>..] = [];
-    var a: u8[>..] = [];
+    var a:   u8[>..] = [];
     if env("TMPDIR", dir) && dir.len > 0 { format(a, "unix:", dir, "/", name); }
     else { format(a, "unix:", name); }
     return a;
@@ -109,23 +109,23 @@ thread_fn backend(lfd: i32) {
     http::net_close(lfd);
 }
 
-let PING: u8 = 1;
+let PING:       u8 = 1;
 let LARGE_SEND: u8 = 2;
-let CLOSES: u8 = 3;
-let HANGUP: u8 = 4;
-let STALE: u8 = 5;
-let RESET: u8 = 6;
-let ANSWERED: u8 = 7;
-let BIG: u8 = 8;
+let CLOSES:     u8 = 3;
+let HANGUP:     u8 = 4;
+let STALE:      u8 = 5;
+let RESET:      u8 = 6;
+let ANSWERED:   u8 = 7;
+let BIG:        u8 = 8;
 
 // A request's state: its backend socket, what it's doing, and what it got.
 struct St {
-    s: http::Socket = http::Socket { .. },
-    route: u8 = 0,
-    connecting: bool = false,
-    timed_out: bool = false,
-    sent: i64 = 0,
-    got: u8[..32] = [],
+    s:          http::Socket = http::Socket { .. },
+    route:      u8           = 0,
+    connecting: bool         = false,
+    timed_out:  bool         = false,
+    sent:       i64          = 0,
+    got:        u8[..32]     = [],
 }
 
 fn answer(st: St&, out: http::Reply, status: i32, body: const u8[:]) {
@@ -294,7 +294,7 @@ fn get(address: const u8[:], path: const u8[:]) -> u8[>..] {
     var req: u8[>..] = [];
     format(req, "GET ", path, " HTTP/1.1\r\nHost: test\r\nConnection: close\r\n\r\n");
     assert(http::send_all(s, req, 5000).code == 0);
-    var got: u8[>..] = [];
+    var got: u8[>..]  = [];
     var buf: u8[4096] = [0; 4096];
     loop {
         let n = http::recv(s, buf, 10000);
@@ -365,8 +365,8 @@ fn h2_body(s: http::Socket, id: i64, n: i64, end: bool) {
 // The :status of stream id's response, decoded with dec, which must have
 // read every field block before it.
 fn h2_status(s: http::Socket, dec: http::HpackTable&, pending: u8[>..]&, id: i64) -> u8[>..] {
-    var buf: u8[4096] = [0; 4096];
-    var status: u8[>..] = [];
+    var buf:    u8[4096] = [0; 4096];
+    var status: u8[>..]  = [];
     loop {
         let fr, size, err = http::h2_parse(pending, http::H2_MAX_FRAME_SIZE);
         if size > 0 {

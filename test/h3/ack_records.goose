@@ -80,7 +80,7 @@ fn shaken(ctx: tls::Context, now: i64) -> i64 {
 
 fn main() {
     var chain: u8[>..] = [];
-    var key: u8[>..] = [];
+    var key:   u8[>..] = [];
     let failed = tls::run() {
         let k = tls::key_generate(tls::P256);
         chain = tls::self_signed(k, ["localhost"], 1);

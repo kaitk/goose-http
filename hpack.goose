@@ -63,24 +63,24 @@ struct HpackTable {
     // The table's maximum size (§4.2), which a size update sets, and the most
     // an update may set: SETTINGS_HEADER_TABLE_SIZE, this side's for a
     // decoder, the peer's for an encoder.
-    max: i64 = HPACK_TABLE_SIZE,
+    max:   i64 = HPACK_TABLE_SIZE,
     limit: i64 = HPACK_TABLE_SIZE,
-    size: i64 = 0,
+    size:  i64 = 0,
     // An encoder's max changed since its last block, so hpack_begin writes a
     // size update; low is the smallest it went to in between (§4.2).
     update: bool = false,
-    low: i64 = HPACK_TABLE_SIZE,
+    low:    i64  = HPACK_TABLE_SIZE,
     // Counts the changes to the entries, to max, and to the size updates
     // owed: while it holds, the same fields code to the same bytes, so a
     // block that left it as it was may be reused.
     changes: i64 = 0,
-    first: i64 = 0,
-    count: i64 = 0,
-    start: i64 = 0,
-    end: i64 = 0,
-    ents: i64 = 0,
-    bytes: i64 = 0,
-    run: u8[:],
+    first:   i64 = 0,
+    count:   i64 = 0,
+    start:   i64 = 0,
+    end:     i64 = 0,
+    ents:    i64 = 0,
+    bytes:   i64 = 0,
+    run:     u8[:],
 }
 
 // The runs of this thread's tables.
@@ -361,9 +361,9 @@ struct HpackStep { next: u8, sym: u8, flags: u8 }
 
 // The step finishes sym; ends where the input may end, at the root or within
 // at most 7 bits of EOS's leading ones (§5.2); or reaches EOS, an error.
-let HPACK_EMIT: u8 = 1;
+let HPACK_EMIT:   u8 = 1;
 let HPACK_ACCEPT: u8 = 2;
-let HPACK_FAIL: u8 = 4;
+let HPACK_FAIL:   u8 = 4;
 
 fn hpack_huffman_steps() -> HpackStep[4096] {
     // The tree: node k's children at kids[2k] and kids[2k + 1], a node's
@@ -373,7 +373,7 @@ fn hpack_huffman_steps() -> HpackStep[4096] {
     var nodes = 1;
     accept[0] = true;
     for sym in 257 {
-        let len: i64 = HPACK_HUFF_LENS[sym];
+        let len:  i64 = HPACK_HUFF_LENS[sym];
         let code: i64 = HPACK_HUFF_CODES[sym];
         var node = 0;
         var ones = true;

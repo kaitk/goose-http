@@ -44,8 +44,8 @@ struct Session {
     // "unix:/run/app.sock"; TLS still checks the URL's host.
     via: u8[..256],
     ctx: tls::Context,
-    s: Socket = Socket { fd: -1 },
-    c: tls::Conn,
+    s:   Socket = Socket { fd: -1 },
+    c:   tls::Conn,
     // The connection's scheme, host, and port, as https://host:port.
     peer: u8[..320],
 }
@@ -74,9 +74,9 @@ fn free(s: Session&) {
 // What a request's block adds to it: header field lines, and a body with its
 // media type. lines and payload are the request call's own buffers.
 struct ClientRequest {
-    lines: u8[>..]&,
+    lines:   u8[>..]&,
     payload: u8[>..]&,
-    media: const u8[:] = "",
+    media:   const u8[:] = "",
     // What the block did that fails the request: "header" for a field it
     // refused, "body" for a second body.
     refused: const u8[:] = "",
@@ -87,7 +87,7 @@ struct ClientRequest {
 struct ClientResponse {
     status: i64 = 0,
     fields: u8[..8192],
-    body: u8[>..],
+    body:   u8[>..],
 }
 
 // The value of r's header field name, compared ignoring ASCII case, and
@@ -140,7 +140,7 @@ fn first_body(req: ClientRequest&) -> bool {
 // or a response that couldn't be used, as call "url", "header", "body",
 // "tls", and "response" say. After "tls", tls::error_text() says why.
 fn request<F>(s: Session&, method: const u8[:], url: const u8[:]) -> ClientResponse, Error {
-    var lines: u8[>..] = [];
+    var lines:   u8[>..] = [];
     var payload: u8[>..] = [];
     var req = ClientRequest { lines: lines, payload: payload };
     F(&req);
@@ -256,7 +256,7 @@ fn exchange(s: Session&, method: const u8[:], url: const u8[:], req: const Clien
         return r, e;
     }
     let head = method == "HEAD";
-    var raw: u8[>..] = [];
+    var raw: u8[>..]   = [];
     var buf: u8[16384] = [0; 16384];
     loop {
         let n, got = take(s, buf);

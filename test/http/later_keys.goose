@@ -25,7 +25,7 @@ fn main() {
     let woken = http::Event { kind: http::WAKE, req: nothing, .. };
     let cfg = http::Config { write_buffer: 1 << 30, .. };
     let fresh = false;
-    var out: u8[>..] = [];
+    var out:   u8[>..] = [];
     var input: u8[>..] = [];
     var c = WaitingConn { fd: 1, state: http::OPEN, .. };
     c.x.stream.later = http::address(box, http::later_base(0) | http::later_draw());

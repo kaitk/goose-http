@@ -24,7 +24,7 @@ import http;
 struct Str { at: u32, len: u32 }
 
 // Loaded on the server's loader thread, which hands each worker a copy.
-var text: u8[>..];
+var text:  u8[>..];
 var words: Str[>..];
 
 fn keep(s: const u8[:]) -> Str {
@@ -68,36 +68,36 @@ fn str_or_null(out: u8[>..]&, s: Str) {
 }
 
 struct Item {
-    id: i64,
-    name: Str,
+    id:       i64,
+    name:     Str,
     category: u8,
-    price: i64,
+    price:    i64,
     quantity: i64,
-    active: bool,
-    tags: u8[..4],
-    score: i64,
-    count: i64,
+    active:   bool,
+    tags:     u8[..4],
+    score:    i64,
+    count:    i64,
 }
 
 struct User { id: i64, name: Str, email: Str, plan: u8 }
 
-var items: Item[>..];
-var users: User[>..];
+var items:    Item[>..];
+var users:    User[>..];
 var template: bool;
 
 // The prebuilt JSON of each record type, in the store.
 struct Templates {
-    item: http::Blob = http::Blob { .. },
-    user: http::Blob = http::Blob { .. },
+    item:    http::Blob = http::Blob { .. },
+    user:    http::Blob = http::Blob { .. },
     session: http::Blob = http::Blob { .. },
     project: http::Blob = http::Blob { .. },
-    entry: http::Blob = http::Blob { .. },
-    timer: http::Blob = http::Blob { .. },
+    entry:   http::Blob = http::Blob { .. },
+    timer:   http::Blob = http::Blob { .. },
     booking: http::Blob = http::Blob { .. },
-    shift: http::Blob = http::Blob { .. },
-    client: http::Blob = http::Blob { .. },
-    visit: http::Blob = http::Blob { .. },
-    note: http::Blob = http::Blob { .. },
+    shift:   http::Blob = http::Blob { .. },
+    client:  http::Blob = http::Blob { .. },
+    visit:   http::Blob = http::Blob { .. },
+    note:    http::Blob = http::Blob { .. },
     // The records' strings, in JSON=serialize on tiers A and C
     // (share_templates), where each worker's text keeps only the words.
     text: http::Blob = http::Blob { .. },
@@ -109,9 +109,9 @@ var tpl: Templates;
 // reads the one copy: item i's is then tpl.item's bytes item_at[i] to
 // item_at[i + 1].
 var item_json: u8[>..];
-var item_at: i64[>..];
+var item_at:   i64[>..];
 var user_json: u8[>..];
-var user_at: i64[>..];
+var user_at:   i64[>..];
 
 fn load(dir: const u8[:], name: const u8[:], file: u8[>..]&) {
     let path = str(dir, "/", name);
@@ -249,113 +249,113 @@ fn user_count() -> i64 { if template { user_at.len - 1 } else { users.len } }
 
 let APP_URL = "https://time.bench.example.com";
 
-let DAY: i64 = 86400000;
+let DAY:    i64 = 86400000;
 let MINUTE: i64 = 60000;
 
 // A nullable string is empty for null.
 struct Org { id: u8[..36], name: Str, slug: Str, links: Str, first: i64, count: i64 }
 
 struct Project {
-    id: u8[..36],
-    name: Str,
-    color: u8,              // a word, empty for null
-    archived: i64,          // ms, -1 for null
+    id:          u8[..36],
+    name:        Str,
+    color:       u8,        // a word, empty for null
+    archived:    i64,       // ms, -1 for null
     has_entries: bool,
-    teams: u8[..36][..2],
+    teams:       u8[..36][..2],
 }
 
 struct Member { org: i64, role: u8 }
 
 // Each string a word, empty for null.
 struct Settings {
-    time_zone: u8,
-    week_start: u8,
-    locale: u8,
-    theme: u8,
-    timer_layout: u8,
-    show_summary: bool,
-    compact_rows: bool,
-    wide_timer: bool,
-    timer_view: u8,
+    time_zone:        u8,
+    week_start:       u8,
+    locale:           u8,
+    theme:            u8,
+    timer_layout:     u8,
+    show_summary:     bool,
+    compact_rows:     bool,
+    wide_timer:       bool,
+    timer_view:       u8,
     calendar_weekend: bool,
-    app_icon: u8,
+    app_icon:         u8,
     scene_collection: u8,
-    scene_pin: u8,
+    scene_pin:        u8,
     scene_background: bool,
-    scene_strength: u8,
-    surfaces: u8,
-    scene_weather: bool,
-    scene_intro: bool,
-    scene_tagline: bool,
-    duration_format: u8,
-    date_format: u8,
-    time_format: u8,
-    copy_pattern: u8,
-    copy_control: u8,
-    country: u8,
+    scene_strength:   u8,
+    surfaces:         u8,
+    scene_weather:    bool,
+    scene_intro:      bool,
+    scene_tagline:    bool,
+    duration_format:  u8,
+    date_format:      u8,
+    time_format:      u8,
+    copy_pattern:     u8,
+    copy_control:     u8,
+    country:          u8,
 }
 
 struct Fill {
-    date: u8,               // a word
-    timer_started: i64,     // -1 for null
-    today: u8,              // a word
-    last_day: u8,           // a word, empty for null
+    date:            u8,    // a word
+    timer_started:   i64,   // -1 for null
+    today:           u8,    // a word
+    last_day:        u8,    // a word, empty for null
     last_day_filled: bool,
-    last_week: i64,         // 0, 1, or -1 for null
-    last_month: i64,
-    caught_up: bool,
-    empty_days: i64,
-    streak: i64,
+    last_week:       i64,   // 0, 1, or -1 for null
+    last_month:      i64,
+    caught_up:       bool,
+    empty_days:      i64,
+    streak:          i64,
 }
 
 struct Person {
-    id: u8[..36],
-    name: Str,
-    email: Str,
-    image: Str,
-    token: u8[..64],
+    id:        u8[..36],
+    name:      Str,
+    email:     Str,
+    image:     Str,
+    token:     u8[..64],
     signed_in: i64,
-    orgs: Member[..6],      // as the session lists them
-    active: i64,
-    teams: u8[..36][..2],   // in the active organization
-    settings: Settings,
-    fill: Fill,
-    first: i64,             // the person's entries, entries[first..first + count]
-    count: i64,
-    running: i64,           // an entry, or -1
+    orgs:      Member[..6], // as the session lists them
+    active:    i64,
+    teams:     u8[..36][..2], // in the active organization
+    settings:  Settings,
+    fill:      Fill,
+    first:     i64,         // the person's entries, entries[first..first + count]
+    count:     i64,
+    running:   i64,         // an entry, or -1
 }
 
 struct Entry {
-    id: u8[..36],
-    user: i32,
-    org: i32,
-    project: i32,           // -1 for null
+    id:          u8[..36],
+    user:        i32,
+    org:         i32,
+    project:     i32,       // -1 for null
     description: Str,
-    ticket: Str,            // empty for null
-    started: i64,
-    stopped: i64,           // -1 for null
+    ticket:      Str,       // empty for null
+    started:     i64,
+    stopped:     i64,       // -1 for null
 }
 
-var orgs: Org[>..];
-var projects: Project[>..];
-var people: Person[>..];
-var entries: Entry[>..];        // by person, then by start
-var by_token: i64[>..];         // people, by token
+var orgs:         Org[>..];
+var projects:     Project[>..];
+var people:       Person[>..];
+var entries:      Entry[>..];   // by person, then by start
+var by_token:     i64[>..];     // people, by token
 var by_person_id: i64[>..];     // people, by id
-var by_entry_id: i64[>..];      // entries, by id
+var by_entry_id:  i64[>..];     // entries, by id
 // JSON=template's: each session, each project, and each entry whole; each
 // running timer as GET /timer answers it; and where in each entry the
 // description's value starts and ends, for a PATCH to put another there.
 var session_json: u8[>..];
-var session_at: i64[>..];
+var session_at:   i64[>..];
 var project_json: u8[>..];
-var project_at: i64[>..];
-var entry_json: u8[>..];
-var entry_at: i64[>..];
-var entry_desc: i64[>..];
-var entry_tail: i64[>..];
-var timer_json: u8[>..];
-var timer_at: i64[>..];
+var project_at:   i64[>..];
+var entry_json:   u8[>..];
+var entry_at:     i64[>..];
+var entry_desc:   i64[>..];
+var entry_tail:   i64[>..];
+var timer_json:   u8[>..];
+var timer_at:     i64[>..];
 
 fn digits(out: u8[>..]&, v: i64, n: i64) {
     var div = 1;
@@ -942,27 +942,27 @@ struct Service { code: u8[..8], name: Str, minutes: i64, price: i64 }
 // Strings of a few bytes each stay fixed, which a Str and its bytes in text
 // would outgrow.
 struct Client {
-    name: Str,
-    code: u8[..8],
-    born: u8[..10],
-    phone: u8[..16],
-    email: Str,
-    street: Str,
-    city: u8,               // a word, as are channel, language, flags, and relation
-    postcode: u8[..8],
-    channel: u8,
-    language: u8,
-    flags: u8[..3],
-    contact: Str,
+    name:          Str,
+    code:          u8[..8],
+    born:          u8[..10],
+    phone:         u8[..16],
+    email:         Str,
+    street:        Str,
+    city:          u8,      // a word, as are channel, language, flags, and relation
+    postcode:      u8[..8],
+    channel:       u8,
+    language:      u8,
+    flags:         u8[..3],
+    contact:       Str,
     contact_phone: u8[..16],
-    relation: u8,
-    sms: bool,
-    mail: bool,
-    research: bool,
-    created: i64,
-    updated: i64,
-    first: i64,             // the client's completed visits, newest first: past[first..first + count]
-    count: i64,
+    relation:      u8,
+    sms:           bool,
+    mail:          bool,
+    research:      bool,
+    created:       i64,
+    updated:       i64,
+    first:         i64,     // the client's completed visits, newest first: past[first..first + count]
+    count:         i64,
 }
 
 struct Line { id: i32, service: u8 }
@@ -970,18 +970,18 @@ struct Line { id: i32, service: u8 }
 struct Note { id: i64, visit: i64, kind: u8, author: i64, at: i64, text: Str }
 
 struct Visit {
-    case_id: i64,
-    client: i64,
-    staff: i64,
-    status: u8,             // a word, as are kind and priority
-    kind: u8,
-    priority: u8,
-    start: i64,
-    end: i64,
-    lines: Line[..3],
-    codes: u8[..8][..3],
+    case_id:    i64,
+    client:     i64,
+    staff:      i64,
+    status:     u8,         // a word, as are kind and priority
+    kind:       u8,
+    priority:   u8,
+    start:      i64,
+    end:        i64,
+    lines:      Line[..3],
+    codes:      u8[..8][..3],
     first_note: i64,        // notes[first_note..first_note + notes], by kind
-    notes: i64,
+    notes:      i64,
     case_first: i64,        // the case's visits, visits[case_first..case_first + case_count]
     case_count: i64,
 }
@@ -990,48 +990,48 @@ struct Visit {
 struct Reminder { channel: u8, kind: u8, status: u8, at: i64 }
 
 struct Booking {
-    start: i64,
-    end: i64,
-    client: i64,
-    staff: i64,
-    visit: i64,
-    lines: Line[..3],
+    start:     i64,
+    end:       i64,
+    client:    i64,
+    staff:     i64,
+    visit:     i64,
+    lines:     Line[..3],
     reminders: Reminder[..3],
-    status: u8,             // a word, as is source
-    source: u8,
-    noted: bool,            // false for a null note
-    note: Str,
-    created: i64,
-    updated: i64,
+    status:    u8,          // a word, as is source
+    source:    u8,
+    noted:     bool,        // false for a null note
+    note:      Str,
+    created:   i64,
+    updated:   i64,
 }
 
 // kind and room_name are words; note is empty for null.
 struct Shift { staff: i64, start: i64, end: i64, kind: u8, room: i64, room_name: u8, note: Str }
 
-var staffers: Staffer[>..];
-var services: Service[>..];
-var clients: Client[>..];
-var visits: Visit[>..];
-var notes: Note[>..];
-var bookings: Booking[>..];     // by start
-var shifts: Shift[>..];         // by start
-var past: i64[>..];             // completed visits, by client, newest first
+var staffers:      Staffer[>..];
+var services:      Service[>..];
+var clients:       Client[>..];
+var visits:        Visit[>..];
+var notes:         Note[>..];
+var bookings:      Booking[>..]; // by start
+var shifts:        Shift[>..];   // by start
+var past:          i64[>..];     // completed visits, by client, newest first
 var version_epoch: i64;
 // JSON=template's: each booking, shift, and client whole; each visit up to
 // its notes; and each note as caseNotes lists it, of which a visit's notes
 // take the id, up to note_mid, and the members from note_body_at on, so that
 // the note's text is held once.
 var booking_json: u8[>..];
-var booking_at: i64[>..];
-var shift_json: u8[>..];
-var shift_at: i64[>..];
-var client_json: u8[>..];
-var client_at: i64[>..];
-var visit_json: u8[>..];
-var visit_at: i64[>..];
-var note_json: u8[>..];
-var note_at: i64[>..];
-var note_mid: i64[>..];
+var booking_at:   i64[>..];
+var shift_json:   u8[>..];
+var shift_at:     i64[>..];
+var client_json:  u8[>..];
+var client_at:    i64[>..];
+var visit_json:   u8[>..];
+var visit_at:     i64[>..];
+var note_json:    u8[>..];
+var note_at:      i64[>..];
+var note_mid:     i64[>..];
 var note_body_at: i64[>..];
 
 fn note_kind(k: i64) -> const u8[:] {
@@ -1587,8 +1587,8 @@ let MAX_TEXTS = 8;
 // An import's columns, of three kinds.
 let COLUMNS = 6;
 let TEXT: u8 = 0;
-let INT: u8 = 1;
-let DEC: u8 = 2;    // two decimal places
+let INT:  u8 = 1;
+let DEC:  u8 = 2;   // two decimal places
 
 fn column_name(k: i64) -> const u8[:] { ["id", "date", "account", "description", "quantity", "amount"][k] }
 
@@ -1596,28 +1596,28 @@ fn column_kind(k: i64) -> u8 { if k == 0 || k == 4 { INT } else if k == 5 { DEC 
 
 // Where a CSV reader is in a field (Csv.quote).
 let OUTSIDE: u8 = 0;
-let INSIDE: u8 = 1;     // in a quoted field
-let AFTER: u8 = 2;      // past a quote in a quoted field: its end, or the first of two
+let INSIDE:  u8 = 1;    // in a quoted field
+let AFTER:   u8 = 2;    // past a quote in a quoted field: its end, or the first of two
 
 // A CSV body (RFC 4180, with LF or CRLF line ends) read in pieces: where the
 // reader is, the field it's in, and each column's count of non-empty cells
 // and its sum, or its bytes for text.
 struct Csv {
-    record: i64 = 1,            // the header is the first
-    column: i64 = 0,
-    quote: u8 = OUTSIDE,
-    closed: bool = false,       // the field's closing quote has passed
-    cr: bool = false,           // a CR outside quotes, which only a LF may follow
-    len: i64 = 0,               // the field's bytes
-    value: i64 = 0,
-    neg: bool = false,
-    digits: i64 = 0,
-    point: i64 = -1,            // the digits after a decimal point, or -1
-    number: bool = true,        // the field is still a number of its column's kind
+    record: i64      = 1,       // the header is the first
+    column: i64      = 0,
+    quote:  u8       = OUTSIDE,
+    closed: bool     = false,   // the field's closing quote has passed
+    cr:     bool     = false,   // a CR outside quotes, which only a LF may follow
+    len:    i64      = 0,       // the field's bytes
+    value:  i64      = 0,
+    neg:    bool     = false,
+    digits: i64      = 0,
+    point:  i64      = -1,      // the digits after a decimal point, or -1
+    number: bool     = true,    // the field is still a number of its column's kind
     header: u8[..16] = [],
-    counts: i64[6] = [0; 6],
-    sums: i64[6] = [0; 6],
-    bad: i64 = 0,               // the first record that isn't one, or 0
+    counts: i64[6]   = [0; 6],
+    sums:   i64[6]   = [0; 6],
+    bad:    i64      = 0,       // the first record that isn't one, or 0
 }
 
 fn csv_bad(c: Csv&) { if c.bad == 0 { c.bad = c.record; } }
@@ -1784,7 +1784,7 @@ fn import_answer(c: Csv&, buf: u8[>..]&) -> i32 {
 }
 
 // The part of a multipart body being read (Spool.part).
-let NO_PART: u8 = 0;
+let NO_PART:   u8 = 0;
 let TEXT_PART: u8 = 1;
 let FILE_PART: u8 = 2;
 
@@ -1793,23 +1793,23 @@ let FILE_PART: u8 = 2;
 // size and Adler-32, and a run of the worker's spill (at, len, cap) for what
 // it joins, the body or a text field's value.
 struct Spool {
-    parts: http::Multipart = http::Multipart { .. },
-    csv: Csv = Csv { .. },
-    at: i64 = 0,
-    len: i64 = 0,
-    cap: i64 = 0,
-    failed: bool = false,
-    part: u8 = NO_PART,
-    name: u8[..64] = [],
-    fields: u8[..8192] = [],
-    texts: i64 = 0,
-    files: i64 = 0,
-    file_field: u8[..64] = [],
-    filename: u8[..256] = [],
-    file_type: u8[..128] = [],
-    size: i64 = 0,
-    adler_a: u64 = 1,
-    adler_b: u64 = 0,
+    parts:      http::Multipart = http::Multipart { .. },
+    csv:        Csv             = Csv { .. },
+    at:         i64             = 0,
+    len:        i64             = 0,
+    cap:        i64             = 0,
+    failed:     bool            = false,
+    part:       u8              = NO_PART,
+    name:       u8[..64]        = [],
+    fields:     u8[..8192]      = [],
+    texts:      i64             = 0,
+    files:      i64             = 0,
+    file_field: u8[..64]        = [],
+    filename:   u8[..256]       = [],
+    file_type:  u8[..128]       = [],
+    size:       i64             = 0,
+    adler_a:    u64             = 1,
+    adler_b:    u64             = 0,
 }
 
 // Each worker's spools, and the runs they join into.
@@ -1940,19 +1940,19 @@ fn attach_answer(sp: Spool&, buf: u8[>..]&) -> i32 {
 
 // How a batch's booking's field read (BookingIn).
 let ABSENT: u8 = 0;
-let WRONG: u8 = 1;
-let FINE: u8 = 2;
+let WRONG:  u8 = 1;
+let FINE:   u8 = 2;
 
 struct BookingIn {
-    client: u8 = ABSENT,
-    staff: u8 = ABSENT,
-    service: u8 = ABSENT,
-    start: u8 = ABSENT,
-    end: u8 = ABSENT,
-    room: u8 = ABSENT,
-    note: u8 = FINE,
-    from: i64 = 0,
-    to: i64 = 0,
+    client:  u8  = ABSENT,
+    staff:   u8  = ABSENT,
+    service: u8  = ABSENT,
+    start:   u8  = ABSENT,
+    end:     u8  = ABSENT,
+    room:    u8  = ABSENT,
+    note:    u8  = FINE,
+    from:    i64 = 0,
+    to:      i64 = 0,
 }
 
 // Whether the member at r's cursor is an integer from lo to hi: a JSON
@@ -1998,8 +1998,8 @@ fn check_field(errors: u8[>..]&, k: i64, how: u8, field: const u8[:], message: c
 // and their minutes, or 422 with each field that doesn't validate.
 fn bookings_batch(body: const u8[:], buf: u8[>..]&) -> i32 {
     var r = json::reader(body);
-    var scratch: u8[>..] = [];
-    var errors: u8[>..] = [];
+    var scratch:  u8[>..]  = [];
+    var errors:   u8[>..]  = [];
     var batch_id: u8[..64] = [];
     var named = false;
     var listed = false;
@@ -2314,4 +2314,3 @@ fn share_templates() {
     }
     http::store_freeze();
 }
-

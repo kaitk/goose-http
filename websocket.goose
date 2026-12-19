@@ -30,20 +30,20 @@ import message;
 import sys;
 
 // A message's opcode, as ws_take gives it and ws_send takes it.
-let WS_TEXT: u8 = 1;
+let WS_TEXT:   u8 = 1;
 let WS_BINARY: u8 = 2;
 
 let WS_CONTINUATION: u8 = 0;
-let WS_CLOSE: u8 = 8;
-let WS_PING: u8 = 9;
-let WS_PONG: u8 = 10;
+let WS_CLOSE:        u8 = 8;
+let WS_PING:         u8 = 9;
+let WS_PONG:         u8 = 10;
 
 // Close codes (RFC 6455 §7.4.1).
-let WS_NORMAL: i32 = 1000;
+let WS_NORMAL:         i32 = 1000;
 let WS_PROTOCOL_ERROR: i32 = 1002;
-let WS_INVALID_DATA: i32 = 1007;
-let WS_TOO_BIG: i32 = 1009;
-let WS_TRY_AGAIN: i32 = 1013;
+let WS_INVALID_DATA:   i32 = 1007;
+let WS_TOO_BIG:        i32 = 1009;
+let WS_TRY_AGAIN:      i32 = 1013;
 
 // The value a client's key is joined with before it's hashed (§1.3).
 let WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
@@ -58,8 +58,8 @@ struct WebSocket {
     // The message so far, its first joined bytes, and then a frame not yet
     // whole, if one is. Its promise of the pool grows as it holds more, up
     // to limit and WS_SLACK bytes, and goes back when it's empty again.
-    held: Gather = Gather { .. },
-    joined: i64 = 0,
+    held:   Gather = Gather { .. },
+    joined: i64    = 0,
     // The opcode of the message whose fragments are coming, or 0.
     op: u8 = 0,
     // What a text message's UTF-8 so far leaves to check (ws_utf8).
@@ -67,7 +67,7 @@ struct WebSocket {
     // A Close was sent, and the client's is awaited; then done, and nothing
     // more is read.
     closing: bool = false,
-    done: bool = false,
+    done:    bool = false,
 }
 
 // Answers a request to open a WebSocket (§4.2) as ws_check judges it: 101

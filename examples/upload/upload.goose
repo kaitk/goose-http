@@ -16,18 +16,18 @@ let WORDS_LIMIT = 1 << 20;
 
 // A request's state, between the handler's calls for it.
 struct Upload {
-    route: u8 = NONE,
-    taken: i64 = 0,     // for body_within
-    bytes: i64 = 0,     // /upload: the body's bytes so far
-    parts: http::Multipart = http::Multipart { .. },
-    size: i64 = 0,      // /form: the part's bytes so far
-    report: u8[..1024] = [],
-    body: http::Gather = http::Gather { .. },   // /words
+    route:  u8              = NONE,
+    taken:  i64             = 0, // for body_within
+    bytes:  i64             = 0, // /upload: the body's bytes so far
+    parts:  http::Multipart = http::Multipart { .. },
+    size:   i64             = 0, // /form: the part's bytes so far
+    report: u8[..1024]      = [],
+    body:   http::Gather    = http::Gather { .. }, // /words
 }
 
-let NONE: u8 = 0;
-let RAW: u8 = 1;
-let FORM: u8 = 2;
+let NONE:  u8 = 0;
+let RAW:   u8 = 1;
+let FORM:  u8 = 2;
 let WORDS: u8 = 3;
 
 thread_fn worker(cfg: http::Config) {

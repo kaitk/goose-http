@@ -46,7 +46,7 @@ fn get(name: const u8[:], port: i32, path: const u8[:] = "/") {
     var req: u8[>..] = [];
     format(req, "GET ", path, " HTTP/1.1\r\nHost: test\r\nConnection: close\r\n\r\n");
     assert(http::send_all(s, req, 5000).code == 0);
-    var got: u8[>..] = [];
+    var got: u8[>..]  = [];
     var buf: u8[4096] = [0; 4096];
     loop {
         let n = http::recv(s, buf, 10000);

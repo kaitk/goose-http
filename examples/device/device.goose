@@ -23,8 +23,8 @@ import http from "../../";
 // worker threads.
 struct Board {
     thermal: u8[..128] = "/sys/class/thermal/thermal_zone0",
-    led: u8[..128] = "",
-    epoll: bool = false,
+    led:     u8[..128] = "",
+    epoll:   bool      = false,
 }
 
 // One stream of temperatures: how many events are left, -1 for no end, and how

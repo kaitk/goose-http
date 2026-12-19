@@ -275,9 +275,9 @@ fn send_held(out: Reply, h: i64, from: i64, to: i64) {
 struct CachedFile { path: i64 = 0, path_len: i64 = 0, blob: i64 = 0, size: i64 = -1, modified: i64 = 0, ns: i64 = 0, ino: i64 = 0,
                     none: i64 = 0 }
 reusable[] var file_bytes: u8[>..] = [];
-var file_cached: CachedFile[>..] = [];
+var file_cached:  CachedFile[>..] = [];
 var file_by_path: dictionary<u64, i32>;
-var file_held: i64 = 0;
+var file_held:    i64 = 0;
 // What send_file reads a piece into: apart from the write buffer, which
 // can't shrink back past a failed read, since out holds slices of bytes, as
 // common, that for all the checker knows point into it (spec §5.1); and
@@ -290,8 +290,8 @@ var file_piece: u8[>..] = [];
 // which budget bounds as it bounds file_held.
 struct FileSeen { path: i64 = 0, path_len: i64 = 0, gen: i64 = -1, e: i64 = 0, size: i64 = 0, modified: i64 = 0,
                   ns: i64 = 0, ino: i64 = 0 }
-var file_seen: FileSeen[>..] = [];
-var file_seen_by: dictionary<u64, i32>;
+var file_seen:      FileSeen[>..] = [];
+var file_seen_by:   dictionary<u64, i32>;
 var file_seen_held: i64 = 0;
 // Moves on with each change net_file_changes reports, which makes every
 // FileSeen stale; -1 where the worker doesn't watch, so each stat is made,

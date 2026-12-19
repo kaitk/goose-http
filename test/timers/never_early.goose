@@ -11,7 +11,7 @@ let WAITS = 100;
 
 fn unix_address(name: const u8[:]) -> u8[>..] {
     var dir: u8[>..] = [];
-    var a: u8[>..] = [];
+    var a:   u8[>..] = [];
     if env("TMPDIR", dir) && dir.len > 0 { format(a, "unix:", dir, "/", name); }
     else { format(a, "unix:", name); }
     return a;

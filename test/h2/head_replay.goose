@@ -23,7 +23,7 @@ fn step(label: const u8[:], head: const u8[:]) {
     a.append(head);
     var b: u8[>..] = [];
     b.append(head);
-    var got: u8[>..] = [];
+    var got:  u8[>..] = [];
     var want: u8[>..] = [];
     let size = http::h2_head(h, spill, got, a);
     let fsize = http::h2_head_block(fresh, want, b);

@@ -36,7 +36,7 @@ struct Compression {
     // gzip's and deflate's level, 1 to 9, and zstd's, 1 to 22. Level 1 is
     // nginx's default, and the fastest of each (docs/decisions.md, "gzip
     // level 2 by default", for why not 2).
-    level: i64 = 1,
+    level:      i64 = 1,
     zstd_level: i64 = 1,
     // Whether zstd is offered; gzip and deflate always are.
     zstd: bool = true,
@@ -101,7 +101,7 @@ fn respond_compressed(out: Reply, req: const Request&, status: i32, content_type
     start(out, status);
     field(out, "Content-Type", content_type);
     guard compressible(content_type) else {
-        finish(out, NO_TYPE,body);
+        finish(out, NO_TYPE, body);
         return;
     }
     out.buf.append("Vary: Accept-Encoding\r\n");
@@ -111,7 +111,7 @@ fn respond_compressed(out: Reply, req: const Request&, status: i32, content_type
         coding_for(req, c)
     };
     guard coding != Coding.Identity else {
-        finish(out, NO_TYPE,body);
+        finish(out, NO_TYPE, body);
         return;
     }
     out.buf.append(coding_field(coding));
@@ -119,14 +119,14 @@ fn respond_compressed(out: Reply, req: const Request&, status: i32, content_type
     // Goose can't tell that out.buf isn't the global, and won't clear it.
     var compressed: u8[>..] = [];
     compress_whole(body, compressed, coding, c);
-    finish(out, NO_TYPE,compressed);
+    finish(out, NO_TYPE, compressed);
 }
 
 // A streamed response's coding, and the encoder it holds from the worker's
 // pool, in the handler's state: one per exchange that streams compressed.
 struct Compressed {
     coding: Coding = Coding.Identity,
-    slot: i64 = -1,     // its encoder, in deflaters or zstds by coding
+    slot:   i64    = -1, // its encoder, in deflaters or zstds by coding
 }
 
 // Each worker's encoders for streamed responses. An encoder is built once,
@@ -134,10 +134,10 @@ struct Compressed {
 // reset for each response; the pool grows to the most streams compressed at
 // once, and busy marks the slots a stream holds. Goose won't let a handler
 // shrink a global while it holds out, so no free list is popped.
-var deflaters: compress::Encoder[>..];
-var zstds: compress::ZstdEncoder[>..];
+var deflaters:      compress::Encoder[>..];
+var zstds:          compress::ZstdEncoder[>..];
 var deflaters_busy: bool[>..];
-var zstds_busy: bool[>..];
+var zstds_busy:     bool[>..];
 
 // The first slot of busy that isn't, marked busy, or busy.len for a new one.
 fn lend(busy: bool[>..]&) -> i64 {

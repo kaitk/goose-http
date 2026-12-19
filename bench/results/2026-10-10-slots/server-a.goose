@@ -29,22 +29,22 @@ let IDLE_MS = 60000;
 let LINGER_MS = 2000;
 
 // A connection's states.
-let OPEN: u8 = 0;       // answering requests
-let CLOSING: u8 = 1;    // sending what's left, then shutting down its side
+let OPEN:     u8 = 0;   // answering requests
+let CLOSING:  u8 = 1;   // sending what's left, then shutting down its side
 let DRAINING: u8 = 2;   // shut down, and dropping what arrives until the client closes
 
 // The listener's epoll tag. A connection's is its slot.
 let LISTENER: u64 = 0xFFFFFFFFFFFFFFFF;
 
 struct Conn {
-    fd: i32,            // -1 while the slot is free
-    state: u8,
+    fd:       i32,      // -1 while the slot is free
+    state:    u8,
     deadline: i64,      // the time after which the sweep closes it
-    discard: i64,       // request body bytes still to drop
-    rlen: i64,          // rbuf[..rlen] is received and not yet answered
-    woff: i64,          // wbuf[woff..] is still to send
-    rbuf: u8[RBUF],
-    wbuf: u8[..WBUF],
+    discard:  i64,      // request body bytes still to drop
+    rlen:     i64,      // rbuf[..rlen] is received and not yet answered
+    woff:     i64,      // wbuf[woff..] is still to send
+    rbuf:     u8[RBUF],
+    wbuf:     u8[..WBUF],
 }
 
 fn serve_http(port: i32) {
@@ -88,8 +88,8 @@ fn serve(port: i32) {
     var paused = false;
     var now = sys::clock_ms();
     var next_sweep = now + 1000;
-    var date: u8[..32] = [];
-    var date_s: i64 = -1;
+    var date:   u8[..32]        = [];
+    var date_s: i64             = -1;
     var events: sys::Event[256] = [sys::Event { events: 0, tag: 0 }; 256];
 
     fn accept_all() {

@@ -10,15 +10,15 @@ import json;
 import http;
 
 struct Item {
-    id: i64,
-    name: u8[..48],
+    id:       i64,
+    name:     u8[..48],
     category: u8[..24],
-    price: i64,
+    price:    i64,
     quantity: i64,
-    active: bool,
-    tags: u8[..24][..6],
-    score: i64,
-    count: i64,
+    active:   bool,
+    tags:     u8[..24][..6],
+    score:    i64,
+    count:    i64,
 }
 
 var items: Item[>..];

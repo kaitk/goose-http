@@ -136,14 +136,14 @@ fn qv_put2_at(w: u8[>..]&, at: i64, v: i64) {
 // Initial's token, where its packet number starts, and where the packet
 // ends, by its Length; a short header (§17.3) runs to the datagram's end.
 struct QHeader {
-    long: bool,
-    kind: i64,
+    long:    bool,
+    kind:    i64,
     version: i64,
-    dcid: const u8[:],
-    scid: const u8[:],
-    token: const u8[:],
-    pn_at: i64,
-    end: i64,
+    dcid:    const u8[:],
+    scid:    const u8[:],
+    token:   const u8[:],
+    pn_at:   i64,
+    end:     i64,
 }
 
 // The header of the packet at d[at..], whose short header's Destination
@@ -345,17 +345,17 @@ let QT_RETRY_SCID = 0x10;
 // The transport parameters this side reads from a peer, with the defaults
 // for those it leaves out (§18.2).
 struct QParams {
-    max_idle_timeout: i64 = 0,
-    max_udp_payload_size: i64 = 65527,
-    initial_max_data: i64 = 0,
-    initial_max_stream_data_bidi_local: i64 = 0,
+    max_idle_timeout:                    i64 = 0,
+    max_udp_payload_size:                i64 = 65527,
+    initial_max_data:                    i64 = 0,
+    initial_max_stream_data_bidi_local:  i64 = 0,
     initial_max_stream_data_bidi_remote: i64 = 0,
-    initial_max_stream_data_uni: i64 = 0,
-    initial_max_streams_bidi: i64 = 0,
-    initial_max_streams_uni: i64 = 0,
-    ack_delay_exponent: i64 = 3,
-    max_ack_delay: i64 = 25,
-    active_connection_id_limit: i64 = 2,
+    initial_max_stream_data_uni:         i64 = 0,
+    initial_max_streams_bidi:            i64 = 0,
+    initial_max_streams_uni:             i64 = 0,
+    ack_delay_exponent:                  i64 = 3,
+    max_ack_delay:                       i64 = 25,
+    active_connection_id_limit:          i64 = 2,
 }
 
 // Reads a client's transport parameters into p, checking them against the

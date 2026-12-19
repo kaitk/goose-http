@@ -70,9 +70,9 @@ let H3_TX_MAX = 256;
 let H3_STREAMS = 128;
 let H3_UNI_STREAMS = 8;
 let H3_FIRST_STREAM_WINDOW: i64 = 1 << 20;
-let H3_FIRST_CONN_WINDOW: i64 = 2 << 20;
-let H3_STREAM_WINDOW: i64 = 1 << 20;
-let H3_CONN_WINDOW: i64 = 16 << 20;
+let H3_FIRST_CONN_WINDOW:   i64 = 2 << 20;
+let H3_STREAM_WINDOW:       i64 = 1 << 20;
+let H3_CONN_WINDOW:         i64 = 16 << 20;
 let H3_IDLE_MS = 30000;
 let H3_MAX_ACK_DELAY = 25;
 // The most of a response a stream queues before the handler is asked for
@@ -88,7 +88,7 @@ let H3_INITIAL_RTT = 333;
 let H3_GRANULARITY = 1;
 let H3_PACKET_THRESHOLD = 3;
 let H3_INITIAL_WINDOW: i64 = 10 * 1200;
-let H3_MIN_WINDOW: i64 = 2 * 1200;
+let H3_MIN_WINDOW:     i64 = 2 * 1200;
 // AES-GCM's confidentiality limit, packets under one key (RFC 9001, section
 // 6.6): past it a connection closes rather than update its keys.
 let H3_AEAD_PACKETS: i64 = 1 << 23;
@@ -208,17 +208,17 @@ struct H3Run { at: i64 = 0, cap: i64 = 0 }
 // offset never sent, and lost holds what was sent and lost. fin follows end,
 // and max is the peer's limit.
 struct H3Tx {
-    data: H3Run = H3Run { .. },
-    start: i64 = 0,
-    base: i64 = 0,
-    end: i64 = 0,
-    next: i64 = 0,
-    fin: bool = false,
-    fin_sent: bool = false,
-    fin_acked: bool = false,
-    max: i64 = 0,
-    acked: H3Spans = H3Spans { .. },
-    lost: H3Spans = H3Spans { .. },
+    data:      H3Run   = H3Run { .. },
+    start:     i64     = 0,
+    base:      i64     = 0,
+    end:       i64     = 0,
+    next:      i64     = 0,
+    fin:       bool    = false,
+    fin_sent:  bool    = false,
+    fin_acked: bool    = false,
+    max:       i64     = 0,
+    acked:     H3Spans = H3Spans { .. },
+    lost:      H3Spans = H3Spans { .. },
 }
 
 // What a stream, or a level's CRYPTO, received: offsets start..start +
@@ -226,13 +226,13 @@ struct H3Tx {
 // it, high the largest offset seen, fin the final size, or -1, and max the
 // limit this side gave.
 struct H3Rx {
-    data: H3Run = H3Run { .. },
-    start: i64 = 0,
-    read: i64 = 0,
-    got: H3Spans = H3Spans { .. },
-    high: i64 = 0,
-    fin: i64 = -1,
-    max: i64 = 0,
+    data:  H3Run   = H3Run { .. },
+    start: i64     = 0,
+    read:  i64     = 0,
+    got:   H3Spans = H3Spans { .. },
+    high:  i64     = 0,
+    fin:   i64     = -1,
+    max:   i64     = 0,
 }
 
 // The worker's byte pool: every stream's and level's bytes, as runs.
@@ -379,32 +379,32 @@ fn rx_free(r: H3Rx&) {
 // What a sent packet carried that matters once it's acknowledged or lost
 // (RFC 9002, section 2): a stream's bytes and end, a level's CRYPTO bytes,
 // or a frame this side sends again with its current value if it's lost.
-let R_STREAM: u8 = 0;
-let R_CRYPTO: u8 = 1;
-let R_HANDSHAKE_DONE: u8 = 2;
-let R_MAX_DATA: u8 = 3;
-let R_MAX_STREAMS: u8 = 4;
+let R_STREAM:          u8 = 0;
+let R_CRYPTO:          u8 = 1;
+let R_HANDSHAKE_DONE:  u8 = 2;
+let R_MAX_DATA:        u8 = 3;
+let R_MAX_STREAMS:     u8 = 4;
 let R_MAX_STREAM_DATA: u8 = 5;
-let R_RESET: u8 = 6;
-let R_STOP: u8 = 7;
+let R_RESET:           u8 = 6;
+let R_STOP:            u8 = 7;
 struct H3Ref { kind: u8, fin: bool, stream: i32, gen: u32, off: i64, len: i64 }
 
 // A sent packet, until it's acknowledged or lost: one of its connection's
 // list for its space, in packet number order.
 struct H3Sent {
-    conn: i32,
-    gen: u32,
-    pn: i64,
-    time: i64,
-    size: i64,
+    conn:      i32,
+    gen:       u32,
+    pn:        i64,
+    time:      i64,
+    size:      i64,
     eliciting: bool,
     in_flight: bool,
     // A path MTU probe, whose loss isn't congestion (RFC 9000, section 14.4).
     probe: bool = false,
     // Its frames, h3refs[refs_at..refs_at + refs_n].
     refs_at: i64 = 0,
-    refs_n: i64 = 0,
-    next: i32 = -1,
+    refs_n:  i64 = 0,
+    next:    i32 = -1,
 }
 
 fn sent_refs(p: const H3Sent&) -> H3Ref[:] { h3refs[p.refs_at..p.refs_at + p.refs_n] }
@@ -415,22 +415,22 @@ reusable[] var h3refs: H3Ref[>..] = [];
 // A stream's kinds: a request (a client's bidirectional stream); a client's
 // unidirectional stream, before its type is read, and as its type says; and
 // this side's control stream.
-let K_REQUEST: u8 = 0;
-let K_UNI: u8 = 1;
-let K_CONTROL_IN: u8 = 2;
-let K_ENCODER_IN: u8 = 3;
-let K_DECODER_IN: u8 = 4;
-let K_IGNORED_IN: u8 = 5;
+let K_REQUEST:     u8 = 0;
+let K_UNI:         u8 = 1;
+let K_CONTROL_IN:  u8 = 2;
+let K_ENCODER_IN:  u8 = 3;
+let K_DECODER_IN:  u8 = 4;
+let K_IGNORED_IN:  u8 = 5;
 let K_CONTROL_OUT: u8 = 6;
 
 // A stream's transport: its bytes each way, and the frames owed for it.
 struct H3Strm {
     conn: i32 = -1,
-    gen: u32 = 0,
-    id: i64 = 0,
-    kind: u8 = 0,
-    rx: H3Rx,
-    tx: H3Tx,
+    gen:  u32 = 0,
+    id:   i64 = 0,
+    kind: u8  = 0,
+    rx:   H3Rx,
+    tx:   H3Tx,
     // The handler's layer has bytes or the end to read here.
     readable: bool = false,
     // In its connection's ready list.
@@ -443,12 +443,12 @@ struct H3Strm {
     tx_stopped: bool = false,
     // Frames owed: MAX_STREAM_DATA, RESET_STREAM, and STOP_SENDING, with
     // their codes.
-    owe_max: bool = false,
-    owe_reset: bool = false,
-    owe_stop: bool = false,
-    reset_code: i64 = 0,
-    stop_code: i64 = 0,
-    next_free: i32 = -1,
+    owe_max:    bool = false,
+    owe_reset:  bool = false,
+    owe_stop:   bool = false,
+    reset_code: i64  = 0,
+    stop_code:  i64  = 0,
+    next_free:  i32  = -1,
     // Its place in its connection's streams.
     at: i32 = -1,
 }
@@ -458,90 +458,90 @@ reusable var h3strms: H3Strm[>..] = [];
 // A packet number space (RFC 9000, section 12.3): Initial, Handshake, and
 // application data, each with its own numbers, acknowledgments, and CRYPTO.
 struct H3Space {
-    next_pn: i64 = 0,
-    recv: QRanges = QRanges { .. },
+    next_pn: i64     = 0,
+    recv:    QRanges = QRanges { .. },
     // When the largest packet number received arrived, for an ACK's delay.
     largest_at: i64 = 0,
     // Ack-eliciting packets received since this side last sent an ACK, and
     // when one is due.
-    unacked: i64 = 0,
-    ack_at: i64 = 0,
-    largest_acked: i64 = -1,
-    largest_sent: i64 = -1,
-    loss_time: i64 = 0,
-    last_eliciting: i64 = 0,
+    unacked:             i64 = 0,
+    ack_at:              i64 = 0,
+    largest_acked:       i64 = -1,
+    largest_sent:        i64 = -1,
+    loss_time:           i64 = 0,
+    last_eliciting:      i64 = 0,
     eliciting_in_flight: i64 = 0,
-    head: i32 = -1,
-    tail: i32 = -1,
-    crypto_tx: H3Tx,
-    crypto_rx: H3Rx,
+    head:                i32 = -1,
+    tail:                i32 = -1,
+    crypto_tx:           H3Tx,
+    crypto_rx:           H3Rx,
     // Probe packets owed by a PTO (RFC 9002, section 6.2.4).
     probes: i64 = 0,
 }
 
-let H3_OPEN: u8 = 0;
-let H3_CLOSING: u8 = 1;
+let H3_OPEN:     u8 = 0;
+let H3_CLOSING:  u8 = 1;
 let H3_DRAINING: u8 = 2;
 
 // A connection.
 struct H3Conn {
-    live: bool = false,
-    gen: u32 = 0,
-    listener: i32 = 0,
-    peer: UdpPeer = UdpPeer { len: 0, addr: [0; 28] },
-    t: tls::Conn = tls::Conn { .. },
-    cid: u64 = 0,
+    live:     bool      = false,
+    gen:      u32       = 0,
+    listener: i32       = 0,
+    peer:     UdpPeer   = UdpPeer { len: 0, addr: [0; 28] },
+    t:        tls::Conn = tls::Conn { .. },
+    cid:      u64       = 0,
     // The client's first Destination Connection ID, its Source Connection
     // ID, and the one this side sends to.
-    odcid: u8[..20] = [],
-    odcid_key: u64 = 0,
+    odcid:       u8[..20] = [],
+    odcid_key:   u64      = 0,
     client_scid: u8[..20] = [],
-    dcid: u8[..20] = [],
+    dcid:        u8[..20] = [],
     // The sequence number of dcid among the client's Connection IDs, and a
     // retired one whose RETIRE_CONNECTION_ID is owed, or -1.
-    dcid_seq: i64 = 0,
-    owe_retire: i64 = -1,
-    state: u8 = 0,
-    shaken: bool = false,
+    dcid_seq:    i64  = 0,
+    owe_retire:  i64  = -1,
+    state:       u8   = 0,
+    shaken:      bool = false,
     params_read: bool = false,
-    validated: bool = false,
-    rx_bytes: i64 = 0,
-    tx_bytes: i64 = 0,
-    sp: H3Space[3],
+    validated:   bool = false,
+    rx_bytes:    i64  = 0,
+    tx_bytes:    i64  = 0,
+    sp:          H3Space[3],
     // 1-RTT's key phase (RFC 9001, section 6), the first packet received in
     // it, when the previous phase's keys go, and packets sealed and failed.
-    phase: u8 = 0,
+    phase:       u8  = 0,
     phase_first: i64 = 0,
-    prev_until: i64 = 0,
-    sealed: i64 = 0,
-    forged: i64 = 0,
+    prev_until:  i64 = 0,
+    sealed:      i64 = 0,
+    forged:      i64 = 0,
     // RFC 9002's RTT estimate and NewReno.
-    latest_rtt: i64 = 0,
-    srtt: i64 = H3_INITIAL_RTT,
-    rttvar: i64 = H3_INITIAL_RTT / 2,
-    min_rtt: i64 = 0,
-    has_rtt: bool = false,
-    first_rtt_at: i64 = 0,
-    pto_count: i64 = 0,
-    cwnd: i64 = H3_INITIAL_WINDOW,
-    ssthresh: i64 = 0x7fffffffffffffff,
-    in_flight: i64 = 0,
-    recovery_start: i64 = -1,
+    latest_rtt:     i64  = 0,
+    srtt:           i64  = H3_INITIAL_RTT,
+    rttvar:         i64  = H3_INITIAL_RTT / 2,
+    min_rtt:        i64  = 0,
+    has_rtt:        bool = false,
+    first_rtt_at:   i64  = 0,
+    pto_count:      i64  = 0,
+    cwnd:           i64  = H3_INITIAL_WINDOW,
+    ssthresh:       i64  = 0x7fffffffffffffff,
+    in_flight:      i64  = 0,
+    recovery_start: i64  = -1,
     // The largest datagram it sends, and its path MTU probe: one in flight,
     // the probes lost, and when the next may go.
-    dg_max: i64 = H3_DATAGRAM,
-    probing: bool = false,
-    probes_lost: i64 = 0,
-    probe_at: i64 = 0,
+    dg_max:      i64  = H3_DATAGRAM,
+    probing:     bool = false,
+    probes_lost: i64  = 0,
+    probe_at:    i64  = 0,
     // The client's transport parameters, and flow control each way: what
     // this side may send on the connection, and has sent; what the client
     // may, has, and has had taken.
     peer_params: QParams = QParams { .. },
-    tx_max: i64 = 0,
-    tx_total: i64 = 0,
-    rx_max: i64 = H3_FIRST_CONN_WINDOW,
-    rx_total: i64 = 0,
-    rx_read: i64 = 0,
+    tx_max:      i64     = 0,
+    tx_total:    i64     = 0,
+    rx_max:      i64     = H3_FIRST_CONN_WINDOW,
+    rx_total:    i64     = 0,
+    rx_read:     i64     = 0,
     // Of rx_read, the bytes that arrived and were taken, without those a
     // reset or a stopped stream skipped.
     rx_taken: i64 = 0,
@@ -549,24 +549,24 @@ struct H3Conn {
     // closed, and the same for its unidirectional ones; this side's control
     // stream, and the client's control and QPACK streams; and the streams
     // open, by their index in h3strms.
-    bidi_next: i64 = 0,
-    bidi_max: i64 = H3_STREAMS,
-    bidi_closed: i64 = 0,
-    uni_next: i64 = 0,
-    uni_max: i64 = H3_UNI_STREAMS,
-    uni_closed: i64 = 0,
-    control_out: i32 = -1,
-    control_in: i32 = -1,
-    encoder_in: i32 = -1,
-    decoder_in: i32 = -1,
+    bidi_next:     i64  = 0,
+    bidi_max:      i64  = H3_STREAMS,
+    bidi_closed:   i64  = 0,
+    uni_next:      i64  = 0,
+    uni_max:       i64  = H3_UNI_STREAMS,
+    uni_closed:    i64  = 0,
+    control_out:   i32  = -1,
+    control_in:    i32  = -1,
+    encoder_in:    i32  = -1,
+    decoder_in:    i32  = -1,
     settings_seen: bool = false,
     // The client's last MAX_PUSH_ID, which may only rise, and GOAWAY, which
     // may only fall (RFC 9114, sections 7.2.7 and 5.2).
-    push_max: i64 = -1,
-    goaway_in: i64 = 0x7fffffffffffffff,
-    goaway_sent: bool = false,
-    goaway_owed: bool = false,
-    streams: i32[..512] = [],
+    push_max:    i64        = -1,
+    goaway_in:   i64        = 0x7fffffffffffffff,
+    goaway_sent: bool       = false,
+    goaway_owed: bool       = false,
+    streams:     i32[..512] = [],
     // The streams with work for the connection's next turn, so that a turn
     // doesn't visit every stream: readable, or a request that may close or
     // take MORE since its bytes went out or were acknowledged (strm_due).
@@ -576,31 +576,31 @@ struct H3Conn {
     sending: i32[..512] = [],
     // The bytes queued on its streams and not yet sent once (H3_QUEUED).
     queued: i64 = 0,
-    turn: i64 = 0,
+    turn:   i64 = 0,
     // Frames owed: HANDSHAKE_DONE, MAX_DATA, MAX_STREAMS, PATH_RESPONSE, and
     // a CONNECTION_CLOSE, with its code.
-    owe_done: bool = false,
-    owe_max_data: bool = false,
-    owe_max_streams: bool = false,
-    owe_max_uni: bool = false,
-    owe_path: bool = false,
-    path_data: u8[8] = [0; 8],
+    owe_done:        bool  = false,
+    owe_max_data:    bool  = false,
+    owe_max_streams: bool  = false,
+    owe_max_uni:     bool  = false,
+    owe_path:        bool  = false,
+    path_data:       u8[8] = [0; 8],
     // A stream owes MAX_STREAM_DATA, STOP_SENDING, or RESET_STREAM.
     owe_streams: bool = false,
-    owe_close: bool = false,
-    close_app: bool = false,
-    close_code: i64 = 0,
-    close_frame: i64 = 0,
-    close_sends: i64 = 0,
-    close_until: i64 = 0,
-    idle_at: i64 = 0,
+    owe_close:   bool = false,
+    close_app:   bool = false,
+    close_code:  i64  = 0,
+    close_frame: i64  = 0,
+    close_sends: i64  = 0,
+    close_until: i64  = 0,
+    idle_at:     i64  = 0,
     // When a request stream last moved: new bytes in, or bytes out
     // acknowledged. Past the handshake, a connection closes H3_IDLE_MS after
     // it, whatever other packets keep idle_at.
     moved_at: i64 = 0,
     // Listed for a flush after this pass's datagrams, and its timer.
-    touched: bool = false,
-    timer_at: i64 = 0,
+    touched:  bool = false,
+    timer_at: i64  = 0,
     // Past its idle timeout or its closing: the HTTP/3 layer's pass gives its
     // exchanges CLOSED and frees it.
     dead: bool = false,
@@ -621,31 +621,31 @@ struct H3Timer { at: i64, conn: i32, gen: u32 }
 // loop hooks' locals, handed down. Every worker gets a copy of the fixed
 // globals, which commits their pages whether or not it serves HTTP/3, so the
 // large ones grow on first use.
-var h3by_cid: dictionary<u64, i32>;
-var h3by_odcid: dictionary<u64, i32>;
-var h3timers: H3Timer[>..] = [];
-var h3timers_n: i64 = 0;
-var h3touched: i32[>..] = [];
-var h3touched_n: i64 = 0;
-var h3rx: u8[>..] = [];
-var h3rx_sizes: i32[H3_BATCH] = [0; H3_BATCH];
-var h3rx_peers: UdpPeer[H3_BATCH] = [UdpPeer { len: 0, addr: [0; 28] }; H3_BATCH];
-var h3q: u8[>..] = [];
-var h3q_len: i64 = 0;
-var h3tx_sizes: i32[H3_TX_MAX] = [0; H3_TX_MAX];
-var h3tx_peers: UdpPeer[H3_TX_MAX] = [UdpPeer { len: 0, addr: [0; 28] }; H3_TX_MAX];
-var h3tx_count: i64 = 0;
+var h3by_cid:    dictionary<u64, i32>;
+var h3by_odcid:  dictionary<u64, i32>;
+var h3timers:    H3Timer[>..]       = [];
+var h3timers_n:  i64                = 0;
+var h3touched:   i32[>..]           = [];
+var h3touched_n: i64                = 0;
+var h3rx:        u8[>..]            = [];
+var h3rx_sizes:  i32[H3_BATCH]      = [0; H3_BATCH];
+var h3rx_peers:  UdpPeer[H3_BATCH]  = [UdpPeer { len: 0, addr: [0; 28] }; H3_BATCH];
+var h3q:         u8[>..]            = [];
+var h3q_len:     i64                = 0;
+var h3tx_sizes:  i32[H3_TX_MAX]     = [0; H3_TX_MAX];
+var h3tx_peers:  UdpPeer[H3_TX_MAX] = [UdpPeer { len: 0, addr: [0; 28] }; H3_TX_MAX];
+var h3tx_count:  i64                = 0;
 // The packets of the datagrams queued unsealed, h3seal_conn's, and where
 // the queue stood before them (h3_seal_queued).
-var h3seal: tls::QuicPacket[>..] = [];
-var h3seal_n: i64 = 0;
+var h3seal:   tls::QuicPacket[>..] = [];
+var h3seal_n: i64                  = 0;
 var h3seal_conn = tls::Conn { .. };
-var h3seal_q: i64 = 0;
-var h3seal_count: i64 = 0;
-var h3tx_fd: i32 = -1;
-var h3gso: bool = true;
+var h3seal_q:     i64  = 0;
+var h3seal_count: i64  = 0;
+var h3tx_fd:      i32  = -1;
+var h3gso:        bool = true;
 var h3rng = rng { 0 };
-var h3open: i64 = 0;
+var h3open:     i64  = 0;
 var h3stopping: bool = false;
 // The listeners' UDP sockets, Config.port's first; -1 for one without h3.
 var h3fds: i32[..MAX_LISTENERS + 1] = [];
@@ -658,11 +658,11 @@ var h3max_conns: i64 = 0;
 // Enough for a page's files taken in turn; the oldest goes first.
 let H3_MEMO = 512;
 let H3_MEMOS = 32;
-var h3memo_head: u8[>..] = [];
-var h3memo_head_len: i64[H3_MEMOS] = [0; H3_MEMOS];
-var h3memo_block: u8[>..] = [];
+var h3memo_head:      u8[>..]       = [];
+var h3memo_head_len:  i64[H3_MEMOS] = [0; H3_MEMOS];
+var h3memo_block:     u8[>..]       = [];
 var h3memo_block_len: i64[H3_MEMOS] = [0; H3_MEMOS];
-var h3memo_next: i64 = 0;
+var h3memo_next:      i64           = 0;
 
 // The last request field section h3_field_section decoded and accepted, and
 // what it found there: a client sends the same section request after
@@ -670,18 +670,18 @@ var h3memo_next: i64 = 0;
 // bytes and max_head, which a reuse checks again.
 let H3_FIELDS_MEMO = 256;
 struct H3FieldsMemo {
-    section: u8[..H3_FIELDS_MEMO] = [],
-    fields: u8[..2 * H3_FIELDS_MEMO] = [],
-    pseudo: u8[..2 * H3_FIELDS_MEMO] = [],
-    size: i64 = 0,
-    m0: i64 = -1, m1: i64 = -1,
-    p0: i64 = -1, p1: i64 = -1,
-    a0: i64 = -1, a1: i64 = -1,
-    scheme: bool = false,
-    web: bool = false,
-    host: bool = false,
-    length: i64 = -1,
-    unmet: bool = false,
+    section: u8[..H3_FIELDS_MEMO]     = [],
+    fields:  u8[..2 * H3_FIELDS_MEMO] = [],
+    pseudo:  u8[..2 * H3_FIELDS_MEMO] = [],
+    size:    i64                      = 0,
+    m0:      i64                      = -1, m1: i64 = -1,
+    p0:      i64                      = -1, p1: i64 = -1,
+    a0:      i64                      = -1, a1: i64 = -1,
+    scheme:  bool                     = false,
+    web:     bool                     = false,
+    host:    bool                     = false,
+    length:  i64                      = -1,
+    unmet:   bool                     = false,
 }
 var h3fields_memo = H3FieldsMemo { .. };
 
@@ -1906,17 +1906,17 @@ fn h3_tx_end(k: i64, peer: const UdpPeer&, dg: const u8[:]) {
 // starts, where its Length and packet number are, the number, and where its
 // payload ends, before the tag's 16 bytes.
 struct H3Built {
-    space: i64,
-    at: i64,
-    len_at: i64,
-    pn_at: i64,
-    pn_len: i64,
-    pn: i64,
-    end: i64,
+    space:     i64,
+    at:        i64,
+    len_at:    i64,
+    pn_at:     i64,
+    pn_len:    i64,
+    pn:        i64,
+    end:       i64,
     eliciting: bool,
-    padded: bool,
-    refs_at: i64,
-    refs_len: i64,
+    padded:    bool,
+    refs_at:   i64,
+    refs_len:  i64,
 }
 
 // Appends n as a big-endian number of k bytes.
@@ -1945,7 +1945,7 @@ fn h3_data_frames(h3tx: u8[>..]&, h3refs_now: H3Ref[>..]&, t: H3Tx&, id: i64, k:
         let fin = id >= 0 && t.fin && g.lo + n == t.end;
         if id < 0 { quic_write_crypto_head(h3tx, g.lo, n); } else { quic_write_stream_head(h3tx, id, g.lo, n, fin); }
         h3tx.append(tx_bytes(t, g.lo, g.lo + n));
-        h3_ref(h3refs_now,if id < 0 { R_CRYPTO } else { R_STREAM }, k, gen, g.lo, n, fin);
+        h3_ref(h3refs_now, if id < 0 { R_CRYPTO } else { R_STREAM }, k, gen, g.lo, n, fin);
         if fin { t.fin_sent = true; }
         spans_remove(t.lost, g.lo, g.lo + n);
         wrote = true;
@@ -1960,7 +1960,7 @@ fn h3_data_frames(h3tx: u8[>..]&, h3refs_now: H3Ref[>..]&, t: H3Tx&, id: i64, k:
         let fin = id >= 0 && t.fin && t.next + n == t.end;
         if id < 0 { quic_write_crypto_head(h3tx, t.next, n); } else { quic_write_stream_head(h3tx, id, t.next, n, fin); }
         h3tx.append(tx_bytes(t, t.next, t.next + n));
-        h3_ref(h3refs_now,if id < 0 { R_CRYPTO } else { R_STREAM }, k, gen, t.next, n, fin);
+        h3_ref(h3refs_now, if id < 0 { R_CRYPTO } else { R_STREAM }, k, gen, t.next, n, fin);
         if fin { t.fin_sent = true; }
         t.next += n;
         fresh += n;
@@ -2019,23 +2019,23 @@ fn h3_packet_out(h3tx: u8[>..]&, h3refs_now: H3Ref[>..]&, ci: i64, s: i64, room:
     if s == 2 && h3tx.len < eliciting_end - 16 {
         if c.owe_done {
             h3tx.push(QF_HANDSHAKE_DONE);
-            h3_ref(h3refs_now,R_HANDSHAKE_DONE, -1, 0, 0, 0, false);
+            h3_ref(h3refs_now, R_HANDSHAKE_DONE, -1, 0, 0, 0, false);
             c.owe_done = false;
         }
         if c.owe_max_data {
             quic_write_frame1(h3tx, QF_MAX_DATA, c.rx_max);
-            h3_ref(h3refs_now,R_MAX_DATA, -1, 0, 0, 0, false);
+            h3_ref(h3refs_now, R_MAX_DATA, -1, 0, 0, 0, false);
             c.owe_max_data = false;
         }
         if c.owe_max_streams {
             c.bidi_max = c.bidi_closed + H3_STREAMS;
             quic_write_frame1(h3tx, QF_MAX_STREAMS_BIDI, c.bidi_max);
-            h3_ref(h3refs_now,R_MAX_STREAMS, -1, 0, 0, 0, false);
+            h3_ref(h3refs_now, R_MAX_STREAMS, -1, 0, 0, 0, false);
             c.owe_max_streams = false;
         }
         if c.owe_max_uni {
             quic_write_frame1(h3tx, QF_MAX_STREAMS_UNI, c.uni_max);
-            h3_ref(h3refs_now,R_MAX_STREAMS, -1, 0, 0, 0, true);
+            h3_ref(h3refs_now, R_MAX_STREAMS, -1, 0, 0, 0, true);
             c.owe_max_uni = false;
         }
         if c.owe_path {
@@ -2058,13 +2058,13 @@ fn h3_packet_out(h3tx: u8[>..]&, h3refs_now: H3Ref[>..]&, ci: i64, s: i64, room:
                 var paid = false;
                 if st.owe_max {
                     quic_write_frame2(h3tx, QF_MAX_STREAM_DATA, st.id, st.rx.max);
-                    h3_ref(h3refs_now,R_MAX_STREAM_DATA, k, st.gen, 0, 0, false);
+                    h3_ref(h3refs_now, R_MAX_STREAM_DATA, k, st.gen, 0, 0, false);
                     st.owe_max = false;
                     paid = true;
                 }
                 if st.owe_stop {
                     quic_write_frame2(h3tx, QF_STOP_SENDING, st.id, st.stop_code);
-                    h3_ref(h3refs_now,R_STOP, k, st.gen, 0, 0, false);
+                    h3_ref(h3refs_now, R_STOP, k, st.gen, 0, 0, false);
                     st.owe_stop = false;
                     paid = true;
                 }
@@ -2073,7 +2073,7 @@ fn h3_packet_out(h3tx: u8[>..]&, h3refs_now: H3Ref[>..]&, ci: i64, s: i64, room:
                     qv_put(h3tx, st.id);
                     qv_put(h3tx, st.reset_code);
                     qv_put(h3tx, st.tx.next);
-                    h3_ref(h3refs_now,R_RESET, k, st.gen, 0, 0, false);
+                    h3_ref(h3refs_now, R_RESET, k, st.gen, 0, 0, false);
                     st.owe_reset = false;
                     paid = true;
                 }
@@ -2360,7 +2360,7 @@ fn h3_probe_out(h3tx: u8[>..]&, ci: i64, now: i64) {
     c.probing = true;
     guard sealed else { return; }
     c.tx_bytes += h3tx.len;
-    let sizes: i32[1] = [h3tx.len as i32];
+    let sizes: i32[1]     = [h3tx.len as i32];
     let peers: UdpPeer[1] = [c.peer];
     net_udp_send(h3fds[c.listener], h3tx, sizes, peers, false);
 }
@@ -2368,9 +2368,9 @@ fn h3_probe_out(h3tx: u8[>..]&, ci: i64, now: i64) {
 // Sends what connection ci has, as many datagrams as it takes, each laid out
 // in dg, with its packets' frames in refs, and its path MTU probe.
 fn h3_flush(ci: i64, now: i64) {
-    var dg: u8[>..] = [];
+    var dg:       u8[>..]    = [];
     var refs_now: H3Ref[>..] = [];
-    var refs: H3Ref[>..] = [];
+    var refs:     H3Ref[>..] = [];
     let c .= h3conns[ci];
     if c.state == H3_DRAINING { return; }
     if c.state == H3_CLOSING {
@@ -2400,29 +2400,29 @@ fn h3_flush(ci: i64, now: i64) {
 // h3strms: the frame being read, the request kept while its body gathers,
 // as h2 gathers one, and the response's head while begin keeps it open.
 struct H3Ex<S> {
-    data_left: i64 = 0,
-    skip_left: i64 = 0,
-    headers: bool = false,
-    called: bool = false,
-    gathering: bool = false,
-    length: i64 = -1,
-    received: i64 = 0,
-    method_len: i64 = 0,
-    target_len: i64 = 0,
-    rq: u8[:],
-    held: u8[:],
-    trailers: u8[:],
-    head: u8[:],
+    data_left:    i64  = 0,
+    skip_left:    i64  = 0,
+    headers:      bool = false,
+    called:       bool = false,
+    gathering:    bool = false,
+    length:       i64  = -1,
+    received:     i64  = 0,
+    method_len:   i64  = 0,
+    target_len:   i64  = 0,
+    rq:           u8[:],
+    held:         u8[:],
+    trailers:     u8[:],
+    head:         u8[:],
     headers_sent: bool = false,
-    ended: bool = false,
-    x: Exchange<S>,
+    ended:        bool = false,
+    x:            Exchange<S>,
 }
 
 // A worker's HTTP/3: the context its connections are accepted from, and each
 // request stream's exchange, by its stream's index.
 struct H3ServerOf<S> {
     ctx: tls::Context,
-    ex: H3Ex<S>[>..],
+    ex:  H3Ex<S>[>..],
 }
 
 // A worker's HTTP/3 server on its own reference to ctx, which release frees,
@@ -2447,7 +2447,6 @@ fn h3_ex<S>(q: H3ServerOf<S>&, k: i64) -> H3Ex<S>& {
     while q.ex.len <= k { q.ex.push(H3Ex<S> { .. }); }
     return q.ex[k];
 }
-
 
 // Appends the QPACK field section of the HTTP/1.1 response head at text's
 // front, once it's whole, as h2_head_block does for HPACK: the fields' names
@@ -2727,7 +2726,7 @@ fn h3_field_section<S, H>(q: H3ServerOf<S>&, ci: i64, k: i64, fb: const u8[:], e
     var fields: u8[>..] = [];
     var pseudo: u8[>..] = [];
     var cookie: u8[>..] = [];
-    var huff: u8[>..] = [];
+    var huff:   u8[>..] = [];
     var bad = false;
     var regular = false;
     var size = 0;

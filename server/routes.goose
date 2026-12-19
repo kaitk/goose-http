@@ -37,13 +37,13 @@ fn digits() -> u8[PIECE + 10] {
 
 // A request's state, between the handler's calls for it.
 struct Transfer {
-    route: u8 = NONE,
-    count: i64 = 0,     // /upload: body bytes so far; /bytes, /stream: bytes sent
-    left: i64 = 0,      // /bytes, /stream: bytes still to send; /delay: 1 for an open response
-    sum: u64 = 0,       // /upload: the sum of the body's bytes
-    file: http::FileBody = http::FileBody { .. },   // /files/
+    route: u8               = NONE,
+    count: i64              = 0, // /upload: body bytes so far; /bytes, /stream: bytes sent
+    left:  i64              = 0, // /bytes, /stream: bytes still to send; /delay: 1 for an open response
+    sum:   u64              = 0, // /upload: the sum of the body's bytes
+    file:  http::FileBody   = http::FileBody { .. }, // /files/
     coded: http::Compressed = http::Compressed { .. },  // /zstream, /events: the encoder, if compressed
-    ws: i64 = -1,       // /ws: its WebSocket's index in sockets
+    ws:    i64              = -1, // /ws: its WebSocket's index in sockets
 }
 
 // Each worker's WebSockets, one for each open /ws connection, which keeps its
@@ -51,19 +51,19 @@ struct Transfer {
 // with (task 055). A closed connection's index goes to free_sockets, whose
 // first free_count are free; it never shrinks, as the loops may hold
 // references Goose can't tell from one into it (spec §5.1).
-var sockets: http::WebSocket[>..] = [];
-var free_sockets: i64[>..] = [];
-var free_count: i64 = 0;
+var sockets:      http::WebSocket[>..] = [];
+var free_sockets: i64[>..]             = [];
+var free_count:   i64                  = 0;
 
-let NONE: u8 = 0;
+let NONE:   u8 = 0;
 let UPLOAD: u8 = 1;
-let ECHO: u8 = 2;
-let SEND: u8 = 3;
-let FILE: u8 = 4;
-let LATER: u8 = 5;
+let ECHO:   u8 = 2;
+let SEND:   u8 = 3;
+let FILE:   u8 = 4;
+let LATER:  u8 = 5;
 let EVENTS: u8 = 6;
-let DELAY: u8 = 7;
-let WS: u8 = 8;
+let DELAY:  u8 = 7;
+let WS:     u8 = 8;
 
 // The handler: routes each request, and carries on with those that take or
 // send their bodies in pieces. Inline, so that http::start and http::finish
@@ -103,7 +103,7 @@ inline fn handle(ev: http::Event, st: Transfer&, out: http::Reply) {
                 http::end(out);
             } else {
                 http::start(out, 200);
-                http::finish(out, http::TEXT,text);
+                http::finish(out, http::TEXT, text);
             }
         }
     } else if st.route == EVENTS {
@@ -140,7 +140,7 @@ inline fn route(req: http::Request, body: const u8[:], whole: bool, trailers: co
     let get = out.head || req.method == "GET";
     if get && path == "/plaintext" {
         http::start(out, 200);
-        http::finish(out, http::TEXT,"Hello, World!");
+        http::finish(out, http::TEXT, "Hello, World!");
     } else if get && path == "/json" {
         var text: u8[..64] = [];
         json_object(text, Message { message: "Hello, World!" });
@@ -198,10 +198,10 @@ inline fn route_rest(req: http::Request, path: const u8[:], get: bool, body: con
         var text: u8[..24] = [];
         format(text, sum);
         http::start(out, 200);
-        http::finish(out, http::TEXT,text);
+        http::finish(out, http::TEXT, text);
     } else if pipeline {
         http::start(out, 200);
-        http::finish(out, http::TEXT,"ok");
+        http::finish(out, http::TEXT, "ok");
     } else if bytes || stream || zstream {
         let asked, _ = http::query_int(req.target, "n");
         let n = min(max(asked, 0), MAX_BYTES);
@@ -261,9 +261,9 @@ inline fn route_rest(req: http::Request, path: const u8[:], get: bool, body: con
 // /files/NAME and /static/NAME: the file NAME, percent-decoded, in the directory FILES names,
 // or a precompressed copy of it.
 fn serve_static(req: http::Request, name: const u8[:], st: Transfer&, out: http::Reply) {
-    var dir: u8[>..] = [];
-    var full: u8[>..] = [];
-    var status: i32 = 404;
+    var dir:    u8[>..] = [];
+    var full:   u8[>..] = [];
+    var status: i32     = 404;
     if env("FILES", dir) && dir.len > 0 && http::file_path(dir, name, full) {
         let f, s = http::open_precompressed(req, full);
         if s == 200 {
@@ -423,7 +423,7 @@ fn uploaded(st: Transfer&, out: http::Reply) {
     var text: u8[..48] = [];
     format(text, st.count, " ", st.sum);
     http::start(out, 200);
-    http::finish(out, http::TEXT,text);
+    http::finish(out, http::TEXT, text);
 }
 
 // The object /json serializes for each request, as TechEmpower's JSON test

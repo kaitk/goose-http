@@ -54,7 +54,7 @@ thread_fn tls_worker(cfg: http::Config, ctx: tls::Context) {
 
 fn unix_address(name: const u8[:]) -> u8[>..] {
     var dir: u8[>..] = [];
-    var a: u8[>..] = [];
+    var a:   u8[>..] = [];
     if env("TMPDIR", dir) && dir.len > 0 { format(a, "unix:", dir, "/", name); }
     else { format(a, "unix:", name); }
     return a;
@@ -96,7 +96,7 @@ fn login(session: http::Session&, url: const u8[:]) {
 
 fn main() {
     var chain: u8[>..] = [];
-    var key: u8[>..] = [];
+    var key:   u8[>..] = [];
     let failed = tls::run() {
         let k = tls::key_generate(tls::P256);
         chain = tls::self_signed(k, ["localhost"], 1);

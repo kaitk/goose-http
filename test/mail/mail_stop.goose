@@ -7,8 +7,8 @@ import std;
 import os;
 import mail from "../../";
 
-let JOB: i32 = 1;
-let STOP: i32 = 2;
+let JOB:   i32 = 1;
+let STOP:  i32 = 2;
 let SLOTS: i32 = 8;
 
 // A lane as programs write it today: until a STOP message. It gives up after

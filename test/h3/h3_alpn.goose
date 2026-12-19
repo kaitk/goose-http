@@ -22,7 +22,7 @@ let CLIENT_CRYPTO = """
     """;
 
 fn unhex(s: const u8[:]) -> u8[>..] {
-    var out: u8[>..] = [];
+    var out:    u8[>..] = [];
     var digits: u8[>..] = [];
     for c in s {
         if c != ' ' && c != '\n' { digits.push(c); }
@@ -43,7 +43,7 @@ fn hex(v: i64) -> u8[>..] {
 
 fn main() {
     var chain: u8[>..] = [];
-    var key: u8[>..] = [];
+    var key:   u8[>..] = [];
     let failed = tls::run() {
         let k = tls::key_generate(tls::P256);
         chain = tls::self_signed(k, ["localhost"], 1);

@@ -44,17 +44,17 @@ fn cookie_of(req: const Request&, name: const u8[:]) -> const u8[:], bool {
 
 // A Set-Cookie field's cookie and attributes (RFC 6265 §4.1).
 struct Cookie {
-    name: const u8[:],
+    name:  const u8[:],
     value: const u8[:],
     // In seconds, or -1 for none; any other value of 0 or less removes the
     // cookie.
     max_age: i64 = -1,
     // In seconds since the epoch. -1 for none.
-    expires: i64 = -1,
-    path: const u8[:] = "",
-    domain: const u8[:] = "",
-    secure: bool = false,
-    http_only: bool = false,
+    expires:   i64         = -1,
+    path:      const u8[:] = "",
+    domain:    const u8[:] = "",
+    secure:    bool        = false,
+    http_only: bool        = false,
     // "Strict", "Lax", or "None", or "" for none. "None" needs secure.
     same_site: const u8[:] = "",
 }

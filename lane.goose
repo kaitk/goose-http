@@ -20,8 +20,8 @@ import mail;
 // power of two of at least 2, of size bytes each.
 struct LaneConfig {
     threads: i64 = 1,
-    slots: i32 = 64,
-    size: i32 = 256,
+    slots:   i32 = 64,
+    size:    i32 = 256,
 }
 
 // The most threads one lane has: Lane's arrays are fixed, so that it's flat

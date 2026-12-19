@@ -40,7 +40,7 @@ fn request(label: const u8[:], frames: const u8[:], fields: bool = false,
     b.append(frames);
     http::h3_frames(ci, 2, b, 0);
     var got: u8[>..] = [];
-    var fs: u8[>..] = [];
+    var fs:  u8[>..] = [];
     http::h3_serve_conn(q, ci, cfg, fresh, "", 0) { ev, st, out =>
         if ev.kind == http::REQUEST {
             format(got, "REQUEST ", ev.req.method, " ", ev.req.target, ", trailers ", ev.trailers.len, " bytes");

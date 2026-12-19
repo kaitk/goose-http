@@ -257,10 +257,10 @@ fn start_timer(body: const u8[:], u: i64, m: Member, buf: u8[>..]&, out: http::R
     guard is_json(body) else { not_json(out); return; }
     var scratch: u8[>..] = [];
     var r = json::reader(body);
-    var id: u8[..36] = "";
-    var description: u8[>..] = [];
-    var ticket: u8[..18] = "";
-    var project: u8[..36] = "";
+    var id:          u8[..36] = "";
+    var description: u8[>..]  = [];
+    var ticket:      u8[..18] = "";
+    var project:     u8[..36] = "";
     var ok = json::peek(r) == '{';
     if ok {
         json::each_member(r) { key =>
@@ -590,14 +590,14 @@ fn heavy(req: http::Request, buf: u8[>..]&, out: http::Reply) {
 // (app.goose), and the data doesn't change.
 
 let IMPORT_LIMIT: i64 = 16777216;
-let BATCH_LIMIT: i64 = 1048576;
-let FORM_LIMIT: i64 = 65536;
+let BATCH_LIMIT:  i64 = 1048576;
+let FORM_LIMIT:   i64 = 65536;
 
 let NO_WRITE: u8 = 0;
-let IMPORT: u8 = 1;
-let ATTACH: u8 = 2;
-let BATCH: u8 = 3;
-let FORM: u8 = 4;
+let IMPORT:   u8 = 1;
+let ATTACH:   u8 = 2;
+let BATCH:    u8 = 3;
+let FORM:     u8 = 4;
 
 // A request's state between the handler's calls: its route, its body's bytes
 // so far, and the spool it reads into, or -1.
@@ -845,7 +845,7 @@ fn main() {
     tier.append(name);
     let writes = tier == "d";
     var workers: u8[>..] = [];
-    var n: i64 = 0;
+    var n:       i64     = 0;
     if env("WORKERS", workers) {
         let w, ok = parse_int(workers);
         if ok && w > 0 { n = w; }
@@ -870,4 +870,3 @@ fn main() {
     thread_wait(giving);
     for id in ids { thread_wait(id); }
 }
-

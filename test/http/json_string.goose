@@ -6,7 +6,7 @@ import http from "../../";
 import check from "../";
 
 fn agrees(s: u8[:]) -> u8[>..] {
-    var got: u8[>..] = [];
+    var got:  u8[>..] = [];
     var want: u8[>..] = [];
     http::json_string(got, s);
     json::format_string(want, s);

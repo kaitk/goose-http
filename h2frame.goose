@@ -20,39 +20,39 @@ let H2_PREFACE = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
 let H2_HEAD = 9;
 
 // Frame types (§6, §11.2).
-let H2_DATA: u8 = 0;
-let H2_HEADERS: u8 = 1;
-let H2_PRIORITY: u8 = 2;
-let H2_RST_STREAM: u8 = 3;
-let H2_SETTINGS: u8 = 4;
-let H2_PUSH_PROMISE: u8 = 5;
-let H2_PING: u8 = 6;
-let H2_GOAWAY: u8 = 7;
+let H2_DATA:          u8 = 0;
+let H2_HEADERS:       u8 = 1;
+let H2_PRIORITY:      u8 = 2;
+let H2_RST_STREAM:    u8 = 3;
+let H2_SETTINGS:      u8 = 4;
+let H2_PUSH_PROMISE:  u8 = 5;
+let H2_PING:          u8 = 6;
+let H2_GOAWAY:        u8 = 7;
 let H2_WINDOW_UPDATE: u8 = 8;
-let H2_CONTINUATION: u8 = 9;
+let H2_CONTINUATION:  u8 = 9;
 
 // Flags. ACK is SETTINGS' and PING's, END_STREAM DATA's and HEADERS'.
-let H2_END_STREAM: u8 = 0x1;
-let H2_ACK: u8 = 0x1;
-let H2_END_HEADERS: u8 = 0x4;
-let H2_PADDED: u8 = 0x8;
+let H2_END_STREAM:    u8 = 0x1;
+let H2_ACK:           u8 = 0x1;
+let H2_END_HEADERS:   u8 = 0x4;
+let H2_PADDED:        u8 = 0x8;
 let H2_PRIORITY_FLAG: u8 = 0x20;
 
 // Error codes (§7).
-let H2_NO_ERROR: u32 = 0x0;
-let H2_PROTOCOL_ERROR: u32 = 0x1;
-let H2_INTERNAL_ERROR: u32 = 0x2;
-let H2_FLOW_CONTROL_ERROR: u32 = 0x3;
-let H2_SETTINGS_TIMEOUT: u32 = 0x4;
-let H2_STREAM_CLOSED: u32 = 0x5;
-let H2_FRAME_SIZE_ERROR: u32 = 0x6;
-let H2_REFUSED_STREAM: u32 = 0x7;
-let H2_CANCEL: u32 = 0x8;
-let H2_COMPRESSION_ERROR: u32 = 0x9;
-let H2_CONNECT_ERROR: u32 = 0xa;
-let H2_ENHANCE_YOUR_CALM: u32 = 0xb;
+let H2_NO_ERROR:            u32 = 0x0;
+let H2_PROTOCOL_ERROR:      u32 = 0x1;
+let H2_INTERNAL_ERROR:      u32 = 0x2;
+let H2_FLOW_CONTROL_ERROR:  u32 = 0x3;
+let H2_SETTINGS_TIMEOUT:    u32 = 0x4;
+let H2_STREAM_CLOSED:       u32 = 0x5;
+let H2_FRAME_SIZE_ERROR:    u32 = 0x6;
+let H2_REFUSED_STREAM:      u32 = 0x7;
+let H2_CANCEL:              u32 = 0x8;
+let H2_COMPRESSION_ERROR:   u32 = 0x9;
+let H2_CONNECT_ERROR:       u32 = 0xa;
+let H2_ENHANCE_YOUR_CALM:   u32 = 0xb;
 let H2_INADEQUATE_SECURITY: u32 = 0xc;
-let H2_HTTP_1_1_REQUIRED: u32 = 0xd;
+let H2_HTTP_1_1_REQUIRED:   u32 = 0xd;
 
 // Settings (§6.5.2), with RFC 8441's extended CONNECT and RFC 9218's
 // priorities off.
@@ -78,20 +78,20 @@ let H2_UNLIMITED = 0xffffffff;
 
 // One side's settings, at their initial values (§6.5.2).
 struct H2Settings {
-    header_table_size: i64 = 4096,
-    enable_push: bool = true,
-    max_concurrent_streams: i64 = H2_UNLIMITED,
-    initial_window_size: i64 = H2_INITIAL_WINDOW,
-    max_frame_size: i64 = H2_MIN_FRAME_SIZE,
-    max_header_list_size: i64 = H2_UNLIMITED,
-    connect_protocol: bool = false,
-    no_rfc7540_priorities: bool = false,
+    header_table_size:      i64  = 4096,
+    enable_push:            bool = true,
+    max_concurrent_streams: i64  = H2_UNLIMITED,
+    initial_window_size:    i64  = H2_INITIAL_WINDOW,
+    max_frame_size:         i64  = H2_MIN_FRAME_SIZE,
+    max_header_list_size:   i64  = H2_UNLIMITED,
+    connect_protocol:       bool = false,
+    no_rfc7540_priorities:  bool = false,
 }
 
 // A parsed frame. data points into the buffer it was parsed from.
 struct H2Frame {
-    kind: u8,
-    flags: u8,
+    kind:   u8,
+    flags:  u8,
     stream: i64,
     // The payload's length, padding included, which is what DATA's flow
     // control counts (§6.1).
@@ -104,20 +104,20 @@ struct H2Frame {
     // still parsed): the stream depended on, whether exclusively, and a
     // weight of 1 to 256.
     dependency: i64,
-    exclusive: bool,
-    weight: i64,
+    exclusive:  bool,
+    weight:     i64,
     // RST_STREAM's and GOAWAY's error code, and GOAWAY's last stream.
-    error: u32,
+    error:       u32,
     last_stream: i64,
     // WINDOW_UPDATE's increment, and PUSH_PROMISE's promised stream.
     increment: i64,
-    promised: i64,
+    promised:  i64,
 }
 
 // What a frame breaks: an error code, 0 for none, and the stream it ends,
 // or 0 where it ends the connection (§5.4).
 struct H2Error {
-    code: u32,
+    code:   u32,
     stream: i64,
 }
 

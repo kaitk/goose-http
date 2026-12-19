@@ -12,8 +12,8 @@ import message;
 // A media type, as "text/html; charset=utf-8": slices of the text it was
 // parsed from.
 struct MediaType {
-    top: const u8[:],       // the top-level type (RFC 6838 §4.2)
-    sub: const u8[:],
+    top:    const u8[:],    // the top-level type (RFC 6838 §4.2)
+    sub:    const u8[:],
     params: const u8[:],    // what follows the subtype, for each_param
 }
 
@@ -148,7 +148,7 @@ fn negotiate(req: const Request&, offers: const u8[:][:]) -> i64 {
     var best = -1;
     var best_q = 0;
     var weights: i64[>..] = [];
-    var ranks: i64[>..] = [];
+    var ranks:   i64[>..] = [];
     for i in offers.len {
         weights.push(-1);
         ranks.push(-1);
@@ -342,4 +342,3 @@ fn respond_json<W>(out: Reply, status: i32) {
     W(&body);
     respond(out, status, "application/json", body);
 }
-

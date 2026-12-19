@@ -87,7 +87,7 @@ fn round_trips() {
     {
         var out: u8[>..] = [];
         let mine = http::H2Settings {
-            enable_push: false, max_concurrent_streams: 100, initial_window_size: 1048576,
+            enable_push:    false, max_concurrent_streams: 100, initial_window_size: 1048576,
             max_frame_size: 65536, header_table_size: 0, ..
         };
         http::h2_write_settings(out, mine);
@@ -164,9 +164,9 @@ fn continuations() {
     for i in 40000 { fb.push((i % 251) as u8); }
     var out: u8[>..] = [];
     http::h2_write_headers(out, 1, fb, true);
-    var joined: u8[>..] = [];
-    var rest: const u8[:] = out;
-    var kinds: u8[>..] = [];
+    var joined: u8[>..]     = [];
+    var rest:   const u8[:] = out;
+    var kinds:  u8[>..]     = [];
     while rest.len > 0 {
         let f, size, err = http::h2_parse(rest);
         assert(err.code == 0 && size > 0 && f.stream == 1);

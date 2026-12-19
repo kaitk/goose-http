@@ -141,7 +141,7 @@ fn churn() {
         }
         same_table(enc);
         most = max(most, enc.count);
-        var got: u8[>..] = [];
+        var got:     u8[>..] = [];
         var scratch: u8[>..] = [];
         assert(http::hpack_decode(dec, out, scratch) { n, v => format(got, n, "=", v); });
         check::same(got, str(name, "=", value));
@@ -191,7 +191,7 @@ fn size_updates() {
     check::same(to_hex(out[..2]), "1f08");
     check::same(to_hex(out[^2..]), "be88");
     var dec2 = http::hpack_table();
-    var got: u8[>..] = [];
+    var got:     u8[>..] = [];
     var scratch: u8[>..] = [];
     assert(http::hpack_decode(dec2, out, scratch) { n, v => format(got, n, ": ", v, "; "); });
     check::same(got, "authorization: secret; x-b: 2; x-c: 3; x-c: 3; :status: 200; ");

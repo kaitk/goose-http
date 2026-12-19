@@ -50,15 +50,15 @@ fn target_end_set() -> ByteSet {
 
 // A parsed request head. The slices point into the buffer it was parsed from.
 struct Request {
-    method: const u8[:],
-    target: const u8[:],     // as sent: the path and any query
-    minor: i32,              // the x of HTTP/1.x
+    method:     const u8[:],
+    target:     const u8[:], // as sent: the path and any query
+    minor:      i32,         // the x of HTTP/1.x
     keep_alive: bool,
-    body: i64,               // Content-Length, 0 without one
-    chunked: bool,           // Transfer-Encoding: chunked
-    expect: bool,            // Expect: 100-continue, in HTTP/1.1
-    len: i64,                // bytes of the head, the blank line included
-    fields: const u8[:],     // the header field lines, each with its CRLF
+    body:       i64,         // Content-Length, 0 without one
+    chunked:    bool,        // Transfer-Encoding: chunked
+    expect:     bool,        // Expect: 100-continue, in HTTP/1.1
+    len:        i64,         // bytes of the head, the blank line included
+    fields:     const u8[:], // the header field lines, each with its CRLF
 }
 
 // The last field block that parse accepted, of up to FIELDS_MEMO bytes with
@@ -70,13 +70,13 @@ struct Request {
 let FIELDS_MEMO = 256;
 
 struct FieldsMemo {
-    bytes: u8[..FIELDS_MEMO] = [],
-    minor: i32 = 0,
-    count: i64 = 0,
-    body: i64 = 0,
-    chunked: bool = false,
-    expect: bool = false,
-    keep_alive: bool = false,
+    bytes:      u8[..FIELDS_MEMO] = [],
+    minor:      i32               = 0,
+    count:      i64               = 0,
+    body:       i64               = 0,
+    chunked:    bool              = false,
+    expect:     bool              = false,
+    keep_alive: bool              = false,
 }
 
 var fields_memo = FieldsMemo { .. };
@@ -796,13 +796,13 @@ fn hex(c: u8) -> i32 {
 // the bytes, so they need last only until then. Check a value from the
 // request with is_field first, as field would.
 struct Reply {
-    buf: u8[>..]&,
-    common: const u8[:],
+    buf:        u8[>..]&,
+    common:     const u8[:],
     keep_alive: bool&,      // whether the connection stays open; clear it before start to close
-    minor: i32,             // the request's x of HTTP/1.x, or H2_MINOR on an HTTP/2 stream
-    head: bool,             // a HEAD request: finish writes the body's fields, not the body
-    stream: Stream&,        // what start and begin leave for the writers after them
-    fd: i32 = -1,           // the connection's socket, for peer; -1 for none
+    minor:      i32,        // the request's x of HTTP/1.x, or H2_MINOR on an HTTP/2 stream
+    head:       bool,       // a HEAD request: finish writes the body's fields, not the body
+    stream:     Stream&,    // what start and begin leave for the writers after them
+    fd:         i32 = -1,   // the connection's socket, for peer; -1 for none
 }
 
 // Reply.minor on an HTTP/2 stream, whose HTTP/1.1 response h2.goose turns into
@@ -826,29 +826,29 @@ enum Framing {
 }
 
 struct Stream {
-    bodyless: bool = false, // a status that has no body
-    open: bool = false,     // begun and not yet ended
-    in_head: bool = false,  // begun, without the blank line after the head yet
-    moved: bool = false,    // send was given bytes (even for HEAD/bodyless); on Raw, since after_drain
-    framing: Framing = Framing.Close,
-    status: i32 = 0,        // what start was last given
+    bodyless: bool    = false, // a status that has no body
+    open:     bool    = false, // begun and not yet ended
+    in_head:  bool    = false, // begun, without the blank line after the head yet
+    moved:    bool    = false, // send was given bytes (even for HEAD/bodyless); on Raw, since after_drain
+    framing:  Framing = Framing.Close,
+    status:   i32     = 0,  // what start was last given
     // later's: the exchange waits for a WAKE or its TIMEOUT, and rearm says
     // the loop has yet to start wait_ms's timer. later is the exchange's
     // address, which the loop sets when it has a box (Config.mail_slots),
     // and live says the box accepts sends to it.
-    waiting: bool = false,
-    rearm: bool = false,
-    wait_ms: i64 = 0,
-    later: MailAddress = MailAddress { .. },
-    live: bool = false,
+    waiting: bool        = false,
+    rearm:   bool        = false,
+    wait_ms: i64         = 0,
+    later:   MailAddress = MailAddress { .. },
+    live:    bool        = false,
     // direct: the loop sends files itself (serve_epoll on Linux, with
     // sendfile). send_file then gives it file, open, and file_left bytes of
     // it from file_off, which follow buf; the loop answers nothing more
     // until they're sent, and closes file.
-    direct: bool = false,
-    file: i64 = -1,
-    file_off: i64 = 0,
-    file_left: i64 = 0,
+    direct:    bool = false,
+    file:      i64  = -1,
+    file_off:  i64  = 0,
+    file_left: i64  = 0,
 }
 
 // The writers below are inline, so that a handler's constant status picks
@@ -907,8 +907,8 @@ fn insert_field(out: Reply, mark: i64, name: const u8[:], value: const u8[:]) ->
 // compiler knows, as a literal's; a global slice is read at run time
 // (spec §11.1).
 const NO_TYPE: u8[16] = "Content-Length: ";
-const TEXT: u8[42] = "Content-Type: text/plain\r\nContent-Length: ";
-const JSON: u8[48] = "Content-Type: application/json\r\nContent-Length: ";
+const TEXT:    u8[42] = "Content-Type: text/plain\r\nContent-Length: ";
+const JSON:    u8[48] = "Content-Type: application/json\r\nContent-Length: ";
 
 // The body's fields, the blank line, and the body, unless the request was
 // HEAD. fields holds every field before the length's value, ending in

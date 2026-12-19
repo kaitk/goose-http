@@ -44,10 +44,10 @@ import budget;
 // TLS (http.tls), rather than HTTP/1.1; and with h3, HTTP/3 over QUIC on a
 // UDP socket on the same port too (http.h3), which needs tls.
 struct Listener {
-    port: i32 = 0,
-    h2c: bool = false,
-    tls: bool = false,
-    h3: bool = false,
+    port: i32  = 0,
+    h2c:  bool = false,
+    tls:  bool = false,
+    h3:   bool = false,
 }
 
 // The most listeners a loop takes beside Config.port's.
@@ -60,9 +60,9 @@ struct Config {
     // "::" for every address, IPv6 and, unless ipv6_only, IPv4, or
     // "unix:PATH" for a Unix socket at PATH, on Linux and macOS. Empty is
     // every IPv4 address (127.0.0.1 on Windows).
-    address: u8[..112] = "",
-    ipv6_only: bool = false,
-    port: i32 = 8080,
+    address:   u8[..112] = "",
+    ipv6_only: bool      = false,
+    port:      i32       = 8080,
     // Whether port's listener serves h2c or TLS rather than HTTP/1.1, and
     // the listeners beside it, each with its own port and mode. TLS needs
     // the module http.tls and the loops' forms that take a TlsServer. On
@@ -72,14 +72,14 @@ struct Config {
     tls: bool = false,
     // Whether port's listener serves HTTP/3 too, as Listener.h3 says. It
     // needs the module http.h3 and the loops' forms that take an H3Server.
-    h3: bool = false,
+    h3:        bool                      = false,
     listeners: Listener[..MAX_LISTENERS] = [],
     // HTTP/2: the most streams a client may have open on a connection, up to
     // 256 (SETTINGS_MAX_CONCURRENT_STREAMS), and what it may send before a
     // WINDOW_UPDATE on each stream and on the connection.
-    h2_max_streams: i64 = 128,
+    h2_max_streams:   i64 = 128,
     h2_stream_window: i64 = 65535,
-    h2_conn_window: i64 = 1048576,
+    h2_conn_window:   i64 = 1048576,
     // 0 for one per hardware thread, or on macOS one per performance core
     // (worker_count).
     workers: i64 = 0,
@@ -96,7 +96,7 @@ struct Config {
     max_body: i64 = MAX_BODY,
     // The longest request line, past which a request is refused with 414,
     // and the most header fields, past which with 431.
-    max_line: i64 = MAX_LINE,
+    max_line:   i64 = MAX_LINE,
     max_fields: i64 = MAX_FIELDS,
     // The most bytes of a body the handler answered without reading that
     // the connection drops to stay open; past them, it closes.
@@ -118,10 +118,10 @@ struct Config {
     // connection has linger_ms for the client to read the refusal and close,
     // and is reset once the client sends 64 KiB more (LINGER_BYTES).
     request_ms: i64 = 10000,
-    body_ms: i64 = 10000,
-    write_ms: i64 = 10000,
-    idle_ms: i64 = 60000,
-    linger_ms: i64 = 2000,
+    body_ms:    i64 = 10000,
+    write_ms:   i64 = 10000,
+    idle_ms:    i64 = 60000,
+    linger_ms:  i64 = 2000,
     // The Server field's value, or empty for no Server field, the default
     // (docs/decisions.md, "No Server field by default").
     server: u8[..64] = "",
@@ -139,8 +139,8 @@ struct Config {
     // 065). A pass that queues more requests than the entries submits them
     // early, a system call more. The rings are kernel memory: 68 KiB a
     // worker at 512 entries, 132 KiB at 1,024, 516 KiB at 4,096.
-    ring_entries: i32 = 512,
-    ring_buffers: i32 = 64,
+    ring_entries:     i32 = 512,
+    ring_buffers:     i32 = 64,
     ring_buffer_size: i32 = 4096,
     // On io_uring, whether connections are direct descriptors: slots in the
     // ring's file table, not the process's descriptor table, so a worker
@@ -210,8 +210,8 @@ struct Config {
     // waits pays nothing. mail_slots is a power of two of at least 2; other
     // values stop the loop with mail_open's EINVAL. A box needs max_conns of
     // at most 2^20.
-    mail_slots: i32 = 0,
-    mail_size: i32 = 256,
+    mail_slots:  i32 = 0,
+    mail_size:   i32 = 256,
     max_waiting: i64 = 0,
 }
 
@@ -285,8 +285,8 @@ fn listen_on(cfg: const Config&, on: i32 = 0) -> i32, Error {
 }
 
 // A connection's states, in both loops.
-let OPEN: u8 = 0;       // answering requests
-let CLOSING: u8 = 1;    // sending what's left, then shutting down its side
+let OPEN:     u8 = 0;   // answering requests
+let CLOSING:  u8 = 1;   // sending what's left, then shutting down its side
 let DRAINING: u8 = 2;   // shut down, and dropping what arrives until the client closes
 // The most a DRAINING connection drops before it closes. It covers the rest
 // of a request the client sent before it could see the refusal, such as a
@@ -294,14 +294,14 @@ let DRAINING: u8 = 2;   // shut down, and dropping what arrives until the client
 // frees its queued bytes: a full receive buffer on each of many lingering
 // connections fills a memory cgroup with socket memory.
 let LINGER_BYTES: i64 = 65536;
-let PREFACE: u8 = 3;    // opened with HTTP/2's preface: the loop hands it to h2_answer
+let PREFACE:      u8  = 3; // opened with HTTP/2's preface: the loop hands it to h2_answer
 
 // What a handler given to serve(cfg, fresh) or serve_epoll(cfg, fresh) is
 // called for: Event.kind.
 let REQUEST: u8 = 0;    // a request's head, and its body if it came whole
-let BODY: u8 = 1;       // the next piece of a body that didn't come whole
-let END: u8 = 2;        // the end of that body
-let MORE: u8 = 3;       // room for more of a response begun with begin, once the body has ended
+let BODY:    u8 = 1;    // the next piece of a body that didn't come whole
+let END:     u8 = 2;    // the end of that body
+let MORE:    u8 = 3;    // room for more of a response begun with begin, once the body has ended
 // The connection closed, or the loop stopped, while the handler was owed
 // another call: its response begun and not ended, or its body not read to the
 // end. The handler releases what its state holds, as a file (close_body);
@@ -356,8 +356,8 @@ struct Event {
     // the milliseconds of the loop's clock from the read that brought the
     // head's first byte.
     status: i32 = 0,
-    sent: i64 = 0,
-    ms: i64 = 0,
+    sent:   i64 = 0,
+    ms:     i64 = 0,
     // WAKE's tag, as the sender gave it, and TIMEOUT's, NO_ROOM or 0.
     tag: i32 = 0,
 }
@@ -480,7 +480,7 @@ fn woken_put(v: u64) {
 fn wake_all<F>() {
     guard woken_n > 0 else { return; }
     let asked = woken_n;
-    for k in asked / 2 { F(woken[2*k], woken[2*k+1] as! u32 as i32); }
+    for k in asked / 2 { F(woken[2 * k], woken[2 * k + 1] as! u32 as i32); }
     let more = woken_n - asked;
     for k in more { woken[k] = woken[asked + k]; }
     woken_n = more;
@@ -563,22 +563,22 @@ fn wait_for(timers: const Timers&) -> i64 {
 // body is still to come, what its response needs, and the handler's state.
 // Each connection's slot holds one.
 struct Exchange<S> {
-    body: BodyReader = BodyReader.None,
-    skip: bool,        // drop the rest of the body: the response is done without it
-    taken: i64,         // body bytes so far, or dropped since skip, if chunked, or since DRAINING
-    answered: bool,     // the handler's response is whole
-    continued: bool,    // 100 Continue went out for the request in the read buffer
-    expect: bool,       // the client asked for 100 Continue
+    body:       BodyReader = BodyReader.None,
+    skip:       bool,  // drop the rest of the body: the response is done without it
+    taken:      i64,    // body bytes so far, or dropped since skip, if chunked, or since DRAINING
+    answered:   bool,   // the handler's response is whole
+    continued:  bool,   // 100 Continue went out for the request in the read buffer
+    expect:     bool,   // the client asked for 100 Continue
     keep_alive: bool,
-    head: bool,
-    minor: i32,
-    served: i64,        // requests on this connection so far
-    since: i64,         // when the first byte the read buffer holds arrived; the loops set it
-    began: i64,         // since, at the request's head
-    sent: i64,          // the response's bytes so far
-    stream: Stream,
-    timer: Handle = Handle { .. },  // the time limit of the wait later asked for
-    state: S,
+    head:       bool,
+    minor:      i32,
+    served:     i64,    // requests on this connection so far
+    since:      i64,    // when the first byte the read buffer holds arrived; the loops set it
+    began:      i64,    // since, at the request's head
+    sent:       i64,    // the response's bytes so far
+    stream:     Stream,
+    timer:      Handle = Handle { .. }, // the time limit of the wait later asked for
+    state:      S,
 }
 
 // Calls H with WORKER, for mail to the worker's own address
@@ -1011,7 +1011,7 @@ reusable[] var gathered: u8[>..] = [];
 let GATHER_BUDGET: i64 = 64 << 20;
 
 // The worker's budget, and the bytes of it promised.
-var gather_most: i64 = GATHER_BUDGET;
+var gather_most:     i64 = GATHER_BUDGET;
 var gather_promised: i64 = 0;
 
 // Sets the most bytes this worker's pool may promise its runs at once. A

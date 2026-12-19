@@ -12,7 +12,7 @@ struct State { n: i64 = 0 }
 // The worker's waiting exchanges, for its WORKER calls to wake: those from
 // woken on.
 var waiters: http::MailAddress[>..] = [];
-var woken: i64 = 0;
+var woken:   i64                    = 0;
 
 thread_fn far(to: http::MailAddress) {
     while http::mail_send(to, 9, "hi") == http::FULL { sleep_ms(1); }

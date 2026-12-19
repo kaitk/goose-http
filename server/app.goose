@@ -102,9 +102,9 @@ fn serve_http<TLS, WORKERS>(given: http::Config, default_loop: const u8[:]) {
     // by default the port + 2, as HttpArena's 8082 is beside 8080, where its
     // loop takes a second listener: not on Windows (ring_listeners).
     // H2C_PORT=0 turns it off.
-    var also: u8[>..] = [];
+    var also:     u8[>..] = [];
     var h2c_port: u8[>..] = [];
-    var p: i64 = cfg.port as i64 + 2;
+    var p:        i64     = cfg.port as i64 + 2;
     if env("H2C_PORT", h2c_port) {
         let n, ok = parse_int(h2c_port);
         guard ok && n >= 0 && n < 65536 else {

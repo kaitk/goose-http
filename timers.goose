@@ -23,10 +23,10 @@ import handle;
 struct TimerCell { at: i64, key: u64, gen: u32, pos: i64, heap: i64, next: i64 }
 
 struct Timers {
-    count: i64,         // armed timers, the heap's length
-    free: i64,          // the first free cell, or -1
+    count:    i64,      // armed timers, the heap's length
+    free:     i64,      // the first free cell, or -1
     capacity: i64,      // the most cells
-    cells: TimerCell[>..],
+    cells:    TimerCell[>..],
 }
 
 // A table of capacity timers, all free.

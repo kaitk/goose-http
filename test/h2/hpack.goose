@@ -25,7 +25,7 @@ fn to_hex(s: const u8[:]) -> u8[>..] {
 // The decoded fields of fb, one "name: value" a line, through t.
 fn decode(t: http::HpackTable&, fb: const u8[:]) -> u8[>..] {
     var scratch: u8[>..] = [];
-    var lines: u8[>..] = [];
+    var lines:   u8[>..] = [];
     let ok = http::hpack_decode(t, fb, scratch) { n, v => format(lines, n, ": ", v, "\n"); };
     assert(ok);
     return lines;

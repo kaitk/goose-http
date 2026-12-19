@@ -41,10 +41,10 @@ import epoll;
 // One connection's TLS: ready once its handshake is done, and notified once
 // close_notify is queued. A free slot holds the next free one.
 struct TlsSlot {
-    conn: tls::Conn,
-    ready: bool,
+    conn:     tls::Conn,
+    ready:    bool,
     notified: bool,
-    next: i32 = -1,
+    next:     i32 = -1,
 }
 
 // A worker's TLS: the context its connections are accepted from, the
@@ -55,11 +55,11 @@ struct TlsSlot {
 // fields the loops read most: an empty struct takes a byte, which would move
 // them.
 struct TlsServerOf<C> {
-    ctx: tls::Context,
-    free: i32 = -1,
-    wire: u8[16384],
+    ctx:     tls::Context,
+    free:    i32 = -1,
+    wire:    u8[16384],
     chooser: C,
-    slots: TlsSlot[>..],
+    slots:   TlsSlot[>..],
 }
 
 // A server whose connections keep the context they're accepted from.

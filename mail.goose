@@ -34,9 +34,9 @@ struct Box { handle: Handle = Handle { .. } }
 struct MailAddress { box: Handle = Handle { .. }, key: u64 = 0 }
 
 // What mail_send returns.
-let SENT: i32 = 0;
-let FULL: i32 = 1;
-let STALE: i32 = 2;
+let SENT:     i32 = 0;
+let FULL:     i32 = 1;
+let STALE:    i32 = 2;
 let TOO_LONG: i32 = 3;
 
 // The shim's calls, on a box's key (key_of its handle). shim/mail.c says

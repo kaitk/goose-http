@@ -8,7 +8,7 @@ import os;
 import http;
 
 // A job's tag: the kind of job. A reply's tag: whether more follow.
-let JOB_LATER: i32 = 1;
+let JOB_LATER:  i32 = 1;
 let JOB_EVENTS: i32 = 2;
 let REPLY_MORE: i32 = 1;
 let REPLY_LAST: i32 = 2;
@@ -32,7 +32,7 @@ thread_fn backend(box: http::Box, capacity: i64) {
     var check: u8[>..] = [];
     let check_stale = env("MAIL_CHECK_STALE", check) && check == "1";
     var timers = http::timer_table(capacity);
-    var jobs: Job[>..] = [];
+    var jobs: Job[>..]  = [];
     var free: i64[>..<] = [];
     for i in capacity {
         jobs.push(Job { .. });

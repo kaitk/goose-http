@@ -43,7 +43,7 @@ fn goose_record<T>(b: http::Blob, i: i64) -> T, bool {
 
 fn append_i64(b: http::Blob) -> i64 {
     var buf: u8[>..] = [];
-    var sum: i64 = 0;
+    var sum: i64     = 0;
     for k in READS {
         let at = (k & 8191) * 8;
         buf.clear();
@@ -65,7 +65,7 @@ fn store_i64(b: http::Blob) -> i64 {
 
 fn append_record(b: http::Blob) -> i64 {
     var buf: u8[>..] = [];
-    var sum: i64 = 0;
+    var sum: i64     = 0;
     for k in READS {
         let at = (k & 1023) * 25;
         buf.clear();

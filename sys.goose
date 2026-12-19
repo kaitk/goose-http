@@ -18,10 +18,10 @@ import os;
 struct PollEvent { events: u32, tag: u64 }
 
 // Flags of net_listen and net_accept.
-let NONBLOCK: i32 = 1;
+let NONBLOCK:  i32 = 1;
 let REUSEPORT: i32 = 2;   // net_listen only
-let UNIX: i32 = 4;        // net_listen only: addr is a Unix socket's path
-let V6ONLY: i32 = 8;      // net_listen only: an IPv6 listener takes no IPv4 clients
+let UNIX:      i32 = 4;   // net_listen only: addr is a Unix socket's path
+let V6ONLY:    i32 = 8;   // net_listen only: an IPv6 listener takes no IPv4 clients
 // net_listen only, and Linux only: a TCP listener's 32 KiB SO_RCVBUF, which
 // its accepted sockets inherit, ending their receive autotuning.
 let RCVBUF: i32 = 16;
@@ -53,12 +53,12 @@ let EINPROGRESS = 115;
 
 // epoll event bits and epoll_ctl ops, also asserted in shim/net.c, and
 // mapped to kqueue's filters in shim/kqueue.c.
-let EPOLLIN: u32 = 0x001;
-let EPOLLOUT: u32 = 0x004;
-let EPOLLERR: u32 = 0x008;
-let EPOLLHUP: u32 = 0x010;
-let EPOLLRDHUP: u32 = 0x2000;
-let EPOLLET: u32 = 0x80000000;
+let EPOLLIN:       u32 = 0x001;
+let EPOLLOUT:      u32 = 0x004;
+let EPOLLERR:      u32 = 0x008;
+let EPOLLHUP:      u32 = 0x010;
+let EPOLLRDHUP:    u32 = 0x2000;
+let EPOLLET:       u32 = 0x80000000;
 let EPOLL_CTL_ADD: i32 = 1;
 let EPOLL_CTL_DEL: i32 = 2;
 let EPOLL_CTL_MOD: i32 = 3;

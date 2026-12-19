@@ -119,7 +119,7 @@ fn params() {
 
 fn decoded(fb: const u8[:]) -> u8[>..] {
     var scratch: u8[>..] = [];
-    var lines: u8[>..] = [];
+    var lines:   u8[>..] = [];
     let ok = http::qpack_decode(fb, scratch) { n, v => format(lines, n, ": ", v, "; "); };
     if !ok { lines.append("refused"); }
     return lines;

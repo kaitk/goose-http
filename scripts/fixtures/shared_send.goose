@@ -89,7 +89,7 @@ fn handle(ev: http::Event, state: State&, out: http::Reply) {
 }
 
 thread_fn worker(cfg: http::Config) {
-    var name: u8[>..] = [];
+    var name:    u8[>..] = [];
     var gathers: u8[>..] = [];
     let fresh = State { gathers: env("GATHERS", gathers) && gathers == "1", .. };
     let error = if env("LOOP", name) && name == "epoll" {

@@ -55,19 +55,19 @@ let MAX_PART_HEAD = 2048;
 
 // Where a multipart body is (Multipart.place).
 let MP_PREAMBLE: u8 = 0;   // before the first delimiter
-let MP_AFTER: u8 = 1;      // after a delimiter: "--" ends the body, CRLF starts a part
-let MP_HEAD: u8 = 2;       // in a part's header fields
-let MP_DATA: u8 = 3;       // in a part's content
-let MP_DONE: u8 = 4;       // past the close delimiter: the epilogue is dropped
-let MP_FAILED: u8 = 5;
+let MP_AFTER:    u8 = 1;   // after a delimiter: "--" ends the body, CRLF starts a part
+let MP_HEAD:     u8 = 2;   // in a part's header fields
+let MP_DATA:     u8 = 3;   // in a part's content
+let MP_DONE:     u8 = 4;   // past the close delimiter: the epilogue is dropped
+let MP_FAILED:   u8 = 5;
 
 // A multipart body read in pieces: where it is, and the bytes held from the
 // last piece, the start of a head or what could start a delimiter. Flat, for
 // a handler's state, which the loops keep in each connection's slot.
 struct Multipart {
-    delimiter: u8[..74] = [],   // CRLF, "--", and the boundary
-    place: u8 = MP_FAILED,
-    held: u8[..MAX_PART_HEAD] = [],
+    delimiter: u8[..74]            = [], // CRLF, "--", and the boundary
+    place:     u8                  = MP_FAILED,
+    held:      u8[..MAX_PART_HEAD] = [],
 }
 
 // Readies m for req's multipart/form-data body, with the boundary its
@@ -243,7 +243,7 @@ let PART_FOUND = 0;
 let PART_ABSENT = 1;   // a whole multipart body without that name
 let PART_TYPE = 2;     // not multipart/form-data, or no usable boundary
 let PART_BAD = 3;      // a body each_part would fail, a part without a
-                       // form-data Content-Disposition, or one never closed
+// form-data Content-Disposition, or one never closed
 
 // The first part of the whole multipart/form-data body that req announces whose
 // Content-Disposition name is name: its content, its header fields for

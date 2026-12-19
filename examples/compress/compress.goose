@@ -13,8 +13,8 @@ import http.compression;
 // still to send.
 struct St {
     coded: http::Compressed = http::Compressed { .. },
-    next: i64 = 0,
-    last: i64 = 0,
+    next:  i64              = 0,
+    last:  i64              = 0,
 }
 
 let MAX_COUNT = 1000000;

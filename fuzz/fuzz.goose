@@ -63,7 +63,7 @@ export fn fuzz_request(data: const u8[:]) -> i64 {
     guard req.chunked else { return count; }
     let rest = buf[req.len..];
     let wire, framed = http::chunked_len(rest);
-    var data_in_pieces: u8[>..] = [];
+    var data_in_pieces:     u8[>..] = [];
     var trailers_in_pieces: u8[>..] = [];
     var reader = http::BodyReader.ChunkSize;
     // What has arrived, of which read_body has used held[..used].
@@ -119,9 +119,9 @@ export fn fuzz_hpack(data: const u8[:]) -> i64 {
     }
     var scratch: u8[>..] = [];
     // The block's names and values, one after another, and where each ends.
-    var bytes: u8[>..] = [];
-    var ends: i64[>..] = [];
-    var encoded: u8[>..] = [];
+    var bytes:   u8[>..]  = [];
+    var ends:    i64[>..] = [];
+    var encoded: u8[>..]  = [];
     var at = 1;
     while at + 2 <= data.len {
         let len = min((data[at] as i64) << 8 | data[at + 1], data.len - at - 2);

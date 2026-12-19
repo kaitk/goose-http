@@ -52,11 +52,11 @@ fn h2c(port: i32, split: i64) -> u8[>..] {
         sleep_ms(100);
     }
     assert(http::send_all(s, out[split..], 1000).code == 0);
-    var got: u8[>..] = [];
+    var got: u8[>..]   = [];
     var buf: u8[16384] = [0; 16384];
     var dec = http::hpack_table();
     var status: u8[>..] = [];
-    var body: u8[>..] = [];
+    var body:   u8[>..] = [];
     var at = 0;
     var ended = false;
     while !ended {
@@ -88,7 +88,7 @@ fn h2c(port: i32, split: i64) -> u8[>..] {
 fn http1(port: i32, request: const u8[:]) -> u8[>..] {
     var s = dial(port);
     assert(http::send_all(s, request, 1000).code == 0);
-    var got: u8[>..] = [];
+    var got: u8[>..]   = [];
     var buf: u8[16384] = [0; 16384];
     loop {
         let n = http::recv(s, buf, 5000);

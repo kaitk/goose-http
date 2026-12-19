@@ -12,8 +12,8 @@ import check from "../";
 
 // Each head's first section, end to end, and where each ends: heads are
 // first encoded in order.
-var firsts: u8[>..] = [];
-var ends: i64[>..] = [];
+var firsts: u8[>..]  = [];
+var ends:   i64[>..] = [];
 
 fn head(i: i64) -> u8[>..] {
     var t: u8[>..] = [];
@@ -30,7 +30,7 @@ fn step(i: i64) -> bool {
     let size = http::h3_head_block(fb, t);
     assert(size == t.len - 4);
     var scratch: u8[>..] = [];
-    var length: u8[>..] = [];
+    var length:  u8[>..] = [];
     assert(http::qpack_decode(fb, scratch) { n, v =>
         if n == "content-length" { length.append(v); }
     });

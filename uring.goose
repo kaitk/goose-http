@@ -57,18 +57,18 @@ fn ring_listener_tag(k: i64) -> u64 {
 // run of the worker's spill pool. Its responses wait in the ring, which
 // sends them in order.
 struct RingConn<S> {
-    fd: i32,            // -1 while the slot is free
-    tag: u64,
-    state: u8,
-    tls: i32 = -1,      // a TLS connection's slot in the TlsServer (http.tls); -1 for none
-    queued: i64,        // bytes given to ring_send and not yet sent
+    fd:      i32,       // -1 while the slot is free
+    tag:     u64,
+    state:   u8,
+    tls:     i32 = -1,  // a TLS connection's slot in the TlsServer (http.tls); -1 for none
+    queued:  i64,       // bytes given to ring_send and not yet sent
     reading: bool,      // its multishot receive is queued
     stalled: bool,      // stopped reading at cfg.max_queued, with held to answer
-    h2: i32 = -1,       // an h2 connection's H2Conn, in the worker's pool; -1 for HTTP/1.1,
-                        // and -2 for HTTP/1.1 that a TLS handshake's ALPN chose
-    deadline: i64,      // the time after which the sweep closes it
-    x: Exchange<S>,     // the request in progress past its handler's REQUEST call
-    held: u8[:],        // received and not yet answered
+    h2:      i32 = -1,  // an h2 connection's H2Conn, in the worker's pool; -1 for HTTP/1.1,
+    // and -2 for HTTP/1.1 that a TLS handshake's ALPN chose
+    deadline: i64,         // the time after which the sweep closes it
+    x:        Exchange<S>, // the request in progress past its handler's REQUEST call
+    held:     u8[:],       // received and not yet answered
 }
 
 // Serves HTTP as cfg says, answering each request with H, until a call fails
@@ -103,7 +103,7 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     // The listeners' modes, Config.port's first.
     var h2c_at: bool[..MAX_LISTENERS + 1] = [];
     var tls_at: bool[..MAX_LISTENERS + 1] = [];
-    var h3_at: bool[..MAX_LISTENERS + 1] = [];
+    var h3_at:  bool[..MAX_LISTENERS + 1] = [];
     for k in cfg.listeners.len + 1 {
         let h2c = if k == 0 { cfg.h2c } else { cfg.listeners[k - 1].h2c };
         let secure = if k == 0 { cfg.tls } else { cfg.listeners[k - 1].tls };
@@ -181,7 +181,7 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     // Whether each listener's multishot accept is queued. One ends when the
     // worker reaches cfg.max_conns, and on an error such as EMFILE. Then it's
     // queued again once a connection closes, or at the next sweep.
-    var accepting: bool[..MAX_LISTENERS + 1] = [];
+    var accepting:     bool[..MAX_LISTENERS + 1] = [];
     var accept_failed: bool[..MAX_LISTENERS + 1] = [];
     for fd, k in lfds {
         ring_accept(r, fd, ring_listener_tag(k));
@@ -201,9 +201,9 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     var parked_at = 0;
     // Files count toward read backpressure but don't occupy send buffers
     // in the loop. Several can be in flight on one connection.
-    var file_bytes: i64[>..] = [];
-    var charges: Charge[>..] = [];
-    var shedding: u64[>..] = [];
+    var file_bytes: i64[>..]    = [];
+    var charges:    Charge[>..] = [];
+    var shedding:   u64[>..]    = [];
     var open = 0;
     // The generation of each connection, in its tag.
     var generation: u64 = 0;
@@ -215,20 +215,20 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     reusable var h2streams: H2Stream<S>[>..] = [];
     let h2blank = h2_blank(fresh);
     let h2_pass = h2_pass_of(cfg);
-    var h2out: u8[>..] = [];
+    var h2out:    u8[>..] = [];
     var h2fields: u8[>..] = [];
     var h2pseudo: u8[>..] = [];
     var h2cookie: u8[>..] = [];
-    var h2huff: u8[>..] = [];
-    var h2fb: u8[>..] = [];
-    var wake_at: i64 = -1;
+    var h2huff:   u8[>..] = [];
+    var h2fb:     u8[>..] = [];
+    var wake_at:  i64     = -1;
     var now = net_clock_ms();
     var next_sweep = now + 1000;
     // On the heap: as a 112-byte array in the loop's frame, it cost the
     // io_uring loop 10-25 user instructions per request.
-    var common: u8[>..] = [];
-    var date_s: i64 = -1;
-    var done: Completion[256] =
+    var common: u8[>..]         = [];
+    var date_s: i64             = -1;
+    var done:   Completion[256] =
         [Completion { tag: 0, res: 0, buf: -1, more: false, send: false }; 256];
     // The driven connection's bytes: rbuf[..rlen] is received and not yet
     // answered, and wbuf is answered and not yet queued to send.
@@ -240,8 +240,8 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     // A TLS connection's received records, and the plaintext they gave; and
     // wbuf sealed, sent whole (flush): in pieces, each a send of its own, it
     // cost the kernel more than the pieces saved.
-    var wire: u8[>..] = [];
-    var plain: u8[>..] = [];
+    var wire:   u8[>..] = [];
+    var plain:  u8[>..] = [];
     var sealed: u8[>..] = [];
     // Whether the driven connection answered a request or sent a response.
     var progress = false;
@@ -904,7 +904,6 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             else if c.fd >= 0 && c.x.stream.waiting { c.x.keep_alive = false; }
         }
     }
-
 
     // The loop, until a call fails or a stop ends it: then the error, or one
     // with code 0, is returned from here.

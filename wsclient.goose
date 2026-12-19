@@ -44,17 +44,17 @@ enum WscLife { Idle, Open, Closing, Done }
 struct WsClient {
     session: Session = Session { .. },
     // The longest message, in one frame or several.
-    limit: i64 = 1 << 16,
+    limit:   i64 = 1 << 16,
     scratch: u8[..8192],
-    at: i64 = 0,
-    frag_op: u8 = 0,
-    utf8: u32 = 0,
-    phase: WscLife = WscLife.Idle,
-    frag: u8[>..],
+    at:      i64     = 0,
+    frag_op: u8      = 0,
+    utf8:    u32     = 0,
+    phase:   WscLife = WscLife.Idle,
+    frag:    u8[>..],
 }
 
 struct WsMessage {
-    op: u8 = 0,
+    op:   u8 = 0,
     data: u8[>..],
 }
 
@@ -259,7 +259,7 @@ fn wsc_token(value: const u8[:], want: const u8[:]) -> bool {
 // and fails the handshake when the accept value does not match. An extension
 // field fails too: this client offered none.
 fn wsc_read_101(w: WsClient&, key: const u8[:]) -> Error {
-    var raw: u8[>..] = [];
+    var raw: u8[>..]  = [];
     var tmp: u8[1024] = [0; 1024];
     loop {
         let end = find(raw, "\r\n\r\n");

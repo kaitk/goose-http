@@ -121,8 +121,8 @@ fn invalid(c: i64) -> u8[>..] {
 }
 
 fn main() {
-    let keys: u8[4][4] = [[0x12, 0x34, 0x56, 0x78], [0xFF, 0x00, 0x80, 0x01], [0, 0, 0, 0], [0xA5, 0x5A, 0xC3, 0x3C]];
-    let sizes: i64[8] = [125, 126, 127, 255, 1000, 4099, 65535, 70001];
+    let keys:  u8[4][4] = [[0x12, 0x34, 0x56, 0x78], [0xFF, 0x00, 0x80, 0x01], [0, 0, 0, 0], [0xA5, 0x5A, 0xC3, 0x3C]];
+    let sizes: i64[8]   = [125, 126, 127, 255, 1000, 4099, 65535, 70001];
 
     // Every length from 0 to 40 and some long ones, with each key, each
     // start of the frame in the read (a ping of 0-9 bytes before it moves it),
@@ -214,7 +214,7 @@ fn main() {
         for i in len { p.push('a'); }
         let euro = character(1);
         for cut in 2 {
-            var b: u8[>..] = [];
+            var b:     u8[>..] = [];
             var first: u8[>..] = [];
             first.append(p);
             first.append(euro[..cut + 1]);

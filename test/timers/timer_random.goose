@@ -7,7 +7,7 @@ import timers from "../../";
 fn main() {
     let n = 64;
     var t = http::timer_table(n);
-    var model_at: i64[>..] = [];
+    var model_at:     i64[>..]          = [];
     var model_handle: http::Handle[>..] = [];
     for i in n {
         model_at.push(-1);

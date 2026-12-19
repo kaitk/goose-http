@@ -127,8 +127,8 @@ fn arena_users(out: u8[>..]&) {
 
 // 2026-10-12T09:00:00.000Z, a Monday: the entries end here, and the running
 // timers started shortly before.
-let T0: i64 = 1791795600000;
-let DAY: i64 = 86400000;
+let T0:     i64 = 1791795600000;
+let DAY:    i64 = 86400000;
 let MINUTE: i64 = 60000;
 
 struct Zone { name: const u8[:], offset: i64, country: const u8[:], locale: const u8[:] }
@@ -145,7 +145,7 @@ let ZONES: Zone[] = [
     Zone { name: "America/New_York", offset: -240, country: "US", locale: "en" },
 ];
 
-let PALETTE: const u8[:][] = ["#3b82b8", "#d9703f", "#7a6fc8", "#4f8f3a", "#c9514f", "#e0a030", "#2e8b57"];
+let PALETTE:  const u8[:][] = ["#3b82b8", "#d9703f", "#7a6fc8", "#4f8f3a", "#c9514f", "#e0a030", "#2e8b57"];
 let INTERNAL: const u8[:][] = ["Internal", "Sales and pitches", "Hiring", "Training"];
 let CUSTOMERS: const u8[:][] = ["Nordbank", "Lumen", "Kivi", "Sild", "Tuul", "Mets", "Laine", "Ranna",
                                 "Vikerkaar", "Paju", "Kaja", "Hobe"];
@@ -155,52 +155,52 @@ let PHRASES: const u8[:][] = ["Code review", "Sprint planning", "Bug fixing", "C
                               "Support tickets", "Estimating the next release", "Pairing on the API",
                               "Team meeting", "Onboarding a new colleague", "Research", "Fixing the build",
                               "Release notes", "Database migration", "Performance profiling", "Workshop prep"];
-let ROLES: const u8[:][] = ["owner", "admin", "member"];
+let ROLES:  const u8[:][] = ["owner", "admin", "member"];
 let THEMES: const u8[:][] = ["system", "light", "dark"];
 
 struct Org { id: u8[..36], name: u8[..16], slug: u8[..16], links: bool, teams: u8[..36][..3] }
 
 struct Project {
-    id: u8[..36],
-    name: u8[..48],
-    color: u8[..7],
-    key: u8[..8],
-    archived: i64,
+    id:          u8[..36],
+    name:        u8[..48],
+    color:       u8[..7],
+    key:         u8[..8],
+    archived:    i64,
     has_entries: bool,
-    teams: i64[..2],
+    teams:       i64[..2],
 }
 
 struct Member { org: i64, role: i64 }
 
 struct Person {
-    id: u8[..36],
-    name: u8[..48],
-    email: u8[..48],
-    token: u8[..64],
-    cookie: u8[..128],
+    id:        u8[..36],
+    name:      u8[..48],
+    email:     u8[..48],
+    token:     u8[..64],
+    cookie:    u8[..128],
     signed_in: i64,
-    orgs: Member[..6],
-    teams: i64[..2],
-    zone: i64,
-    locale: u8[..2],
-    running: i64,
+    orgs:      Member[..6],
+    teams:     i64[..2],
+    zone:      i64,
+    locale:    u8[..2],
+    running:   i64,
     last_done: i64,
 }
 
 struct Entry {
-    id: u8[..36],
-    user: i64,
-    project: i64,
+    id:          u8[..36],
+    user:        i64,
+    project:     i64,
     description: u8[..64],
-    ticket: u8[..12],
-    started: i64,
-    stopped: i64,
+    ticket:      u8[..12],
+    started:     i64,
+    stopped:     i64,
 }
 
-var orgs: Org[>..];
+var orgs:     Org[>..];
 var projects: Project[>..];     // 20 per organization, by name
-var people: Person[>..];
-var entries: Entry[>..];        // by user, then by start
+var people:   Person[>..];
+var entries:  Entry[>..];       // by user, then by start
 var id_count: i64 = 0;
 
 // A uuidv7 as snowtime's bench dataset makes one: the time in the first 48
@@ -618,17 +618,17 @@ fn snow_load(out: u8[>..]&) {
 
 // Tier C.
 
-let WEEK0: i64 = 1788739200000;     // Monday 2026-09-07, the schedule's first day
-let TODAY: i64 = 1789948800000;     // Monday 2026-09-21: the visits before it happened
+let WEEK0:    i64 = 1788739200000;  // Monday 2026-09-07, the schedule's first day
+let TODAY:    i64 = 1789948800000;  // Monday 2026-09-21: the visits before it happened
 let HISTORY0: i64 = 1725235200000;  // Monday 2024-09-02, the first visit of the history
 let VERSION0: i64 = 1788220800000;  // 2026-09-01: the schedule's version is minutes since
-let SLOT: i64 = 1800000;
-let OPEN: i64 = 5 * 3600000;        // 08:00 in the clinic's zone, UTC+3
+let SLOT:     i64 = 1800000;
+let OPEN:     i64 = 5 * 3600000;    // 08:00 in the clinic's zone, UTC+3
 
 let TITLES: const u8[:][] = ["Physiotherapist", "Senior physiotherapist", "Occupational therapist", "Nurse",
                              "Physician", "Rehabilitation assistant"];
 let STREETS: const u8[:][] = ["Pikk", "Lai", "Kooli", "Metsa", "Mere", "Aia", "Pargi", "Jaama", "Turu", "Vabriku"];
-let CITIES: const u8[:][] = ["Tallinn", "Tartu", "Pärnu", "Narva", "Viljandi", "Rakvere", "Haapsalu"];
+let CITIES:  const u8[:][] = ["Tallinn", "Tartu", "Pärnu", "Narva", "Viljandi", "Rakvere", "Haapsalu"];
 let SERVICES: const u8[:][] = ["Initial assessment", "Follow-up visit", "Manual therapy", "Exercise therapy",
                                "Gait training", "Balance training", "Hand therapy", "Taping",
                                "Shockwave treatment", "Ultrasound therapy", "Group exercise", "Home visit",
@@ -636,9 +636,9 @@ let SERVICES: const u8[:][] = ["Initial assessment", "Follow-up visit", "Manual 
                                "Splint fitting", "Lymphatic drainage", "Dry needling", "Massage",
                                "Hydrotherapy", "Ergonomic advice", "Discharge review", "Pain education",
                                "Strength testing"];
-let FLAGS: const u8[:][] = ["interpreter", "wheelchair", "allergy", "minor", "hearing", "vip"];
-let KINDS: const u8[:][] = ["treatment", "follow-up", "review", "phone"];
-let ROOMS: const u8[:][] = ["Room 1", "Room 2", "Room 3", "Gym", "Pool", "Treatment 4"];
+let FLAGS:      const u8[:][] = ["interpreter", "wheelchair", "allergy", "minor", "hearing", "vip"];
+let KINDS:      const u8[:][] = ["treatment", "follow-up", "review", "phone"];
+let ROOMS:      const u8[:][] = ["Room 1", "Room 2", "Room 3", "Gym", "Pool", "Treatment 4"];
 let NOTE_KINDS: const u8[:][] = ["intake", "findings", "plan", "internal"];
 // Words for the free text: notes, booking notes, and shift notes.
 let WORDS: const u8[:][] = [
@@ -672,50 +672,50 @@ struct Line { id: i64, service: i64 }
 struct Note { kind: i64, author: i64, at: i64, text_at: i64, text_len: i64 }
 
 struct Visit {
-    client: i64,
-    staff: i64,
-    case_id: i64,
-    status: u8[..10],
-    kind: u8[..12],
-    priority: u8[..8],
-    start: i64,
-    end: i64,
-    lines: Line[..3],
-    codes: u8[..8][..3],
+    client:     i64,
+    staff:      i64,
+    case_id:    i64,
+    status:     u8[..10],
+    kind:       u8[..12],
+    priority:   u8[..8],
+    start:      i64,
+    end:        i64,
+    lines:      Line[..3],
+    codes:      u8[..8][..3],
     first_note: i64,
-    notes: i64,
+    notes:      i64,
 }
 
 struct Reminder { channel: u8[..5], kind: u8[..12], status: u8[..9], at: i64 }
 
 struct Booking {
-    start: i64,
-    staff: i64,
-    client: i64,
-    visit: i64,
-    lines: Line[..3],
+    start:     i64,
+    staff:     i64,
+    client:    i64,
+    visit:     i64,
+    lines:     Line[..3],
     reminders: Reminder[..3],
-    status: u8[..10],
-    source: u8[..8],
-    note_at: i64,           // in text, or -1 for null
-    note_len: i64,
-    created: i64,
-    updated: i64,
+    status:    u8[..10],
+    source:    u8[..8],
+    note_at:   i64,         // in text, or -1 for null
+    note_len:  i64,
+    created:   i64,
+    updated:   i64,
 }
 
 struct Shift { staff: i64, start: i64, end: i64, kind: u8[..8], room: i64, note: u8[..64] }
 
-var staff: Staff[>..];
-var services: Service[>..];
-var clients: Client[>..];
-var visits: Visit[>..];         // the history's, by client then start, then the bookings'
+var staff:          Staff[>..];
+var services:       Service[>..];
+var clients:        Client[>..];
+var visits:         Visit[>..]; // the history's, by client then start, then the bookings'
 var history_visits: i64 = 0;
-var notes: Note[>..];           // by visit, each visit's by kind
-var text: u8[>..];
-var bookings: Booking[>..];     // by start, then staff
-var shifts: Shift[>..];         // by start, then staff
-var line_count: i64 = 0;
-var case_count: i64 = 0;
+var notes:          Note[>..];  // by visit, each visit's by kind
+var text:           u8[>..];
+var bookings:       Booking[>..]; // by start, then staff
+var shifts:         Shift[>..];   // by start, then staff
+var line_count:     i64 = 0;
+var case_count:     i64 = 0;
 
 // Sentences of WORDS, about target bytes long and at most hi, onto text.
 fn words_text(target: i64, hi: i64) {
@@ -1231,7 +1231,7 @@ let BATCHES = 24;
 let FORMS = 48;
 
 let DOC_KINDS: const u8[:][] = ["referral", "scan", "consent", "invoice", "letter"];
-let CODES: const u8[:][] = ["PT-01", "PT-02", "MT-10", "OT-03", "EX-20", "HY-05", "AS-01", "GRP-12"];
+let CODES:     const u8[:][] = ["PT-01", "PT-02", "MT-10", "OT-03", "EX-20", "HY-05", "AS-01", "GRP-12"];
 
 fn words_into(out: u8[>..]&, n: i64) {
     for k in n {
@@ -1430,7 +1430,7 @@ fn form(out: u8[>..]&) {
 
 fn writes(dir: const u8[:]) {
     var load: u8[>..] = [];
-    var out: u8[>..] = [];
+    var out:  u8[>..] = [];
     for n in IMPORTS {
         out.clear();
         import_csv(out, between(2 * 1024 * 1024, 8 * 1024 * 1024), n % 2 == 1);

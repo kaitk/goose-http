@@ -8,9 +8,9 @@ import http from "../../";
 
 // goose_http.h's gh_response.
 struct CResponse {
-    status: i32,
+    status:           i32,
     content_type_len: i32,
-    content_type: u8[64],
+    content_type:     u8[64],
 }
 
 // Writes the body into out, which it may not keep past the call, and returns

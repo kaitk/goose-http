@@ -26,26 +26,26 @@ fn epoll_listener_tag(k: i64) -> u64 {
 // start of a request not yet whole, and responses the socket didn't take.
 // Both are runs of the worker's spill pool, empty almost always.
 struct EpollConn<S> {
-    fd: i32,            // -1 while the slot is free
-    state: u8,
+    fd:        i32,     // -1 while the slot is free
+    state:     u8,
     watch_out: bool,    // OUT is registered for buffered bytes or a file
-    ready: bool,        // another turn is owed for reads or an upgraded drain credit
-    listed: bool,       // in turns
-    empty: bool = false, // a recv found the socket empty, and no edge came since
-    h2: i32 = -1,       // an h2 connection's H2Conn, in the worker's pool; -1 for HTTP/1.1,
-                        // and -2 for HTTP/1.1 that a TLS handshake's ALPN chose
-    tls: i32 = -1,      // a TLS connection's slot in the TlsServer (http.tls); -1 for none
-    deadline: i64,      // the time after which the sweep closes it
-    x: Exchange<S>,     // the request in progress past its handler's REQUEST call
-    held: u8[:],        // received and not yet answered
-    out: u8[:],         // still to send
+    ready:     bool,    // another turn is owed for reads or an upgraded drain credit
+    listed:    bool,    // in turns
+    empty:     bool = false, // a recv found the socket empty, and no edge came since
+    h2:        i32  = -1, // an h2 connection's H2Conn, in the worker's pool; -1 for HTTP/1.1,
+    // and -2 for HTTP/1.1 that a TLS handshake's ALPN chose
+    tls:      i32 = -1,    // a TLS connection's slot in the TlsServer (http.tls); -1 for none
+    deadline: i64,         // the time after which the sweep closes it
+    x:        Exchange<S>, // the request in progress past its handler's REQUEST call
+    held:     u8[:],       // received and not yet answered
+    out:      u8[:],       // still to send
 }
 
 // What a turn of answering did, for advance: whether it moved the exchange
 // on, and whether it has more to write before it reads.
 struct EpollTurn {
     moved: bool,
-    full: bool,
+    full:  bool,
 }
 
 // Serves HTTP as cfg says, answering each request with H, until a call fails
@@ -99,10 +99,10 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         return Error { call: "listeners", code: EINVAL };
     }
     // The listeners, Config.port's first, and whether each serves h2c or TLS.
-    var lfds: i32[..MAX_LISTENERS + 1] = [];
+    var lfds:   i32[..MAX_LISTENERS + 1]  = [];
     var h2c_at: bool[..MAX_LISTENERS + 1] = [];
     var tls_at: bool[..MAX_LISTENERS + 1] = [];
-    var h3_at: bool[..MAX_LISTENERS + 1] = [];
+    var h3_at:  bool[..MAX_LISTENERS + 1] = [];
     for k in cfg.listeners.len + 1 {
         let h2c = if k == 0 { cfg.h2c } else { cfg.listeners[k - 1].h2c };
         let secure = if k == 0 { cfg.tls } else { cfg.listeners[k - 1].tls };
@@ -199,13 +199,13 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     reusable var h2conns: H2Conn[>..] = [];
     reusable var h2streams: H2Stream<S>[>..] = [];
     let h2blank = h2_blank(fresh);
-    var h2out: u8[>..] = [];
+    var h2out:    u8[>..] = [];
     var h2fields: u8[>..] = [];
     var h2pseudo: u8[>..] = [];
     var h2cookie: u8[>..] = [];
-    var h2huff: u8[>..] = [];
-    var h2fb: u8[>..] = [];
-    var wake_at: i64 = -1;
+    var h2huff:   u8[>..] = [];
+    var h2fb:     u8[>..] = [];
+    var wake_at:  i64     = -1;
     // The slot go drives.
     var driving: i64 = -1;
     // Whether a stream moved on the h2 connection drive drives (h2_answer).
@@ -217,8 +217,8 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     var next_sweep = now + 1000;
     // On the heap: as a 112-byte array in the loop's frame, it cost the
     // io_uring loop 10-25 user instructions per request.
-    var common: u8[>..] = [];
-    var date_s: i64 = -1;
+    var common: u8[>..]        = [];
+    var date_s: i64            = -1;
     var events: PollEvent[256] = [PollEvent { events: 0, tag: 0 }; 256];
     // The driven connection's bytes: rbuf[..rlen] is received and not yet
     // answered, and wbuf[woff..] is still to send.
@@ -745,7 +745,6 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
                          tag: if waited { 0 } else { NO_ROOM } };
         resume(i, ev);
     }
-
 
     var hot = false;
     var failed = Error { call: "", code: 0 };

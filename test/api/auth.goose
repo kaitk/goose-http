@@ -13,7 +13,7 @@ fn token_of(len: i64) -> u8[>..] {
 }
 
 fn main() {
-    var buf: u8[>..] = [];
+    var buf:     u8[>..] = [];
     var decoded: u8[>..] = [];
     let r = check::request("POST", "Authorization: bAsIc  QWxhZGRpbjpvcGVuIHNlc2FtZQ==\r\n", buf);
     let scheme, cred, ok = http::authorization(r);
@@ -76,7 +76,7 @@ fn main() {
     for bad in ["", "Authorization: Basic\r\n", "Authorization: Bearer abc\r\n",
                 "Authorization: Basic QWxhZGRpbg==\r\n", "Authorization: Basic QWxhZGRpbjpvcGVu!\r\n",
                 "Authorization: Basic QWxhZGRpbjpvcGVuIHNlc2FtZQ\r\n", "Authorization: B@sic x\r\n"] {
-        var held: u8[>..] = [];
+        var held:        u8[>..] = [];
         var decoded_bad: u8[>..] = [];
         let rb = check::request("POST", bad, held);
         let ub, pb, took = http::basic_auth(rb, decoded_bad);

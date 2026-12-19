@@ -80,7 +80,7 @@ fn test_upgraded_wait() {
     let cfg = http::Config { .. };
     let none = http::Event { kind: http::NO_EVENT, req: nothing, .. };
     let fresh = false;
-    var out: u8[>..] = [];
+    var out:   u8[>..] = [];
     var input: u8[>..] = [];
 
     var held = WaitingConn { fd: 1, state: http::OPEN, .. };
