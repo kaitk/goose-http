@@ -2,7 +2,7 @@
 import std;
 import os;
 import http from "../";
-import hash from "github.com/kaitk/goose-hash@v0.0.6";
+import hash from "github.com/kaitk/goose-hash@v0.0.8";
 import http.websocket;
 
 struct State { ws: http::WebSocket = http::WebSocket { .. }, next: i64 = 0 }

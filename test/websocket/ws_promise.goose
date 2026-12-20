@@ -4,7 +4,7 @@
 // to the rest, and a message that grows past the budget closes with 1013.
 import std;
 import http from "../../";
-import hash from "github.com/kaitk/goose-hash@v0.0.6";
+import hash from "github.com/kaitk/goose-hash@v0.0.8";
 import http.websocket;
 
 // A client's masked frame: fin, opcode, and payload.

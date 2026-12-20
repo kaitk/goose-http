@@ -4,6 +4,13 @@ What each tag adds. Each release names the Goose compiler it was built and teste
 
 ## Unreleased
 
+Changed:
+
+- goose-hash `v0.0.8`, from `v0.0.6`, which `http.websocket` and `http.wsclient` declare:
+  a program that imports either declares the same tag. It adds scrypt and wipes HMAC's
+  and PBKDF2's secrets, which goose-http doesn't use, and links one more C file,
+  `shim/wipe.c`. SHA-1, the handshake's, is unchanged.
+
 Fixed:
 
 - `http::serve` sends the whole responses to a plain HTTP/1.x client that shuts its side
