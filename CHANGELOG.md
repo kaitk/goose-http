@@ -2,6 +2,44 @@
 
 What each tag adds. Each release names the Goose compiler it was built and tested with.
 
+## v0.8.10 (2026-12-20)
+
+What a reverse proxy on the worker's loop needs: a response reader, waits that take or
+hold the client's bytes, name lookup for `connect_start`, and a response cut short. A
+`return` in a handler block no longer compiles; it stopped a worker. Goose `v2026.6`,
+goose-hash `v0.0.6`, goose-tls `v0.0.10`, and goose-compress `v0.1.7`, as in v0.8.9.
+
+Added:
+
+- `http.response`, an optional module: `http::ResponseReader` reads an upstream's
+  HTTP/1.1 response from the bytes a program received, part by part
+  ([reading a response](docs/api.md#reading-a-response)).
+- `http::take_input` keeps a request's body coming while its exchange waits, and
+  `http::hold_input` holds an upgraded client's bytes back during a wait.
+- `http::cut` ends a begun response as failed, so the client sees it cut short: HTTP/1.1
+  closes the connection, and HTTP/2 and HTTP/3 reset the stream.
+- `http::resolve` returns a name's addresses for `connect_start`. At most 64 lookups with
+  a time limit run at once in a process, those of `http::connect` included; another fails
+  with `EAGAIN`.
+- `http::wait_socket` works on the emulated ring, so `http::serve` takes it on macOS and
+  on Linux where io_uring is blocked.
+
+Changed:
+
+- A `return` in the block given to `http::serve`, `http::serve_epoll`, or `http::lane`
+  doesn't compile. It returned from the function around the call, which ended the
+  worker's loop, or the lane's, without closing anything: clients already connected
+  waited for good. A program with one should put the handler in a named function, which
+  may return early
+  ([decision](docs/decisions.md#a-block-that-returns-out-of-a-loop-doesnt-compile)).
+
+Fixed:
+
+- An upgrade answered after a wait, as a proxy answers once its upstream has, gets the
+  client's bytes as `BODY`. They never came.
+- `http::serve` closes a connection whose response ends short, or with nothing left to
+  send, at a `WAKE`. It stayed open, and the client waited for the rest.
+
 ## v0.8.9 (2026-12-19)
 
 Fixes from a security audit. HTTP/2 and HTTP/3 refuse malformed heads that HTTP/1.1
