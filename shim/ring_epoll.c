@@ -555,8 +555,9 @@ static void rp_arm_unlink(struct rp *u, int32_t k) {
 }
 
 /* Doubles the records, and the chains with them, which keeps a chain to
-   about one record. */
+   about one record in the expected case (docs/architecture.md). */
 static int32_t rp_arms_grow(struct rp *u) {
+    if (u->caparms > INT32_MAX / 2) return -RP_ENOMEM;
     int32_t cap = u->caparms ? u->caparms * 2 : 16;
     int32_t *c = malloc((size_t)cap * sizeof *c);
     if (!c) return -RP_ENOMEM;

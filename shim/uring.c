@@ -1101,8 +1101,9 @@ static void ur_arm_unlink(struct ur *u, int32_t k) {
 }
 
 /* Doubles the records, and the chains with them, which keeps a chain to
-   about one record. */
+   about one record in the expected case (docs/architecture.md). */
 static int32_t ur_arms_grow(struct ur *u) {
+    if (u->caparms > INT32_MAX / 2) return -ENOMEM;
     int32_t cap = u->caparms ? u->caparms * 2 : 16;
     int32_t *c = malloc((size_t)cap * sizeof *c);
     if (!c) return -ENOMEM;
