@@ -2,6 +2,20 @@
 
 What each tag adds. Each release names the Goose compiler it was built and tested with.
 
+## Unreleased
+
+Fixed:
+
+- `http::serve` sends the whole responses to a plain HTTP/1.x client that shuts its side
+  after its requests, as OpenBSD's `nc -N` and some proxies do, and then closes. It
+  closed at once, dropping what the ring hadn't sent: every response on the emulated
+  ring, as on macOS, and on io_uring the part of a large one that the socket didn't take
+  at once. `http::serve_epoll` sent them already. This covers whole responses and begun
+  ones the loop asks for at `MORE`. A response that waits (`later`, `wait_socket`), an
+  upgraded connection, a request body still to come, TLS, and h2c still take the
+  shutdown as the client gone, and the handler gets `CLOSED`, as before. A client that
+  shuts its side and then doesn't read is closed after `write_ms`.
+
 ## v0.8.10 (2026-12-20)
 
 What a reverse proxy on the worker's loop needs: a response reader, waits that take or

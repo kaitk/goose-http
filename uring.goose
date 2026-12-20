@@ -773,6 +773,16 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         } else if cq.res > 0 {
             take(c, cq.buf, "", cq.res as i64);
             ring_give(r, cq.buf);
+        } else if cq.res == 0 && c.queued > 0 && c.tls < 0 && c.h2 < 0 && c.x.body == BodyReader.None &&
+                  !c.x.stream.waiting {
+            // A plain HTTP/1.x client shut its side after its requests, as
+            // OpenBSD's nc -N and some proxies do: their responses, whole or
+            // sent at MORE as the socket takes them, still go. The receive
+            // that a send's completion queues (sent) ends at once, and closes
+            // the connection once nothing is queued. A response that waits
+            // (later, wait_socket), an upgraded connection (body Raw), a body
+            // still to come, TLS, and h2 take EOF as the client gone, below.
+            return true;
         } else if cq.res == 0 || (cq.res != -ENOBUFS && cq.res != -ECANCELED) {
             return false;   // the client closed or reset
         }

@@ -3,7 +3,8 @@
     http_client.py PORT tfb         TechEmpower's plaintext and JSON checks
     http_client.py PORT forms       absolute-form targets and OPTIONS *
     http_client.py PORT pipeline    pipelined requests and request bodies
-    http_client.py PORT large       responses larger than the write buffer
+    http_client.py PORT large       responses larger than the write buffer, and
+                                    to a client that shuts its side
     http_client.py PORT chunked     chunked request bodies, and HttpArena's /baseline11
     http_client.py PORT stream      bodies and responses of any size, in pieces, and Expect
     http_client.py PORT websocket   /ws, a WebSocket echo, as HttpArena's echo-ws profiles use it
@@ -457,6 +458,19 @@ def large(port):
     if c.response().status != 200:
         fail("a request after a 4 MB response")
     c.close()
+    # A client that shuts its side after its request, as OpenBSD's nc -N and
+    # some proxies do, gets the whole response, and then the close. Not over
+    # TLS, where Python's shutdown drops the TLS layer.
+    if not TLS:
+        for n in (5000, 4000000):
+            c = Conn(port, rcvbuf=4096)
+            c.send(request(b"/bytes?n=%d" % n))
+            c.sock.shutdown(socket.SHUT_WR)
+            time.sleep(0.2)
+            check(c.response(), n)
+            if not c.closed():
+                fail(f"/bytes?n={n} to a client that shut its side: open after it")
+            c.close()
     print("large: ok")
 
 
