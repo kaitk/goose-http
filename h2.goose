@@ -821,7 +821,9 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
         let wrote = bout.len > 0;
         if (wrote || was_open) && st.x.stream.waiting && !st.x.stream.open {
             h2_unwait(st.x.stream);
-            st.x.stream.rearm = true;   // start_waits gives back its timer
+            st.x.stream.rearm = false;
+            // Now, so that another stream's wait in this pass can have it.
+            cancel(timers, st.x.timer);
         }
         retire(st.x.stream);
         if !st.x.answered && !st.x.stream.open && (wrote || was_open) { st.x.answered = true; }

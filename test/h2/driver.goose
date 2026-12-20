@@ -568,6 +568,23 @@ fn answered_early() {
     http::h2_write_data(input, 1, "body", true);
     feed(input);
     print("  timers: ", timers.count, ", streams: ", conns[h].streams.len);
+
+    // Stream 3 has the only timer, and answers in the pass where stream 1,
+    // which start_waits comes to first, asks for one.
+    print("a timer given back goes to an older stream's wait in the same pass:");
+    session(http::Config { .. });
+    input.clear();
+    opening(input, http::H2Settings { initial_window_size: 0, .. });
+    request(input, 1, "POST", "/wait", "", false);
+    request(input, 3, "POST", "/wait-upload", "", false);
+    http::h2_write_data(input, 3, big, false);
+    feed(input);
+    print("  timers: ", timers.count);
+    input.clear();
+    http::h2_write_data(input, 3, "body", true);
+    http::h2_write_data(input, 1, big, false);
+    feed(input);
+    print("  timers: ", timers.count, ", owed TIMEOUT: ", overdue.len);
     timers = http::timer_table(0);
 }
 

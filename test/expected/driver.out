@@ -183,7 +183,15 @@ an upload answered while it waits gives back its timer:
   timers: 1
   HEADERS 1 :status=200 server=goose content-type=text/plain content-length=11
   timers: 0, streams: 1
+a timer given back goes to an older stream's wait in the same pass:
+  SETTINGS 0 4 values
+  WINDOW_UPDATE 0 +983041
+  SETTINGS 0 ACK 0 values
+  timers: 1
+  HEADERS 3 :status=200 server=goose content-type=text/plain content-length=11
+  timers: 1, owed TIMEOUT: 0
 streams that wait at once, each live until it ends:
+  (handler: CLOSED)
   SETTINGS 0 4 values
   WINDOW_UPDATE 0 +983041
   SETTINGS 0 ACK 0 values

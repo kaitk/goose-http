@@ -10,7 +10,12 @@ import http from "../../";
 struct St { waits: i64 = 0, tags: u8[..16] = "" }
 
 fn handle(ev: http::Event, st: St&, out: http::Reply) {
-    if ev.kind == http::REQUEST {
+    if ev.kind == http::REQUEST && ev.req.method == "POST" {
+        http::later(out, 60000);
+        http::take_input(out);
+    } else if ev.kind == http::END {
+        http::respond(out, 200, "text/plain", "early");
+    } else if ev.kind == http::REQUEST {
         st.waits = if ev.req.target == "/again" { 2 } else { 1 };
         st.tags.clear();
         http::later(out, if ev.req.target == "/long" { 300 } else { 20 });
@@ -60,6 +65,29 @@ fn get(name: const u8[:], port: i32, path: const u8[:] = "/") {
     print(name, ": ", got[head + 4..]);
 }
 
+// An upload answered while its wait takes the body, then a request that waits
+// on the same loop: the upload's connection is closing, its client still
+// there, and the one waiting exchange is free.
+fn after_upload(name: const u8[:], port: i32) {
+    let s, e = http::connect("127.0.0.1", port, 1000);
+    assert(e.code == 0);
+    // Longer than the read buffer, so that it comes in pieces.
+    var body: u8[>..] = [];
+    body.resize(40000, 'x');
+    assert(http::send_all(s, "POST / HTTP/1.1\r\nHost: test\r\nConnection: close\r\nContent-Length: 40000\r\n\r\n", 5000).code == 0);
+    sleep_ms(50);
+    assert(http::send_all(s, body, 5000).code == 0);
+    var got: u8[>..]  = [];
+    var buf: u8[4096] = [0; 4096];
+    while !ends_with(got, "early") {
+        let n = http::recv(s, buf, 10000);
+        assert(n > 0);
+        got.append(buf[..n]);
+    }
+    get(name, port);
+    http::hangup(s);
+}
+
 fn main() {
     // Ports of its own, as the runner runs tests in parallel, below the ephemeral
     // ports (32768 up), where another test's client blocks the bind.
@@ -73,6 +101,7 @@ fn main() {
     get("serve, a timer", p + 1);
     get("serve, twice", p + 1, "/again");
     full("serve, max_waiting taken", p + 2);
+    after_upload("serve, after an upload", p + 2);
     http::stop();
     for t in w { thread_wait(t); }
 }

@@ -502,9 +502,11 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
                 rlen = 0;
                 // A close with nothing more to send, as at a WAKE that ends a
                 // response cut short, or with a send the socket took at once,
-                // has no send left to complete and drain it (sent).
+                // has no send left to complete and drain it (sent). It may
+                // have ended a wait, whose timer another can have now.
                 flush(c);
                 drain(c);
+                cancel(timers, c.x.timer);
                 return;
             }
             if blocked(c) || holds_input(&c.x) {
