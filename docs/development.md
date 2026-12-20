@@ -314,6 +314,9 @@ Shining Light build, which goes in `C:\Program Files\OpenSSL-Win64`:
 winget install ShiningLight.OpenSSL.Dev
 ```
 
+That package installed OpenSSL 4.1.1 on 2026-12-20, and goose-tls built with it and every
+test passed.
+
 Then, in Git Bash:
 
 ```sh
