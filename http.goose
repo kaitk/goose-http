@@ -493,12 +493,14 @@ fn take_input(out: Reply) {
 // longer waits. The keys stay live through WAKE and REPLY until the handler
 // returns, so a sender of a reply in pieces doesn't find them stale between
 // one piece and the handler's next later; after an upgrade, the exchange's
-// through TIMEOUT too.
+// through TIMEOUT too. The handle goes with the timer: one kept would match
+// the cell again once its generation came round, as another exchange's.
 fn retire(s: Stream&) {
     guard s.live && !s.waiting else { return; }
     s.live = false;
     mail_mark(Box { handle: s.later.box }, s.later.key, false);
     cancel(wait_timers, s.timer);
+    s.timer = Handle { .. };
     forget_reply(s);
 }
 

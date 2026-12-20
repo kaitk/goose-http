@@ -9,15 +9,24 @@ let GET = "GET /plaintext HTTP/1.1\r\nHost: x\r\n\r\n";
 
 struct WaitingConn { fd: i32, state: u8, tls: i32 = -1, x: http::Exchange<bool> }
 
-// A connection in slot of box, as a loop's accept makes it.
+// A connection in slot of box, as a loop's accept makes it: each request
+// draws the key its exchange waits with.
 fn conn(box: http::Box, slot: i64) -> WaitingConn {
     var c = WaitingConn { fd: 1, state: http::OPEN, .. };
-    c.x.stream.later = http::address(box, http::later_draw(slot));
+    c.x.stream.later = http::address(box, http::later_base(slot));
+    return c;
+}
+
+// conn, with the key its first request draws, for a test that calls later
+// with no request.
+fn asked(box: http::Box, slot: i64) -> WaitingConn {
+    var c = conn(box, slot);
+    c.x.stream.later.key = http::later_draw(slot);
     return c;
 }
 
 fn test_wait_liveness(box: http::Box) {
-    var c = conn(box, 0);
+    var c = asked(box, 0);
     var out: u8[>..] = [];
     var keep = true;
     let reply = http::Reply { buf: out, common: check::COMMON, keep_alive: keep, minor: 1, head: false, stream: c.x.stream };
@@ -415,7 +424,7 @@ fn test_wait_on(box: http::Box) {
     http::abandon(c) { ev, st, out => };
     // Mail the loop takes after the limit, before its TIMEOUT: wait_on finds
     // no room, and the handler answers.
-    var d = conn(box, 4);
+    var d = asked(box, 4);
     var keep = true;
     let reply = http::Reply { buf: out, common: check::COMMON, keep_alive: keep, minor: 1, head: false, stream: d.x.stream };
     http::later(reply, 0);
@@ -455,7 +464,7 @@ fn test_wait_on(box: http::Box) {
 // A wait_socket that fails leaves the wait it would have joined as it was:
 // here, with no loop to watch the socket, ENOSYS.
 fn test_wait_socket_fails(box: http::Box) {
-    var c = conn(box, 3);
+    var c = asked(box, 3);
     var out: u8[>..] = [];
     var keep = true;
     let reply = http::Reply { buf: out, common: check::COMMON, keep_alive: keep, minor: 1, head: false, stream: c.x.stream };
@@ -469,6 +478,33 @@ fn test_wait_socket_fails(box: http::Box) {
     assert(http::mail_live(to) && http::wait_timers.count == 1);
     print("a wait_socket that fails leaves the wait, its limit, and its reply's address as they were");
     http::abandon(c) { ev, st, out => };
+}
+
+// A wait that has ended keeps no handle to its timer: once the timer's cell
+// comes round to the same generation as another exchange's, wait_on finds
+// no room, and later leaves the other's timer booked.
+fn test_ended_timer(box: http::Box) {
+    var a = asked(box, 6);
+    var b = asked(box, 7);
+    var out: u8[>..] = [];
+    var keep = true;
+    let ra = http::Reply { buf: out, common: check::COMMON, keep_alive: keep, minor: 1, head: false, stream: a.x.stream };
+    let rb = http::Reply { buf: out, common: check::COMMON, keep_alive: keep, minor: 1, head: false, stream: b.x.stream };
+    http::later(ra, 1000);
+    let t = a.x.stream.timer;
+    // As the loop does at WAKE, and then after a handler that answered.
+    a.x.stream.waiting = false;
+    http::retire(a.x.stream);
+    // 2^32 generations on, b's wait books the same cell.
+    http::wait_timers.cells[t.slot].gen = t.gen;
+    http::later(rb, 1000);
+    assert(b.x.stream.timer.slot == t.slot && b.x.stream.timer.gen == t.gen);
+    let on = http::wait_on(ra);
+    print("a wait that ended: wait_on ", if on.box.slot < 0 && !a.x.stream.waiting { "finds no room" } else { "waits" });
+    http::later(ra, 1000);
+    print("  later leaves another's timer booked: ", http::armed(http::wait_timers, b.x.stream.timer));
+    http::abandon(a) { ev, st, out => };
+    http::abandon(b) { ev, st, out => };
 }
 
 fn main() {
@@ -486,5 +522,6 @@ fn main() {
     test_later_at_done(box);
     test_wait_on(box);
     test_wait_socket_fails(box);
+    test_ended_timer(box);
     http::mail_close(box);
 }

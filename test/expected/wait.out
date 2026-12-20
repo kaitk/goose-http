@@ -18,3 +18,5 @@ wait_on: 1000 wakes kept the limit 1000 times
 wait_on after the limit, before its TIMEOUT: no room
 wait_on at BODY after the limit: the exchange no longer waits
 a wait_socket that fails leaves the wait, its limit, and its reply's address as they were
+a wait that ended: wait_on finds no room
+  later leaves another's timer booked: true
