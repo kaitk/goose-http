@@ -1,8 +1,7 @@
 # 091: An HTTP/1.1 response reader for a proxy on the loop
 
 Status: in-progress (asked for 2026-12-19, Waddle's change A, narrowed 2026-12-20).
-Built and tested on macOS and arm64 Linux; the Windows run and a libFuzzer campaign
-remain.
+Built, tested, and fuzzed; the Windows run with OpenSSL remains.
 
 Waddle, a reverse proxy on goose-http, asked for an HTTP/1.1 client on the worker's
 loop: a response head parser, a body read in pieces, and a pool per worker whose idle
@@ -54,5 +53,15 @@ the loop had nothing to read an upstream's response with.
 - [x] `test/run_tests.py` passes on macOS at -O0 and -O2 (2026-12-20)
 - [x] `test/run_tests.py` in an arm64 Linux container (`ubuntu:26.04`, seccomp
       unconfined, native io_uring): 116 tests at -O0 and -O2 passed (2026-12-20)
-- [ ] `test/run_tests.py` on Windows
-- [ ] A libFuzzer campaign of `fuzz_response`, which macOS's clang can't build
+- [ ] `test/run_tests.py` on Windows. At `6b97902b` (Ryzen 7 5800X3D, Windows 11 Pro
+      10.0.26300, Git Bash, clang-cl 22.1.3 from the VS 2026 Build Tools, Python 3.14.6,
+      2026-12-20), 76 of 99 tests passed at -O0 and -O2, `response_reader` and
+      `client/responses` among them; the other 23 import goose-tls and failed to build at
+      "Could NOT find OpenSSL", which wasn't installed. To run again with OpenSSL.
+- [x] A libFuzzer campaign of `fuzz_response`, which macOS's clang can't build: at
+      `6b97902b`, `CC=clang fuzz/build.sh` in WSL2 (Ubuntu 26.04.1, kernel
+      6.18.58.1-microsoft-standard-WSL2, clang 21.1.8, Ryzen 7 5800X3D), seeded from
+      `fuzz/seeds/response` with `-max_total_time=1800`: 48,044,849 inputs, coverage 521
+      edges and 2,457 features, a corpus of 862 inputs (253 KB), no finding (2026-12-20)
+- [x] `test/run_tests.py` on x86-64 Linux, there, native io_uring: 116 tests at -O0 and
+      -O2 passed (2026-12-20)
