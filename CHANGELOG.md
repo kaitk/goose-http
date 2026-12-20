@@ -46,6 +46,9 @@ Changed:
   worker's counter, a connection opened just before the counter ran round could bring
   a key used seconds before back at its close. A worker keeps 8 bytes for each slot it
   has reached ([decision](docs/decisions.md#each-slot-counts-its-own-exchange-and-reply-keys)).
+- A loop stops with `EINVAL` for a `Config.max_conns` of 2^20 or more without a box
+  too, as it did with one: a key's slot has 20 bits, and without a box the key is the
+  slot alone, so two connections would share one.
 - `docs/api.md` and the known issues say that a plain HTTP/1.x client that shuts its
   sending side gets no answer that waits (`later`, `wait_socket`) when the loop sees the
   shutdown before the answer is ready, as with Node and nginx; Go's `net/http` answers.

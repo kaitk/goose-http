@@ -728,7 +728,8 @@ for to in st.readers { to.wake(ev.tag); }
   for an exchange that doesn't wait. Past 512 wakes waiting, and from another
   thread, it's `mail_send`, and returns what that does.
 - The box has one slot of keys more than `Config.max_conns`, for the worker's
-  address, so `max_conns` stays below 2^20. Where a listener may speak h2, it has one
+  address. A key's slot has 20 bits, so a loop stops with `EINVAL` for a `max_conns`
+  of 2^20 or more, with a box or without. Where a listener may speak h2, it has one
   for each stream the connections may open at once too, up to 2^20 slots in all
   ([decision](decisions.md#an-h2-stream-is-an-exchange)). Each slot has two keys, the
   exchange's and `later_reply`'s, 16 bytes of address space that the box commits as

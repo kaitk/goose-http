@@ -3,3 +3,7 @@ closes in either order: slot 1 true, slot 2 true
 max_requests 0, past 2^32 requests: stays open true
 the last numbers: true, then SOCKET_KEYS true
 held a whole lap: SENT, the same key true
+later_reply draws from its own slot: true
+h2: the stream at index 0 draws from h2_numbers true, the slot below from h1_numbers true
+without a box: the key is the slot true, an h2 stream's too true
+max_conns 2^20 without a box: EINVAL; 2^20 - 1: no box

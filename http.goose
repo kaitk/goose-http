@@ -85,7 +85,9 @@ struct Config {
     workers: i64 = 0,
     backlog: i32 = 4096,
     // The most connections one worker holds. The default lets one worker take
-    // TechEmpower's largest run, 16,384 connections, alone.
+    // TechEmpower's largest run, 16,384 connections, alone. Below 2^20, the
+    // slots a later key has room for; a larger value stops the loop with
+    // EINVAL.
     max_conns: i64 = 16384,
     // The longest request head. A worker's read buffer holds 16 KiB, or
     // max_head if that's longer (read_buffer). A body that fits in it with its
@@ -205,11 +207,10 @@ struct Config {
     // Answers that wait (later): each worker's box takes mail_slots replies
     // of up to mail_size bytes at once, and its timer table max_waiting
     // exchanges waiting at once, a cell added as each is first needed. With
-    // either at 0, the default, the loop opens
-    // no box and later's exchange gets TIMEOUT at once: a program that never
-    // waits pays nothing. mail_slots is a power of two of at least 2; other
-    // values stop the loop with mail_open's EINVAL. A box needs max_conns of
-    // at most 2^20.
+    // either at 0, the default, the loop opens no box and later finds no
+    // room to wait: a program that never waits pays nothing. mail_slots is a
+    // power of two of at least 2; other values stop the loop with mail_open's
+    // EINVAL.
     mail_slots:  i32 = 0,
     mail_size:   i32 = 256,
     max_waiting: i64 = 0,
@@ -586,8 +587,10 @@ inline fn holds_input(x) -> bool {
 // the waker itself. An error for a box that can't open. The loop's timer
 // table has cfg.max_waiting cells with a box, and none without.
 fn open_waiting(cfg: const Config&, waker: i64) -> Box, Error {
-    guard cfg.mail_slots > 0 && cfg.max_waiting > 0 else { return Box { .. }, Error { call: "", code: 0 }; }
+    // A key's slot has 20 bits, with or without a box, so that live
+    // exchanges' keys differ.
     guard cfg.max_conns < 1 << 20 else { return Box { .. }, Error { call: "max_conns", code: EINVAL }; }
+    guard cfg.mail_slots > 0 && cfg.max_waiting > 0 else { return Box { .. }, Error { call: "", code: 0 }; }
     // Two keys for each connection's slot (later_base), the worker's own past
     // them, and each h2 stream's past that.
     let keys = 2 * (cfg.max_conns + 1 + h2_live_keys(cfg));
