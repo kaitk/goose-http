@@ -53,7 +53,7 @@ Workaround: delete the branch's directory under `~/.goose/build/pkg` after
 
 ### A block given a local struct writes to a copy of it
 
-Found on `5c83a5a`, task 021. Status: open (unchanged at `46356c2`)
+Found on `5c83a5a`, task 021. Status: open (unchanged on `052dc6f`, `v2026.6`)
 
 A function that calls its block with a local struct variable, `F(c)`, gives the block a
 copy, so whatever the block changes through it is lost, without an error. Called with a
@@ -337,17 +337,17 @@ once for an optional argument, whatever its call sites pass.
 
 ### A function can't keep its block from returning past it
 
-Found on `46356c2`, task 027. Status: open
+Found on `46356c2`, task 027. Status: open; narrowed on `052dc6f` (`v2026.6`)
 
 A `return` in a block returns from the function the block is written in, through the
-function that calls the block, whose frames unwind with nothing of theirs run (spec
-§7.6). Goose has no `finally` or `defer`, and nothing a function can declare to refuse
-such a block, as Kotlin's `crossinline` does. So a loop that calls a handler block
-can't close its sockets or answer the request when the block returns early, and can't
-tell that it did. In `examples/`, three handlers written as blocks returned early; each
-ended its worker's loop with the request unanswered and the client waiting, and the
-compiler said nothing. Expected: a way for a function to refuse a block that returns
-past it, or to run its cleanup when one does.
+function that calls the block, whose frames unwind (spec §7.6). Since `v2026.4`, a
+`defer` in the function that calls the block runs on such a return (spec §6.6), so a
+loop can close its sockets, answer the request, and tell that the block left early.
+What is left: nothing a function can declare refuses such a block, as Kotlin's
+`crossinline` does, and the compiler says nothing. In `examples/`, three handlers
+written as blocks returned early; each ended its worker's loop with the request
+unanswered and the client waiting. Expected: a way for a function to refuse a block
+that returns past it.
 
     fn serve<H>(n: i64) {
         print("open");
