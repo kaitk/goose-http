@@ -1002,11 +1002,15 @@ socket that takes the fd next, or completes with `-EBADF`, and either wakes the 
 once submitted, the poll holds the socket open until the wait ends. `http::hangup`
 calls `net_unarm(fd)`, which on io_uring makes stale and cancels the fd's records, as
 `ring_disarm` does a key's, so the exchange gets `TIMEOUT`, as on the other loops. The
-records keep their fd, and a hangup scans them, which costs nothing while none is
-armed. Rejected: an index by fd, which costs every arm, while hangups are fewer;
-submitting the ring before the close, a system call that still leaves the submitted
-poll's wake and its hold on the socket; and closing through io_uring, which cancels
-neither.
+records keep their fd, and a count per fd of its records polling or reported lets a
+hangup return at once when, as usual, the socket's wait has already ended; only
+otherwise does it scan the records. A scan on every hangup cost 13% of the rate beside
+10,000 waiting exchanges, on a bench that hangs up a socket per request; the count
+costs an increment and a decrement per wait. Rejected: a list of records per fd, which
+costs each wait more to speed only a hangup that finds one; and a bit per fd, which
+can't tell when the last of two arms of one fd ends. Also rejected: submitting the
+ring before the close, a system call that still leaves the submitted poll's wake and
+its hold on the socket; and closing through io_uring, which cancels neither.
 
 ## ALPN chooses h2 over TLS
 

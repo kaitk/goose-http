@@ -19,6 +19,12 @@ its peer sees the close: true
 one of two hung up: 32/1
 read after its hangup: none or its key: true
 then:
+one fd's arms: 35/2
+reported, disarmed, read: 0
+armed twice, one disarmed: 36/1
+a hangup with none armed, then another socket: 34/1
+then its fd hung up while polling twice:
+its peer sees the close: true
 read after its slot's disarm: 0
 then:
 armed again before its completion is read: slot 41
@@ -44,6 +50,12 @@ its peer sees the close: true
 one of two hung up: 32/1
 read after its hangup: none or its key: true
 then:
+one fd's arms: 35/2
+reported, disarmed, read: 0
+armed twice, one disarmed: 36/1
+a hangup with none armed, then another socket: 34/1
+then its fd hung up while polling twice:
+its peer sees the close: true
 read after its slot's disarm: 0
 then:
 armed again before its completion is read: slot 41

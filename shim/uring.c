@@ -106,7 +106,7 @@ struct ur_arm {
     uint64_t key;
     int32_t state;
     int32_t next;           /* the next on its chain, or free, or -1 */
-    int32_t fd;             /* for ur_unarm */
+    int32_t fd;             /* for fdarms and ur_unarm */
 };
 
 /* A key's slot, http.goose's later_slot: its exchange's, the same for every
@@ -261,10 +261,13 @@ struct ur {
     uint64_t wtag;
     /* The armed sockets' records, those in use below narms, how many are
        polling or reported, and their completions' tag (ur_bind). chains
-       has caparms heads, a record's by its key's slot. */
+       has caparms heads, a record's by its key's slot. fdarms counts, for
+       each fd below nfdarms, its records polling or reported, so ur_unarm
+       scans only for an fd that has one. */
     struct ur_arm *arms;
-    int32_t *chains;
+    int32_t *chains, *fdarms;
     int32_t narms, caparms, freearm, live;
+    uint32_t nfdarms;
     uint64_t stag;
 };
 
@@ -1129,6 +1132,16 @@ static int32_t ur_arms_grow(struct ur *u) {
    ur_bind binds it. */
 static int32_t ur_arm(int32_t fd, uint32_t events, uint64_t key) {
     struct ur *u = ur_bound;
+    if (fd < 0) return -EBADF;
+    if ((uint32_t)fd >= u->nfdarms) {
+        uint32_t n = u->nfdarms ? u->nfdarms : 64;
+        while (n <= (uint32_t)fd) n *= 2;
+        int32_t *g = realloc(u->fdarms, n * sizeof *g);
+        if (!g) return -ENOMEM;
+        memset(g + u->nfdarms, 0, (n - u->nfdarms) * sizeof *g);
+        u->fdarms = g;
+        u->nfdarms = n;
+    }
     int32_t k;
     if (u->freearm) {
         k = u->freearm - 1;
@@ -1140,6 +1153,7 @@ static int32_t ur_arm(int32_t fd, uint32_t events, uint64_t key) {
     u->arms[k] = (struct ur_arm){ .key = key, .state = UR_ARM_POLLING, .fd = fd };
     ur_arm_link(u, k);
     u->live++;
+    u->fdarms[fd]++;
     struct io_uring_sqe *sqe = ur_sqe(u);
     io_uring_prep_poll_add(sqe, fd, (events & (POLLIN | POLLOUT)) | POLLRDHUP);
     io_uring_sqe_set_data64(sqe, (uint64_t)k << 2 | UR_ARMED);
@@ -1180,6 +1194,7 @@ static void ur_arm_stale(struct ur *u, int32_t k) {
     }
     a->state = UR_ARM_STALE;
     u->live--;
+    u->fdarms[a->fd]--;
 }
 
 /* Makes stale every socket armed for a key whose bits under mask are key's
@@ -1212,17 +1227,15 @@ static void ur_disarm_bound(uint64_t key) {
 /* net_unarm's: makes stale every record of fd, polling or reported, on the
    bound ring, before fd closes. A poll not yet submitted would otherwise
    watch whatever socket takes the fd next, or complete with -EBADF, and one
-   in the kernel would hold the socket open; either would wake its key. A
-   scan of the records, which stops at the last live one: hangups are rarer
-   than arms, and an index by fd would cost every arm. */
+   in the kernel would hold the socket open; either would wake its key.
+   Usually fd's wait has ended, and its count is 0; otherwise a scan of the
+   records finds its few. */
 static void ur_unarm(int32_t fd) {
     struct ur *u = ur_bound;
-    int32_t left = u->live;
-    for (int32_t k = 0; left > 0 && k < u->narms; k++) {
+    if ((uint32_t)fd >= u->nfdarms) return;
+    for (int32_t k = 0; k < u->narms && u->fdarms[fd] > 0; k++) {
         struct ur_arm *a = &u->arms[k];
-        if (a->state != UR_ARM_POLLING && a->state != UR_ARM_REPORTED) continue;
-        left--;
-        if (a->fd != fd) continue;
+        if (a->fd != fd || (a->state != UR_ARM_POLLING && a->state != UR_ARM_REPORTED)) continue;
         ur_arm_unlink(u, k);
         ur_arm_stale(u, k);
     }
@@ -1238,6 +1251,7 @@ uint64_t ur_socket(int64_t h, int32_t k) {
         key = u->arms[k].key;
         ur_arm_unlink(u, k);
         u->live--;
+        u->fdarms[u->arms[k].fd]--;
     }
     ur_arm_free(u, k);
     return key;
@@ -1522,6 +1536,7 @@ void ur_destroy(int64_t h) {
     free(u->sent);
     free(u->arms);
     free(u->chains);
+    free(u->fdarms);
     if (ur_bound == u) {
         ur_bound = NULL;
         net_loop_ring(NULL, NULL, NULL);

@@ -6,7 +6,8 @@
 // them; an fd armed again under another slot; a socket readable after its
 // disarm, armed again, and an fd closed and reused after a disarm; sockets
 // hung up while armed, their fds reused or not, polling, one of two for a
-// key, or reported; a completion read after its slot's disarm, and one read
+// key, or reported, and armed again after its fd's arms ended every way; a
+// hangup with nothing armed; a completion read after its slot's disarm, and one read
 // after its socket is armed again; and a ring destroyed with records polling
 // and reported. On io_uring, then on its emulation. Windows has no net_arm.
 import std;
@@ -218,6 +219,43 @@ fn run(l: i32, port: i32, flags: i32) {
     print("read after its hangup: none or its key: ", k2 == 0 || k2 == key(33, 1));
     show("then", collect(r, 100));
     http::net_close(c2.s);
+
+    // One fd's arms ended every way: disarmed polling, reported and read,
+    // reported and disarmed before it's read, and two at once, one disarmed
+    // (on io_uring; the emulation moves its record to the second). A hangup
+    // of a socket never armed leaves another socket's arm. Then the fd,
+    // armed twice and polling, is hung up: the hangup cancels both polls.
+    let d = pair(l, port);
+    let o = pair(l, port);
+    arm(o, key(34, 1));
+    arm(d, key(35, 1));
+    http::ring_disarm(r, key(35, 1), ~0);
+    arm(d, key(35, 2));
+    poke(d);
+    show("one fd's arms", collect(r, 100));
+    arm(d, key(35, 3));
+    let rd = held(r, 1);
+    http::ring_disarm(r, key(35, 3), ~0);
+    print("reported, disarmed, read: ", http::ring_socket(r, rd[0]));
+    arm(d, key(35, 4));
+    arm(d, key(36, 1));
+    http::ring_disarm(r, key(35, 4), SLOT_BITS);
+    show("armed twice, one disarmed", collect(r, 100));
+    var drain: u8[8] = [0; 8];
+    assert(http::net_recv(d.c, drain) == 1);
+    let spare = pair(l, port);
+    hangup(spare.c);
+    http::net_close(spare.s);
+    poke(o);
+    show("a hangup with none armed, then another socket", collect(r, 100));
+    arm(d, key(35, 5));
+    arm(d, key(37, 1));
+    assert(collect(r, 20).len == 0);
+    hangup(d.c);
+    show("then its fd hung up while polling twice", collect(r, 100));
+    print("its peer sees the close: ", http::net_poll(d.s, http::EPOLLIN, 1000) > 0 && http::net_recv(d.s, drain) == 0);
+    http::net_close(d.s);
+    close(o);
 
     // A completion read after its slot's disarm, as a connection closes
     // between: ring_socket gives 0.
