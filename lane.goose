@@ -74,6 +74,12 @@ fn lane_of(box: Box) -> Lane {
     return lane;
 }
 
+// What a worker's or a lane's loop holds while it calls the program's block, so
+// that a return past the loop, which would end the thread, doesn't compile: a
+// linear value must be let go on every way out (spec §5.5). Erased once checked.
+trusted fn hold_loop() -> linear i64 { return 0; }
+trusted fn let_go(held: linear i64) {}
+
 // A lane thread's loop: F with each job's tag and bytes, in the order they
 // came, until the box is stopped and empty; then closes the box.
 fn lane<F>(box: Box) {

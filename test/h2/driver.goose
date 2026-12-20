@@ -117,6 +117,9 @@ fn handle(ev: http::Event, st: St&, out: http::Reply) {
         http::send(out, "first ");
     } else if path == "/wait" {
         http::later(out, 1000);
+    } else if path == "/wait-upload" {
+        http::later(out, 60000);
+        http::take_input(out);
     } else if path == "/wait-open" {
         st.open = true;
         http::begin(out, 200, -1);
@@ -545,6 +548,28 @@ fn waiting() {
 }
 
 fn sent(r: i32) -> const u8[:] { if r == http::SENT { "SENT" } else if r == http::STALE { "STALE" } else { "other" } }
+
+// An upload answered before its wait ends gives back its timer at once, though
+// the stream stays for the client's window to open.
+fn answered_early() {
+    print("an upload answered while it waits gives back its timer:");
+    session(http::Config { .. });
+    timers = http::timer_table(1);
+    var input: u8[>..] = [];
+    opening(input, http::H2Settings { initial_window_size: 0, .. });
+    request(input, 1, "POST", "/wait-upload", "", false);
+    // Past what the stream holds to give the handler whole.
+    var big: u8[>..] = [];
+    big.resize(9000, 'x');
+    http::h2_write_data(input, 1, big, false);
+    feed(input);
+    print("  timers: ", timers.count);
+    input.clear();
+    http::h2_write_data(input, 1, "body", true);
+    feed(input);
+    print("  timers: ", timers.count, ", streams: ", conns[h].streams.len);
+    timers = http::timer_table(0);
+}
 
 // Streams of one connection that wait at once, with a box: each one's key is
 // live until it ends, whichever waited last, and STALE after.
@@ -1105,6 +1130,7 @@ fn main() {
     translation();
     flow_control();
     waiting();
+    answered_early();
     waiting_streams();
     refusals();
     field_limits();

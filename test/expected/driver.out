@@ -176,6 +176,13 @@ a begun response owed TIMEOUT waits for it:
   (handler: TIMEOUT)
   HEADERS 1 :status=200 server=goose
   DATA 1 6 'waited' END_STREAM
+an upload answered while it waits gives back its timer:
+  SETTINGS 0 4 values
+  WINDOW_UPDATE 0 +983041
+  SETTINGS 0 ACK 0 values
+  timers: 1
+  HEADERS 1 :status=200 server=goose content-type=text/plain content-length=11
+  timers: 0, streams: 1
 streams that wait at once, each live until it ends:
   SETTINGS 0 4 values
   WINDOW_UPDATE 0 +983041

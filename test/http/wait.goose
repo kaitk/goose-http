@@ -263,10 +263,43 @@ fn test_take_input() {
     print("  a refused piece ends the wait: 413, closing");
 }
 
+// A body piece answered while the wait takes the body ends the wait, and the
+// loop's next start_wait gives its timer back: the one place in the table is
+// free for another exchange, on a connection that stays open.
+fn test_early_answer_frees_timer() {
+    let nothing = http::Request { .. };
+    let cfg = http::Config { .. };
+    let none = http::Event { kind: http::NO_EVENT, req: nothing, .. };
+    let fresh = false;
+    var out:   u8[>..] = [];
+    var input: u8[>..] = [];
+    var timers = http::timer_table(1);
+    var conn = WaitingConn { fd: 1, state: http::OPEN, .. };
+    let c .= conn;   // a reference, as the loops pass: start_wait keeps the timer in it
+    fn early(ev: http::Event, st: bool&, out: http::Reply) {
+        if ev.kind == http::REQUEST {
+            http::later(out, 60000);
+            http::take_input(out);
+        } else if ev.kind == http::END {
+            http::respond(out, 200, "text/plain", "early");
+        }
+    }
+    input.append("POST /up HTTP/1.1\r\nHost: x\r\nContent-Length: 6\r\n\r\nabc");
+    let r1, d1, f1 = http::answer(c, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, early) { false };
+    assert(c.x.stream.rearm && !http::start_wait(c, timers) && timers.count == 1);
+    input.clear();
+    input.append("def");
+    let r2, d2, f2 = http::answer(c, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, early) { false };
+    assert(ends_with(out, "early") && c.state == http::OPEN && !c.x.stream.waiting);
+    if c.x.stream.rearm { assert(!http::start_wait(c, timers)); }
+    print("an early answer: timers armed: ", timers.count);
+}
+
 fn main() {
     test_wait_liveness();
     test_upgraded_wait();
     test_upgrade_at_wake();
     test_hold_input();
     test_take_input();
+    test_early_answer_frees_timer();
 }

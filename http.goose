@@ -564,11 +564,13 @@ fn drop_first(overdue: u64[>..]&, n: i64) {
 
 // Starts the timer of c's exchange, which later asked for. With no room for
 // it, true says it's owed TIMEOUT now, and it waits until that comes, so a
-// pass before then doesn't offer MORE to a response that waits.
+// pass before then doesn't offer MORE to a response that waits. For a wait
+// that the handler's answer ended (unwait), only gives back its timer.
 fn start_wait(c, timers: Timers&) -> bool {
     let s .= c.x.stream;
     s.rearm = false;
     cancel(timers, c.x.timer);
+    guard s.waiting else { return false; }
     // The clock is read now, not at the pass's start, and counts whole
     // microseconds down: the extra one keeps the wait from ending early.
     let ms = if s.wait_ms < 0 { -1 - s.wait_ms } else { s.wait_ms };
@@ -716,10 +718,11 @@ fn answer<S, H, ROOM, C>(c: C&, rbuf: u8[:], rlen: i64, wbuf: u8[>..]&, common: 
 
     // A call that both waited and wrote a whole response, or ended one,
     // doesn't wait. io_uring's poll of a socket wait_socket armed would hold
-    // the socket open after the handler hangs it up.
+    // the socket open after the handler hangs it up. rearm has the loop's
+    // start_wait give back the timer of a wait that had begun.
     fn unwait() {
         x.stream.waiting = false;
-        x.stream.rearm = false;
+        x.stream.rearm = true;
         net_disarm(x.stream.later.key);
     }
 
@@ -991,12 +994,6 @@ fn busy_ms(c, writing: bool, cfg: const Config&) -> i64 {
 fn idle(c) -> bool {
     return c.held.len == 0 && c.x.body == BodyReader.None && !c.x.stream.open && !c.x.stream.waiting;
 }
-
-// What a worker's or a lane's loop holds while it calls the program's block, so
-// that a return past the loop, which would end the thread, doesn't compile: a
-// linear value must be let go on every way out (spec §5.5). Erased once checked.
-trusted fn hold_loop() -> linear i64 { return 0; }
-trusted fn let_go(held: linear i64) {}
 
 // The handler of serve(cfg) and serve_epoll(cfg) on an Event: calls H(req,
 // body, out) at REQUEST, with the body when it came whole and an empty one

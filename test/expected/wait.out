@@ -8,3 +8,4 @@ hold_input: held while waiting, then BODY at the wait's end
 take_input: R B:abc B:defghij E
   then WAKE answers, and the next request after it
   a refused piece ends the wait: 413, closing
+an early answer: timers armed: 0
