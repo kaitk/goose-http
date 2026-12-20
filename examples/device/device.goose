@@ -54,25 +54,25 @@ fn handle(ev: http::Event, st: Watch&, out: http::Reply, b: const Board&) {
         answer(ev.req, st, out, b);
     } else if ev.kind == http::TIMEOUT {
         // No room for another exchange to wait (Config.max_waiting).
-        guard ev.tag != http::NO_ROOM else { http::end(out); return; }
+        guard ev.tag != http::NO_ROOM else { out.end(); return; }
         reading(st, out, b);
     }
 }
 
 fn answer(req: const http::Request&, st: Watch&, out: http::Reply, b: const Board&) {
     var r = http::router(req);
-    if http::on(r, "GET", "/") {
-        http::respond(out, 200, "text/html; charset=utf-8", PAGE);
-    } else if http::on(r, "GET", "/api/status") {
+    if r.on("GET", "/") {
+        out.respond(200, "text/html; charset=utf-8", PAGE);
+    } else if r.on("GET", "/api/status") {
         status(out, b);
-    } else if http::on(r, "PUT", "/api/led/:state") {
-        led(http::param(r, "state"), out, b);
-    } else if http::on(r, "PUT", "/api/gpio/:state") {
-        gpio(http::param(r, "state"), out);
-    } else if http::on(r, "GET", "/api/events") {
+    } else if r.on("PUT", "/api/led/:state") {
+        led(r.param("state"), out, b);
+    } else if r.on("PUT", "/api/gpio/:state") {
+        gpio(r.param("state"), out);
+    } else if r.on("GET", "/api/events") {
         watch(req, st, out, b);
     } else {
-        http::otherwise(r, out);
+        r.otherwise(out);
     }
 }
 
@@ -80,7 +80,7 @@ fn status(out: http::Reply, b: const Board&) {
     let temp, has_temp = read_value(str(b.thermal, "/temp"));
     let level, has_led = read_value(str(b.led, "/brightness"));
     let line = board_gpio_get();
-    http::respond_json(out, 200) { j =>
+    out.respond_json(200) { j =>
         j.push('{');
         json::format_key(j, "temp_mc");
         if has_temp { json::format_int(j, temp); } else { j.append("null"); }
@@ -102,9 +102,9 @@ fn status(out: http::Reply, b: const Board&) {
 
 fn led(state: const u8[:], out: http::Reply, b: const Board&) {
     let on, ok = on_off(state);
-    guard ok else { http::respond(out, 400, "text/plain", "on or off\n"); return; }
+    guard ok else { out.respond(400, "text/plain", "on or off\n"); return; }
     guard b.led.len > 0 else {
-        http::respond(out, 404, "text/plain", "no LED: set LED to its directory\n");
+        out.respond(404, "text/plain", "no LED: set LED to its directory\n");
         return;
     }
     // On is the LED's max_brightness, which is 1 for an LED on a GPIO line and
@@ -113,20 +113,20 @@ fn led(state: const u8[:], out: http::Reply, b: const Board&) {
     var level: u8[..24] = [];
     format(level, if !on { 0 } else if has && most > 0 { most } else { 1 });
     guard write_file(str(b.led, "/brightness"), level) else {
-        http::respond(out, 500, "text/plain", "can't write the LED's brightness\n");
+        out.respond(500, "text/plain", "can't write the LED's brightness\n");
         return;
     }
-    http::respond(out, 204, "", "");
+    out.respond(204, "", "");
 }
 
 fn gpio(state: const u8[:], out: http::Reply) {
     let on, ok = on_off(state);
-    guard ok else { http::respond(out, 400, "text/plain", "on or off\n"); return; }
+    guard ok else { out.respond(400, "text/plain", "on or off\n"); return; }
     guard board_gpio_set(on) == 0 else {
-        http::respond(out, 500, "text/plain", "can't set the GPIO line\n");
+        out.respond(500, "text/plain", "can't set the GPIO line\n");
         return;
     }
-    http::respond(out, 204, "", "");
+    out.respond(204, "", "");
 }
 
 // /api/events?n=N&ms=MS: the temperature as Server-Sent Events, MS
@@ -136,9 +136,9 @@ fn watch(req: const http::Request&, st: Watch&, out: http::Reply, b: const Board
     let n = query_or(req.target, "n", 0);
     st.left = if n > 0 { n } else { -1 };
     st.ms = min(max(query_or(req.target, "ms", 1000), 100), 60000);
-    http::begin(out, 200, -1);
-    http::field(out, "Content-Type", "text/event-stream");
-    http::field(out, "Cache-Control", "no-cache");
+    out.begin(200, -1);
+    out.field("Content-Type", "text/event-stream");
+    out.field("Cache-Control", "no-cache");
     reading(st, out, b);
 }
 
@@ -149,10 +149,10 @@ fn reading(st: Watch&, out: http::Reply, b: const Board&) {
     text.append("data: {\"temp_mc\":");
     if has { format(text, temp); } else { text.append("null"); }
     text.append("}\n\n");
-    http::send(out, text);
+    out.send(text);
     if st.left > 0 { st.left--; }
-    guard st.left != 0 else { http::end(out); return; }
-    http::later(out, st.ms);
+    guard st.left != 0 else { out.end(); return; }
+    out.later(st.ms);
 }
 
 // The number in the sysfs file at path. A sysfs read doesn't block, so a

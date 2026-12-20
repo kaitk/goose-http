@@ -42,20 +42,20 @@ thread_fn worker(cfg: http::Config) {
 fn answer(req: const http::Request&, body: const u8[:], out: http::Reply, notes: Note[>..]&,
           trusted: const http::Network[:]) {
     var r = http::router(req);
-    if http::on(r, "GET", "/notes") {
-        let pick = http::accept_or_406(req, out, ["application/json", "text/csv"]);
+    if r.on("GET", "/notes") {
+        let pick = req.accept_or_406(out, ["application/json", "text/csv"]);
         if pick == 0 { list_json(notes, out); }
         else if pick == 1 { list_csv(notes, out); }
-    } else if http::on(r, "GET", "/notes/:id") {
-        let i = index_of(http::param(r, "id"), notes);
-        guard i >= 0 else { http::respond(out, 404, "text/plain", ""); return; }
+    } else if r.on("GET", "/notes/:id") {
+        let i = index_of(r.param("id"), notes);
+        guard i >= 0 else { out.respond(404, "text/plain", ""); return; }
         // A note never changes, so its id serves as its entity tag.
         var tag: u8[..24] = [];
         format(tag, "\"", i + 1, "\"");
-        if http::not_modified(req, tag, -1) {
-            http::start(out, 304);
-            http::field(out, "ETag", tag);
-            http::finish(out, http::NO_TYPE, "");
+        if req.not_modified(tag, -1) {
+            out.start(304);
+            out.field("ETag", tag);
+            out.finish(http::NO_TYPE, "");
             return;
         }
         var b: u8[>..] = [];
@@ -66,62 +66,62 @@ fn answer(req: const http::Request&, body: const u8[:], out: http::Reply, notes:
         json::format_key(b, "text");
         http::json_string(b, notes[i].text);
         b.push('}');
-        http::start(out, 200);
-        http::field(out, "ETag", tag);
-        http::finish(out, http::JSON, b);
-    } else if http::on(r, "POST", "/notes") {
+        out.start(200);
+        out.field("ETag", tag);
+        out.finish(http::JSON, b);
+    } else if r.on("POST", "/notes") {
         guard authorized(req, out) else { return; }
         var n = Note { text: "", .. };
-        if http::has_type(req, "application/x-www-form-urlencoded") {
+        if req.has_type("application/x-www-form-urlencoded") {
             var text: u8[>..] = [];
             guard http::form_value(body, "text", text) && text.len <= 200 else {
-                http::respond(out, 422, "text/plain", "want text=...");
+                out.respond(422, "text/plain", "want text=...");
                 return;
             }
             n.text.append(text);
         } else {
-            guard http::require_type(req, out, "application/json") else { return; }
-            guard read_note(body, n) else { http::respond(out, 422, "text/plain", "want {\"text\": \"...\"}"); return; }
+            guard req.require_type(out, "application/json") else { return; }
+            guard read_note(body, n) else { out.respond(422, "text/plain", "want {\"text\": \"...\"}"); return; }
         }
         notes.push(n);
-        http::respond_json(out, 201) { b =>
+        out.respond_json(201) { b =>
             b.push('{');
             json::format_key(b, "id");
             json::format_int(b, notes.len);
             b.push('}');
         };
-    } else if http::on(r, "DELETE", "/notes/:id") {
+    } else if r.on("DELETE", "/notes/:id") {
         guard admin(req, out) else { return; }
-        let i = index_of(http::param(r, "id"), notes);
-        guard i >= 0 else { http::respond(out, 404, "text/plain", ""); return; }
+        let i = index_of(r.param("id"), notes);
+        guard i >= 0 else { out.respond(404, "text/plain", ""); return; }
         notes[i].live = false;
-        http::respond(out, 204, "", "");
-    } else if http::on(r, "GET", "/visits") {
+        out.respond(204, "", "");
+    } else if r.on("GET", "/visits") {
         // The visits so far, counted in a cookie.
-        let v, has = http::cookie_of(req, "visits");
+        let v, has = req.cookie_of("visits");
         let n, ok = parse_int(v);
         let visits = if has && ok && n >= 0 { n + 1 } else { 1 };
         var text: u8[..24] = [];
         format(text, visits);
-        http::start(out, 200);
-        http::set_cookie(out, http::Cookie { name: "visits", value: text, max_age: 86400, http_only: true,
-                                             same_site: "Lax", .. });
-        http::finish(out, http::TEXT, text);
-    } else if http::on(r, "GET", "/whoami") {
+        out.start(200);
+        out.set_cookie(http::Cookie { name: "visits", value: text, max_age: 86400, http_only: true,
+                                      same_site: "Lax", .. });
+        out.finish(http::TEXT, text);
+    } else if r.on("GET", "/whoami") {
         // The peer, or, when the peer is a trusted proxy, the client it
         // forwarded for.
-        let a, ok = http::client(req, out, trusted);
+        let a, ok = req.client(out, trusted);
         var text: u8[>..] = [];
         if ok { http::format_address(text, a); } else { text.append("unknown"); }
         text.push('\n');
-        http::respond(out, 200, "text/plain", text);
+        out.respond(200, "text/plain", text);
     } else {
-        http::otherwise(r, out);
+        r.otherwise(out);
     }
 }
 
 fn list_json(notes: const Note[:], out: http::Reply) {
-    http::respond_json(out, 200) { b =>
+    out.respond_json(200) { b =>
         b.push('[');
         var first = true;
         for n, i in notes {
@@ -153,15 +153,15 @@ fn list_csv(notes: const Note[:], out: http::Reply) {
         }
         b.append("\"\r\n");
     }
-    http::start(out, 200);
-    http::finish(out, "Content-Type: text/csv\r\nContent-Length: ", b);
+    out.start(200);
+    out.finish("Content-Type: text/csv\r\nContent-Length: ", b);
 }
 
 // Whether req carries the bearer token; if not, answers 401.
 fn authorized(req: const http::Request&, out: http::Reply) -> bool {
-    let token, ok = http::bearer(req);
+    let token, ok = req.bearer();
     guard ok && token == TOKEN else {
-        http::challenge(out, "Bearer realm=\"notes\"");
+        out.challenge("Bearer realm=\"notes\"");
         return false;
     }
     return true;
@@ -170,9 +170,9 @@ fn authorized(req: const http::Request&, out: http::Reply) -> bool {
 // Whether req carries the admin's Basic credentials; if not, answers 401.
 fn admin(req: const http::Request&, out: http::Reply) -> bool {
     var decoded: u8[>..] = [];
-    let user, password, ok = http::basic_auth(req, decoded);
+    let user, password, ok = req.basic_auth(decoded);
     guard ok && user == ADMIN && password == PASSWORD else {
-        http::challenge(out, "Basic realm=\"notes\"");
+        out.challenge("Basic realm=\"notes\"");
         return false;
     }
     return true;

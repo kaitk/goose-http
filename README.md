@@ -78,9 +78,9 @@ import http from "github.com/kaitk/goose-http@v0.8.9";
 thread_fn worker(cfg: http::Config) {
     let e = http::serve(cfg) { req, body, out =>
         if http::path_of(req.target) == "/" {
-            http::respond(out, 200, "text/plain", "Hello, World!");
+            out.respond(200, "text/plain", "Hello, World!");
         } else {
-            http::respond(out, 404, "text/plain", "");
+            out.respond(404, "text/plain", "");
         }
     };
     http::report(e);

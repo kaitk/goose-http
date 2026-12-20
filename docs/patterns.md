@@ -33,9 +33,9 @@ Pick by how large a route's bodies get:
   struct Doc { body: http::Gather = http::Gather { .. } }
 
   let e = http::serve(cfg, Doc { .. }) { ev, st, out =>
-      http::gather(ev, st.body, out, 4 << 20) { req, body, o =>
+      ev.gather(st.body, out, 4 << 20) { req, body, o =>
           // body is the whole request body, up to 4 MB.
-          http::respond(o, 200, "text/plain", "ok");
+          o.respond(200, "text/plain", "ok");
       };
   };
   ```
@@ -57,7 +57,7 @@ Pick by how large a route's bodies get:
       if (ev.kind == http::REQUEST && ev.whole) || ev.kind == http::END {
           var text: u8[..24] = [];
           format(text, st.bytes, " bytes\n");
-          http::respond(out, 200, "text/plain", text);
+          out.respond(200, "text/plain", text);
       }
   };
   ```

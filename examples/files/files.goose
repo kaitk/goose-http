@@ -16,13 +16,13 @@ thread_fn worker(cfg: http::Config, dir: u8[..256]) {
     let e = http::serve(cfg, Download { .. }) { ev, st, out =>
         if ev.kind == http::REQUEST {
             var r = http::router(ev.req);
-            if http::on(r, "GET", "/files/*path") {
-                download(ev.req, dir, http::param(r, "path"), st, out);
+            if r.on("GET", "/files/*path") {
+                download(ev.req, dir, r.param("path"), st, out);
             } else {
-                http::otherwise(r, out);
+                r.otherwise(out);
             }
         } else if ev.kind == http::MORE {
-            if !http::send_file(out, st.file) { http::end(out); }
+            if !out.send_file(st.file) { out.end(); }
         } else if ev.kind == http::CLOSED {
             http::close_body(st.file);
         }
@@ -37,13 +37,13 @@ thread_fn worker(cfg: http::Config, dir: u8[..256]) {
 fn download(req: const http::Request&, dir: const u8[:], name: const u8[:], st: Download&, out: http::Reply) {
     var path: u8[>..] = [];
     guard http::file_path(dir, name, path) else {
-        http::respond(out, 404, "text/plain", "");
+        out.respond(404, "text/plain", "");
         return;
     }
-    let f, status = http::open_precompressed(req, path);
-    guard status == 200 else { http::respond(out, status, "text/plain", ""); return; }
+    let f, status = req.open_precompressed(path);
+    guard status == 200 else { out.respond(status, "text/plain", ""); return; }
     // The head now, and the body at each MORE.
-    http::serve_file(req, out, f, http::content_type_of(path), st.file);
+    req.serve_file(out, f, http::content_type_of(path), st.file);
 }
 
 fn main() {

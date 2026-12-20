@@ -12,14 +12,14 @@ thread_fn worker(cfg: http::Config, ctx: tls::Context) {
     var server = http::tls_server(ctx);
     let e = http::serve_epoll(cfg, server) { req, body, out =>
         if http::path_of(req.target) == "/" {
-            http::respond(out, 200, "text/plain", "Hello, World!");
+            out.respond(200, "text/plain", "Hello, World!");
         } else if req.method == "POST" && http::path_of(req.target) == "/echo" {
-            http::respond(out, 200, "application/octet-stream", body);
+            out.respond(200, "application/octet-stream", body);
         } else {
-            http::respond(out, 404, "text/plain", "");
+            out.respond(404, "text/plain", "");
         }
     };
-    http::release(server);
+    server.release();
     http::report(e);
 }
 

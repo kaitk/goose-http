@@ -29,13 +29,13 @@ thread_fn worker(cfg: http::Config) {
         let n = gh_handle(req.method, req.target, req.fields, body, req.body, res, scratch);
         if n < 0 || n > scratch.len || res.status < 100 || res.status > 999 ||
            res.content_type_len < 0 || res.content_type_len > 64 {
-            http::respond(out, 500, "text/plain", "");
+            out.respond(500, "text/plain", "");
         } else {
-            http::start(out, res.status);
+            out.start(res.status);
             if res.content_type_len > 0 {
-                http::field(out, "Content-Type", res.content_type[..res.content_type_len]);
+                out.field("Content-Type", res.content_type[..res.content_type_len]);
             }
-            http::finish(out, http::NO_TYPE, scratch[..n]);
+            out.finish(http::NO_TYPE, scratch[..n]);
         }
     };
     guard e.code != 0 else { return; }

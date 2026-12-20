@@ -23,22 +23,22 @@ thread_fn publisher() {
 
 fn handle(ev: http::Event, state: State&, out: http::Reply) {
     if ev.kind == http::REQUEST {
-        guard http::ws_upgrade(ev.req, state.ws, out) else { return; }
+        guard ev.req.ws_upgrade(state.ws, out) else { return; }
     } else if ev.kind == http::WAKE {
-        http::ws_send(out, http::WS_BINARY, ev.data);
-        assert(http::after_drain(out));
-        http::later(out, 60000);
+        out.ws_send(http::WS_BINARY, ev.data);
+        assert(out.after_drain());
+        out.later(60000);
         state.next++;
         return;
     } else if ev.kind != http::DRAINED {
-        http::ws_read(ev, state.ws, out) { op, data, reply => };
+        ev.ws_read(state.ws, out) { op, data, reply => };
         return;
     }
     if state.next == 4096 {
         write_stderr("Delivered 32 MiB\n");
         return;
     }
-    assert(qput(Credit { to: http::later(out, 60000), sequence: state.next }));
+    assert(qput(Credit { to: out.later(60000), sequence: state.next }));
 }
 
 thread_fn worker(cfg: http::Config) {

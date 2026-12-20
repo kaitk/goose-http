@@ -43,17 +43,17 @@ inline fn handle(ev: http::Event, st: Upload&, out: http::Reply) {
     if ev.kind == http::REQUEST {
         var r = http::router(ev.req);
         var route = NONE;
-        if http::on(r, "POST", "/upload") { route = RAW; }
-        else if http::on(r, "POST", "/form") { route = FORM; }
-        else if http::on(r, "POST", "/words") { st.route = WORDS; }
-        else { http::otherwise(r, out); return; }
+        if r.on("POST", "/upload") { route = RAW; }
+        else if r.on("POST", "/form") { route = FORM; }
+        else if r.on("POST", "/words") { st.route = WORDS; }
+        else { r.otherwise(out); return; }
         if st.route == WORDS {
-            http::gather(ev, st.body, out, WORDS_LIMIT, count_words);
+            ev.gather(st.body, out, WORDS_LIMIT, count_words);
             return;
         }
         guard http::body_within(st.taken, ev, out, LIMIT) else { return; }
-        if route == FORM && !http::start_multipart(ev.req, st.parts) {
-            http::respond(out, 415, "text/plain", "want multipart/form-data\n");
+        if route == FORM && !ev.req.start_multipart(st.parts) {
+            out.respond(415, "text/plain", "want multipart/form-data\n");
             return;
         }
         st.route = route;
@@ -64,7 +64,7 @@ inline fn handle(ev: http::Event, st: Upload&, out: http::Reply) {
     } else if st.route == NONE {
         // Answered at REQUEST: the rest of the body is dropped.
     } else if st.route == WORDS {
-        http::gather(ev, st.body, out, WORDS_LIMIT, count_words);
+        ev.gather(st.body, out, WORDS_LIMIT, count_words);
     } else if ev.kind == http::BODY {
         if http::body_within(st.taken, ev, out, LIMIT) { piece(st, ev.data); }
         else { st.route = NONE; }
@@ -80,7 +80,7 @@ fn piece(st: Upload&, data: const u8[:]) {
     }
     // A body that isn't multipart, or a part_head refuses, fails st.parts,
     // and answer then sees the body unfinished.
-    http::each_part(st.parts, data) { part =>
+    st.parts.each_part(data) { part =>
         match part {
             Head h => part_head(st, h.fields),
             Data d => { st.size += d.bytes.len; },
@@ -108,11 +108,11 @@ fn answer(st: Upload&, out: http::Reply) {
     if st.route == RAW {
         var text: u8[..32] = [];
         format(text, st.bytes, " bytes\n");
-        http::respond(out, 200, "text/plain", text);
+        out.respond(200, "text/plain", text);
     } else if !http::multipart_done(st.parts) {
-        http::respond(out, 400, "text/plain", "not a multipart form\n");
+        out.respond(400, "text/plain", "not a multipart form\n");
     } else {
-        http::respond(out, 200, "text/plain", st.report);
+        out.respond(200, "text/plain", st.report);
     }
 }
 
@@ -127,7 +127,7 @@ fn count_words(req: const http::Request&, body: const u8[:], out: http::Reply) {
     };
     var text: u8[..64] = [];
     format(text, n, " words, ", seen.count, " different\n");
-    http::respond(out, 200, "text/plain", text);
+    out.respond(200, "text/plain", text);
 }
 
 fn main() {

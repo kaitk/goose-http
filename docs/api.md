@@ -5,6 +5,15 @@ in the [README](../README.md#concepts), which pattern fits large bodies, long re
 and slow work is in [patterns](patterns.md), and the examples are listed in
 [examples/](../examples/README.md).
 
+The package's functions are free functions in the namespace `http`, and Goose lets a
+function be called on its first argument: `out.respond(200, "text/plain", s)` is
+`http::respond(out, 200, "text/plain", s)`. These pages use the first form where that
+argument is a value of goose-http's that the function acts on, such as the `Reply`
+(`out`), the `Request` (`req`), a `Router`, a `Session`, or a `Socket`. Other calls keep
+the namespace, such as `http::path_of(req.target)`, which takes text, `http::serve(cfg)`,
+which takes settings, and `http::mail_send(address, tag, bytes)`, whose name says what
+it takes. The text names a function as `http::respond`.
+
 ## Requests and responses
 
 ### Handler
@@ -13,10 +22,10 @@ Shown in `hello/` and `routes/`.
 
 - **`req`**: the parsed head, `http::Request`. Slices into the read buffer, valid until
   the handler returns.
-  - `http::field_of(req, name)`: a field's value, and whether it's there. Name is
+  - `req.field_of(name)`: a field's value, and whether it's there. Name is
     case-insensitive.
-  - `http::each_field(req) { name, value => }`: all fields, repeats included.
-  - `http::authority(req)`: the host and port, from an absolute-form target before
+  - `req.each_field() { name, value => }`: all fields, repeats included.
+  - `req.authority()`: the host and port, from an absolute-form target before
     `Host` (RFC 9112 §3.2.2).
   - `http::path_of(req.target)`, `http::query_of(req.target, key)`,
     `http::each_query(req.target) { key, value => }`: still percent-encoded.
@@ -30,10 +39,10 @@ Shown in `hello/` and `routes/`.
   with `http::gather` ([Helpers for APIs](#helpers-for-apis)) or take it in pieces
   ([Streaming](#streaming)).
 - **`out`**: an `http::Reply`. One whole response, any size.
-  - `http::respond(out, status, content_type, body)`, with no `Content-Type` for an
+  - `out.respond(status, content_type, body)`, with no `Content-Type` for an
     empty `content_type`, as for a 204, or
-  - `http::start(out, status)`, `http::field(out, name, value)`,
-    `http::finish(out, fields, body)`. `fields` ends in `"Content-Length: "`, which
+  - `out.start(status)`, `out.field(name, value)`,
+    `out.finish(fields, body)`. `fields` ends in `"Content-Length: "`, which
     `finish` follows with the body's length: `http::TEXT` and `http::JSON` add their
     `Content-Type`, `http::NO_TYPE` none, and a response with fields of its own writes
     them in one string, as `"Allow: GET\r\nContent-Length: "`.
@@ -61,7 +70,7 @@ Shown in `hello/` and `routes/`.
     400 for a request it couldn't parse, don't get yours. `start` copies the bytes, so
     they need last only until then. Check a value from the request with
     `http::is_field` first.
-  - `http::insert_field(out, mark, name, value)` adds a field to a response already
+  - `out.insert_field(mark, name, value)` adds a field to a response already
     written, for a value known only then, such as `Server-Timing`'s: `mark` is
     `out.buf.len` from before the response began. The field goes at the end of the
     head, and the body moves up. It's dropped as `http::field` drops one, and returns
@@ -85,10 +94,10 @@ Shown in `routes/`.
 
 ```rust
 var r = http::router(req);
-if http::on(r, "GET", "/users/:id") { show(http::param(r, "id"), out); }
-else if http::on(r, "PUT", "/users/:id") { update(http::param(r, "id"), body, out); }
-else if http::on(r, "GET", "/files/*path") { file(http::param(r, "path"), out); }
-else { http::otherwise(r, out); }
+if r.on("GET", "/users/:id") { show(r.param("id"), out); }
+else if r.on("PUT", "/users/:id") { update(r.param("id"), body, out); }
+else if r.on("GET", "/files/*path") { file(r.param("path"), out); }
+else { r.otherwise(out); }
 ```
 
 - `:name` matches one segment, `*name` the rest of the path, last only.
@@ -113,20 +122,20 @@ The helpers that read a request take it as `const http::Request&`, so a call doe
 copy it. Pass them a variable, such as the handler's `req`: Goose doesn't yet bind a
 call's result to a reference parameter.
 
-- Media types: `http::require_type(req, out, "application/json")` answers 415 for
-  another `Content-Type`; `http::accept_or_406(req, out, ["application/json",
+- Media types: `req.require_type(out, "application/json")` answers 415 for
+  another `Content-Type`; `req.accept_or_406(out, ["application/json",
   "text/csv"])` picks an offer by `Accept`, or answers 406. `http::media_type` and
   `http::param_of` parse a type and its parameters.
-- Cookies: `http::cookie_of(req, name)`, `http::each_cookie(req) { name, value => }`,
-  and `http::set_cookie(out, http::Cookie { name: "sid", value: id, max_age: 3600,
+- Cookies: `req.cookie_of(name)`, `req.each_cookie() { name, value => }`,
+  and `out.set_cookie(http::Cookie { name: "sid", value: id, max_age: 3600,
   http_only: true, same_site: "Lax", .. })`, which returns false and writes nothing
   for a cookie `http::is_cookie` refuses.
-- `http::authorization(req)`: the scheme and credentials. `http::basic_auth(req,
-  decoded)`: the user and password. `http::bearer(req)`: a Bearer token.
-  `http::challenge(out, "Basic realm=\"api\"")`: 401.
+- `req.authorization()`: the scheme and credentials. `req.basic_auth(decoded)`: the
+  user and password. `req.bearer()`: a Bearer token.
+  `out.challenge("Basic realm=\"api\"")`: 401.
 - Forms: `http::form_value(body, key, out)` and `http::each_form(body) { key, value =>
-  }`. Multipart: `http::start_multipart(req, st.parts)` at `REQUEST`, then
-  `http::each_part(st.parts, ev.data) { part => }` for each piece of the body, where
+  }`. Multipart: `req.start_multipart(st.parts)` at `REQUEST`, then
+  `st.parts.each_part(ev.data) { part => }` for each piece of the body, where
   `part` is an `http::Part`: `Head { fields }`, `Data { bytes }`, or `End`. Use
   `http::disposition(fields)` for a part's name and filename. A check of your own,
   such as of a part's head, fails the body with `http::fail_multipart(st.parts)`.
@@ -134,13 +143,13 @@ call's result to a reference parameter.
   `http::Multipart` holds up to 2 KB of a part's head between pieces, and fails the
   body on a longer one. It's in the request's state, so every connection's slot holds
   those 2 KB, whichever route the connection is on. For a body already
-  whole, `http::find_part(req, body, name)` returns the first part with that
+  whole, `req.find_part(body, name)` returns the first part with that
   Content-Disposition name as slices of `body`: its content, its head fields (for
   `disposition` and `field_in`), and a status, `http::PART_FOUND`, `PART_ABSENT`,
   `PART_TYPE` (not `multipart/form-data`, or no usable boundary), or `PART_BAD` (a body
   `each_part` fails, a part without a form-data Content-Disposition, or one never
   closed). It stops at the part it finds.
-- `http::respond_json(out, status) { b => json::format_key(b, "id"); ... }`.
+- `out.respond_json(status) { b => json::format_key(b, "id"); ... }`.
   `http::json_string(b, s)` writes `s` as a JSON string, quotes included, into any
   builder with `push` and `append`. Its output is `json::format_string`'s: `\n`, `\t`,
   `\r`, `\b`, and `\f` in their short forms, and other control bytes as `\u00XX`. It
@@ -148,7 +157,7 @@ call's result to a reference parameter.
   byte.
 - `Config.max_requests` caps a connection's requests. `http::body_within(st.taken, ev,
   out, limit)` at `REQUEST` and each `BODY` answers 413 past a route's own limit.
-- `http::gather(ev, st.body, out, limit) { req, body, o => }`, called with every event
+- `ev.gather(st.body, out, limit) { req, body, o => }`, called with every event
   of a handler with state, calls its block once with the whole body, however large, up
   to `limit` bytes. `st.body` is an `http::Gather` in the request's state. A body that
   came with its head goes to the block at `REQUEST`. A longer one is copied, with the
@@ -165,8 +174,8 @@ call's result to a reference parameter.
   HTTP/3 sends STOP_SENDING. A WebSocket is promised the bytes it holds of a message
   ([WebSocket](#websocket))
   ([decision](decisions.md#a-gathered-body-is-promised-its-bytes-as-they-arrive)).
-- `http::peer(out)`: the connection's address and port. `http::client(req, out,
-  trusted, field)`: the client a trusted proxy forwarded for, with `trusted` from
+- `out.peer()`: the connection's address and port. `req.client(out, trusted,
+  field)`: the client a trusted proxy forwarded for, with `trusted` from
   `http::network("10.0.0.0/8")`, and `field` the one the proxy writes,
   `X-Forwarded-For` by default. Behind a proxy that writes `Forwarded`, pass
   `"Forwarded"`. Only that field is read: a proxy passes on the other as the client
@@ -178,11 +187,11 @@ call's result to a reference parameter.
 `http::serve_file` uses these ([Files](#files)), as `files/` shows. `api/` answers
 `If-None-Match` for a note with `not_modified` alone.
 
-- `http::not_modified(req, etag, modified)`: whether a `GET` gets 304. `If-None-Match`
+- `req.not_modified(etag, modified)`: whether a `GET` gets 304. `If-None-Match`
   first, else `If-Modified-Since`.
-- `http::range_of(req, size, etag)`: the one byte range asked for, with 206, 416, or
+- `req.range_of(size, etag)`: the one byte range asked for, with 206, 416, or
   200 for the whole (for example when `If-Range` names another entity tag).
-- `http::content_range(out, start, end, size)`: writes `Content-Range`.
+- `out.content_range(start, end, size)`: writes `Content-Range`.
 
 ### Parts
 
@@ -190,8 +199,8 @@ The checks and writers the helpers above are made of, for a program or a framewo
 that answers in its own shape
 ([decision](decisions.md#every-convenience-is-a-composition-of-public-parts)).
 
-- `http::has_type(req, want)`: whether `Content-Type` is `want`, the check
-  `require_type` answers 415 for. `http::negotiate(req, offers)`: the index of the
+- `req.has_type(want)`: whether `Content-Type` is `want`, the check
+  `require_type` answers 415 for. `req.negotiate(offers)`: the index of the
   offer `Accept` prefers, or -1, the choice `accept_or_406` answers 406 for.
 - `http::known_method(method)`: whether RFC 9110 defines the method, or it's PATCH;
   a server answers another with 501. `http::is_routable(path)`: whether a path has no
@@ -203,12 +212,12 @@ that answers in its own shape
 - `http::parse(buf, max_head, max_body, max_line, max_fields)`: the request head at
   the start of `buf`, and 200, `INCOMPLETE`, or the status to refuse it with, as for a
   head a program kept and reads again.
-- `http::forwarded_client(req, peer, trusted, field)`: `client` for a peer the program
+- `req.forwarded_client(peer, trusted, field)`: `client` for a peer the program
   already has, with the same default `field`.
 - `out.minor == http::H2_MINOR` on an HTTP/2 stream, where `upgrade` answers 501.
-  `http::switched(out)`: switches the stream to an upgraded protocol's bytes, once a
+  `out.switched()`: switches the stream to an upgraded protocol's bytes, once a
   101's head the program wrote itself is whole.
-- `http::unrouted(r)`: the status `otherwise` answers a request no route took, 501,
+- `r.unrouted()`: the status `otherwise` answers a request no route took, 501,
   400, 204, 405, or 404; a 204 or 405 carries `r.allow` in `Allow` when it isn't
   empty. `http::unrouted(method, path, routable, allow)`: the same status for a
   router of the program's own, from the method, the path, whether `is_routable`
@@ -222,8 +231,8 @@ that answers in its own shape
   copy, the fresher by `f.modified` is kept, and `http::close_file(f)` closes a file
   passed over. A `File` the program makes this way sets `coding` to the copy's
   `Content-Encoding` and `vary` to true, which `serve_file` then sends.
-- Compression's parts, which `respond_compressed` composes: `http::coding_for(req,
-  c)`, the coding the response takes; `http::coding_q(req, coding)`, the weight
+- Compression's parts, which `respond_compressed` composes: `req.coding_for(c)`,
+  the coding the response takes; `req.coding_q(coding)`, the weight
   `Accept-Encoding` gives a coding, in thousandths; `http::compressible(type)`,
   whether a body of that type is worth compressing; `http::coding_field(coding)`, its
   `Content-Encoding` line; and `http::compress_whole(data, out, coding, c)`, which
@@ -281,7 +290,7 @@ thread_fn worker(cfg: http::Config) {
             st.bytes += ev.data.len;
             var text: u8[..24] = [];
             format(text, st.bytes);
-            http::respond(out, 200, "text/plain", text);
+            out.respond(200, "text/plain", text);
         } else if ev.kind == http::BODY {
             st.bytes += ev.data.len;
         }
@@ -303,13 +312,13 @@ thread_fn worker(cfg: http::Config) {
 | `WORKER` | Mail came to the worker's own address, `http::worker_address()`: its bytes in `ev.data`, its tag in `ev.tag`. It belongs to no exchange. ([Worker addresses](#worker-addresses)) |
 | `DONE` | With `Config.log`, the response is whole: `ev.status`, `ev.sent` bytes, and `ev.ms` from the head's first byte, for an access log. `ev.req` is the request only when it was answered at `REQUEST`. |
 
-- `http::begin(out, status, length)` opens a response: `Content-Length`, or chunked
+- `out.begin(status, length)` opens a response: `Content-Length`, or chunked
   for -1. HTTP/1.0 then closes at the end.
-- `http::send(out, bytes)` writes a piece. `http::end(out)` ends it;
-  `http::end(out, trailers)` adds trailer fields to a chunked one, and on h2 and
+- `out.send(bytes)` writes a piece. `out.end()` ends it;
+  `out.end(trailers)` adds trailer fields to a chunked one, and on h2 and
   HTTP/3 to any response with a body, as a HEADERS frame after its DATA, as gRPC's
   `grpc-status` needs. HTTP/1.1 drops them from a response with a `Content-Length`.
-- `http::cut(out)` ends a begun response as failed, as a proxy does when its backend
+- `out.cut()` ends a begun response as failed, as a proxy does when its backend
   fails partway, so the client doesn't take what it got for the whole response.
   HTTP/1.1 closes the connection once what was sent has gone, without a chunked body's
   last chunk. On h2 and HTTP/3, the stream is reset (`INTERNAL_ERROR`,
@@ -324,11 +333,11 @@ thread_fn worker(cfg: http::Config) {
 - A response before the body has arrived drops the rest, up to `Config.max_drain`,
   then closes.
 - `Expect: 100-continue` gets `100 Continue` unless the handler answers at `REQUEST`.
-- `http::upgrade_of(req)`: the protocol asked for, such as `websocket`.
-  `http::upgrade(out, protocol)` answers 101. After that, bytes come as `BODY`,
+- `req.upgrade_of()`: the protocol asked for, such as `websocket`.
+  `out.upgrade(protocol)` answers 101. After that, bytes come as `BODY`,
   `http::send` writes them raw, and `http::end` closes. `BODY` keeps coming while the
   exchange waits with `later` ([answers that wait](#answers-that-wait)), unless the
-  call that began the wait also called `http::hold_input(out)`: that wait then holds
+  call that began the wait also called `out.hold_input()`: that wait then holds
   the client's bytes back, as any other exchange's wait does, and they come as `BODY`
   after its `WAKE` or `TIMEOUT`. A proxy whose upstream can't take more holds them
   until `wait_socket` says it can, and past about a read buffer's worth, the client's
@@ -356,24 +365,24 @@ struct St { ws: http::WebSocket = http::WebSocket { limit: 1 << 16, .. } }
 thread_fn worker(cfg: http::Config) {
     let e = http::serve(cfg, St { .. }) { ev, st, out =>
         if ev.kind == http::REQUEST {
-            http::ws_upgrade(ev.req, st.ws, out);
+            ev.req.ws_upgrade(st.ws, out);
         } else {
-            http::ws_read(ev, st.ws, out) { op, data, o => http::ws_send(o, op, data); };
+            ev.ws_read(st.ws, out) { op, data, o => o.ws_send(op, data); };
         }
     };
     http::report(e);
 }
 ```
 
-- `http::ws_upgrade(req, st.ws, out)` at `REQUEST`: answers a `GET` that asks for
+- `req.ws_upgrade(st.ws, out)` at `REQUEST`: answers a `GET` that asks for
   `websocket` with 101 and `Sec-WebSocket-Accept`, computed for this request, and
   returns true; the connection then carries frames into `st.ws`. Otherwise it answers
   and returns false: 426 with `Upgrade: websocket` to a request that doesn't ask for
   it, 426 with `Sec-WebSocket-Version: 13` for another version, 400 for another method
   or a `Sec-WebSocket-Key` that isn't 16 bytes in base64, and 501 on an h2 stream.
-  `http::ws_upgrade(req, st.ws, out, protocol)` names a subprotocol in
+  `req.ws_upgrade(st.ws, out, protocol)` names a subprotocol in
   `Sec-WebSocket-Protocol`: one of those the client offered, which
-  `http::field_of(req, "sec-websocket-protocol")` gives.
+  `req.field_of("sec-websocket-protocol")` gives.
 - A WebSocket is promised bytes of the worker's gather budget
   ([Helpers for APIs](#helpers-for-apis)) only while it holds part of a message: the
   fragments of one, or a frame split across reads. Then it's promised what it holds,
@@ -385,26 +394,26 @@ thread_fn worker(cfg: http::Config) {
   1013 (Try Again Later), in a Close first, when its run must grow, which can be partway
   through it.
 - `ws_upgrade` is two parts, for a program that answers a refusal in its own shape.
-  `http::ws_check(req, out.minor)` answers nothing and returns the status, `ws_upgrade`'s
+  `req.ws_check(out.minor)` answers nothing and returns the status, `ws_upgrade`'s
   101, 426, 400, or 501; for 101, the request's `Sec-WebSocket-Key`; and otherwise the
   fields the refusal must carry, whole lines ending in `\r\n`, which a 426 needs.
-  `http::ws_switch(out, key, protocol)` then writes the 101 and switches the
+  `out.ws_switch(key, protocol)` then writes the 101 and switches the
   connection. It leaves out a `protocol` that isn't a valid field value, where
   `ws_upgrade` answers 400; neither checks that the client offered it, which is the
   program's choice. Here in a function the handler calls:
 
   ```rust
-  let status, key, fields = http::ws_check(req, out.minor);
+  let status, key, fields = req.ws_check(out.minor);
   guard status == 101 else {
-      http::start(out, status);
+      out.start(status);
       out.buf.append(fields);
-      http::finish(out, http::JSON, "{\"error\":\"no_websocket\"}");
+      out.finish(http::JSON, "{\"error\":\"no_websocket\"}");
       return;
   }
-  http::ws_switch(out, key, "");
+  out.ws_switch(key, "");
   ```
 
-- `http::ws_read(ev, st.ws, out) { op, data, o => }` with every later event: at `BODY`
+- `ev.ws_read(st.ws, out) { op, data, o => }` with every later event: at `BODY`
   it reads each frame the bytes complete, all those that arrived together in one call,
   and calls the block with each whole message, `op` `http::WS_TEXT` or
   `http::WS_BINARY`. A message in fragments comes joined. `data` lasts until the block
@@ -420,9 +429,9 @@ thread_fn worker(cfg: http::Config) {
   text that isn't UTF-8 with 1007, and a message longer than `WebSocket.limit`, 64 KiB
   by default, with 1009, and one the gather budget can't hold with 1013, each with a
   Close first. A frame's length is checked from its head, before its payload arrives.
-- `http::ws_send(out, op, data)` sends a message in one frame, at any event of the
+- `out.ws_send(op, data)` sends a message in one frame, at any event of the
   connection's, such as `WAKE` for one from another thread. Text must be UTF-8.
-- `http::after_drain(out)`, after `send` or `ws_send` on an upgraded connection, asks
+- `out.after_drain()`, after `send` or `ws_send` on an upgraded connection, asks
   for one `DRAINED` once that output has reached the socket, not the peer. A publisher
   sends its next bounded batch there, which may call `after_drain` again; a slow
   client then holds one batch, not a growing queue. It returns false with nothing
@@ -432,7 +441,7 @@ thread_fn worker(cfg: http::Config) {
   bounds its own batches and queues
   ([broadcasts](patterns.md#broadcasts-to-upgraded-connections)).
   `examples/drain.goose` sends one 8 KiB batch per `DRAINED`.
-- `http::ws_close(out, st.ws, code, reason)` starts the close: 1000 and no reason by
+- `out.ws_close(st.ws, code, reason)` starts the close: 1000 and no reason by
   default. Messages that arrive after are dropped, and the connection closes when the
   client's Close comes, or after `Config.idle_ms`.
 - On a TLS listener ([HTTPS](#https)) the same handler serves `wss://`: the frames
@@ -447,16 +456,16 @@ Shown in `files/`, and in `server/`: `/files/NAME` serves the directory in `FILE
 so does `/static/NAME`, as HttpArena's static profiles ask.
 
 - `http::open_file(path)`: opens a regular file, or 404 or 403.
-- `http::open_precompressed(req, path)`: the same, or in its place `path.br`,
+- `req.open_precompressed(path)`: the same, or in its place `path.br`,
   `path.zst`, or `path.gz`, whichever the request's `Accept-Encoding` weighs highest,
   and not older than `path`. `serve_file` then adds `Content-Encoding`, `Vary`, and an
   `ETag` of the copy's own. Dynamic gzip, deflate, and zstd use the optional
   `http.compression` module, as [`compress/`](../examples/compress/compress.goose) shows;
   `serve_file` does not compress a file on the fly.
-- `http::serve_file(req, out, f, http::content_type_of(path), st.file)`: answers `GET`
+- `req.serve_file(out, f, http::content_type_of(path), st.file)`: answers `GET`
   or `HEAD` with 200, 206, 304, or 416, with `ETag`, `Last-Modified`, and
   `Accept-Ranges`.
-- `http::send_file(out, st.file)` at each `MORE` until false, then `http::end(out)`.
+- `out.send_file(st.file)` at each `MORE` until false, then `out.end()`.
   With a `Content-Length` of 64 KB or more, it hands the file to the loop, which sends
   it without copying it through the program: `sendfile` on the epoll loop and the
   emulated ring, splice through a pipe on io_uring, and `TransmitFile` on IOCP. Client
@@ -464,7 +473,7 @@ so does `/static/NAME`, as HttpArena's static profiles ask.
   downloads at once may queue there. A smaller file, which one read and a send serve
   faster, and a chunked response read up to 64 KB with `pread` per call.
 - `http::close_body(st.file)` at `CLOSED`.
-- `http::serve_cached(req, out, path, content_type, budget, st.file)`: answers as
+- `req.serve_cached(out, path, content_type, budget, st.file)`: answers as
   `open_precompressed` and `serve_file` do, from the worker's cache: files of up to
   128 KB over TLS, h2, and HTTP/3, and up to 64 KB over plain HTTP/1.1, are read in
   once, while the cache holds at most `budget` bytes, and sent whole in the request's
@@ -507,15 +516,15 @@ loop's next pass, and its address takes no message.
 
 ```rust
 // At REQUEST: the reply's address, with a time limit the handler must give.
-let job = Job { reply: http::later(out, 5000), .. };
+let job = Job { reply: out.later(5000), .. };
 guard http::lane_send_value(lane, JOB, job) == http::SENT
-else { http::respond(out, 503, "text/plain", "busy"); return; }
+else { out.respond(503, "text/plain", "busy"); return; }
 
 // At WAKE: ev.data and ev.tag are what the lane sent to reply.
 // At TIMEOUT: the limit passed first; answer 504.
 ```
 
-- `http::later(out, ms)` makes the exchange wait for a message to the address it
+- `out.later(ms)` makes the exchange wait for a message to the address it
   returns, then calls the handler with `WAKE` or `TIMEOUT`. After `begin`, or at
   `MORE`, it pauses an open response, for Server-Sent Events and long polling. A call
   that writes a whole response doesn't wait. A worker holds at most
@@ -524,7 +533,7 @@ else { http::respond(out, 503, "text/plain", "busy"); return; }
 - Requests pipelined behind a waiting exchange wait in the read buffer, and reading
   stops once it's full.
 - A request's body waits too, unless the call that began the wait also called
-  `http::take_input(out)`: the body's pieces then come as `BODY`, and `END` after
+  `out.take_input()`: the body's pieces then come as `BODY`, and `END` after
   them, while the wait stands, over HTTP/1.1 and h2. A proxy sends an upload on to its
   upstream as it comes, and waits on the upstream's socket for an answer, which may
   come before the upload ends. The wait still ends as any does: with `WAKE`,
@@ -579,7 +588,7 @@ else { http::respond(out, 503, "text/plain", "busy"); return; }
   v)` reads it back into `v`, verified by `from_bytes`, or returns false. A limited
   array's image takes its whole capacity: size the box for that.
 - `http::timer_table(n)`, `http::arm`, `http::cancel`, and `http::expire` are the
-  loops' timers, for a worker's own. `http::expire_at_most(t, now, most)` fires at
+  loops' timers, for a worker's own. `t.expire_at_most(now, most)` fires at
   most `most` of the due ones and leaves the rest due.
 - Generic boxes can opt into key tracking with
   `http::mail_open(slots, size, waker, live_keys, key_shift)`. Only their owner calls
@@ -600,7 +609,7 @@ the message ([decision](decisions.md#shared-blobs-carry-one-message-to-many-work
 let b, err = http::shared_put(body, 1);        // the publisher's reference
 http::shared_retain(b, 1);                     // one for each worker it mails b.h to
 // In the worker, at WAKE:
-http::send_shared(out, b, 0, http::shared_len(b));
+out.send_shared(b, 0, http::shared_len(b));
 http::shared_release(b);
 ```
 
@@ -613,7 +622,7 @@ http::shared_release(b);
   `thread_spawn`. Retain before sending, and release if the send fails.
 - `http::shared_len(b)`, and `http::shared_append(b, from, to, out)`, which copies a
   range into a buffer.
-- `http::send_shared(out, b, from, to)` sends a range on an upgraded connection, as
+- `out.send_shared(b, from, to)` sends a range on an upgraded connection, as
   `http::send` does, and `after_drain` counts it. False, sending nothing, for a range
   outside the blob, a handle that isn't a blob's, or a stream that isn't open and
   upgraded. Every loop sends the range from the blob, holding a reference until the
@@ -635,14 +644,14 @@ than one of each worker's exchanges, and let the worker wake its own readers.
 // In each worker, once: tell the publisher where it is.
 http::mail_send_value(publisher, HELLO, http::worker_address());
 // At WORKER: wake the readers this message is for, without a mailbox slot each.
-for to in st.readers { http::wake(to, ev.tag); }
+for to in st.readers { to.wake(ev.tag); }
 ```
 
 - `http::worker_address()` is the calling worker's own address while its loop runs,
   in a loop with a box. Mail to it calls the handler with `WORKER`, with a copy of
   `fresh` for that call, and a reply that sends nothing: keep the worker's own state
   in the worker thread's locals or globals.
-- `http::wake(to, tag)` is `http::mail_send(to, tag, "")`, but from the worker that
+- `to.wake(tag)` is `http::mail_send(to, tag, "")`, but from the worker that
   owns `to` it takes no slot: the exchange gets `WAKE` once the call that asked
   returns, right after the worker's mail or at the end of the loop's pass. `STALE`
   for an exchange that doesn't wait. Past 512 wakes waiting, and from another
@@ -727,9 +736,9 @@ none:
 ```rust
 let s, e = http::connect("127.0.0.1", 5432, 5000);
 guard e.code == 0 else { /* e.call, e.code: ECONNREFUSED, ETIMEDOUT, ... */ }
-let sent = http::send_all(s, request, 5000);
-let n = http::recv(s, buf, 5000);   // bytes into buf; 0: the server closed
-http::hangup(s);
+let sent = s.send_all(request, 5000);
+let n = s.recv(buf, 5000);   // bytes into buf; 0: the server closed
+s.hangup();
 ```
 
 - `http::connect(host, port, ms)` returns the socket, connected, or `Socket { fd: -1 }`
@@ -751,12 +760,12 @@ http::hangup(s);
   threads at most behind calls that timed out, and a caller treats the `EAGAIN` as a
   failed lookup. A call with no limit (`ms` -1) looks up on its caller's thread,
   uncounted, and blocks it until the resolver answers.
-- `http::send_all(s, data, ms)` sends all of `data` within `ms` in all, and returns an
+- `s.send_all(data, ms)` sends all of `data` within `ms` in all, and returns an
   `http::Error` whose code is 0, `ETIMEDOUT`, or the send's, such as `EPIPE` once the
   server has closed.
-- `http::recv(s, buf, ms)` waits up to `ms` for bytes and puts up to `buf.len` into
+- `s.recv(buf, ms)` waits up to `ms` for bytes and puts up to `buf.len` into
   `buf`: how many, 0 once the server has closed its side, `-ETIMEDOUT`, or `-code`.
-- `http::hangup(s)` closes the socket and sets `s.fd` to -1; it does nothing for a
+- `s.hangup()` closes the socket and sets `s.fd` to -1; it does nothing for a
   socket already closed.
 
 ### On the worker's loop
@@ -772,21 +781,21 @@ asked owns it, and the exchange waits for it as it waits for mail
 let s, e = http::connect_start("127.0.0.1", 5432);
 guard e.code == 0 else { /* refused at once, or a host it can't take */ }
 st.s = s;
-http::wait_socket(out, st.s, http::WRITABLE, 1000);
+out.wait_socket(st.s, http::WRITABLE, 1000);
 
 // At WAKE, with ev.tag == http::SOCKET_READY:
-let c = http::connected(st.s);           // once, after the connect's WAKE
-let n = http::send(st.s, query);         // what the socket took, or -EAGAIN
-let n = http::recv(st.s, buf);           // what it held, 0, or -EAGAIN
-http::wait_socket(out, st.s, http::READABLE, 1000);
+let c = st.s.connected();           // once, after the connect's WAKE
+let n = st.s.send(query);           // what the socket took, or -EAGAIN
+let n = st.s.recv(buf);             // what it held, 0, or -EAGAIN
+out.wait_socket(st.s, http::READABLE, 1000);
 
-// At TIMEOUT: the limit passed first. At CLOSED: http::hangup(st.s).
+// At TIMEOUT: the limit passed first. At CLOSED: st.s.hangup().
 ```
 
 - `http::connect_start(host, port)` starts a connect and returns the socket without waiting.
   Its connect may still be going on; an `http::Error` for a host it can't take, or a
   connect that failed at once, which a refused one on loopback can be.
-- `http::wait_socket(out, s, events, ms)` makes the exchange wait, after this call to
+- `out.wait_socket(s, events, ms)` makes the exchange wait, after this call to
   the handler, until `s` is ready for `http::READABLE`, `http::WRITABLE`, or both, or
   for at most `ms`. The handler is then called with `WAKE`, whose `ev.tag` is
   `http::SOCKET_READY`, or with `TIMEOUT`. A message to the exchange's address ends the
@@ -807,10 +816,10 @@ http::wait_socket(out, st.s, http::READABLE, 1000);
   be, so `recv` and `send` can still give `-EAGAIN`, and the handler waits again. A
   socket closed or failed is readable, and its `recv` gives 0 or `-code`. Keep
   `SOCKET_READY` out of the program's own mail tags.
-- `http::connected(s)`: how `connect_start`'s connect went, once the socket is writable: code
+- `s.connected()`: how `connect_start`'s connect went, once the socket is writable: code
   0, `EINPROGRESS` while it goes on, or its error, such as `ECONNREFUSED`, reported
   once.
-- `http::recv(s, buf)` and `http::send(s, data)` take and give what the socket has now:
+- `s.recv(buf)` and `s.send(data)` take and give what the socket has now:
   a count, `recv`'s 0 once the server has closed, `-EAGAIN` when it would wait, or
   `-code`, such as `-EPIPE`.
 - The program owns the socket, and closes it with `http::hangup`: at `CLOSED`, at
@@ -818,7 +827,7 @@ http::wait_socket(out, st.s, http::READABLE, 1000);
   A socket kept between requests is read by whichever exchange waits on it next; the
   loop reads nothing of it meanwhile.
 - A socket kept for another request, as a pool keeps one, is reused only while a
-  one-byte `http::recv(s, byte)` gives `-EAGAIN`; anything else, a byte or the
+  one-byte `s.recv(byte)` gives `-EAGAIN`; anything else, a byte or the
   server's close, means it can't be, and the program hangs it up. A server that closes
   it after that check fails the request it carried, which the program doesn't send
   again. goose-http keeps no pool and doesn't watch idle sockets: how many a worker
@@ -846,12 +855,12 @@ st.rr = http::ResponseReader { head_request: method == "HEAD", .. };
 
 // At each WAKE, after http::recv appended to st.held:
 loop {
-    let p = http::read_part(st.rr, st.held[st.used..]);
+    let p = st.rr.read_part(st.held[st.used..]);
     st.used += p.used;
-    if p.kind == http::RESPONSE_MORE { break; }   // recv more; at its 0, http::read_closed(st.rr)
-    if p.kind == http::RESPONSE_HEAD { http::begin(out, st.rr.status as i32, st.rr.length); }
-    else if p.kind == http::RESPONSE_BODY { http::send(out, p.data); }
-    else if p.kind == http::RESPONSE_END { http::end(out, p.data); break; }
+    if p.kind == http::RESPONSE_MORE { break; }   // recv more; at its 0, st.rr.read_closed()
+    if p.kind == http::RESPONSE_HEAD { out.begin(st.rr.status as i32, st.rr.length); }
+    else if p.kind == http::RESPONSE_BODY { out.send(p.data); }
+    else if p.kind == http::RESPONSE_END { out.end(p.data); break; }
     else if p.kind == http::RESPONSE_ERROR { break; }   // st.rr.error: 502 before the head, http::cut after
 }
 ```
@@ -865,16 +874,16 @@ loop {
 | `RESPONSE_END` | The end of the response; `rr.keep_alive` says whether the connection may carry another request, and `p.data` holds a chunked body's trailer fields, a view of the input |
 | `RESPONSE_ERROR` | A response it refuses, which `rr.error` names; it reads nothing more |
 
-- `http::read_part(rr, input)` reads one part from `input`, the bytes the program holds
+- `rr.read_part(input)` reads one part from `input`, the bytes the program holds
   that no call has used. After the final head, call it again even with nothing new: a
   body with no bytes still ends with `RESPONSE_END`. A reader serves one response;
   make a fresh one for the next.
-- `http::read_closed(rr)` says what the connection's end means once `read_part` wants
+- `rr.read_closed()` says what the connection's end means once `read_part` wants
   more: `RESPONSE_END` for a body that ends with the connection, or `RESPONSE_ERROR`,
   "closed early", for a response cut short.
 - The reader copies each head into its own storage, up to `MAX_RESPONSE_HEAD` (8 KB)
-  and `rr.max_fields` fields (100 by default): `http::header(rr, name)`,
-  `http::each_field(rr) { name, value => }`, and `http::head_fields(rr)`, the field
+  and `rr.max_fields` fields (100 by default): `rr.header(name)`,
+  `rr.each_field() { name, value => }`, and `rr.head_fields()`, the field
   lines, read them: an interim head's until the next `read_part`, the final head's as
   long as the reader. `p.data`, a body piece or the trailers, is a view of the input,
   which lasts as long as the program keeps those bytes. Up to `MAX_INTERIM` (16) 1xx
@@ -912,29 +921,29 @@ import tls from "github.com/kaitk/goose-tls@v0.0.10";
 import http.client;
 
 var session = http::session();
-let response, err = http::post(session, "https://api.example.com/v1/login") { req =>
-    http::bearer(req, api_key);
-    http::header(req, "X-Device-Id", device_id);
-    http::json(req, credentials);
+let response, err = session.post("https://api.example.com/v1/login") { req =>
+    req.bearer(api_key);
+    req.header("X-Device-Id", device_id);
+    req.json(credentials);
 };
 guard err.code == 0 else { /* err.call names the step that failed */ }
-let token, found = http::header(response, "X-Token");
-http::free(session);
+let token, found = response.header("X-Token");
+session.free();
 ```
 
 | Call | Does |
 |---|---|
 | `http::session(ms)` | A session whose TLS trusts OpenSSL's store of certificate authorities, with a limit of `ms` milliseconds on each wait, 30,000 by default (-1: none) |
 | `http::session_trusting(ca, ms) -> Session, bool` | A session whose TLS trusts only the certificates in `ca`, PEM text, and whether its context was made |
-| `http::free(s)` | Closes the session's connection and frees its TLS context |
-| `http::get(s, url) { req => ... }`, `post`, `put`, `patch`, `delete` | Sends the request once the block has added to it, and returns the `http::ClientResponse` and an `http::Error` |
-| `http::get(s, url)`, `http::delete(s, url)` | The same, with nothing to add |
-| `http::request(s, method, url) { req => ... }` | Any other method |
-| `http::header(req, name, value)` | Adds a header field |
-| `http::bearer(req, token)` | Adds `Authorization: Bearer token` |
-| `http::json(req, v)` | Makes `v` the body, as `v`'s `format` overload writes it, with `Content-Type: application/json` |
-| `http::body(req, media, bytes)` | Makes `bytes` the body, with `Content-Type: media`, or without the field if `media` is empty |
-| `http::header(r, name) -> const u8[:], bool` | A response field's value, as `field_of` finds a request's |
+| `s.free()` | Closes the session's connection and frees its TLS context |
+| `s.get(url) { req => ... }`, `post`, `put`, `patch`, `delete` | Sends the request once the block has added to it, and returns the `http::ClientResponse` and an `http::Error` |
+| `s.get(url)`, `s.delete(url)` | The same, with nothing to add |
+| `s.request(method, url) { req => ... }` | Any other method |
+| `req.header(name, value)` | Adds a header field |
+| `req.bearer(token)` | Adds `Authorization: Bearer token` |
+| `req.json(v)` | Makes `v` the body, as `v`'s `format` overload writes it, with `Content-Type: application/json` |
+| `req.body(media, bytes)` | Makes `bytes` the body, with `Content-Type: media`, or without the field if `media` is empty |
+| `r.header(name) -> const u8[:], bool` | A response field's value, as `field_of` finds a request's |
 
 A `ClientResponse` holds `status`, `fields`, its header field lines, each ending in CRLF,
 and `body`. `Session.max_body`, 16 MB by default, is the most body a response may have,
@@ -985,7 +994,7 @@ The calls are compositions of parts a program can call on its own:
 appends the request's bytes, `http::read_response(raw, closed, head, max_body, r)`, which
 reads a response from the bytes so far (`READ_COMPLETE`, `READ_AT_CLOSE` for one after
 which the connection can't be reused, `INCOMPLETE`, or `READ_MALFORMED`), and
-`http::exchange(s, method, url, req)`, which carries one request on the session's
+`s.exchange(method, url, req)`, which carries one request on the session's
 connection.
 
 ### A WebSocket client
@@ -1004,17 +1013,17 @@ import hash from "github.com/kaitk/goose-hash@v0.0.6";
 import http.wsclient;
 
 var session = http::session();
-var conn, err = http::ws_client_connect(session, "wss://example.com/ws");
+var conn, err = session.ws_client_connect("wss://example.com/ws");
 guard err.code == 0 else { /* err.call names the step */ }
 http::ws_client_text(conn, "hello");
 let msg, err = http::ws_client_recv(conn);
 http::ws_client_close(conn);
-http::free(session);
+session.free();
 ```
 
 | Call | Does |
 |---|---|
-| `http::ws_client_connect(s, url)` | Connects to a `ws://` or `wss://` URL with session `s`'s settings and finishes the opening handshake. The session keeps its TLS context, so free it after the WebSocket closes |
+| `s.ws_client_connect(url)` | Connects to a `ws://` or `wss://` URL with session `s`'s settings and finishes the opening handshake. The session keeps its TLS context, so free it after the WebSocket closes |
 | `http::ws_client_text(conn, data)` | Sends one masked text frame |
 | `http::ws_client_binary(conn, data)` | Sends one masked binary frame |
 | `http::ws_client_recv(conn)` | Returns the next whole text or binary message and an `http::Error`. A ping is answered with a masked pong and is not returned |
@@ -1264,7 +1273,7 @@ h2c on Windows is untested.
 ```rust
 thread_fn worker(cfg: http::Config) {
     let e = http::serve_epoll(cfg) { req, body, out =>
-        http::respond(out, 200, "text/plain", "Hello, World!");
+        out.respond(200, "text/plain", "Hello, World!");
     };
     http::report(e);
 }
@@ -1321,9 +1330,9 @@ import http.tls;
 thread_fn worker(cfg: http::Config, ctx: tls::Context) {
     var server = http::tls_server(ctx);
     let e = http::serve(cfg, server) { req, body, out =>
-        http::respond(out, 200, "text/plain", "Hello, World!");
+        out.respond(200, "text/plain", "Hello, World!");
     };
-    http::release(server);
+    server.release();
     http::report(e);
 }
 
@@ -1340,7 +1349,7 @@ fn main() {
 - `Config.tls`, or a `Listener`'s `tls`, makes a port serve TLS; the others go on
   serving HTTP/1.1 or h2c, from the same workers.
 - `http::tls_server(ctx)` gives a worker its `http::TlsServer`, with its own reference
-  to the context, which `http::release(server)` frees once the loop has returned.
+  to the context, which `server.release()` frees once the loop has returned.
   The context is goose-tls's: a certificate chain and key, from PEM files or text,
   TLS 1.3 only, and the ALPN protocols to offer, in the order the server prefers them.
 - ALPN chooses each connection's protocol, from the context's list. Where it lists
@@ -1397,7 +1406,7 @@ fn http::tls_hello(c: Chooser&, conn: tls::Conn) {
 thread_fn worker(cfg: http::Config, ctx: tls::Context, c: Chooser) {
     var server = http::tls_server(ctx, c);
     let e = http::serve(cfg, false, server) { ev, st, out => ... };
-    http::release(server);
+    server.release();
     http::report(e);
 }
 
@@ -1413,7 +1422,7 @@ fn main() {
   after the ClientHello. Call it once, before the workers start.
 - `http::tls_server(ctx, chooser)` gives a worker an `http::TlsServerOf<C>`, which
   holds the chooser, a value of the program's own type `C`; `http::TlsServer` is the
-  one without a chooser. `http::release(server)` frees the server's reference to
+  one without a chooser. `server.release()` frees the server's reference to
   `ctx`; the contexts the chooser holds are the program's to free.
 - At the pause the handshake calls `http::tls_hello(chooser, conn)`, which the program
   declares in the namespace `http` for its chooser's type, then goes on.
@@ -1446,10 +1455,10 @@ thread_fn worker(cfg: http::Config, ctx: tls::Context) {
     var server = http::tls_server(ctx);
     var h3 = http::h3_server(ctx);
     let e = http::serve_epoll(cfg, server, h3) { req, body, out =>
-        http::respond(out, 200, "text/plain", "Hello, World!");
+        out.respond(200, "text/plain", "Hello, World!");
     };
-    http::release(h3);
-    http::release(server);
+    h3.release();
+    server.release();
     http::report(e);
 }
 
@@ -1470,7 +1479,7 @@ fn main() {
 - `http::h3_server(ctx)` gives a worker its `http::H3Server`, for the forms whose
   handler takes the whole request, and `http::h3_server(ctx, fresh)` an
   `http::H3ServerOf<S>` for the forms with state, whose `fresh` it takes.
-  `http::release(h3)` frees its reference to the context.
+  `h3.release()` frees its reference to the context.
 - The handler is the one HTTP/1.1 and h2 call, with the same events: each request
   stream is an exchange, its response is turned into HEADERS and DATA frames, with
   trailers given to `http::end` in a HEADERS frame after the DATA, and

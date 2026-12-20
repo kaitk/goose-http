@@ -66,21 +66,21 @@ thread_fn worker(cfg: http::Config, primes: http::Lane) {
 fn handle(ev: http::Event, out: http::Reply, primes: const http::Lane&) {
     if ev.kind == http::REQUEST {
         var r = http::router(ev.req);
-        if http::on(r, "GET", "/primes/:n") {
-            let n, ok = parse_int(http::param(r, "n"));
-            guard ok && n >= 0 && n <= MAX_N else { http::respond(out, 404, "text/plain", ""); return; }
-            let job = Job { reply: http::later(out, 2000), n: n };
+        if r.on("GET", "/primes/:n") {
+            let n, ok = parse_int(r.param("n"));
+            guard ok && n >= 0 && n <= MAX_N else { out.respond(404, "text/plain", ""); return; }
+            let job = Job { reply: out.later(2000), n: n };
             guard http::lane_send_value(primes, JOB, job) == http::SENT else {
-                http::respond(out, 503, "text/plain", "busy\n");
+                out.respond(503, "text/plain", "busy\n");
                 return;
             }
         } else {
-            http::otherwise(r, out);
+            r.otherwise(out);
         }
     } else if ev.kind == http::WAKE {
-        http::respond(out, 200, "text/plain", ev.data);
+        out.respond(200, "text/plain", ev.data);
     } else if ev.kind == http::TIMEOUT {
-        http::respond(out, 504, "text/plain", "timeout\n");
+        out.respond(504, "text/plain", "timeout\n");
     }
 }
 

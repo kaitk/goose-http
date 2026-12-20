@@ -10,23 +10,23 @@ import http from "../../";
 thread_fn worker(cfg: http::Config) {
     let e = http::serve(cfg) { req, body, out =>
         var r = http::router(req);
-        if http::on(r, "GET", "/") {
-            http::respond(out, 200, "text/plain", "Hello, World!");
-        } else if http::on(r, "GET", "/users/:id") {
-            let id = http::param(r, "id");
-            http::respond_json(out, 200) { b =>
+        if r.on("GET", "/") {
+            out.respond(200, "text/plain", "Hello, World!");
+        } else if r.on("GET", "/users/:id") {
+            let id = r.param("id");
+            out.respond_json(200) { b =>
                 b.push('{');
                 json::format_key(b, "id");
                 http::json_string(b, id);
                 b.push('}');
             };
-        } else if http::on(r, "POST", "/echo") {
+        } else if r.on("POST", "/echo") {
             // A body that fits in the read buffer with its head comes whole;
             // a longer one is empty here (http::serve with state reads it in
             // pieces).
-            http::respond(out, 200, "application/octet-stream", body);
+            out.respond(200, "application/octet-stream", body);
         } else {
-            http::otherwise(r, out);
+            r.otherwise(out);
         }
     };
     guard e.code != 0 else { return; }

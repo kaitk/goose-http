@@ -29,7 +29,7 @@ thread_fn worker(cfg: http::Config) {
 fn handle(ev: http::Event, st: St&, out: http::Reply) {
     if ev.kind == http::REQUEST {
         var r = http::router(ev.req);
-        if http::on(r, "GET", "/report") {
+        if r.on("GET", "/report") {
             // A whole response: compressed when the client takes a coding and
             // the body is at least Compression.min_size, 256 bytes by default.
             var body: u8[>..] = [];
@@ -39,18 +39,18 @@ fn handle(ev: http::Event, st: St&, out: http::Reply) {
                 format(body, "{\"id\":", i + 1, ",\"status\":\"ok\",\"note\":\"all quiet\"}");
             }
             body.push(']');
-            http::respond_compressed(out, ev.req, 200, "application/json", body);
-        } else if http::on(r, "GET", "/count/:n") {
+            out.respond_compressed(ev.req, 200, "application/json", body);
+        } else if r.on("GET", "/count/:n") {
             // A streamed response: each piece compressed and flushed, sent
             // as the connection has room.
-            let n, ok = parse_int(http::param(r, "n"));
-            guard ok && n >= 0 && n <= MAX_COUNT else { http::respond(out, 404, "text/plain", ""); return; }
-            http::begin_compressed(out, ev.req, 200, "text/plain", st.coded);
+            let n, ok = parse_int(r.param("n"));
+            guard ok && n >= 0 && n <= MAX_COUNT else { out.respond(404, "text/plain", ""); return; }
+            out.begin_compressed(ev.req, 200, "text/plain", st.coded);
             st.next = 1;
             st.last = n;
-            if n == 0 || out.head { http::end_compressed(out, st.coded); }
+            if n == 0 || out.head { out.end_compressed(st.coded); }
         } else {
-            http::otherwise(r, out);
+            r.otherwise(out);
         }
     } else if ev.kind == http::MORE {
         var piece: u8[>..] = [];
@@ -58,8 +58,8 @@ fn handle(ev: http::Event, st: St&, out: http::Reply) {
             format(piece, st.next, "\n");
             st.next++;
         }
-        http::send_compressed(out, st.coded, piece);
-        if st.next > st.last { http::end_compressed(out, st.coded); }
+        out.send_compressed(st.coded, piece);
+        if st.next > st.last { out.end_compressed(st.coded); }
     } else if ev.kind == http::CLOSED {
         http::release_compressed(st.coded);
     }

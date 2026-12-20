@@ -24,14 +24,14 @@ thread_fn worker(cfg: http::Config, s: Setup) {
     var h3 = http::h3_server(s.ctx, Download { .. });
     let e = if s.uring { http::serve(cfg, Download { .. }, server, h3) { ev, st, out => handle(ev, st, out, s.dir); } }
             else { http::serve_epoll(cfg, Download { .. }, server, h3) { ev, st, out => handle(ev, st, out, s.dir); } };
-    http::release(h3);
-    http::release(server);
+    h3.release();
+    server.release();
     http::report(e);
 }
 
 fn handle(ev: http::Event, st: Download&, out: http::Reply, dir: const u8[:]) {
     if ev.kind == http::MORE {
-        if !http::send_file(out, st.file) { http::end(out); }
+        if !out.send_file(st.file) { out.end(); }
         return;
     }
     if ev.kind == http::CLOSED {
@@ -40,31 +40,31 @@ fn handle(ev: http::Event, st: Download&, out: http::Reply, dir: const u8[:]) {
     }
     guard ev.kind == http::REQUEST else { return; }
     var r = http::router(ev.req);
-    if http::on(r, "GET", "/") {
-        http::respond(out, 200, "text/plain", "Hello, World!");
-    } else if http::on(r, "GET", "/baseline2") {
+    if r.on("GET", "/") {
+        out.respond(200, "text/plain", "Hello, World!");
+    } else if r.on("GET", "/baseline2") {
         var sum = 0;
         http::each_query(ev.req.target) { name, value =>
             let n, ok = parse_int(value);
             if ok { sum += n; }
         };
-        http::respond(out, 200, "text/plain", str(sum));
-    } else if http::on(r, "POST", "/echo") && ev.whole {
-        http::respond(out, 200, "application/octet-stream", ev.data);
-    } else if http::on(r, "GET", "/static/*path") {
+        out.respond(200, "text/plain", str(sum));
+    } else if r.on("POST", "/echo") && ev.whole {
+        out.respond(200, "application/octet-stream", ev.data);
+    } else if r.on("GET", "/static/*path") {
         var path: u8[>..] = [];
-        guard http::file_path(dir, http::param(r, "path"), path) else {
-            http::respond(out, 404, "text/plain", "");
+        guard http::file_path(dir, r.param("path"), path) else {
+            out.respond(404, "text/plain", "");
             return;
         }
-        let f, status = http::open_precompressed(ev.req, path);
+        let f, status = ev.req.open_precompressed(path);
         guard status == 200 else {
-            http::respond(out, status, "text/plain", "");
+            out.respond(status, "text/plain", "");
             return;
         }
-        http::serve_file(ev.req, out, f, http::content_type_of(path), st.file);
+        ev.req.serve_file(out, f, http::content_type_of(path), st.file);
     } else {
-        http::otherwise(r, out);
+        r.otherwise(out);
     }
 }
 
