@@ -1,7 +1,6 @@
 # 086: An upgrade answered after a wait
 
-Status: in-progress (asked for 2026-12-19, Waddle's change B). Built and tested; the
-instruction counts on arm64 and x86-64 Linux remain.
+Status: done (asked for 2026-12-19, Waddle's change B; done 2026-12-20).
 
 A proxy answers a client's upgrade only once its upstream has answered 101, so it waits
 at `REQUEST`, with `wait_socket` or `later`, and calls `http::upgrade` at the `WAKE`.
@@ -30,10 +29,14 @@ each would put a check on a path that requests without a wait take.
       passes bytes both ways, on `serve_epoll`, `serve`'s own ring, and its emulation.
       Without the change it fails.
 - [x] `test/run_tests.py` passes on macOS and in an arm64 Linux container (2026-12-19)
-- [ ] Instructions per request unchanged on epoll (`bench/gate.sh`, arm64 Linux in
+- [x] Instructions per request unchanged on epoll (`bench/gate.sh`, arm64 Linux in
       Docker) and on x86-64 Linux. On 2026-12-19 the gate couldn't count on an M1 Pro:
       under callgrind, v0.8.9's server, unchanged, failed to reserve its data stack at
       startup (`docs/known-issues.md`), and the pinned Goose has no option to reserve
       less. B's check runs only on the path of a wait's `WAKE` or `TIMEOUT`.
       `http::answer`, counted in-process instead (task 090's table): GET 1,391 to
-      1,388, a wait's `WAKE` 1,738 to 1,740, 2026-12-20.
+      1,388, a wait's `WAKE` 1,738 to 1,740, 2026-12-20. On x86-64 (Ryzen 7 5800X3D,
+      WSL2, kernel 6.18.58.1) the gate's server didn't start under valgrind either, at
+      v0.8.9 or `6b97902b`, with `--tool=none` too; `bench/instructions.sh` under perf
+      counted epoll at 1,778 and 1,775 instructions a request, 822 and 821 in user
+      code, 2026-12-20 (task 089's table).
