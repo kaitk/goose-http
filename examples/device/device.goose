@@ -53,8 +53,6 @@ fn handle(ev: http::Event, st: Watch&, out: http::Reply, b: const Board&) {
     if ev.kind == http::REQUEST {
         answer(ev.req, st, out, b);
     } else if ev.kind == http::TIMEOUT {
-        // No room for another exchange to wait (Config.max_waiting).
-        guard ev.tag != http::NO_ROOM else { out.end(); return; }
         reading(st, out, b);
     }
 }
@@ -153,6 +151,8 @@ fn reading(st: Watch&, out: http::Reply, b: const Board&) {
     if st.left > 0 { st.left--; }
     guard st.left != 0 else { out.end(); return; }
     out.later(st.ms);
+    // No room for another exchange to wait (Config.max_waiting).
+    if !out.stream.waiting { out.end(); }
 }
 
 // The number in the sysfs file at path. A sysfs read doesn't block, so a

@@ -2,8 +2,8 @@
 // preface and settings, a stream's runs freed once when it closes in its
 // handler's call, requests whole and with bodies, a response sent in
 // pieces, one cut short, a response's fields translated, flow control at a small window, a
-// stream that waits while another is answered, a begun response owed
-// TIMEOUT, streams that wait at once, upgrade answering 501, malformed
+// stream that waits while another is answered, one that finds no room to
+// wait, streams that wait at once, upgrade answering 501, malformed
 // requests, a content-length and a Host as HTTP/1.1 takes them, and an http
 // request's authority in :authority, Host, or neither, CONNECT, HEADERS
 // that depend on themselves, a body without a content-length gathered, a gathered body refused partway by the
@@ -36,8 +36,6 @@ var conn = Conn { x: http::Exchange<St> { state: St { .. }, .. }, .. };
 var h = 0;
 var rbuf: u8[>..] = [];
 var rlen = 0;
-var timers = http::timer_table(0);
-var overdue: u64[>..] = [];
 var cenc = http::hpack_table();
 // How request writes :path.
 var path_how = http::HPACK_INDEX;
@@ -202,7 +200,7 @@ fn handle(ev: http::Event, st: St&, out: http::Reply) {
 
 fn session(c: http::Config) {
     cfg = c;
-    if conns.len > 0 { http::h2_release(conns[h], streams, spill, timers, -1, handle); }
+    if conns.len > 0 { http::h2_release(conns[h], streams, spill, -1, handle); }
     h = conns.alloc_index(http::h2_conn(cfg, 0));
     conn = Conn { fd: 5, state: http::OPEN, x: http::Exchange<St> { state: St { .. }, .. } };
     rbuf.clear();
@@ -237,7 +235,7 @@ fn feed(bytes: const u8[:], ev_kind: u8 = http::NO_EVENT, at: i64 = -1) {
         guard conn.state == http::OPEN else { break; }
         conns[h].wrote = false;
         let rest, full, m = http::h2_answer(conn, 0, conns[h], streams, spill, rbuf, rlen, wbuf, cfg.write_buffer, false,
-                                            o, f, p, ck, hf, fbuf, check::COMMON, cfg, blank, false, 0, ev, at, timers, overdue, handle);
+                                            o, f, p, ck, hf, fbuf, check::COMMON, cfg, blank, false, 0, ev, at, handle);
         if m { moved = true; }
         assert(conns[h].wrote == has_response(wbuf));
         ev.kind = http::NO_EVENT;
@@ -516,35 +514,48 @@ fn padded(out: u8[>..]&, id: i64, n: i64) {
     for i in 19 { out.push(0); }
 }
 
+// session, with a box and the loop's timer table, as a loop with c opens
+// them, for streams that wait. The caller closes the box.
+fn waits_session(c: http::Config) -> http::Box {
+    session(c);
+    let box, err = http::open_waiting(cfg, 0);
+    assert(err.code == 0);
+    conn.x.stream.later = http::MailAddress { box: box.handle, key: http::later_base(0) | http::later_draw() };
+    http::timer_reset(http::wait_timers, cfg.max_waiting);
+    return box;
+}
+
+// The pool index of the connection's stream id.
+fn stream_at(id: i64) -> i64 {
+    for k in conns[h].streams { if streams[k].id == id { return k; } }
+    return -1;
+}
+
 fn waiting() {
     print("a stream that waits holds back no other:");
-    session(http::Config { .. });
+    let box = waits_session(http::Config { mail_slots: 2, max_waiting: 4, .. });
     var input: u8[>..] = [];
     opening(input, http::H2Settings { .. });
     request(input, 1, "GET", "/wait", "", true);
     request(input, 3, "GET", "/", "", true);
     feed(input);
-    // No box, so later's exchange is owed TIMEOUT at once (overdue).
-    assert(overdue.len == 1);
-    let key = overdue[0];
-    overdue.clear();
-    let at = http::h2_key_index(cfg.max_conns, key);
-    assert(streams[at].id == 1 && streams[at].x.stream.waiting);
+    let at = stream_at(1);
+    assert(at >= 0 && streams[at].x.stream.waiting && http::wait_timers.count == 1);
+    // As the loop's timed_out does.
+    streams[at].x.stream.waiting = false;
+    http::retire(streams[at].x.stream);
     feed("", http::TIMEOUT, at);
+    http::mail_close(box);
+    http::timer_reset(http::wait_timers, 0);
 
-    // A begun response owed TIMEOUT still waits: a pass before the TIMEOUT
-    // comes offers it no MORE.
-    print("a begun response owed TIMEOUT waits for it:");
+    // Without a box, later finds no room, and the stream doesn't wait: its
+    // handler, which answered nothing, gets 500.
+    print("a stream that finds no room to wait:");
     session(http::Config { .. });
     input.clear();
     opening(input, http::H2Settings { .. });
-    request(input, 1, "GET", "/wait-open", "", true);
+    request(input, 1, "GET", "/wait", "", true);
     feed(input);
-    assert(overdue.len == 1);
-    let open_at = http::h2_key_index(cfg.max_conns, overdue[0]);
-    overdue.clear();
-    feed("");
-    feed("", http::TIMEOUT, open_at);
 }
 
 fn sent(r: i32) -> const u8[:] { if r == http::SENT { "SENT" } else if r == http::STALE { "STALE" } else { "other" } }
@@ -553,8 +564,7 @@ fn sent(r: i32) -> const u8[:] { if r == http::SENT { "SENT" } else if r == http
 // the stream stays for the client's window to open.
 fn answered_early() {
     print("an upload answered while it waits gives back its timer:");
-    session(http::Config { .. });
-    timers = http::timer_table(1);
+    let box = waits_session(http::Config { mail_slots: 2, max_waiting: 1, .. });
     var input: u8[>..] = [];
     opening(input, http::H2Settings { initial_window_size: 0, .. });
     request(input, 1, "POST", "/wait-upload", "", false);
@@ -563,16 +573,17 @@ fn answered_early() {
     big.resize(9000, 'x');
     http::h2_write_data(input, 1, big, false);
     feed(input);
-    print("  timers: ", timers.count);
+    print("  timers: ", http::wait_timers.count);
     input.clear();
     http::h2_write_data(input, 1, "body", true);
     feed(input);
-    print("  timers: ", timers.count, ", streams: ", conns[h].streams.len);
+    print("  timers: ", http::wait_timers.count, ", streams: ", conns[h].streams.len);
+    http::mail_close(box);
 
     // Stream 3 has the only timer, and answers in the pass where stream 1,
-    // which start_waits comes to first, asks for one.
-    print("a timer given back goes to an older stream's wait in the same pass:");
-    session(http::Config { .. });
+    // which comes after it, asks for one.
+    print("a timer given back goes to another stream's wait in the same pass:");
+    let box2 = waits_session(http::Config { mail_slots: 2, max_waiting: 1, .. });
     input.clear();
     opening(input, http::H2Settings { initial_window_size: 0, .. });
     request(input, 1, "POST", "/wait", "", false);
@@ -582,24 +593,22 @@ fn answered_early() {
     // read has both streams' calls.
     http::h2_write_data(input, 1, big[..8000], false);
     feed(input);
-    print("  timers: ", timers.count);
+    print("  timers: ", http::wait_timers.count);
     input.clear();
     http::h2_write_data(input, 3, "body", true);
     http::h2_write_data(input, 1, big[..1000], false);
     feed(input);
-    print("  timers: ", timers.count, ", owed TIMEOUT: ", overdue.len);
-    timers = http::timer_table(0);
+    let one = stream_at(1);
+    print("  timers: ", http::wait_timers.count, ", stream 1 waits: ", one >= 0 && streams[one].x.stream.waiting);
+    http::mail_close(box2);
+    http::timer_reset(http::wait_timers, 0);
 }
 
 // Streams of one connection that wait at once, with a box: each one's key is
 // live until it ends, whichever waited last, and STALE after.
 fn waiting_streams() {
     print("streams that wait at once, each live until it ends:");
-    session(http::Config { h2c: true, max_conns: 4, mail_slots: 8, max_waiting: 8, .. });
-    let box, err = http::open_waiting(cfg, 0);
-    assert(err.code == 0);
-    conn.x.stream.later = http::MailAddress { box: box.handle, key: http::later_base(0) | http::later_draw() };
-    timers = http::timer_table(cfg.max_waiting);
+    let box = waits_session(http::Config { h2c: true, max_conns: 4, mail_slots: 8, max_waiting: 8, .. });
     var input: u8[>..] = [];
     opening(input, http::H2Settings { .. });
     request(input, 1, "GET", "/wait", "", true);
@@ -612,13 +621,12 @@ fn waiting_streams() {
     print("  live: ", http::mail_live(a), " and ", http::mail_live(b));
     // As the loop's delivered does.
     for k in [first, second] {
-        http::cancel(timers, streams[k].x.timer);
         streams[k].x.stream.waiting = false;
         feed("", http::WAKE, k);
         print("  then sends to streams 1 and 3: ", sent(http::mail_send(a, 0, "")), ", ", sent(http::mail_send(b, 0, "")));
     }
     http::mail_close(box);
-    timers = http::timer_table(0);
+    http::timer_reset(http::wait_timers, 0);
 }
 
 fn refusals() {
@@ -957,9 +965,10 @@ fn expectations() {
 }
 
 // Up to n streams, of what F writes for each, read one at a time until the
-// connection ends, and what they left of the budget for resets.
+// connection ends, and what they left of the budget for resets. A stream
+// that asks to wait has room to.
 fn resets_left<F>(n: i64, max_streams: i64 = 100) {
-    session(http::Config { h2_max_streams: max_streams, .. });
+    let box = waits_session(http::Config { h2_max_streams: max_streams, mail_slots: 2, max_waiting: 1024, .. });
     quiet = true;
     rsts = 0;
     closes = 0;
@@ -973,8 +982,9 @@ fn resets_left<F>(n: i64, max_streams: i64 = 100) {
         feed(input);
     }
     quiet = false;
-    overdue.clear();
     print("  RST_STREAMs ", rsts, ", CLOSED calls ", closes, ", budget left ", conns[h].resets, " of ", http::H2_RESET_BURST);
+    http::mail_close(box);
+    http::timer_reset(http::wait_timers, 0);
 }
 
 fn floods() {

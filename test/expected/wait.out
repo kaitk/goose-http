@@ -1,11 +1,14 @@
-start_wait and abandon: the key goes stale
+later and abandon: the timer is booked at the call, and the key goes stale
 an answer at once: the key goes stale
 a reply in pieces: live through WAKE, stale once answered
 waiting: the pipelined request is held back
 upgraded: ping, pong, reply, bye
 upgraded at WAKE: held ping, then pong, as BODY
 hold_input: held while waiting, then BODY at the wait's end
+  a later asked again keeps the hold
 take_input: R B:abc B:defghij E
   then WAKE answers, and the next request after it
   a refused piece ends the wait: 413, closing
 an early answer: timers armed: 0
+no room: later doesn't wait, and a handler that answers nothing gets 500
+  an open response that waits again at MORE without room closes after one MORE

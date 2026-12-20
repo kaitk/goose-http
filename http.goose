@@ -320,9 +320,7 @@ let DONE: u8 = 5;
 // answers, sends more of an open response, or calls later again; a handler
 // that does none of these gets 500, as at REQUEST.
 let WAKE: u8 = 6;
-// later's time limit passed first, or there was no room to wait: no box, or
-// Config.max_waiting exchanges waiting already, which its tag NO_ROOM says.
-// As WAKE otherwise.
+// later's time limit passed first. As WAKE otherwise.
 let TIMEOUT: u8 = 7;
 // after_drain's output reached the socket. The exchange's mailbox wait, if
 // any, remains armed. CLOSED replaces this event if the connection fails.
@@ -330,8 +328,9 @@ let DRAINED: u8 = 8;
 // Mail to the worker's own address (worker_address): ev.data and ev.tag are
 // what was sent, and the call belongs to no exchange.
 let WORKER: u8 = 9;
-// TIMEOUT's tag when the exchange found no room to wait, and got it at once.
-let NO_ROOM: i32 = 1;
+// A message came to the address later_reply returned, rather than to the
+// exchange's own: as WAKE otherwise.
+let REPLY: u8 = 10;
 // No event, for answer's wake.
 let NO_EVENT: u8 = 255;
 
@@ -358,7 +357,7 @@ struct Event {
     status: i32 = 0,
     sent:   i64 = 0,
     ms:     i64 = 0,
-    // WAKE's tag, as the sender gave it, and TIMEOUT's, NO_ROOM or 0.
+    // WAKE's and REPLY's tag, as the sender gave it, and TIMEOUT's, 0.
     tag: i32 = 0,
 }
 
@@ -377,20 +376,76 @@ struct Event {
 // so a handler that can't hand the work on answers instead, as below. Only
 // the handler given state gets WAKE and TIMEOUT.
 //
+// The wait's timer is booked here. With no room for it, no box
+// (Config.mail_slots), Config.max_waiting exchanges waiting already, or
+// HTTP/3, the exchange doesn't wait: out.stream.waiting is false, and the
+// address returned takes no message. The handler answers then, as one that
+// can't hand its work on does; one that answers nothing gets 500, and an open
+// response that neither sends nor waits at MORE closes. A later while the
+// exchange waits already, as a second in one call or one at BODY, keeps what
+// hold_input or take_input asked.
+//
 //   let reply = http::later(out, 5000);
-//   guard http::mail_send(worker, JOB, job_with(reply)) == http::SENT
+//   guard out.stream.waiting && http::mail_send(worker, JOB, job_with(reply)) == http::SENT
 //   else { http::respond(out, 503, "text/plain", ""); return; }
 fn later(out: Reply, ms: i64) -> MailAddress {
     let s .= out.stream;
-    s.waiting = true;
-    s.rearm = true;
-    s.wait_ms = max(ms, 0);
-    if !s.live && s.later.box.slot >= 0 {
+    let held = s.waiting && s.wait_ms < 0;
+    let limit = max(ms, 0);
+    // The clock counts whole microseconds down: the extra one keeps the wait
+    // from ending early. A timer the exchange holds, as one still due at WAKE,
+    // gives way to this one, so a wait asked again finds room.
+    cancel(wait_timers, s.timer);
+    s.timer = if s.later.box.slot >= 0 { arm(wait_timers, s.later.key, timer_clock() + 1 + limit * 1000) } else { Handle { .. } };
+    s.waiting = s.timer.slot >= 0;
+    guard s.waiting else { return MailAddress { .. }; }
+    s.wait_ms = if held { -1 - limit } else { limit };
+    if !s.live {
         s.live = true;
         mail_mark(Box { handle: s.later.box }, s.later.key, true);
     }
     return s.later;
 }
+
+// later, but the address returned is one of the wait's own, which a message
+// to the exchange's address can't be taken for: mail to it comes as REPLY,
+// and mail to the exchange's still as WAKE. A handler that hands a job on
+// gives the job this address, so a wake that comes meanwhile, as a
+// publisher's, isn't the job's reply. The address stays live while the
+// exchange waits, through WAKE and REPLY while the handler calls later again,
+// so a reply can go in pieces, and a wait asked again after a WAKE keeps
+// waiting for it. TIMEOUT, the end of the wait, or the next later_reply makes
+// it stale, so a reply too late for its wait returns STALE rather than reach
+// the next. With no room to wait, as later; on HTTP/3 always.
+//
+//   let reply = http::later_reply(out, 5000);
+//   guard out.stream.waiting && http::lane_send_value(lane, JOB, job_with(reply)) == http::SENT
+//   else { http::respond(out, 503, "text/plain", ""); return; }
+fn later_reply(out: Reply, ms: i64) -> MailAddress {
+    let s .= out.stream;
+    later(out, ms);
+    guard s.waiting else { return MailAddress { .. }; }
+    s.reply = (s.later.key & SLOT_BITS) | REPLY_BIT | later_draw();
+    mail_mark(Box { handle: s.later.box }, s.reply, true);
+    return MailAddress { box: s.later.box, key: s.reply };
+}
+
+// The milliseconds left of the exchange's time limit, from the clock read
+// now: for a handler that waits again after a WAKE that wasn't what it
+// waited for, as later_reply's handler does, without extending the limit.
+// 0 once the limit has passed, as at TIMEOUT, and for an exchange that
+// hasn't waited.
+fn wait_left(out: Reply) -> i64 {
+    let t = out.stream.timer;
+    guard armed(wait_timers, t) else { return 0; }
+    return max(wait_timers.cells[t.slot].at - timer_clock(), 0) / 1000;
+}
+
+// The timer table of the calling thread's loop, which later books waits in:
+// the loop resets it as it starts, to Config.max_waiting cells when it has a
+// box, and none otherwise (timer_reset, since a loop's references, as h3's,
+// keep a global from shrinking).
+var wait_timers = timer_table(0);
 
 // Holds an upgraded exchange's client's bytes back while it waits, as any
 // other exchange's are, until the wait ends: a proxy whose upstream can't
@@ -416,14 +471,25 @@ fn take_input(out: Reply) {
     if s.waiting && s.wait_ms >= 0 && !raw(s) { s.wait_ms = -1 - s.wait_ms; }
 }
 
-// Makes s's address stale once its exchange no longer waits. The key stays
-// live through WAKE until the handler returns, so a sender of a reply in
-// pieces doesn't find it stale between one piece and the handler's next
-// later; after an upgrade, through TIMEOUT too.
+// Makes s's addresses stale, and gives back its timer, once its exchange no
+// longer waits. The keys stay live through WAKE and REPLY until the handler
+// returns, so a sender of a reply in pieces doesn't find them stale between
+// one piece and the handler's next later; after an upgrade, the exchange's
+// through TIMEOUT too.
 fn retire(s: Stream&) {
     guard s.live && !s.waiting else { return; }
     s.live = false;
     mail_mark(Box { handle: s.later.box }, s.later.key, false);
+    cancel(wait_timers, s.timer);
+    forget_reply(s);
+}
+
+// Makes later_reply's address stale: at TIMEOUT, which ends what it waited
+// for, and once the exchange no longer waits.
+fn forget_reply(s: Stream&) {
+    guard s.reply != 0 else { return; }
+    mail_mark(Box { handle: s.later.box }, s.reply, false);
+    s.reply = 0;
 }
 
 // A Later's key: the slot of its live entry in the loop's box, a
@@ -435,18 +501,23 @@ fn retire(s: Stream&) {
 // moves the counter past (abandon); an h2 stream draws one of its own. The
 // key stays the exchange's while it lasts, so a worker's exchanges at once
 // have keys apart. The rings find a key's armed sockets by its slot, with
-// the same shift (shim/uring.c's UR_KEY_SLOT).
+// the same shift (shim/uring.c's UR_KEY_SLOT). A slot has two live entries
+// in the box, which takes a key's entry from the bits above 43: the
+// exchange's, and with REPLY_BIT, later_reply's, whose number is drawn for
+// each such wait.
 fn later_base(slot: i64) -> u64 { (slot as u64) << 44 }
 fn later_slot(key: u64) -> i64 { (key >> 44) as i64 }
 let SLOT_BITS: u64 = 0xFFFFF00000000000;
+let REPLY_BIT: u64 = 1 << 43;
+let KEY_SHIFT: i32 = 43;
 
 // The worker's last drawn number. Numbers run from SOCKET_KEYS, so that
 // wait_socket takes slot 0's keys, to LATER_LAST, which leaves an HTTP/1.1
 // connection 2^32 requests below the slot's bits and every key below the
-// loops' own tags, and then again: they repeat after 2^44 requests and
-// streams, about seven months at a million a second.
+// loops' own tags and REPLY_BIT, and then again: they repeat after 2^43
+// requests, streams, and replies, about three months at a million a second.
 var later_n: u64 = SOCKET_KEYS;
-let LATER_LAST: u64 = (1 << 44) - (1 << 32);
+let LATER_LAST: u64 = (1 << 43) - (1 << 32);
 fn later_draw() -> u64 {
     later_n = if later_n < LATER_LAST { later_n + 1 } else { SOCKET_KEYS };
     return later_n;
@@ -454,7 +525,16 @@ fn later_draw() -> u64 {
 
 // Whether connection c's exchange waits for a message to key.
 fn waits_for(c, key: u64) -> bool {
-    return c.fd >= 0 && c.state == OPEN && c.x.stream.waiting && c.x.stream.later.key == key;
+    return c.fd >= 0 && c.state == OPEN && mail_kind(c.x.stream, key) != NO_EVENT;
+}
+
+// What a message to key is to s's exchange: WAKE for one to its address,
+// REPLY for one to later_reply's while that's live, and NO_EVENT for any
+// other, as one queued before its wait ended, which the box no longer
+// refuses once it's queued.
+fn mail_kind(s: const Stream&, key: u64) -> u8 {
+    guard s.waiting else { return NO_EVENT; }
+    return if key == s.later.key { WAKE } else if key == s.reply && key != 0 { REPLY } else { NO_EVENT };
 }
 
 // Whether exchange x waits with the bytes after it held back. An upgraded
@@ -474,10 +554,10 @@ inline fn holds_input(x) -> bool {
 fn open_waiting(cfg: const Config&, waker: i64) -> Box, Error {
     guard cfg.mail_slots > 0 && cfg.max_waiting > 0 else { return Box { .. }, Error { call: "", code: 0 }; }
     guard cfg.max_conns < 1 << 20 else { return Box { .. }, Error { call: "max_conns", code: EINVAL }; }
-    // A key for each connection's slot, the worker's own past them, and each
-    // h2 stream's past that.
-    let keys = cfg.max_conns + 1 + h2_live_keys(cfg);
-    let b, err = mail_open(cfg.mail_slots, cfg.mail_size, waker, keys as i32, 44);
+    // Two keys for each connection's slot (later_base), the worker's own past
+    // them, and each h2 stream's past that.
+    let keys = 2 * (cfg.max_conns + 1 + h2_live_keys(cfg));
+    let b, err = mail_open(cfg.mail_slots, cfg.mail_size, waker, keys as i32, KEY_SHIFT);
     if err.code == 0 {
         mail_mark(b, worker_key(cfg), true);
         wake_box = b.handle;
@@ -555,28 +635,12 @@ fn close_waiting(b: Box, waker: i64) {
     if b.handle.slot >= 0 { mail_close(b); } else { net_waker_close(waker); }
 }
 
-// Takes out of overdue the first n keys, those of the exchanges owed TIMEOUT
-// before a pass's calls added more.
-fn drop_first(overdue: u64[>..]&, n: i64) {
-    let rest = overdue.len - n;
-    for k in rest { overdue[k] = overdue[n + k]; }
-    overdue.resize(rest, 0);
-}
-
-// Starts the timer of c's exchange, which later asked for. With no room for
-// it, true says it's owed TIMEOUT now, and it waits until that comes, so a
-// pass before then doesn't offer MORE to a response that waits. For a wait
-// that the handler's answer ended (unwait), only gives back its timer.
-fn start_wait(c, timers: Timers&) -> bool {
-    let s .= c.x.stream;
-    s.rearm = false;
-    cancel(timers, c.x.timer);
-    guard s.waiting else { return false; }
-    // The clock is read now, not at the pass's start, and counts whole
-    // microseconds down: the extra one keeps the wait from ending early.
-    let ms = if s.wait_ms < 0 { -1 - s.wait_ms } else { s.wait_ms };
-    c.x.timer = arm(timers, s.later.key, timer_clock() + 1 + ms * 1000);
-    return c.x.timer.slot < 0;
+// Takes out of keys the first n, those a pass took before its calls added
+// more.
+fn drop_first(keys: u64[>..]&, n: i64) {
+    let rest = keys.len - n;
+    for k in rest { keys[k] = keys[n + k]; }
+    keys.resize(rest, 0);
 }
 
 // The clock the waits' timers fall due by: the precise monotonic one, in
@@ -610,7 +674,6 @@ struct Exchange<S> {
     began:      i64,    // since, at the request's head
     sent:       i64,    // the response's bytes so far
     stream:     Stream,
-    timer:      Handle = Handle { .. }, // the time limit of the wait later asked for
     state:      S,
 }
 
@@ -719,11 +782,11 @@ fn answer<S, H, ROOM, C>(c: C&, rbuf: u8[:], rlen: i64, wbuf: u8[>..]&, common: 
 
     // A call that both waited and wrote a whole response, or ended one,
     // doesn't wait. io_uring's poll of a socket wait_socket armed would hold
-    // the socket open after the handler hangs it up. rearm has the loop's
-    // start_wait give back the timer of a wait that had begun.
+    // the socket open after the handler hangs it up. Its timer goes back
+    // now, so that another exchange's wait in this pass can have it.
     fn unwait() {
         x.stream.waiting = false;
-        x.stream.rearm = true;
+        retire(x.stream);
         net_disarm(x.stream.later.key);
     }
 

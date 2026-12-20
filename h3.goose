@@ -23,7 +23,7 @@
 //
 // The handler is HTTP/1.1's and h2's: each request stream is an exchange,
 // and its HTTP/1.1 response is turned into HEADERS and DATA frames, as h2
-// does. An exchange can't wait yet: later gets TIMEOUT with NO_ROOM at once.
+// does. An exchange can't wait yet: later finds no room, and it doesn't wait.
 //
 // Two layers. The QUIC transport keeps its connections, streams, and sent
 // packets in each worker's own pools (globals, which each worker has a copy
@@ -2614,20 +2614,10 @@ fn h3_emit<S>(q: H3ServerOf<S>&, k: i64, all: u8[:]) {
 }
 
 // Calls H for ev on stream k's exchange, and turns what it wrote into
-// frames. An exchange that waits gets TIMEOUT with NO_ROOM at once: HTTP/3
-// has no timer table for later's yet. Returns whether it wrote anything.
+// frames. Returns whether it wrote anything. HTTP/3 has no timer table for
+// later's yet: the exchange has no box, so later finds no room, and the
+// exchange doesn't wait.
 fn h3_call<S, H>(q: H3ServerOf<S>&, ci: i64, k: i64, ev: Event, common: const u8[:]) -> bool {
-    let wrote, waits = h3_call_once(q, ci, k, ev, common, H);
-    guard waits else { return wrote; }
-    let nothing = Request { .. };
-    let more, again = h3_call_once(q, ci, k, Event { kind: TIMEOUT, req: nothing, data: "", whole: false, trailers: "",
-                                                     tag: NO_ROOM }, common, H);
-    return wrote || more;
-}
-
-// One call of H for ev: whether it wrote anything, and whether it asked to
-// wait.
-fn h3_call_once<S, H>(q: H3ServerOf<S>&, ci: i64, k: i64, ev: Event, common: const u8[:]) -> bool, bool {
     let e .= q.ex[k];
     let was_open = e.x.stream.open;
     e.x.stream.moved = false;
@@ -2635,14 +2625,10 @@ fn h3_call_once<S, H>(q: H3ServerOf<S>&, ci: i64, k: i64, ev: Event, common: con
     H(ev, &e.x.state, Reply { buf: out, common: common, keep_alive: e.x.keep_alive, minor: H2_MINOR,
                               head: e.x.head, stream: e.x.stream, fd: -1 });
     let any = out.len > 0;
-    let waits = e.x.stream.waiting;
-    e.x.stream.waiting = false;
-    e.x.stream.rearm = false;
-    retire(e.x.stream);
     if !e.x.answered && !e.x.stream.open && (any || was_open) { e.x.answered = true; }
     if any || (was_open && !e.x.stream.open) { h3_emit(q, k, out); }
     if !e.x.keep_alive { h3conns[ci].goaway_owed = true; }
-    return any, waits;
+    return any;
 }
 
 // Calls H with CLOSED for stream k's exchange, if it was owed another call,

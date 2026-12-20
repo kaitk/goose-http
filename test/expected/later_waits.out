@@ -1,0 +1,11 @@
+serve, no box: 200 no room
+serve, no box, ignored: 500 
+serve, no box, ignored while open: 200 
+serve, no box, calls: 200 3
+serve, a timer: 200 waited
+serve, twice: 200 waited
+serve, a wake during a reply wait: 200 WAKE 7, waits on, REPLY 9 reply
+serve, replies too late: 200 first after second: STALE, REPLY 2 new, after TIMEOUT: STALE, waited
+serve, max_waiting taken: 200 no room
+serve, max_waiting taken, long: 200 waited
+serve, after an upload: 200 waited

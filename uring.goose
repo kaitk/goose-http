@@ -173,9 +173,7 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             }
         }
     }
-    var timers = timer_table(if waiting { cfg.max_waiting } else { 0 });
-    // Exchanges owed TIMEOUT for want of a timer, by their keys.
-    var overdue: u64[>..] = [];
+    timer_reset(wait_timers, if waiting { cfg.max_waiting } else { 0 });
     let nothing = Request { .. };
     let none = Event { kind: NO_EVENT, req: nothing, data: "", whole: false, trailers: "" };
     // Whether each listener's multishot accept is queued. One ends when the
@@ -310,9 +308,8 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             }
         }
         abandon(c, H);
-        cancel(timers, c.x.timer);
         if c.h2 >= 0 {
-            h2_release(h2conns[c.h2], h2streams, spill, timers, c.fd, H);
+            h2_release(h2conns[c.h2], h2streams, spill, c.fd, H);
             h2conns.free(c.h2);
             c.h2 = -1;
         }
@@ -521,7 +518,7 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
                     flush(c);
                 }
                 drain(c);
-                cancel(timers, c.x.timer);
+                cancel(wait_timers, c.x.stream.timer);
                 return;
             }
             if blocked(c) || holds_input(&c.x) {
@@ -539,7 +536,6 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             c.held.move_from(rbuf[..rlen]);
         }
         flush(c);
-        if c.x.stream.rearm && start_wait(c, timers) { overdue.push(c.x.stream.later.key); }
     }
 
     // pump for an h2c connection: the h2 driver takes every byte but a
@@ -573,7 +569,7 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             let rest, full, moved = h2_answer(c, slot, h2conns[c.h2], h2streams, spill, rbuf, rlen, wbuf,
                                               if c.tls >= 0 { min(room, H2_SEAL) } else { room }, true, h2out, h2fields,
                                               h2pseudo, h2cookie, h2huff, h2fb, common, cfg, h2blank, stopping, now,
-                                              ev, wake_at, timers, overdue, H);
+                                              ev, wake_at, H);
             ev.kind = NO_EVENT;
             if moved { streamed = true; }
             rlen = rest;
@@ -675,10 +671,12 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             guard k < h2streams.len && h2_waits_for(h2streams[k], key) else { return; }
             let s .= conns[h2streams[k].slot];
             guard s.fd >= 0 && s.state == OPEN else { return; }
-            cancel(timers, h2streams[k].x.timer);
+            // The wait's timer stays booked through the call, for wait_left;
+            // retire gives it back unless the handler waits again.
+            let kind = mail_kind(h2streams[k].x.stream, key);
             h2streams[k].x.stream.waiting = false;
             wake_at = k;
-            let ev = Event { kind: WAKE, req: nothing, data: bytes, whole: false, trailers: "", tag: tag };
+            let ev = Event { kind: kind, req: nothing, data: bytes, whole: false, trailers: "", tag: tag };
             resume(s, ev);
             wake_at = -1;
             return;
@@ -687,29 +685,26 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         guard i < conns.len else { return; }
         let c .= conns[i];
         guard waits_for(c, key) else { return; }
-        cancel(timers, c.x.timer);
+        let kind = mail_kind(c.x.stream, key);
         c.x.stream.waiting = false;
-        let ev = Event { kind: WAKE, req: nothing, data: bytes, whole: false, trailers: "", tag: tag };
+        let ev = Event { kind: kind, req: nothing, data: bytes, whole: false, trailers: "", tag: tag };
         resume(c, ev);
     }
 
-    // The exchange of key, which waited, or wanted to and found no timer,
-    // is owed TIMEOUT. One that found none still waits, with no timer; a
-    // WAKE may have ended that wait first.
-    fn timed_out(key: u64, waited: bool) {
+    // The exchange of key, which waited, is owed TIMEOUT, unless a WAKE
+    // ended its wait first.
+    fn timed_out(key: u64) {
         let k = h2_key_index(cfg.max_conns, key);
         if k >= 0 {
             guard k < h2streams.len else { return; }
             let st .= h2streams[k];
-            guard st.id > 0 && st.x.stream.later.key == key && st.x.stream.waiting &&
-                  (waited || st.x.timer.slot < 0) else { return; }
+            guard st.id > 0 && st.x.stream.later.key == key && st.x.stream.waiting else { return; }
             let s .= conns[st.slot];
             guard s.fd >= 0 && s.state == OPEN else { return; }
             st.x.stream.waiting = false;
             retire(st.x.stream);
             wake_at = k;
-            let ev = Event { kind: TIMEOUT, req: nothing, data: "", whole: false, trailers: "",
-                             tag: if waited { 0 } else { NO_ROOM } };
+            let ev = Event { kind: TIMEOUT, req: nothing, data: "", whole: false, trailers: "" };
             resume(s, ev);
             wake_at = -1;
             return;
@@ -717,14 +712,13 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         let i = later_slot(key);
         guard i < conns.len else { return; }
         let c .= conns[i];
-        guard c.fd >= 0 && c.state == OPEN && c.h2 < 0 && c.x.stream.later.key == key && c.x.stream.waiting &&
-              (waited || c.x.timer.slot < 0) else { return; }
+        guard c.fd >= 0 && c.state == OPEN && c.h2 < 0 && c.x.stream.later.key == key && c.x.stream.waiting else { return; }
         c.x.stream.waiting = false;
         // An upgraded exchange's TIMEOUT is a tick that ends nothing: its key stays live through the
-        // handler, as through WAKE, so a publisher's mail_live finds it; answer retires it after.
-        if !raw(c.x.stream) { retire(c.x.stream); }
-        let ev = Event { kind: TIMEOUT, req: nothing, data: "", whole: false, trailers: "",
-                         tag: if waited { 0 } else { NO_ROOM } };
+        // handler, as through WAKE, so a publisher's mail_live finds it; answer retires it after. A
+        // reply it waited for is too late from here.
+        if raw(c.x.stream) { forget_reply(c.x.stream); } else { retire(c.x.stream); }
+        let ev = Event { kind: TIMEOUT, req: nothing, data: "", whole: false, trailers: "" };
         resume(c, ev);
     }
 
@@ -963,7 +957,7 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             // A wait ends within a second, for the sweep and a stopped
             // accept's retry, or at the next timer; the waker ends it for
             // mail and a stop.
-            var timeout = if overdue.len > 0 || woken_n > 0 { 0 } else { wait_for(timers) };
+            var timeout = if woken_n > 0 { 0 } else { wait_for(wait_timers) };
             if h3_serves(tls) { timeout = min(timeout, h3_wait(tls, now, 1000) as i64 * 1000); }
             let n = ring_wait(r, done, timeout as i32, cfg.ring_batch_us);
             if n == -EINTR { continue; }
@@ -1014,11 +1008,7 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
                 if ok { touch(c); } else { close_conn(i); }
             }
             if h3_serves(tls) { h3_tick(tls, cfg, fresh, common, now, H); }
-            if waiting && timers.count > 0 { expire_at_most(timers, timer_clock(), TIMERS_A_PASS) { key => timed_out(key, true); }; }
-            // With or without a box: without one, every later is owed its TIMEOUT.
-            let owed = overdue.len;
-            for k in owed { timed_out(overdue[k], false); }
-            drop_first(overdue, owed);
+            if waiting && wait_timers.count > 0 { expire_at_most(wait_timers, timer_clock(), TIMERS_A_PASS) { key => timed_out(key); }; }
             wake_all() { key, tag => delivered(key, tag, ""); };
             let tick = now >= next_sweep;
             if tick {
@@ -1047,7 +1037,7 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         if c.fd >= 0 {
             abandon(c, H);
             if c.h2 >= 0 {
-                h2_release(h2conns[c.h2], h2streams, spill, timers, c.fd, H);
+                h2_release(h2conns[c.h2], h2streams, spill, c.fd, H);
                 h2conns.free(c.h2);
                 c.h2 = -1;
             }

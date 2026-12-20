@@ -233,18 +233,18 @@ fn h2_holds(st) -> bool { return st.x.stream.waiting && st.x.stream.wait_ms >= 0
 
 // Whether stream st waits for a message to key.
 fn h2_waits_for(st, key: u64) -> bool {
-    return st.id > 0 && st.x.stream.waiting && st.x.stream.later.key == key;
+    return st.id > 0 && mail_kind(st.x.stream, key) != NO_EVENT;
 }
 
 // Gives back what the connection holds: its streams, with CLOSED to each
 // handler owed a call, its runs, and its pool element. The loop calls it as
 // the connection closes.
-fn h2_release<S, H>(h: H2Conn&, streams: H2Stream<S>[>..]&, spill: u8[>..]&, timers: Timers&, fd: i32) {
+fn h2_release<S, H>(h: H2Conn&, streams: H2Stream<S>[>..]&, spill: u8[>..]&, fd: i32) {
     let open = h.streams;
     for k in open {
         let st .= streams[k];
         h2_abandon(st, fd, H);
-        h2_free(st, spill, timers);
+        h2_free(st, spill);
         streams.free(k);
     }
     h.streams.clear();
@@ -328,8 +328,8 @@ fn h2_abandon<S, H>(st: H2Stream<S>&, fd: i32) {
 }
 
 // Gives back a stream's runs and timer; the caller frees its pool element.
-fn h2_free<S>(st: H2Stream<S>&, spill: u8[>..]&, timers: Timers&) {
-    cancel(timers, st.x.timer);
+fn h2_free<S>(st: H2Stream<S>&, spill: u8[>..]&) {
+    cancel(wait_timers, st.x.stream.timer);
     h2_unwait(st.x.stream);
     retire(st.x.stream);
     if st.rq.len > 0 { spill.free_slice(st.rq); }
@@ -564,7 +564,7 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
                       bpseudo: u8[>..]&, bcookie: u8[>..]&, bhuff: u8[>..]&, bfb: u8[>..]&,
                       common:  const u8[:],
                       cfg:     const Config&, blank: const H2Stream<S>&, stopping: bool, now: i64, wake: const Event&,
-                      wake_at: i64, timers: Timers&, overdue: u64[>..]&) -> i64, bool, bool {
+                      wake_at: i64) -> i64, bool, bool {
     var off = 0;
     var dead = false;
     var streamed = false;
@@ -587,7 +587,7 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
         dead = true;
         h2_write_goaway(wbuf, h.last_stream, code);
         h.goaway = true;
-        h2_release(h, streams, spill, timers, c.fd, H);
+        h2_release(h, streams, spill, c.fd, H);
         c.state = CLOSING;
         off = rlen;
     }
@@ -621,7 +621,7 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
 
     // Closes stream k: its pool element and its place in the list.
     fn close_stream(k: i64) {
-        h2_free(streams[k], spill, timers);
+        h2_free(streams[k], spill);
         var at = 0;
         while at < h.streams.len && h.streams[at] != k { at++; }
         if at < h.streams.len { h.streams.remove_at(at); }
@@ -819,12 +819,9 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
         H(ev, &st.x.state, Reply { buf: bout, common: common, keep_alive: st.x.keep_alive, minor: H2_MINOR,
                                    head: st.x.head, stream: st.x.stream, fd: c.fd });
         let wrote = bout.len > 0;
-        if (wrote || was_open) && st.x.stream.waiting && !st.x.stream.open {
-            h2_unwait(st.x.stream);
-            st.x.stream.rearm = false;
-            // Now, so that another stream's wait in this pass can have it.
-            cancel(timers, st.x.timer);
-        }
+        // retire gives the timer back now, so that another stream's wait in
+        // this pass can have it.
+        if (wrote || was_open) && st.x.stream.waiting && !st.x.stream.open { h2_unwait(st.x.stream); }
         retire(st.x.stream);
         if !st.x.answered && !st.x.stream.open && (wrote || was_open) { st.x.answered = true; }
         let ending = !st.x.keep_alive;
@@ -885,16 +882,6 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
         let st .= streams[k];
         guard st.id > 0 && !st.local_closed else { return; }
         if !st.x.answered && !st.x.stream.open && !st.x.stream.waiting { refuse_stream(k, 500); }
-    }
-
-    // Starts the timers later asked for, after the calls, as the HTTP/1.1
-    // loops do: a stream with no timer is owed TIMEOUT (overdue), not 500.
-    fn start_waits() {
-        let open = h.streams;
-        for k in open {
-            let st .= streams[k];
-            if st.x.stream.rearm && start_wait(st, timers) { overdue.push(st.x.stream.later.key); }
-        }
     }
 
     // The body's pieces held while the exchange waited, then END if the
@@ -1648,7 +1635,6 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
     if !dead {
         give_back();
         full = schedule() || held_back;
-        start_waits();
         if stopping && !h.goaway {
             h2_write_goaway(wbuf, h.last_stream, H2_NO_ERROR);
             h.goaway = true;

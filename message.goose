@@ -837,16 +837,19 @@ struct Stream {
     moved:    bool    = false, // send was given bytes (even for HEAD/bodyless); on Raw, since after_drain
     framing:  Framing = Framing.Close,
     status:   i32     = 0,  // what start was last given
-    // later's: the exchange waits for a WAKE or its TIMEOUT, and rearm says
-    // the loop has yet to start wait_ms's timer. later is the exchange's
-    // address, which the loop sets when it has a box (Config.mail_slots),
-    // and live says the box accepts sends to it. A wait that holds its
-    // client's bytes (hold_input) keeps wait_ms as -1 - wait_ms.
+    // later's: the exchange waits for a WAKE, a REPLY, or its TIMEOUT, which
+    // timer, booked in the loop's table (wait_timers) when later is called,
+    // falls due for. later is the exchange's address, which the loop sets
+    // when it has a box (Config.mail_slots), and live says the box accepts
+    // sends to it. reply is the key of later_reply's address, in the same
+    // slot with REPLY_BIT, while it's live, and 0 otherwise. A wait that
+    // holds its client's bytes (hold_input) keeps wait_ms as -1 - wait_ms.
     waiting: bool        = false,
-    rearm:   bool        = false,
-    wait_ms: i64         = 0,
-    later:   MailAddress = MailAddress { .. },
     live:    bool        = false,
+    wait_ms: i64         = 0,
+    timer:   Handle      = Handle { .. },
+    later:   MailAddress = MailAddress { .. },
+    reply:   u64         = 0,
     // direct: the loop sends files itself (serve_epoll on Linux, with
     // sendfile). send_file then gives it file, open, and file_left bytes of
     // it from file_off, which follow buf; the loop answers nothing more

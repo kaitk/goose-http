@@ -169,13 +169,11 @@ a stream that waits holds back no other:
   (handler: TIMEOUT)
   HEADERS 1 :status=200 server=goose content-type=text/plain content-length=6
   DATA 1 6 'waited' END_STREAM
-a begun response owed TIMEOUT waits for it:
+a stream that finds no room to wait:
   SETTINGS 0 4 values
   WINDOW_UPDATE 0 +983041
   SETTINGS 0 ACK 0 values
-  (handler: TIMEOUT)
-  HEADERS 1 :status=200 server=goose
-  DATA 1 6 'waited' END_STREAM
+  HEADERS 1 :status=500 server=goose content-length=0 END_STREAM
 an upload answered while it waits gives back its timer:
   SETTINGS 0 4 values
   WINDOW_UPDATE 0 +983041
@@ -183,13 +181,13 @@ an upload answered while it waits gives back its timer:
   timers: 1
   HEADERS 1 :status=200 server=goose content-type=text/plain content-length=11
   timers: 0, streams: 1
-a timer given back goes to an older stream's wait in the same pass:
+a timer given back goes to another stream's wait in the same pass:
   SETTINGS 0 4 values
   WINDOW_UPDATE 0 +983041
   SETTINGS 0 ACK 0 values
   timers: 1
   HEADERS 3 :status=200 server=goose content-type=text/plain content-length=11
-  timers: 1, owed TIMEOUT: 0
+  timers: 1, stream 1 waits: true
 streams that wait at once, each live until it ends:
   (handler: CLOSED)
   SETTINGS 0 4 values

@@ -24,7 +24,7 @@
     http_client.py PORT max-conns N one worker with MAX_CONNS=N: the next waits
     http_client.py PORT later       answers that wait: /later and /events, for a
                                     server started with MAIL_SLOTS
-    http_client.py PORT later-off   /later's 503 and /delay's TIMEOUT at once, for a
+    http_client.py PORT later-off   /later's 503 and /delay's answer at once, for a
                                     server without them
     http_client.py PORT listen ADDRESS [v6only]
                                     a server started with ADDRESS (and IPV6_ONLY):
@@ -1685,9 +1685,9 @@ def listen_where(port, address, v6only):
 
 def later_off(port):
     """Against a server without MAIL_SLOTS: /later can't hand its job on, and
-    answers 503 at once; /delay's TIMEOUT comes at once to each connection
-    that asks, at REQUEST or on an open response, and to no other, with more
-    connections than workers."""
+    answers 503 at once; /delay finds no room to wait and answers at once on
+    each connection that asks, at REQUEST or on an open response, and on no
+    other, with more connections than workers."""
     c = Conn(port)
     c.send(request(b"/later?id=x&delay=100"))
     r = c.response()

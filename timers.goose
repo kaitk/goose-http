@@ -34,6 +34,27 @@ fn timer_table(capacity: i64) -> Timers {
     return Timers { count: 0, free: -1, capacity: max(capacity, 0), cells: [] };
 }
 
+// Empties t, which from then on arms at most capacity timers. The cells it
+// added stay, free, so that a table that must not shrink, as a global that a
+// loop's references may point into, is reused in place; a handle armed before
+// matches none of them.
+fn timer_reset(t: Timers&, capacity: i64) {
+    t.capacity = max(capacity, 0);
+    t.count = 0;
+    t.free = -1;
+    let n = t.cells.len;
+    for k in n {
+        let i = n - 1 - k;
+        let c .= t.cells[i];
+        if c.pos >= 0 {
+            c.pos = -1;
+            c.gen = next_gen(c.gen);
+        }
+        c.next = if i < t.capacity { t.free } else { -1 };
+        if i < t.capacity { t.free = i; }
+    }
+}
+
 // Arms a timer that falls due at at, with key. Returns it, or a Handle with
 // slot -1 when every cell is armed.
 fn arm(t: Timers&, key: u64, at: i64) -> Handle {

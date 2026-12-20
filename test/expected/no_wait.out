@@ -1,0 +1,4 @@
+a GET whose handler waits:
+  kind 0: later waits false, a send to it STALE true; later_reply waits false, a send to it STALE true
+  kind 4
+  answered: true

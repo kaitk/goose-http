@@ -117,7 +117,8 @@ fn hangup(s: Socket&) {
 // then the handler is called with WAKE, whose tag is SOCKET_READY, or with
 // TIMEOUT. It is later (http.goose) with the socket as another way to end the
 // wait, so a message to the exchange's address ends it too, and its
-// limits, Config.mail_slots and Config.max_waiting, apply. On serve_epoll's
+// limits, Config.mail_slots and Config.max_waiting, apply: with no room to
+// wait, it fails with EAGAIN, and the exchange doesn't wait. On serve_epoll's
 // loop and serve's ring, io_uring or its emulation, on Linux and macOS; on
 // Windows, it fails with ENOSYS, and the exchange doesn't wait. Once the
 // wait ends, s stays armed on serve_epoll's loop, and its event may still
@@ -125,15 +126,18 @@ fn hangup(s: Socket&) {
 fn wait_socket(out: Reply, s: Socket, events: u32, ms: i64) -> Error {
     guard s.fd >= 0 else { return Error { call: "wait_socket", code: EINVAL }; }
     let key = out.stream.later.key;
-    // Without a box, later's TIMEOUT comes at once, and nothing need watch s.
-    if out.stream.later.box.slot >= 0 {
-        guard key >= SOCKET_KEYS && key < EPOLL_WAKE - MAX_LISTENERS else {
-            return Error { call: "wait_socket", code: EINVAL };
-        }
-        let r = net_arm(s.fd, events, key);
-        guard r == 0 else { return Error { call: "wait_socket", code: -r }; }
+    guard out.stream.later.box.slot < 0 || (key >= SOCKET_KEYS && key < EPOLL_WAKE - MAX_LISTENERS) else {
+        return Error { call: "wait_socket", code: EINVAL };
     }
+    let was = out.stream.waiting;
     later(out, ms);
+    guard out.stream.waiting else { return Error { call: "wait_socket", code: EAGAIN }; }
+    let r = net_arm(s.fd, events, key);
+    guard r == 0 else {
+        // The wait it was asked to add to stands, without s.
+        out.stream.waiting = was;
+        return Error { call: "wait_socket", code: -r };
+    }
     return no_error();
 }
 

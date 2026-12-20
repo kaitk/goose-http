@@ -172,9 +172,7 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             }
         }
     }
-    var timers = timer_table(if waiting { cfg.max_waiting } else { 0 });
-    // Exchanges owed TIMEOUT for want of a timer, by their keys.
-    var overdue: u64[>..] = [];
+    timer_reset(wait_timers, if waiting { cfg.max_waiting } else { 0 });
     // Connections owed another turn, by slot, for reads or a drain credit.
     var turns: u64[>..] = [];
     let nothing = Request { .. };
@@ -289,9 +287,8 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     fn close_conn(i: i64) {
         let c .= conns[i];
         abandon(c, H);
-        cancel(timers, c.x.timer);
         if c.h2 >= 0 {
-            h2_release(h2conns[c.h2], h2streams, spill, timers, c.fd, H);
+            h2_release(h2conns[c.h2], h2streams, spill, c.fd, H);
             h2conns.free(c.h2);
             c.h2 = -1;
         }
@@ -354,7 +351,7 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
                 }
                 let rest, full, moved = h2_answer(c, driving, h2conns[c.h2], h2streams, spill, rbuf, rlen, wbuf,
                                                   cfg.write_buffer, false, h2out, h2fields, h2pseudo, h2cookie, h2huff, h2fb, common,
-                                                  cfg, h2blank, stopping, now, ev, wake_at, timers, overdue, H);
+                                                  cfg, h2blank, stopping, now, ev, wake_at, H);
                 if moved { streamed = true; }
                 rlen = rest;
                 // advance's progress is then the socket's alone (wait).
@@ -366,7 +363,6 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             advance(c, hup, wake) { c, ev =>
                 let rest, done, full = answer(c, rbuf, rlen, wbuf, common, cfg, fresh, stopping, now, ev, H) { false };
                 rlen = rest;
-                if c.x.stream.rearm && start_wait(c, timers) { overdue.push(c.x.stream.later.key); }
                 EpollTurn { moved: done > 0, full: full }
             }
         };
@@ -727,39 +723,38 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             guard k < h2streams.len && h2_waits_for(h2streams[k], key) else { return; }
             let i = h2streams[k].slot;
             guard conns[i].fd >= 0 && conns[i].state == OPEN else { return; }
-            cancel(timers, h2streams[k].x.timer);
+            // The wait's timer stays booked through the call, for wait_left;
+            // retire gives it back unless the handler waits again.
+            let kind = mail_kind(h2streams[k].x.stream, key);
             h2streams[k].x.stream.waiting = false;
             wake_at = k;
-            let ev = Event { kind: WAKE, req: nothing, data: bytes, whole: false, trailers: "", tag: tag };
+            let ev = Event { kind: kind, req: nothing, data: bytes, whole: false, trailers: "", tag: tag };
             resume(i, ev);
             wake_at = -1;
             return;
         }
         let i = later_slot(key);
         guard i < conns.len && waits_for(conns[i], key) else { return; }
-        cancel(timers, conns[i].x.timer);
+        let kind = mail_kind(conns[i].x.stream, key);
         conns[i].x.stream.waiting = false;
-        let ev = Event { kind: WAKE, req: nothing, data: bytes, whole: false, trailers: "", tag: tag };
+        let ev = Event { kind: kind, req: nothing, data: bytes, whole: false, trailers: "", tag: tag };
         resume(i, ev);
     }
 
-    // The exchange of key, which waited, or wanted to and found no timer,
-    // is owed TIMEOUT. One that found none still waits, with no timer; a
-    // WAKE may have ended that wait first.
-    fn timed_out(key: u64, waited: bool) {
+    // The exchange of key, which waited, is owed TIMEOUT, unless a WAKE
+    // ended its wait first.
+    fn timed_out(key: u64) {
         let k = h2_key_index(cfg.max_conns, key);
         if k >= 0 {
             guard k < h2streams.len else { return; }
             let st .= h2streams[k];
-            guard st.id > 0 && st.x.stream.later.key == key && st.x.stream.waiting &&
-                  (waited || st.x.timer.slot < 0) else { return; }
+            guard st.id > 0 && st.x.stream.later.key == key && st.x.stream.waiting else { return; }
             let i = st.slot;
             guard conns[i].fd >= 0 && conns[i].state == OPEN else { return; }
             st.x.stream.waiting = false;
             retire(st.x.stream);
             wake_at = k;
-            let ev = Event { kind: TIMEOUT, req: nothing, data: "", whole: false, trailers: "",
-                             tag: if waited { 0 } else { NO_ROOM } };
+            let ev = Event { kind: TIMEOUT, req: nothing, data: "", whole: false, trailers: "" };
             resume(i, ev);
             wake_at = -1;
             return;
@@ -767,14 +762,13 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         let i = later_slot(key);
         guard i < conns.len else { return; }
         let c .= conns[i];
-        guard c.fd >= 0 && c.state == OPEN && c.h2 < 0 && c.x.stream.later.key == key && c.x.stream.waiting &&
-              (waited || c.x.timer.slot < 0) else { return; }
+        guard c.fd >= 0 && c.state == OPEN && c.h2 < 0 && c.x.stream.later.key == key && c.x.stream.waiting else { return; }
         c.x.stream.waiting = false;
         // An upgraded exchange's TIMEOUT is a tick that ends nothing: its key stays live through the
-        // handler, as through WAKE, so a publisher's mail_live finds it; answer retires it after.
-        if !raw(c.x.stream) { retire(c.x.stream); }
-        let ev = Event { kind: TIMEOUT, req: nothing, data: "", whole: false, trailers: "",
-                         tag: if waited { 0 } else { NO_ROOM } };
+        // handler, as through WAKE, so a publisher's mail_live finds it; answer retires it after. A
+        // reply it waited for is too late from here.
+        if raw(c.x.stream) { forget_reply(c.x.stream); } else { retire(c.x.stream); }
+        let ev = Event { kind: TIMEOUT, req: nothing, data: "", whole: false, trailers: "" };
         resume(i, ev);
     }
 
@@ -785,7 +779,7 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         // A wait ends within a second, for the sweep and a paused accept's
         // retry, or at the next timer, rounded up to the millisecond that
         // epoll_wait takes; the waker ends it for mail and a stop.
-        var timeout: i32 = if hot || overdue.len > 0 || turns.len > 0 || woken_n > 0 { 0 } else { ((wait_for(timers) + 999) / 1000) as i32 };
+        var timeout: i32 = if hot || turns.len > 0 || woken_n > 0 { 0 } else { ((wait_for(wait_timers) + 999) / 1000) as i32 };
         if h3_serves(tls) { timeout = h3_wait(tls, now, timeout); }
         let n = net_epoll_wait(ep, events, timeout);
         if n == -EINTR { continue; }
@@ -843,11 +837,7 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         drop_first(turns, listed);
         wake_all() { key, tag => delivered(key, tag, ""); };
         if h3_serves(tls) { h3_tick(tls, cfg, fresh, common, now, H); }
-        if waiting && timers.count > 0 { expire(timers, timer_clock()) { key => timed_out(key, true); }; }
-        // With or without a box: without one, every later is owed its TIMEOUT.
-        let owed = overdue.len;
-        for k in owed { timed_out(overdue[k], false); }
-        drop_first(overdue, owed);
+        if waiting && wait_timers.count > 0 { expire(wait_timers, timer_clock()) { key => timed_out(key); }; }
         if now >= next_sweep {
             sweep();
             next_sweep = now + 1000;

@@ -239,7 +239,8 @@ fn handle(ev: http::Event, st: St&, out: http::Reply, ports: Ports, large: const
     // /held echoes each piece, then waits with the client's bytes held
     // back, and marks the wait's end with T: a piece sent during the wait
     // comes after the T. The wait is long enough that only a client stalled
-    // for a second sends its piece after it, or reads a second T.
+    // for a second sends its piece after it, or reads a second T. It asks
+    // for the wait again after hold_input, which keeps the hold.
     if st.route == HELD {
         if ev.kind == http::BODY {
             http::send(out, "[");
@@ -247,6 +248,7 @@ fn handle(ev: http::Event, st: St&, out: http::Reply, ports: Ports, large: const
             http::send(out, "]");
             http::later(out, 1000);
             http::hold_input(out);
+            http::later(out, 1000);
         } else if ev.kind == http::TIMEOUT {
             http::send(out, "T");
         }

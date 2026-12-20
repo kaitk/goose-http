@@ -69,8 +69,10 @@ fn handle(ev: http::Event, out: http::Reply, primes: const http::Lane&) {
         if r.on("GET", "/primes/:n") {
             let n, ok = parse_int(r.param("n"));
             guard ok && n >= 0 && n <= MAX_N else { out.respond(404, "text/plain", ""); return; }
+            // With no room to wait (Config.max_waiting), later says so at
+            // once, and the job isn't sent.
             let job = Job { reply: out.later(2000), n: n };
-            guard http::lane_send_value(primes, JOB, job) == http::SENT else {
+            guard out.stream.waiting && http::lane_send_value(primes, JOB, job) == http::SENT else {
                 out.respond(503, "text/plain", "busy\n");
                 return;
             }

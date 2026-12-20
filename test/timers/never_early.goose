@@ -1,7 +1,7 @@
 // A later's wait never ends before its time, on serve and serve_epoll, while
 // other requests wake the loop often, so that a timer falls due at the first
 // pass its deadline allows. The loops listen on Unix sockets in TMPDIR, as
-// timeout_tag_epoll's do.
+// later_waits_epoll's do.
 import std;
 import os;
 import http from "../../";

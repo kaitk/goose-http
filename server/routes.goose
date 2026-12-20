@@ -95,17 +95,7 @@ inline fn handle(ev: http::Event, st: Transfer&, out: http::Reply) {
         if ev.kind == http::WAKE { http::respond(out, 200, "text/plain", ev.data); }
         else if ev.kind == http::TIMEOUT { http::respond(out, 504, "text/plain", "timeout"); }
     } else if st.route == DELAY {
-        if ev.kind == http::TIMEOUT {
-            var text: u8[..24] = [];
-            format(text, st.count);
-            if st.left == 1 {
-                http::send(out, text);
-                http::end(out);
-            } else {
-                http::start(out, 200);
-                http::finish(out, http::TEXT, text);
-            }
-        }
+        if ev.kind == http::TIMEOUT { delayed(st, out); }
     } else if st.route == EVENTS {
         if ev.kind == http::WAKE {
             // One piece per event, which a compressed stream flushes whole.
@@ -297,7 +287,7 @@ fn wait_for_backend(req: http::Request, events: bool, st: Transfer&, out: http::
         st.route = LATER;
     }
     j.reply = http::later(out, ms);
-    guard http::lane_send_value(backend_lane, if events { JOB_EVENTS } else { JOB_LATER }, j) == http::SENT else {
+    guard out.stream.waiting && http::lane_send_value(backend_lane, if events { JOB_EVENTS } else { JOB_LATER }, j) == http::SENT else {
         if events { http::end_compressed(out, st.coded); } else { http::respond(out, 503, "text/plain", "busy"); }
         return;
     };
@@ -312,13 +302,13 @@ fn upgraded_later(req: http::Request, out: http::Reply) {
     let id, has = http::query_of(req.target, "id");
     if has && id.len <= 32 { j.id.append(id); }
     j.reply = http::later(out, query_or(req.target, "ms", 5000));
-    if http::lane_send_value(backend_lane, JOB_LATER, j) != http::SENT { http::end(out); }
+    if !out.stream.waiting || http::lane_send_value(backend_lane, JOB_LATER, j) != http::SENT { http::end(out); }
 }
 
 // /delay/MS, HttpArena's async profile: MS, as text, after MS milliseconds
 // on the worker's timer table, with no other thread. Needs waiting on
-// (MAIL_SLOTS); without it the timer runs out at once. With open, the
-// response begins at once, chunked, and MS comes as its body.
+// (MAIL_SLOTS); without it, or with no room to wait, MS comes at once. With
+// open, the response begins at once, chunked, and MS comes as its body.
 fn delay(req: http::Request, ms: const u8[:], st: Transfer&, out: http::Reply) {
     let n, ok = parse_int(ms);
     guard ok && n >= 0 && n <= 3600000 else {
@@ -336,6 +326,20 @@ fn delay(req: http::Request, ms: const u8[:], st: Transfer&, out: http::Reply) {
         http::send(out, "");
     }
     http::later(out, n);
+    if !out.stream.waiting { delayed(st, out); }
+}
+
+// /delay's answer, once its time has passed.
+fn delayed(st: Transfer&, out: http::Reply) {
+    var text: u8[..24] = [];
+    format(text, st.count);
+    if st.left == 1 {
+        http::send(out, text);
+        http::end(out);
+    } else {
+        http::start(out, 200);
+        http::finish(out, http::TEXT, text);
+    }
 }
 
 fn query_or(target: const u8[:], key: const u8[:], otherwise: i64) -> i64 {

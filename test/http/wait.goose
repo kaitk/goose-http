@@ -1,6 +1,6 @@
-// Exchanges that wait: a later key's liveness through start_wait, abandon,
-// and answer, and an upgraded exchange that gets the client's bytes while it
-// waits.
+// Exchanges that wait: a later key's liveness and its timer through later,
+// abandon, and answer, a wait that finds no room, and an upgraded exchange
+// that gets the client's bytes while it waits.
 import std;
 import http from "../../";
 import check from "../";
@@ -9,30 +9,34 @@ let GET = "GET /plaintext HTTP/1.1\r\nHost: x\r\n\r\n";
 
 struct WaitingConn { fd: i32, state: u8, tls: i32 = -1, x: http::Exchange<bool> }
 
-fn test_wait_liveness() {
-    let box, err = http::mail_open(2, 8, 0, 1, 44);
-    assert(err.code == 0);
+// A connection in slot of box, as a loop's accept makes it.
+fn conn(box: http::Box, slot: i64) -> WaitingConn {
     var c = WaitingConn { fd: 1, state: http::OPEN, .. };
-    c.x.stream.later = http::address(box, http::later_base(0) | http::later_draw());
+    c.x.stream.later = http::address(box, http::later_base(slot) | http::later_draw());
+    return c;
+}
+
+fn test_wait_liveness(box: http::Box) {
+    var c = conn(box, 0);
     var out: u8[>..] = [];
     var keep = true;
     let reply = http::Reply { buf: out, common: check::COMMON, keep_alive: keep, minor: 1, head: false, stream: c.x.stream };
     let to = http::later(reply, 1000);
     assert(http::mail_live(to));
     assert(http::mail_send(to, 0, "now") == http::SENT);
-    var timers = http::timer_table(0);
-    // No timer: owed TIMEOUT at once, it waits and its key stays live until
-    // the loop gives it.
-    assert(http::start_wait(c, timers));
-    assert(c.x.stream.waiting && http::mail_live(to));
+    // The timer is booked at the call; a second later replaces it.
+    assert(c.x.stream.waiting && http::armed(http::wait_timers, c.x.stream.timer) && http::wait_timers.count == 1);
+    let left = http::wait_left(reply);
+    assert(left > 900 && left <= 1000);
     http::later(reply, 1000);
+    assert(http::wait_timers.count == 1);
     var closed = false;
     http::abandon(c) { ev, st, out =>
         assert(ev.kind == http::CLOSED && !http::mail_live(to));
         closed = true;
     };
-    assert(closed && !http::mail_live(to));
-    print("start_wait and abandon: the key goes stale");
+    assert(closed && !http::mail_live(to) && http::wait_timers.count == 0 && http::wait_left(reply) == 0);
+    print("later and abandon: the timer is booked at the call, and the key goes stale");
     c.x = http::Exchange<bool> { .. };
     c.x.stream.later = to;
     var input: u8[>..] = [];
@@ -68,14 +72,13 @@ fn test_wait_liveness() {
     assert(c.x.stream.waiting && http::mail_live(pieces));
     let last = http::Event { kind: http::WAKE, req: nothing, data: "last", .. };
     http::answer(c, input, 0, out, check::COMMON, cfg, fresh, false, 0, last, piece_by_piece) { false };
-    assert(!c.x.stream.waiting && !http::mail_live(pieces));
-    http::mail_close(box);
+    assert(!c.x.stream.waiting && !http::mail_live(pieces) && http::wait_timers.count == 0);
     print("a reply in pieces: live through WAKE, stale once answered");
 }
 
 // A waiting exchange holds back the requests pipelined behind it, but an
 // upgraded one gets the client's bytes as BODY, and end stops its wait.
-fn test_upgraded_wait() {
+fn test_upgraded_wait(box: http::Box) {
     let nothing = http::Request { .. };
     let cfg = http::Config { .. };
     let none = http::Event { kind: http::NO_EVENT, req: nothing, .. };
@@ -83,7 +86,7 @@ fn test_upgraded_wait() {
     var out:   u8[>..] = [];
     var input: u8[>..] = [];
 
-    var held = WaitingConn { fd: 1, state: http::OPEN, .. };
+    var held = conn(box, 1);
     input.append(GET);
     input.append(GET);
     fn wait_now(ev: http::Event, st: bool&, out: http::Reply) { http::later(out, 1000); }
@@ -91,7 +94,7 @@ fn test_upgraded_wait() {
     assert(done == 1 && rest == GET.len && held.x.stream.waiting && out.len == 0);
     print("waiting: the pipelined request is held back");
 
-    var c = WaitingConn { fd: 1, state: http::OPEN, .. };
+    var c = conn(box, 2);
     input.clear();
     input.append("GET /chat HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: echo\r\n\r\nping");
     fn echo(ev: http::Event, st: bool&, out: http::Reply) {
@@ -129,14 +132,14 @@ fn test_upgraded_wait() {
 // An exchange that waits, then upgrades at its WAKE, as a proxy does once
 // its upstream has answered 101: the bytes held while it waited, and those
 // after, come as BODY.
-fn test_upgrade_at_wake() {
+fn test_upgrade_at_wake(box: http::Box) {
     let nothing = http::Request { .. };
     let cfg = http::Config { .. };
     let none = http::Event { kind: http::NO_EVENT, req: nothing, .. };
     let fresh = false;
     var out:   u8[>..] = [];
     var input: u8[>..] = [];
-    var c = WaitingConn { fd: 1, state: http::OPEN, .. };
+    var c = conn(box, 3);
     input.append("GET /chat HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: echo\r\n\r\nping");
     fn late(ev: http::Event, st: bool&, out: http::Reply) {
         if ev.kind == http::REQUEST { http::later(out, 1000); }
@@ -162,37 +165,39 @@ fn test_upgrade_at_wake() {
 
 // An upgraded exchange whose wait holds its client's bytes (hold_input) gets
 // none while it waits, and gets them at the wait's end. The next wait, which
-// doesn't ask, takes them, and its timer keeps the time it was given.
-fn test_hold_input() {
+// doesn't ask, takes them, and its timer keeps the time it was given. A later
+// while the exchange waits keeps the hold.
+fn test_hold_input(box: http::Box) {
     let nothing = http::Request { .. };
     let cfg = http::Config { .. };
     let none = http::Event { kind: http::NO_EVENT, req: nothing, .. };
     let fresh = false;
     var out:   u8[>..] = [];
     var input: u8[>..] = [];
-    var c = WaitingConn { fd: 1, state: http::OPEN, .. };
+    var c = conn(box, 4);
     input.append("GET /chat HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: echo\r\n\r\n");
     fn relay(ev: http::Event, st: bool&, out: http::Reply) {
         if ev.kind == http::REQUEST { http::upgrade(out, "echo"); }
         else if ev.kind == http::BODY {
             http::send(out, ev.data);
             http::later(out, 250);
-            if ev.data == "hold" { http::hold_input(out); }
+            if ev.data == "hold" || ev.data == "twice" { http::hold_input(out); }
+            if ev.data == "twice" { http::later(out, 250); }
         }
     }
     http::answer(c, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, relay) { false };
     input.clear();
     input.append("hold");
     out.clear();
+    let before = http::timer_clock();
     let r1, d1, f1 = http::answer(c, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, relay) { false };
+    let after = http::timer_clock();
     assert(r1 == 0 && d1 == 1 && out == "hold" && c.x.stream.waiting && c.x.stream.wait_ms == -251);
     // The held wait's timer falls due 250 ms on, as an unheld one's would.
-    var timers = http::timer_table(1);
-    let before = http::timer_clock();
-    assert(!http::start_wait(c, timers));
-    let after = http::timer_clock();
-    let at, any = http::next_due(timers);
-    assert(any && at >= before + 1 + 250000 && at <= after + 1 + 250000);
+    let t = c.x.stream.timer;
+    assert(http::armed(http::wait_timers, t));
+    let at = http::wait_timers.cells[t.slot].at;
+    assert(at >= before + 1 + 250000 && at <= after + 1 + 250000);
     input.clear();
     input.append("more");
     out.clear();
@@ -208,12 +213,24 @@ fn test_hold_input() {
     let r4, d4, f4 = http::answer(c, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, relay) { false };
     assert(r4 == 0 && d4 == 1 && out == "free");
     print("hold_input: held while waiting, then BODY at the wait's end");
+    input.clear();
+    input.append("twice");
+    out.clear();
+    let r5, d5, f5 = http::answer(c, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, relay) { false };
+    assert(r5 == 0 && d5 == 1 && out == "twice" && c.x.stream.waiting && c.x.stream.wait_ms == -251);
+    input.clear();
+    input.append("held");
+    out.clear();
+    let r6, d6, f6 = http::answer(c, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, relay) { false };
+    assert(r6 == 4 && d6 == 0 && out.len == 0 && http::armed(http::wait_timers, c.x.stream.timer));
+    http::abandon(c) { ev, st, out => };
+    print("  a later asked again keeps the hold");
 }
 
 // A wait that takes the request's body (take_input) gets its pieces and END
 // while it waits, holds the next request back until its WAKE, and ends when a
 // piece is refused.
-fn test_take_input() {
+fn test_take_input(box: http::Box) {
     let nothing = http::Request { .. };
     let cfg = http::Config { max_body: 100, .. };
     let none = http::Event { kind: http::NO_EVENT, req: nothing, .. };
@@ -221,7 +238,7 @@ fn test_take_input() {
     var out:   u8[>..] = [];
     var input: u8[>..] = [];
     var log:   u8[>..] = [];
-    var c = WaitingConn { fd: 1, state: http::OPEN, .. };
+    var c = conn(box, 5);
     fn proxy(ev: http::Event, st: bool&, out: http::Reply) {
         if ev.kind == http::REQUEST && ev.req.method == "GET" {
             http::respond(out, 200, "text/plain", "next");
@@ -254,7 +271,7 @@ fn test_take_input() {
            c.state == http::OPEN);
     print("  then WAKE answers, and the next request after it");
     // A chunk too long for max_body, refused while the wait takes the body.
-    var d = WaitingConn { fd: 1, state: http::OPEN, .. };
+    var d = conn(box, 6);
     input.clear();
     input.append("POST /up HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\nffff\r\nab");
     out.clear();
@@ -263,19 +280,18 @@ fn test_take_input() {
     print("  a refused piece ends the wait: 413, closing");
 }
 
-// A body piece answered while the wait takes the body ends the wait, and the
-// loop's next start_wait gives its timer back: the one place in the table is
-// free for another exchange, on a connection that stays open.
-fn test_early_answer_frees_timer() {
+// A body piece answered while the wait takes the body ends the wait, and
+// gives its timer back at once: the one place in the table is free for
+// another exchange, on a connection that stays open.
+fn test_early_answer_frees_timer(box: http::Box) {
     let nothing = http::Request { .. };
     let cfg = http::Config { .. };
     let none = http::Event { kind: http::NO_EVENT, req: nothing, .. };
     let fresh = false;
     var out:   u8[>..] = [];
     var input: u8[>..] = [];
-    var timers = http::timer_table(1);
-    var conn = WaitingConn { fd: 1, state: http::OPEN, .. };
-    let c .= conn;   // a reference, as the loops pass: start_wait keeps the timer in it
+    http::timer_reset(http::wait_timers, 1);
+    var c = conn(box, 7);
     fn early(ev: http::Event, st: bool&, out: http::Reply) {
         if ev.kind == http::REQUEST {
             http::later(out, 60000);
@@ -286,20 +302,58 @@ fn test_early_answer_frees_timer() {
     }
     input.append("POST /up HTTP/1.1\r\nHost: x\r\nContent-Length: 6\r\n\r\nabc");
     let r1, d1, f1 = http::answer(c, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, early) { false };
-    assert(c.x.stream.rearm && !http::start_wait(c, timers) && timers.count == 1);
+    assert(c.x.stream.waiting && http::wait_timers.count == 1);
     input.clear();
     input.append("def");
     let r2, d2, f2 = http::answer(c, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, early) { false };
     assert(ends_with(out, "early") && c.state == http::OPEN && !c.x.stream.waiting);
-    if c.x.stream.rearm { assert(!http::start_wait(c, timers)); }
-    print("an early answer: timers armed: ", timers.count);
+    print("an early answer: timers armed: ", http::wait_timers.count);
+}
+
+// With no room for its timer, later doesn't wait and says so at once: the
+// address it returns takes no message. A handler that answers nothing then
+// gets 500, and an open response whose MORE waits again without room closes
+// after that one MORE, rather than be called again and again.
+fn test_no_room(box: http::Box) {
+    let nothing = http::Request { .. };
+    let cfg = http::Config { .. };
+    let none = http::Event { kind: http::NO_EVENT, req: nothing, .. };
+    let fresh = false;
+    var out:   u8[>..] = [];
+    var input: u8[>..] = [];
+    var calls = 0;
+    http::timer_reset(http::wait_timers, 0);
+    var c = conn(box, 8);
+    fn ignores(ev: http::Event, st: bool&, out: http::Reply) {
+        calls++;
+        if ev.kind == http::REQUEST && ev.req.target == "/open" { http::begin(out, 200, -1); }
+        let to = http::later(out, 1000);
+        assert(!out.stream.waiting && to.box.slot < 0 && !http::mail_live(to) && http::wait_left(out) == 0);
+    }
+    input.append(GET);
+    let r1, d1, f1 = http::answer(c, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, ignores) { false };
+    assert(d1 == 1 && calls == 1 && starts_with(out, "HTTP/1.1 500 ") && c.state == http::CLOSING);
+    print("no room: later doesn't wait, and a handler that answers nothing gets 500");
+    var d = conn(box, 9);
+    input.clear();
+    input.append("GET /open HTTP/1.1\r\nHost: x\r\n\r\n");
+    out.clear();
+    calls = 0;
+    let r2, d2, f2 = http::answer(d, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, ignores) { false };
+    assert(d2 == 2 && calls == 2 && starts_with(out, "HTTP/1.1 200 ") && d.state == http::CLOSING);
+    print("  an open response that waits again at MORE without room closes after one MORE");
 }
 
 fn main() {
-    test_wait_liveness();
-    test_upgraded_wait();
-    test_upgrade_at_wake();
-    test_hold_input();
-    test_take_input();
-    test_early_answer_frees_timer();
+    let box, err = http::mail_open(2, 8, 0, 2 * 10, http::KEY_SHIFT);
+    assert(err.code == 0);
+    http::timer_reset(http::wait_timers, 8);
+    test_wait_liveness(box);
+    test_upgraded_wait(box);
+    test_upgrade_at_wake(box);
+    test_hold_input(box);
+    test_take_input(box);
+    test_early_answer_frees_timer(box);
+    test_no_room(box);
+    http::mail_close(box);
 }

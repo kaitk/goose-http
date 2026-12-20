@@ -239,7 +239,7 @@ def find_tests(names):
     """test/<area>/*.goose, or those of them whose area or name is in `names`."""
     tests = sorted(p for p in HERE.glob("*/*.goose") if p.parent != EXPECTED)
     # Windows lacks serve_epoll, and these listen on Unix sockets and serve on
-    # it: outbound_loop, proxy_loop, timeout_tag_epoll, client/client,
+    # it: outbound_loop, proxy_loop, later_waits_epoll, client/client,
     # client/ws_client, and tls/choose, whose TLS listener IOCP doesn't take
     # either. tls_config's golden output is the other loops': IOCP has no TLS
     # and one listener.
@@ -251,7 +251,7 @@ def find_tests(names):
     # IOCP's clock, which advances every 15.6 ms, can end a wait early.
     # outbound/ring_arms and waits_closed arm sockets, which IOCP can't.
     if WINDOWS:
-        skip = {"outbound_loop", "proxy_loop", "timeout_tag_epoll", "client",
+        skip = {"outbound_loop", "proxy_loop", "later_waits_epoll", "client",
                 "ws_client", "choose", "tls_config", "send_stall",
                 "h2_stream_idle_epoll", "prior_knowledge", "never_early",
                 "budget_shed",

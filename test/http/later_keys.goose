@@ -18,8 +18,10 @@ fn handle(ev: http::Event, st: bool&, out: http::Reply) {
 }
 
 fn main() {
-    let box, err = http::mail_open(2, 8, 0, 1, 44);
+    let box, err = http::mail_open(2, 8, 0, 2, http::KEY_SHIFT);
     assert(err.code == 0);
+    // The loop's timer table, which later books its wait in.
+    http::timer_reset(http::wait_timers, 1);
     let nothing = http::Request { .. };
     let none = http::Event { kind: http::NO_EVENT, req: nothing, .. };
     let woken = http::Event { kind: http::WAKE, req: nothing, .. };
