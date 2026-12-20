@@ -564,8 +564,11 @@ hangs it up
 exchange and h2 stream code, which every loop shares, cancels through `net_disarm`,
 which does nothing on a thread that `ring_bind` didn't bind. A cancel finds the key's
 records on a chain by the key's slot, in a table that doubles with the records. Slots
-are dense, so a chain holds about one record, and a wait costs about the same however
-many others wait, also after a spike.
+are dense, so a chain is expected to hold about one record, and a wait to cost about the
+same however many others wait, also after a spike. With one record per slot in use, and
+those slots dense, a chain holds at most about min(C, S/C) records, for C records and S
+slots, which peaks at √S: 128 at the default 16,384 connections, before h2 streams'
+slots and an exchange's several sockets add to it.
 
 The emulated ring (`shim/ring_epoll.c`) takes `ring_bind` too, and keeps the same
 records: `net_arm` registers the socket once on the emulation's own epoll instance or
