@@ -1,7 +1,7 @@
 # 090: A wait may take a request's body
 
 Status: in-progress (asked for 2026-12-19, Waddle's change C). The body during a wait is
-built and tested; the instruction counts remain, and two parts wait for a need
+built, tested, and counted; two parts wait for a need
 ([decision](../docs/decisions.md#a-wait-may-take-a-requests-body)).
 
 Waddle's change C: "A handler gets a request's head at once, then its body in pieces,
@@ -56,8 +56,10 @@ hasn't taken.
       | `later` at `REQUEST`, then `WAKE` | 1,738 | 1,740 | 1,741 | 1,742 |
 
       GET's path runs none of the changed lines, and moves by 3 with gcc's layout of
-      `answer`; the wait's path gains 4, the checks B, C, and D added there. Not
-      measured: the loops' own costs on epoll and io_uring, and x86-64.
+      `answer`; the wait's path gains 4, the checks B, C, and D added there. The
+      loops' own costs on x86-64, under perf, v0.8.9 against `6b97902b`, which has B,
+      C, and D: io_uring 1,843 and 1,845 instructions a request, epoll 1,778 and 1,775
+      (task 089's table, 2026-12-20).
 - [ ] An opt-in for a small body's head before its body, and an abort, if Waddle's
       proxy shows it needs them. Waddle's task 001 spike, on `6b97902b`, found one more
       (2026-12-20): `MORE` comes only once the request's body has ended, so a response
