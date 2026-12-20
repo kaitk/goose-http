@@ -297,6 +297,7 @@ void urp_accept(int64_t h, int32_t fd, uint64_t tag);
 void urp_recv(int64_t h, int32_t fd, uint64_t tag);
 uint8_t urp_recv_spare(int64_t h, int32_t fd, uint64_t tag);
 int32_t urp_send(int64_t h, int32_t fd, uint64_t tag, ur_bytes data);
+int32_t urp_send_pass(int64_t h, int32_t fd, uint64_t tag, ur_bytes data, uint8_t more);
 int32_t urp_send_file(int64_t h, int32_t fd, uint64_t tag, int64_t file, int64_t off, int64_t len);
 int32_t urp_send_shared(int64_t h, int32_t fd, uint64_t tag, ur_bytes data);
 void urp_cancel(int64_t h, uint64_t tag);
@@ -653,7 +654,7 @@ int32_t ur_send(int64_t h, int32_t fd, uint64_t tag, ur_bytes data) {
    MSG_MORE where more, so that its short last segment waits for the next
    pass. With no data, it pushes what the last pass's MSG_MORE held back. */
 int32_t ur_send_pass(int64_t h, int32_t fd, uint64_t tag, ur_bytes data, uint8_t more) {
-    if (UR_EMULATED(h)) return data.len ? urp_send(UR_POLL(h), fd, tag, data) : 1;
+    if (UR_EMULATED(h)) return urp_send_pass(UR_POLL(h), fd, tag, data, more);
     if (!data.len) {
         int one = 1;
         if (!UR_FD_DIRECT(fd)) setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);

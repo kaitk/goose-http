@@ -503,8 +503,14 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
                 // A close with nothing more to send, as at a WAKE that ends a
                 // response cut short, or with a send the socket took at once,
                 // has no send left to complete and drain it (sent). It may
-                // have ended a wait, whose timer another can have now.
-                flush(c);
+                // have ended a wait, whose timer another can have now. A
+                // plain connection's last response goes out inside the call
+                // where the socket takes it, so the shutdown follows at once,
+                // as serve_epoll's does: one a pass later finds the client
+                // closed first, which then holds the TIME_WAIT, and its
+                // connects slow as those fill its ports.
+                if c.tls < 0 && c.queued == 0 && wbuf.len > 0 && shared_pending() == 0 { flush_pass(c, false); }
+                else { flush(c); }
                 drain(c);
                 cancel(timers, c.x.timer);
                 return;

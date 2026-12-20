@@ -688,14 +688,39 @@ static void rp_armed_ready(struct rp *u, rp_completions out, int32_t *n, int32_t
     rp_emit(u, out, n, u->stag, 0, k, 0, 0);
 }
 
+/* shim/uring.c's pass of a burst. The last pass, or a lone send, that finds
+   nothing queued on fd goes out inside the call, as io_uring's does, and
+   returns 1 where the socket took it all; what it doesn't take is queued,
+   after a completion for the bytes it took. A pass with more is an ordinary
+   send: net_send has no MSG_MORE to hold its last segment back. */
+int32_t RP(send_pass)(int64_t h, int32_t fd, uint64_t tag, rp_bytes data, uint8_t more) {
+    if (!data.len) return 1;
+    struct rp *u = (struct rp *)(intptr_t)h;
+    struct rp_fd *f = more ? NULL : rp_fd_of(u, fd);
+    if (f && f->added && !f->sends && f->writable) {
+        rp_completions none = { NULL, 0 };
+        int32_t n = 0;
+        int64_t w = net_send(fd, data);
+        if (w == data.len) {
+            rp_emit(u, none, &n, tag, 0, -1, 0, 1);
+            return 1;
+        }
+        if (w < 0 && w != -RP_EAGAIN && w != -RP_EINTR) {
+            rp_emit(u, none, &n, tag, (int32_t)w, -1, 0, 1);
+            return 0;
+        }
+        if (w > 0) {
+            rp_emit(u, none, &n, tag, (int32_t)w, -1, 1, 1);
+            data.data += w;
+            data.len -= w;
+        }
+    }
+    return RP(send)(h, fd, tag, data);
+}
+
 #ifdef RING_EPOLL_ONLY
 /* There's no io_uring to probe for: the ring is always this emulation. */
 int32_t ur_probe(void) { return -RP_ENOSYS; }
-
-/* shim/uring.c's pass of a burst is an ordinary send here. */
-int32_t ur_send_pass(int64_t h, int32_t fd, uint64_t tag, rp_bytes data, uint8_t more) {
-    return data.len ? ur_send(h, fd, tag, data) : 1;
-}
 #endif
 
 void RP(take)(int64_t h, int32_t buf, int64_t off, rp_bytes dst) {
