@@ -810,8 +810,7 @@ out.wait_socket(st.s, http::READABLE, 1000);
   `SOCKET_READY` in the exchange's next wait, which the handler treats as "try again".
   `serve`'s ring, io_uring or its emulation, drops the socket's readiness as the wait
   ends, as the handler answers in the call that waited, and as an h2 stream that waits
-  is reset or refused, so no such `WAKE` comes there; io_uring cancels its poll, so a
-  socket hung up then closes at once.
+  is reset or refused, so no such `WAKE` comes there.
 - `SOCKET_READY` means the socket was ready: by the time the handler reads, it may not
   be, so `recv` and `send` can still give `-EAGAIN`, and the handler waits again. A
   socket closed or failed is readable, and its `recv` gives 0 or `-code`. Keep
@@ -826,6 +825,13 @@ out.wait_socket(st.s, http::READABLE, 1000);
   `TIMEOUT`, or when the loop returns, for one kept across requests, such as a pool's.
   A socket kept between requests is read by whichever exchange waits on it next; the
   loop reads nothing of it meanwhile.
+- `http::hangup` stops watching the socket, on every loop. An exchange still waiting on
+  it isn't woken by it, except by readiness the loop had already read, and gets
+  `TIMEOUT` unless mail or another socket ends its wait first. The socket closes at
+  once, except on io_uring while the kernel holds the socket's poll: the loop submits
+  its cancel at the next wait, and the socket closes once the kernel ends the poll.
+  Hang up a socket on the worker that waits on it, through the variable that owns it:
+  a copy of the `Socket` keeps the fd, which by then may be another socket's.
 - A socket kept for another request, as a pool keeps one, is reused only while a
   one-byte `s.recv(byte)` gives `-EAGAIN`; anything else, a byte or the
   server's close, means it can't be, and the program hangs it up. A server that closes

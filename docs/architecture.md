@@ -562,7 +562,11 @@ close cancel the poll, which would otherwise hold the socket open after the hand
 hangs it up
 ([decisions](decisions.md#io_uring-cancels-a-sockets-poll-when-its-wait-ends)). The
 exchange and h2 stream code, which every loop shares, cancels through `net_disarm`,
-which does nothing on a thread that `ring_bind` didn't bind. A cancel finds the key's
+which does nothing on a thread that `ring_bind` didn't bind. `http::hangup` calls
+`net_unarm` before it closes: on io_uring, it makes stale and cancels every record of
+the socket's fd, polling or reported, found by a scan of the records that stops at the
+last live one, so the exchange gets `TIMEOUT` rather than a wake from a poll that
+watches the fd's next socket or fails with `-EBADF`. A cancel finds the key's
 records on a chain by the key's slot, in a table that doubles with the records. Slots
 are dense, so a chain is expected to hold about one record, and a wait to cost about the
 same however many others wait, also after a spike. With one record per slot in use, and

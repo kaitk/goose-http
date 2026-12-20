@@ -996,6 +996,18 @@ connection's close, makes one call, which returns at once when nothing is armed.
 Rejected: a stale mark alone, which keeps a hung-up socket open; and a generation per
 wait in the tag, for which the key has no bits left.
 
+A socket hung up while its exchange still waits on it is the same case
+(2026-12-20). The loop may not have submitted its poll yet, which then watches the
+socket that takes the fd next, or completes with `-EBADF`, and either wakes the key;
+once submitted, the poll holds the socket open until the wait ends. `http::hangup`
+calls `net_unarm(fd)`, which on io_uring makes stale and cancels the fd's records, as
+`ring_disarm` does a key's, so the exchange gets `TIMEOUT`, as on the other loops. The
+records keep their fd, and a hangup scans them, which costs nothing while none is
+armed. Rejected: an index by fd, which costs every arm, while hangups are fewer;
+submitting the ring before the close, a system call that still leaves the submitted
+poll's wake and its hold on the socket; and closing through io_uring, which cancels
+neither.
+
 ## ALPN chooses h2 over TLS
 
 Decided 2026-10-22, task 061. Replaces [TLS is a listener's
