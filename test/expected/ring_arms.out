@@ -11,6 +11,8 @@ armed again under slot 31: 31/1
 readable after its disarm:
 armed again: 23/1
 its fd reused: 25/1
+closed while armed, its fd reused: 27/1
+then:
 read after its slot's disarm: 0
 then:
 armed again before its completion is read: slot 41
@@ -28,6 +30,8 @@ armed again under slot 31: 31/1
 readable after its disarm:
 armed again: 23/1
 its fd reused: 25/1
+closed while armed, its fd reused: 27/1
+then:
 read after its slot's disarm: 0
 then:
 armed again before its completion is read: slot 41

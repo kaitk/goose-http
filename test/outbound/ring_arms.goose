@@ -4,10 +4,10 @@
 // then dropped; a wait after the spike; two sockets for one key; a disarm by
 // slot beside keys of other slots on the same chain, an h3 listener's among
 // them; an fd armed again under another slot; a socket readable after its
-// disarm, armed again, and an fd closed and reused; a completion read after
-// its slot's disarm, and one read after its socket is armed again; and a
-// ring destroyed with records polling and reported. On io_uring, then on
-// its emulation. Windows has no net_arm.
+// disarm, armed again, and an fd closed and reused, after a disarm and with
+// none; a completion read after its slot's disarm, and one read after its
+// socket is armed again; and a ring destroyed with records polling and
+// reported. On io_uring, then on its emulation. Windows has no net_arm.
 import std;
 import http from "../../";
 
@@ -160,6 +160,26 @@ fn run(l: i32, port: i32, flags: i32) {
     poke(f);
     show("its fd reused", collect(r, 100));
     close(f);
+
+    // An fd closed while armed, with no disarm, and reused by a socket armed
+    // under another slot: the old key's disarm leaves the new one, which
+    // alone comes, also once the old socket's peer closes. io_uring's poll
+    // holds the old socket open until that disarm. A wait submits the poll
+    // before the close: io_uring would poll the reused fd with an
+    // unsubmitted one.
+    let h = pair(l, port);
+    arm(h, key(26, 1));
+    assert(collect(r, 20).len == 0);
+    http::net_close(h.c);
+    let j = pair(l, port);
+    assert(j.c == h.c);
+    arm(j, key(27, 1));
+    http::ring_disarm(r, key(26, 1), ~0);
+    poke(j);
+    show("closed while armed, its fd reused", collect(r, 100));
+    http::net_close(h.s);
+    show("then", collect(r, 100));
+    close(j);
 
     // A completion read after its slot's disarm, as a connection closes
     // between: ring_socket gives 0.
