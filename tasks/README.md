@@ -89,8 +89,8 @@ goose-rest's first benchmark run on the desktop. The HTTP changes it needs are o
 | 088: hold upgraded input | Done (2026-12-20). |
 | 089: ring close after a WAKE | Done (2026-12-20): the loops' counts on x86-64 unchanged. |
 | 090: take a body while waiting | `http::take_input`; measured; an early head for small bodies and an abort wait for a need. |
-| 091: response reader | `http::ResponseReader`, which `http.client` reads with too; fuzzed; the Windows run with OpenSSL remains. |
-| 092: cut a response | `http::cut`, for a backend that fails partway; the Windows run with OpenSSL remains. |
+| 091: response reader | Done (2026-12-20). |
+| 092: cut a response | Done (2026-12-20). |
 
 Tasks 013 and 018 have completed acceptance criteria and are archived with the other
 completed work. Compression subtasks stay with their open parent. Completed platform
