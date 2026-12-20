@@ -1,10 +1,10 @@
-// Later keys (later_base): an HTTP/1.1 exchange's key counts the requests
-// on its connection, so an address held while 2^20 more requests go by on
-// it, where the key's 20-bit number of the request repeated, stays STALE,
-// and the exchange that waits then gets the reply. Its close moves the
-// worker's counter past its keys, so the slot's next connection starts past
-// them, unless they were drawn before the counter's own wrap, which stays at
-// or above SOCKET_KEYS. A connection's keys stay below REPLY_BIT.
+// Later keys (later_draw): each slot numbers its own exchanges. An HTTP/1.1
+// request draws its slot's next number, so an address held while 2^20 more
+// requests go by on the connection, where a 20-bit number would repeat,
+// stays STALE, and the exchange that waits then gets the reply. A close
+// leaves every slot's number as it was, in either order. A slot's numbers
+// run to REPLY_BIT - 1 and start again at SOCKET_KEYS, so an address held
+// through a whole lap of its slot reaches the exchange that then waits.
 import std;
 import http from "../../";
 import check from "../";
@@ -18,8 +18,31 @@ fn handle(ev: http::Event, st: bool&, out: http::Reply) {
     else { http::respond(out, 200, "text/plain", "ok"); }
 }
 
+// A connection in slot of box, as a loop's accept makes it.
+fn conn(box: http::Box, slot: i64) -> WaitingConn {
+    var c = WaitingConn { fd: 1, state: http::OPEN, .. };
+    c.x.stream.later = http::address(box, http::later_base(slot));
+    return c;
+}
+
+// Answers one request for target on c, with cfg.
+fn ask(c: WaitingConn&, target: const u8[:], cfg: const http::Config&) {
+    let nothing = http::Request { .. };
+    let none = http::Event { kind: http::NO_EVENT, req: nothing, .. };
+    var input: u8[>..] = [];
+    input.append("GET ");
+    input.append(target);
+    input.append(" HTTP/1.1\r\nHost: x\r\n\r\n");
+    var out: u8[>..] = [];
+    let fresh = false;
+    http::answer(c, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, handle) { false };
+}
+
+// The number of key, below its slot.
+fn number(key: u64) -> u64 { key & ~http::SLOT_BITS }
+
 fn main() {
-    let box, err = http::mail_open(2, 8, 0, 2, http::KEY_SHIFT);
+    let box, err = http::mail_open(2, 8, 0, 2 * 3, http::KEY_SHIFT);
     assert(err.code == 0);
     // The loop's timer table, which later books its wait in.
     http::timer_reset(http::wait_timers, 1);
@@ -30,8 +53,7 @@ fn main() {
     let fresh = false;
     var out:   u8[>..] = [];
     var input: u8[>..] = [];
-    var c = WaitingConn { fd: 1, state: http::OPEN, .. };
-    c.x.stream.later = http::address(box, http::later_base(0) | http::later_draw());
+    var c = conn(box, 0);
 
     input.append("GET /wait HTTP/1.1\r\nHost: x\r\n\r\n");
     http::answer(c, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, handle) { false };
@@ -60,41 +82,61 @@ fn main() {
     assert(c.x.stream.waiting);
     print("2^20 requests on: the held address ", sent(http::mail_send(held, 0, "old")),
           ", the waiting one's ", sent(http::mail_send(next, 0, "new")));
-
     http::abandon(c) { ev, st, out => };
-    let after = http::later_base(0) | http::later_draw();
-    print("the slot's next connection starts past it: ", after > next.key);
 
-    http::later_n = http::LATER_LAST - 1;
-    let last = http::later_draw();
-    let first = http::later_draw();
-    print("past the last number: ", if last == http::LATER_LAST && first == http::SOCKET_KEYS { "SOCKET_KEYS again" } else { "wrong" });
+    // Two slots, seeded far apart, each with a connection that made a
+    // request: closing them, in either order, moves neither slot's number.
+    // The draw reaches slot 2, and so slot 1, first.
+    http::later_draw(2);
+    http::h1_numbers[1] = 1 << 42;
+    http::h1_numbers[2] = http::REPLY_BIT - 100;
+    var a = conn(box, 1);
+    var b = conn(box, 2);
+    ask(a, "/", cfg);
+    ask(b, "/", cfg);
+    http::abandon(a) { ev, st, out => };
+    http::abandon(b) { ev, st, out => };
+    let a1 = http::h1_numbers[1];
+    let b1 = http::h1_numbers[2];
+    a = conn(box, 1);
+    b = conn(box, 2);
+    ask(a, "/", cfg);
+    ask(b, "/", cfg);
+    http::abandon(b) { ev, st, out => };
+    http::abandon(a) { ev, st, out => };
+    print("closes in either order: slot 1 ", a1 == (1 << 42) + 1 && http::h1_numbers[1] == a1 + 1,
+          ", slot 2 ", b1 == http::REPLY_BIT - 99 && http::h1_numbers[2] == b1 + 1);
 
-    // A connection drawn before the wrap closes after it: the counter doesn't
-    // go back up to its keys, which would wrap again and draw first again.
-    var old = WaitingConn { fd: 1, state: http::OPEN, .. };
-    old.x.stream.later = http::address(box, http::later_base(1) | (http::LATER_LAST + 5));
-    http::abandon(old) { ev, st, out => };
-    // Two in a row, the first far behind the last number: neither moves it.
-    var mid = WaitingConn { fd: 1, state: http::OPEN, .. };
-    mid.x.stream.later = http::address(box, http::later_base(1) | (1 << 42));
-    http::abandon(mid) { ev, st, out => };
-    var top = WaitingConn { fd: 1, state: http::OPEN, .. };
-    top.x.stream.later = http::address(box, http::later_base(1) | http::LATER_LAST);
-    http::abandon(top) { ev, st, out => };
-    let then = http::later_draw();
-    print("closes from before the wrap: next draw ", if then == first + 1 { "goes on" } else { "repeats" });
+    // A max_requests of 0 sets no limit, past 2^32 requests too.
+    a = conn(box, 1);
+    a.x.served = 1 << 32;
+    ask(a, "/", cfg);
+    print("max_requests 0, past 2^32 requests: stays open ", a.state == http::OPEN && a.x.keep_alive);
+    http::abandon(a) { ev, st, out => };
 
-    // A connection drawn at the last number, at its last request: its key
-    // stays below REPLY_BIT, and the response closes it.
-    var long = WaitingConn { fd: 1, state: http::OPEN, .. };
-    long.x.stream.later = http::address(box, http::later_base(1) | (http::LATER_LAST + (http::MAX_REQUESTS - 1) as u64));
-    long.x.served = http::MAX_REQUESTS - 1;
-    input.clear();
-    input.append("GET / HTTP/1.1\r\nHost: x\r\n\r\n");
-    out.clear();
-    http::answer(long, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, handle) { false };
-    print("the last request a connection makes: closes ", long.state == http::CLOSING,
-          ", its key below REPLY_BIT ", (long.x.stream.later.key & http::REPLY_BIT) == 0);
+    // The last two numbers, and then SOCKET_KEYS again.
+    http::h1_numbers[1] = http::REPLY_BIT - 3;
+    let n1 = number(http::later_draw(1));
+    let n2 = number(http::later_draw(1));
+    let n3 = number(http::later_draw(1));
+    print("the last numbers: ", n1 == http::REPLY_BIT - 2 && n2 == http::REPLY_BIT - 1,
+          ", then SOCKET_KEYS ", n3 == http::SOCKET_KEYS);
+
+    // An address held through a whole lap of slot 1's numbers: the exchange
+    // that waits with the same number then gets its message.
+    http::h1_numbers[1] = http::REPLY_BIT - 1;
+    a = conn(box, 1);
+    ask(a, "/wait", cfg);
+    let lapped = a.x.stream.later;
+    a.x.stream.waiting = false;
+    http::retire(a.x.stream);
+    assert(!http::mail_live(lapped));
+    http::abandon(a) { ev, st, out => };
+    http::h1_numbers[1] = http::REPLY_BIT - 1;
+    b = conn(box, 1);
+    ask(b, "/wait", cfg);
+    print("held a whole lap: ", sent(http::mail_send(lapped, 0, "old")),
+          ", the same key ", b.x.stream.later.key == lapped.key);
+    http::abandon(b) { ev, st, out => };
     http::mail_close(box);
 }

@@ -535,7 +535,7 @@ fits in the read buffer, else in pieces, so the route chooses between gathering 
 reading it in pieces as before. A stream's `later` key puts its index in the stream
 pool where an HTTP/1.1 key has its connection's slot, past every slot and the
 worker's, and below it a number of its own
-([below](#a-later-keys-number-doesnt-repeat-in-its-slot)), so a reply finds its
+([below](#each-slot-counts-its-own-exchange-and-reply-keys)), so a reply finds its
 stream and no other. The slot bits pick a key's
 live entry in the loop's box, so each waiting stream has an entry of its own: with
 the connection's slot, the streams of one connection shared an entry, and each
@@ -546,14 +546,15 @@ reach, only where a listener may speak h2; a stream past that reach is refused w
 
 ## A later key's number doesn't repeat in its slot
 
-Decided 2026-10-30, task 068.12.
+Decided 2026-10-30, task 068.12. Replaced 2026-12-21: the number comes from a counter
+of the slot's own
+([each slot counts its own exchange and reply keys](#each-slot-counts-its-own-exchange-and-reply-keys)).
 
 Below its 20 bits of slot, a `later` key has a 44-bit number, from a counter of the
 worker's (`later_draw`). A connection draws one as it opens, each HTTP/1.1 request
 adds one to its key, and its close moves the counter past its last key; an h2 stream
 draws one as it opens. So no number repeats in a slot until the worker has counted
-2^44 requests and streams, about seven months at a million a second (2^43, about
-three months, since 2026-12-20, when bit 43 came to mark a reply's key), and a reply held
+2^44 requests and streams, about seven months at a million a second, and a reply held
 past its exchange's end returns `STALE` until then. The key is the exchange's while it lasts,
 which makes it the worker's handle for an exchange: an HTTP/3 exchange, which can't
 wait yet and has no box entry, draws a number too, in the worker's own slot.
@@ -2748,22 +2749,18 @@ address a handler's table of exchanges is keyed by. `later` keeps `hold_input` a
 at `BODY`.
 
 `later_reply` is `later` with a second key of the wait's own: the exchange's slot and
-a fresh number, with bit 43 set. Mail to it comes as `REPLY`, and mail to the
+the slot's next number
+([each slot counts its own exchange and reply keys](#each-slot-counts-its-own-exchange-and-reply-keys)),
+with bit 43 set. Mail to it comes as `REPLY`, and mail to the
 exchange's key still comes as `WAKE`, so a stream that has given its address to a
 publisher can ask a lane and tell the two apart. The reply key stays live while the
 exchange waits on, and goes stale at `TIMEOUT`, at the end of the wait, and at the
 next `later_reply`; each key is checked when its mail is delivered, so a reply that
 was queued for an earlier wait is dropped. The box opens with `key_shift` 43 and two
-live keys a slot, and `LATER_LAST` drops to 2^43 − 2^32. No exchange key reaches bit
-43: a connection makes at most 2^32 − 1 requests (`MAX_REQUESTS`, which caps
-`Config.max_requests`), and a close moves the counter past its keys only when they're
-at most that far ahead of it, as a connection's since the counter last ran round are,
-so closes from before then, however many, don't make it run round again and draw
-numbers it has just drawn. A wait's limit ends at its deadline: `wait_on` after it, as
+live keys a slot. A wait's limit ends at its deadline: `wait_on` after it, as
 at a `WAKE` the loop takes before its sweep, finds no room, so a handler that mails
 itself can't keep a wait past its limit. The trade-off: the box's
-table doubles its address space, committed as keys reach its pages, and a later key's
-number repeats after three months of a million requests a second rather than seven.
+table doubles its address space, committed as keys reach its pages.
 
 A handler woken during a reply wait that waits again with `later_reply`, not
 `wait_on`, asks for a new reply, and the job's then finds its address `STALE`. It isn't
@@ -2774,6 +2771,54 @@ Rejected: keeping `TIMEOUT` with `NO_ROOM` and adding a refusal flag, which a
 `MORE`–`TIMEOUT` cycle could still spin through and which kept the overdue state;
 and telling replies from wakes by the tag, which a sender chooses and a late reply
 carries as well as a current one.
+
+## Each slot counts its own exchange and reply keys
+
+Decided 2026-12-21. Replaces the worker's counter of
+[a later key's number doesn't repeat in its slot](#a-later-keys-number-doesnt-repeat-in-its-slot),
+with its period of 2^44 draws, 2^43 once bit 43 marked a reply's key, and the rule
+that was to keep that counter from running round early: `LATER_LAST`, a close moving
+the counter only a bounded distance (`moved_past`), and the cap of 2^32 − 1 requests
+a connection (`MAX_REQUESTS`) that gave `Config.max_requests` of 0 that meaning.
+
+Each worker keeps a number for each HTTP/1.x connection slot and each h2 stream pool
+index it has reached, in two arrays that grow with their pools. Each request on a
+connection takes its slot's next number, as does each h2 stream as it opens and each
+`later_reply` that waits. Closing a connection or freeing a stream leaves the number as
+it is. Numbers run from `SOCKET_KEYS` to `REPLY_BIT − 1`, then start again, so a number
+repeats in its slot after exactly 2^43 − 2^20 draws in that slot, about 102 days at a
+million a second in one slot, whatever the other slots do and in whatever order
+connections close. Bit 43 still tells a reply's key from an exchange's. The worker's
+own address has number 0. An HTTP/3 exchange, which can't wait and has no box entry,
+takes the worker's slot with its stream's index plus one, which no other exchange of
+the worker has while it lasts. Without a box nothing is drawn, and a key is its slot
+alone.
+
+The worker's counter let a connection opened just before the counter ran round move it
+back up at its close, so a new exchange could get a key used seconds before, and a
+stale reply reach it: to a framework that hands an exchange's reply on as the
+response, another user's reply. The bounded close rule fixed that only until the
+counter first ran round: after that, closes of connections held across it could still
+bring recent keys back, so it had no minimum period, and it cost a cap on requests that
+changed what `Config.max_requests` of 0 meant. A counter per slot has an exact period,
+which no close order changes, and `max_requests` of 0 sets no limit again. Finite
+numbers that wrap are what other servers do with their generations, with no exhaustion
+policy.
+
+The trade-off: 8 bytes for each slot a worker reaches, kept while it runs, 32 KiB at
+4,096 connections and streams; and a request reads and writes its slot's number where
+it added one to its key, a cost not yet measured. The arrays sit outside the
+connection's struct, so the 2026-10-30 entry's objection to a counter per slot, a field
+in every connection, doesn't hold. An address held through a whole lap of its slot can
+reach the exchange that then waits there; `docs/api.md` says to drop one at `CLOSED` or
+`STALE`.
+
+Rejected: stopping a slot at the end of its range, which would refuse new waits in it
+for good and need cleanup where a `later_reply` has already booked its timer; one array
+indexed by the whole slot, which would take the connections' range as soon as the first
+h2 stream opened; a generation and a serial packed into 43 bits, the short fields the
+2026-10-30 entry left; and keeping the worker's counter with its close rule and saying
+how long its numbers last, which after it ran round had no bound to say.
 
 ## Not yet decided
 

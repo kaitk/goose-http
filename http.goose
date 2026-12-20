@@ -102,7 +102,7 @@ struct Config {
     // the connection drops to stay open; past them, it closes.
     max_drain: i64 = MAX_BODY,
     // The most requests one connection may make, the last of which is
-    // answered with Connection: close; 0 for no limit but MAX_REQUESTS.
+    // answered with Connection: close; 0 for no limit.
     max_requests: i64 = 0,
     // A worker's write buffer grows to hold any response whole. Past this
     // many bytes, the worker sends what it holds before it answers more: the
@@ -429,7 +429,7 @@ fn later_reply(out: Reply, ms: i64) -> MailAddress {
     let s .= out.stream;
     later(out, ms);
     guard s.waiting else { return MailAddress { .. }; }
-    s.reply = (s.later.key & SLOT_BITS) | REPLY_BIT | later_draw();
+    s.reply = later_draw(later_slot(s.later.key)) | REPLY_BIT;
     mail_mark(Box { handle: s.later.box }, s.reply, true);
     return MailAddress { box: s.later.box, key: s.reply };
 }
@@ -516,45 +516,43 @@ fn forget_reply(s: Stream&) {
 }
 
 // A Later's key: the slot of its live entry in the loop's box, a
-// connection's or, past them, an h2 stream's (h2_key), and below it a
-// number no earlier exchange in the slot had, so a message for a closed
-// connection, or an exchange that has ended, matches no exchange that
-// waits. A connection draws its number from the worker's counter
-// (later_draw), and each HTTP/1.1 request on it adds one, which its close
-// moves the counter past (abandon); an h2 stream draws one of its own. The
-// key stays the exchange's while it lasts, so a worker's exchanges at once
-// have keys apart. The rings find a key's armed sockets by its slot, with
-// the same shift (shim/uring.c's UR_KEY_SLOT). A slot has two live entries
-// in the box, which takes a key's entry from the bits above 43: the
-// exchange's, and with REPLY_BIT, later_reply's, whose number is drawn for
-// each such wait.
+// connection's or, past them, an h2 stream's (h2_key), and below it the
+// slot's next number (later_draw), so a message for an exchange that has
+// ended matches none that waits in the slot until the slot's numbers come
+// round again. Each HTTP/1.1 request and h2 stream draws one, and so does
+// each later_reply. The key stays the exchange's while it lasts, so a
+// worker's exchanges at once have keys apart. The rings find a key's armed
+// sockets by its slot, with the same shift (shim/uring.c's UR_KEY_SLOT). A
+// slot has two live entries in the box, which takes a key's entry from the
+// bits above 43: the exchange's, and with REPLY_BIT, later_reply's.
 fn later_base(slot: i64) -> u64 { (slot as u64) << 44 }
 fn later_slot(key: u64) -> i64 { (key >> 44) as i64 }
 let SLOT_BITS: u64 = 0xFFFFF00000000000;
 let REPLY_BIT: u64 = 1 << 43;
 let KEY_SHIFT: i32 = 43;
 
-// The worker's last drawn number. Numbers run from SOCKET_KEYS, so that
-// wait_socket takes slot 0's keys, to LATER_LAST, which leaves an HTTP/1.1
-// connection MAX_REQUESTS requests below REPLY_BIT, and so every key below
-// the loops' own tags, and then again: they repeat after 2^43 requests,
-// streams, and replies, about three months at a million a second.
-var later_n: u64 = SOCKET_KEYS;
-let LATER_LAST: u64 = (1 << 43) - (1 << 32);
-// The most requests a connection makes, so that its keys stay below
-// REPLY_BIT (Config.max_requests).
-let MAX_REQUESTS: i64 = (1 << 32) - 1;
-// Moves the counter past a closed connection's last number, n, unless it's
-// from before the counter last ran round: moving up to that would run round
-// again, and draw again numbers drawn just before. A connection's numbers
-// since then are at most MAX_REQUESTS past the counter, which was at or past
-// its first when it opened; one from before is further ahead, or behind.
-fn moved_past(n: u64) {
-    if n > later_n && n - later_n <= MAX_REQUESTS as u64 { later_n = n; }
+// Each slot's last number, 0 for none yet: a connection's by its index, and
+// an h2 stream's by its index in the stream pool, past h2_first. They grow
+// as a loop with a box reaches a slot, and a slot keeps its number through
+// closes, so traffic in other slots and the order of closes can't bring a
+// slot's numbers round sooner (decisions, "Each slot counts its own exchange
+// and reply keys").
+var h1_numbers: u64[>..] = [];
+var h2_numbers: u64[>..] = [];
+var h2_first:   i64      = 1 << 20;
+
+// Slot's next key. Numbers run from SOCKET_KEYS, so that wait_socket takes
+// slot 0's keys, to REPLY_BIT - 1, and then again: a slot's number repeats
+// after 2^43 - 2^20 draws in that slot.
+fn later_draw(slot: i64) -> u64 {
+    let n = if slot < h2_first { next_number(h1_numbers, slot) } else { next_number(h2_numbers, slot - h2_first) };
+    return later_base(slot) | n;
 }
-fn later_draw() -> u64 {
-    later_n = if later_n < LATER_LAST { later_n + 1 } else { SOCKET_KEYS };
-    return later_n;
+fn next_number(ns: u64[>..]&, i: i64) -> u64 {
+    while ns.len <= i { ns.push(0); }
+    let n = ns[i];
+    ns[i] = if n == 0 || n == REPLY_BIT - 1 { SOCKET_KEYS } else { n + 1 };
+    return ns[i];
 }
 
 // Whether connection c's exchange waits for a message to key.
@@ -593,6 +591,7 @@ fn open_waiting(cfg: const Config&, waker: i64) -> Box, Error {
     let keys = 2 * (cfg.max_conns + 1 + h2_live_keys(cfg));
     let b, err = mail_open(cfg.mail_slots, cfg.mail_size, waker, keys as i32, KEY_SHIFT);
     if err.code == 0 {
+        h2_first = cfg.max_conns + 1;
         mail_mark(b, worker_key(cfg), true);
         wake_box = b.handle;
         worker_to = MailAddress { box: b.handle, key: worker_key(cfg) };
@@ -732,7 +731,6 @@ fn abandon<H, C>(c: C&) {
     let owed = x.stream.open || x.stream.waiting || (!x.skip && x.body != BodyReader.None);
     x.stream.waiting = false;
     retire(x.stream);
-    moved_past(x.stream.later.key & ~SLOT_BITS);
     guard owed else { return; }
     var sink: u8[>..] = [];
     let none = Request { .. };
@@ -781,7 +779,7 @@ fn answer<S, H, ROOM, C>(c: C&, rbuf: u8[:], rlen: i64, wbuf: u8[>..]&, common: 
     let max_line = cfg.max_line;
     let max_fields = cfg.max_fields;
     let write_buffer = cfg.write_buffer;
-    let max_requests = if cfg.max_requests <= 0 { MAX_REQUESTS } else { min(cfg.max_requests, MAX_REQUESTS) };
+    let max_requests = cfg.max_requests;
     let log = cfg.log;
 
     // Sends what wbuf holds, and closes.
@@ -1020,11 +1018,11 @@ fn answer<S, H, ROOM, C>(c: C&, rbuf: u8[:], rlen: i64, wbuf: u8[>..]&, common: 
         // The request's state goes straight into c's slot, whose stream no
         // response holds open between requests.
         x.served++;
-        x.keep_alive = req.keep_alive && !stopping && x.served < max_requests;
+        x.keep_alive = req.keep_alive && !stopping && (max_requests <= 0 || x.served < max_requests);
         x.state = fresh;
-        // The exchange's address for later (later_base). Without a box the
-        // key still finds the exchange for its TIMEOUT.
-        x.stream.later.key++;
+        // The exchange's address for later (later_base): without a box,
+        // where nothing waits, the connection's slot alone.
+        if x.stream.later.box.slot >= 0 { x.stream.later.key = later_draw(later_slot(x.stream.later.key)); }
         let before = wbuf.len;
         H(Event { kind: REQUEST, req: req, data: data, whole: whole, trailers: trailers }, &x.state,
           Reply { buf: wbuf, common: common, keep_alive: x.keep_alive, minor: req.minor,

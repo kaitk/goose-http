@@ -1,5 +1,5 @@
 2^20 requests on: the held address STALE, the waiting one's SENT
-the slot's next connection starts past it: true
-past the last number: SOCKET_KEYS again
-closes from before the wrap: next draw goes on
-the last request a connection makes: closes true, its key below REPLY_BIT true
+closes in either order: slot 1 true, slot 2 true
+max_requests 0, past 2^32 requests: stays open true
+the last numbers: true, then SOCKET_KEYS true
+held a whole lap: SENT, the same key true

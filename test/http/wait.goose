@@ -12,7 +12,7 @@ struct WaitingConn { fd: i32, state: u8, tls: i32 = -1, x: http::Exchange<bool> 
 // A connection in slot of box, as a loop's accept makes it.
 fn conn(box: http::Box, slot: i64) -> WaitingConn {
     var c = WaitingConn { fd: 1, state: http::OPEN, .. };
-    c.x.stream.later = http::address(box, http::later_base(slot) | http::later_draw());
+    c.x.stream.later = http::address(box, http::later_draw(slot));
     return c;
 }
 

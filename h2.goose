@@ -211,8 +211,12 @@ fn h2_blank<S>(fresh: const S&) -> H2Stream<S> {
 // The key of a stream's later: in place of a connection's slot, its index in
 // the stream pool, past every slot and the worker's, so each stream has a
 // live entry in the box of its own, and a number of its own (decisions, "An
-// h2 stream is an exchange"). A connection's key gives index -1 or less.
-fn h2_key(max_conns: i64, index: i64) -> u64 { later_base(max_conns + 1 + index) | later_draw() }
+// h2 stream is an exchange"), drawn only where it can wait, with a box. A
+// connection's key gives index -1 or less.
+fn h2_key(max_conns: i64, index: i64, boxed: bool) -> u64 {
+    let slot = max_conns + 1 + index;
+    return if boxed { later_draw(slot) } else { later_base(slot) };
+}
 fn h2_key_index(max_conns: i64, key: u64) -> i64 { later_slot(key) - max_conns - 1 }
 
 // Whether a stream at index can have a key: below the 20 bits of a key's
@@ -1227,8 +1231,7 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
         st.x.since = now;
         st.x.began = now;
         st.x.stream.direct = false;
-        // Without a box the key still finds the stream for its TIMEOUT.
-        st.x.stream.later = MailAddress { box: c.x.stream.later.box, key: h2_key(cfg.max_conns, k2) };
+        st.x.stream.later = MailAddress { box: c.x.stream.later.box, key: h2_key(cfg.max_conns, k2, c.x.stream.later.box.slot >= 0) };
         if end_stream {
             st.remote_closed = true;
             st.called = true;

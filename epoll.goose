@@ -270,7 +270,7 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
                 conns.free(i);
                 continue;
             }
-            conns[i].x.stream.later = MailAddress { box: box.handle, key: later_base(i) | later_draw() };
+            conns[i].x.stream.later = MailAddress { box: box.handle, key: later_base(i) };
             if h2c_at[k] { conns[i].h2 = h2conns.alloc_index(h2_conn(cfg, now)) as i32; }
             if tls_at[k] {
                 let t = tls_open(tls);

@@ -520,7 +520,7 @@ fn waits_session(c: http::Config) -> http::Box {
     session(c);
     let box, err = http::open_waiting(cfg, 0);
     assert(err.code == 0);
-    conn.x.stream.later = http::MailAddress { box: box.handle, key: http::later_base(0) | http::later_draw() };
+    conn.x.stream.later = http::MailAddress { box: box.handle, key: http::later_draw(0) };
     http::timer_reset(http::wait_timers, cfg.max_waiting);
     return box;
 }

@@ -273,7 +273,7 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         let c .= conns[i];
         c.tag = (generation << 32) | (i as u64);
         c.x.stream.direct = true;
-        c.x.stream.later = MailAddress { box: box.handle, key: later_base(i) | later_draw() };
+        c.x.stream.later = MailAddress { box: box.handle, key: later_base(i) };
         if tls_at[k] {
             let t = tls_open(tls);
             // OpenSSL is out of memory: the client is turned away.

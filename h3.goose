@@ -686,7 +686,7 @@ struct H3FieldsMemo {
 var h3fields_memo = H3FieldsMemo { .. };
 
 // The keys its UDP sockets are armed with, below the listeners' tags on
-// either loop, and above any later's key (later_n).
+// either loop, and above any exchange's key (later_draw).
 let H3_KEY_BASE: u64 = 0xFFFFFFFFFFFFFFF0;
 fn h3_key(k: i64) -> u64 { H3_KEY_BASE - (k as u64) }
 
@@ -2871,9 +2871,10 @@ fn h3_field_section<S, H>(q: H3ServerOf<S>&, ci: i64, k: i64, fb: const u8[:], e
     e.x.began = now;
     e.x.stream.direct = false;
     // No box takes it, since an exchange can't wait yet, but the key is the
-    // exchange's own, as other exchanges' are: in the worker's slot, which
-    // no connection or stream has, with a number drawn as a stream's is.
-    e.x.stream.later.key = later_base(cfg.max_conns) | later_draw();
+    // exchange's own while it lasts, as other exchanges' are: in the
+    // worker's slot, which no connection or stream has, with the stream's
+    // index past the worker's own number, 0.
+    e.x.stream.later.key = later_base(cfg.max_conns) | (k + 1) as u64;
     e.length = length;
     if size > cfg.max_head { h3_refuse(q, k, 431, common, H); return; }
     // Valid (section 4.4), but this server makes no tunnels.
