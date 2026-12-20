@@ -333,6 +333,13 @@ thread_fn worker(cfg: http::Config) {
   it passes the write buffer, on `serve_epoll`, or `Config.max_queued`, on `serve`.
 - A response before the body has arrived drops the rest, up to `Config.max_drain`,
   then closes.
+- A plain HTTP/1.x client that shuts its sending side after its requests, as OpenBSD's
+  `nc -N` does, gets the responses its handler writes at once, whole or at `MORE`, and
+  the connection closes after the last; one that doesn't read is closed after
+  `Config.write_ms`. Anything else takes the shutdown as the client gone, and the
+  handler gets `CLOSED`: a response that waits (`later`, `wait_socket`), so a deferred
+  answer never goes, an upgraded connection, a body still to come, TLS, and h2. Node and
+  nginx do the same; Go's `net/http` sends a deferred answer too.
 - `Expect: 100-continue` gets `100 Continue` unless the handler answers at `REQUEST`.
 - `req.upgrade_of()`: the protocol asked for, such as `websocket`.
   `out.upgrade(protocol)` answers 101. After that, bytes come as `BODY`,
@@ -586,6 +593,10 @@ out.later(out.wait_left());
   comes when the reply or the limit does. A `later` at `BODY` starts the limit again,
   and `http::end` stops the wait and closes. A client that closes meanwhile gets the
   handler `CLOSED`, and the reply then finds the address `STALE`.
+- A plain HTTP/1.x client that shuts its sending side while its exchange waits gets no
+  answer: the loop takes it as gone, the handler gets `CLOSED`, and the reply finds the
+  address `STALE`, as Node and nginx do; Go's `net/http` answers. An answer written at
+  `REQUEST` still goes ([handler](#handler)).
 - A send to an exchange that no longer waits returns `STALE`. A message already
   queued or in flight when the wait ends can still be dropped by the loop. At stop,
   a waiting exchange gets `Config.grace_ms`, then `CLOSED`.

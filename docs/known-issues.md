@@ -16,6 +16,15 @@ compile: delete those not recently used, such as
 `find ~/.goose/build/prog -mindepth 1 -maxdepth 1 -mmin +120 -exec rm -rf {} +`, and
 remove worktrees once their branch is merged.
 
+### A client that shuts its side gets no deferred answer
+
+A plain HTTP/1.x client that shuts its sending side after a whole request, as
+`nc -N` and some proxies and test scripts do, gets an answer written at `REQUEST`, but
+none to one that waits (`later`, `wait_socket`): the loop takes the shutdown as the
+client gone, and the handler gets `CLOSED`. Node and nginx do the same; Go's
+`net/http` answers. A test of a deferred route keeps its sending side open until the
+answer comes ([API](api.md#answers-that-wait)).
+
 ## WSL2 on Windows
 
 ### wrk's clock in WSL2

@@ -32,6 +32,9 @@ Changed:
   table takes twice the address space, committed as keys reach its pages, and a later
   key's number repeats after 2^43 of the worker's requests and streams rather than
   2^44. `Stream.rearm` is gone; `Stream` has `timer` and `reply`.
+- `docs/api.md` and the known issues say that a plain HTTP/1.x client that shuts its
+  sending side gets no answer that waits (`later`, `wait_socket`), as with Node and
+  nginx; Go's `net/http` answers. The behavior is unchanged.
 
 Fixed:
 
