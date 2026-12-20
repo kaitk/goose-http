@@ -426,6 +426,30 @@ fn test_wait_on(box: http::Box) {
     assert(late.box.slot < 0 && !d.x.stream.waiting);
     print("wait_on after the limit, before its TIMEOUT: no room");
     http::abandon(d) { ev, st, out => };
+    // At BODY, an upgraded exchange still waits on its overdue timer: wait_on
+    // there ends the wait rather than leave it looking as if it went on.
+    var u = conn(box, 5);
+    var at_body = true;
+    fn upgraded(ev: http::Event, st: bool&, out: http::Reply) {
+        if ev.kind == http::REQUEST {
+            http::upgrade(out, "echo");
+            http::later(out, 0);
+        } else if ev.kind == http::BODY {
+            assert(out.stream.waiting);
+            let to = http::wait_on(out);
+            at_body = out.stream.waiting || to.box.slot >= 0;
+        }
+    }
+    input.clear();
+    input.append("GET /chat HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: echo\r\n\r\n");
+    http::answer(u, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, upgraded) { false };
+    sleep_ms(2);
+    input.clear();
+    input.append("ping");
+    http::answer(u, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, upgraded) { false };
+    assert(!at_body && !u.x.stream.waiting);
+    print("wait_on at BODY after the limit: the exchange no longer waits");
+    http::abandon(u) { ev, st, out => };
 }
 
 // A wait_socket that fails leaves the wait it would have joined as it was:

@@ -390,7 +390,10 @@ struct Event {
 //   else { http::respond(out, 503, "text/plain", ""); return; }
 fn later(out: Reply, ms: i64) -> MailAddress {
     let s .= out.stream;
-    guard s.timer.slot != OVER else { return MailAddress { .. }; }
+    guard s.timer.slot != OVER else {
+        s.waiting = false;
+        return MailAddress { .. };
+    }
     let held = s.waiting && s.wait_ms < 0;
     let limit = max(ms, 0);
     // The clock counts whole microseconds down: the extra one keeps the wait
@@ -443,6 +446,7 @@ fn wait_on(out: Reply) -> MailAddress {
     let s .= out.stream;
     let t = s.timer;
     guard s.later.box.slot >= 0 && armed(wait_timers, t) && wait_timers.cells[t.slot].at > timer_clock() else {
+        s.waiting = false;
         return MailAddress { .. };
     }
     // A fresh wait holds the input as a wait does by default.
