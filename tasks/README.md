@@ -84,13 +84,13 @@ goose-rest's first benchmark run on the desktop. The HTTP changes it needs are o
 | 081: socket memory under attack | A refused connection drops 64 KiB, then is reset; a file waits in the file for a client that doesn't read; blocked writers are charged 3 MiB each to a per-worker budget from the cgroup, the oldest reset when it's full (`v0.8.6`). The whole suite in a 4 GiB box: 43 of 43 survive, six peak at 3.0 to 3.9 GiB, at the same rate. The small boxes, the Windows and macOS tests, and HttpArena's own run remain. |
 | 082: read buffer | 16 KiB apart from `max_head`, on `main`: 8gbit 4.7% less CPU a request, json-tls unchanged. The other profiles' A/B, the resilience suite, and the board's 8gbit remain. |
 | 084: parity audit leftovers | Eight smaller gaps between HTTP/1.1, h2, HTTP/3, and the clients; fix each with a test, or record why it stays. |
-| 086: upgrade after a wait | Built and tested on macOS and arm64 Linux; the cost on x86-64 Linux remains. |
-| 087: resolve | `http::resolve`, and 64 lookup threads at most; the Windows run remains. |
-| 088: hold upgraded input | `http::hold_input`; done but for the loops' instruction counts. |
-| 089: ring close after a WAKE | Fixed; the instruction counts remain. |
-| 090: take a body while waiting | `http::take_input`; `answer` measured (+4 on a wait's path); an early head for small bodies and an abort wait for a need. |
-| 091: response reader | `http::ResponseReader`, which `http.client` reads with too; the Windows run and a libFuzzer campaign remain. |
-| 092: cut a response | `http::cut`, for a backend that fails partway; the Windows run remains. |
+| 086: upgrade after a wait | Done (2026-12-20). |
+| 087: resolve | `http::resolve`, and 64 lookup threads at most; a test of a lookup that outlasts its call remains. |
+| 088: hold upgraded input | Done (2026-12-20). |
+| 089: ring close after a WAKE | Done (2026-12-20): the loops' counts on x86-64 unchanged. |
+| 090: take a body while waiting | `http::take_input`; measured; an early head for small bodies and an abort wait for a need. |
+| 091: response reader | `http::ResponseReader`, which `http.client` reads with too; fuzzed; the Windows run with OpenSSL remains. |
+| 092: cut a response | `http::cut`, for a backend that fails partway; the Windows run with OpenSSL remains. |
 
 Tasks 013 and 018 have completed acceptance criteria and are archived with the other
 completed work. Compression subtasks stay with their open parent. Completed platform
