@@ -42,8 +42,11 @@ goose-postgres's blocking facade (its task 002) takes that socket as its transpo
       reset while it waits; the emulated ring done 2026-12-19, with the same tests;
       IOCP fails with `ENOSYS`)
 - [x] A refused connection and a connect timeout reach the program as errors
-- [ ] A blocking socket for lanes, with a test, on Linux, macOS, and Windows (Linux and
-      macOS pass; Windows's shim compiles, with Zig's MinGW target, but hasn't run)
+- [x] A blocking socket for lanes, with a test, on Linux, macOS, and Windows (Linux and
+      macOS pass; on Windows `test/outbound/outbound_blocking.goose`, which
+      `test/run_tests.py` runs there, passed at -O0 and -O2 at `6b97902b`, its connect to
+      a full backlog included, which timed out with `ETIMEDOUT`: Ryzen 7 5800X3D, Windows
+      11 Pro 10.0.26300, Git Bash, clang-cl 22.1.3, 2026-12-20)
 - [ ] goose-postgres's task 001 can open its pool on it
 - [x] The API's names agreed (2026-10-19)
 
@@ -106,10 +109,8 @@ On 2026-10-19, at Goose `dcc2747`, the pin:
    in each shim (`net_resolve`), its addresses tried in order. `test/run_tests.py`
    passed on macOS, and the branch's runs on Windows and on Linux in WSL passed
    (2026-10-22). Names on the loop wait until a handler needs one.
-5. Run `test/outbound/outbound_blocking.goose` on Windows. `test/run_tests.py` skips
-   `test/outbound/` there for now: `outbound_loop.goose` needs `serve_epoll` and a Unix
-   socket, and Windows may refuse a connect to a full backlog with `ECONNREFUSED` where
-   the blocking test expects `ETIMEDOUT`.
+5. ~~Run `test/outbound/outbound_blocking.goose` on Windows~~: passed 2026-12-20; a
+   connect to a full backlog timed out with `ETIMEDOUT`, as on Unix.
 6. ~~An h2 stream waiting on a socket~~: built 2026-10-22; see "io_uring" below.
 7. ~~An HTTP/1.1 handler that answers in the call that waited, on io_uring~~: built
    2026-10-22; see "io_uring" below.
