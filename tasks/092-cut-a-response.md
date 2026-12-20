@@ -1,7 +1,7 @@
 # 092: Cut a begun response short
 
 Status: in-progress (2026-12-20, for task 091's proxy). Built and tested on macOS and
-arm64 Linux; the Windows run remains.
+arm64 and x86-64 Linux; the Windows run with OpenSSL remains.
 
 A proxy that streams a backend's response with `begin`, `send`, and `end` had no way to
 tell the client the backend failed partway: `end` writes a chunked body's last chunk,
@@ -52,7 +52,12 @@ gather still got that body's `BODY` calls. It no longer does, as on HTTP/1.1 and
       unconfined, native io_uring): 116 tests at -O0 and -O2 passed (2026-12-20),
       once `proxy_loop`'s client waited for the backend's close after `/bye`, whose
       race had shown as a 502 at -O0 and -O2 in one run
-- [ ] `test/run_tests.py` on Windows
+- [ ] `test/run_tests.py` on Windows. At `6b97902b` (task 091's machine and tools,
+      2026-12-20), `http/stream` and `h2/driver` passed at -O0 and -O2, but
+      `h3/response_trailers` and `h3/unknown_length` import goose-tls and failed to build
+      without OpenSSL. To run again with OpenSSL.
+- [x] `test/run_tests.py` on x86-64 Linux (WSL2, kernel 6.18.58.1, gcc 15.2.0, native
+      io_uring): 116 tests at -O0 and -O2 passed (2026-12-20)
 - [x] No field: `cut` marks the stream's framing. HTTP/1.1's request path is
       unchanged; h2's and HTTP/3's `emit` add one comparison of the framing to each
       response
