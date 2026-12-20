@@ -1,4 +1,11 @@
-# Moving the Goose pin
+# Moving the pins
+
+On `main`, imports of our own packages (goose-hash, goose-tls, goose-compress) name
+release tags. A development branch may pin a full commit hash instead, and moves to the
+tag before it lands. Work gathers on the branch and lands as one tagged release, rather
+than a version for each small change (2026-12-20).
+
+## The Goose pin
 
 The pin is an official Goose release, which builds the same on every platform. At the
 start of a session, check for a newer one:
