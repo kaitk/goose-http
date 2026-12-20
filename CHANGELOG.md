@@ -50,7 +50,11 @@ Fixed:
   `DRAINED`, whose client shuts its side and keeps reading, and the handler gets
   `CLOSED`, as `http::serve` does. It went on sending for as long as the client read:
   the loop sent and granted the next credit without reading the socket, so it never
-  saw the shutdown.
+  saw the shutdown. One whose wait holds a read buffer's worth of its client's bytes
+  closes at the shutdown too, since the loop can't read to the end past them.
+- On `http::serve_epoll`, an event left in a batch for a connection that closed in the
+  same batch no longer reaches the connection accepted into its slot, which could take
+  the old one's shutdown for its own.
 
 ## v0.8.12 (2026-12-20)
 

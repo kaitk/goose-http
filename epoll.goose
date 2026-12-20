@@ -33,6 +33,7 @@ struct EpollConn<S> {
     listed:    bool,    // in turns
     empty:     bool = false, // a recv found the socket empty, and no edge came since
     shut:      bool = false, // the client shut its side (RDHUP)
+    pass:      i64  = 0,     // the loop's pass that accepted it
     h2:        i32  = -1, // an h2 connection's H2Conn, in the worker's pool; -1 for HTTP/1.1,
     // and -2 for HTTP/1.1 that a TLS handshake's ALPN chose
     tls:      i32 = -1,    // a TLS connection's slot in the TlsServer (http.tls); -1 for none
@@ -214,6 +215,9 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     let direct = net_sendfile(-1, -1, 0, 0) != -ENOSYS;
     var now = net_clock_ms();
     var next_sweep = now + 1000;
+    // epoll_wait's calls so far: an event of the batch a connection was
+    // accepted in is for the one that held its slot before.
+    var pass: i64 = 0;
     // On the heap: as a 112-byte array in the loop's frame, it cost the
     // io_uring loop 10-25 user instructions per request.
     var common: u8[>..]        = [];
@@ -256,7 +260,7 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
                 if !retry { report(Error { call: "accept", code: -fd }); }
                 return;
             }
-            let i = conns.alloc_index(EpollConn<S> { fd: fd, deadline: now + cfg.request_ms, .. });
+            let i = conns.alloc_index(EpollConn<S> { fd: fd, pass: pass, deadline: now + cfg.request_ms, .. });
             conns[i].x.stream.direct = direct;
             let r = net_epoll_ctl(ep, EPOLL_CTL_ADD, fd, EPOLLIN | EPOLLRDHUP | EPOLLET, i as u64);
             if r < 0 {
@@ -519,7 +523,13 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             // 413, so an OPEN connection always has room to read into.
             if rlen == 0 { c.x.since = now; }
             let room = if c.state == DRAINING { rbuf.len } else { rbuf.len - rlen };
-            if room == 0 && c.x.stream.waiting { return wait(c, progress); }
+            if room == 0 && c.x.stream.waiting {
+                // The end can't be read past the held bytes: an upgraded
+                // exchange, whose wait may never end, closes at the shutdown
+                // instead, as it would at that recv.
+                guard !(c.shut && raw(c.x.stream)) else { return false; }
+                return wait(c, progress);
+            }
             if c.tls >= 0 && c.state == OPEN {
                 // 0: the handshake has bytes to send before it reads more.
                 let r, empty = tls_recv(tls, c.tls, c.fd, rbuf[rlen..]);
@@ -726,7 +736,7 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             guard k < h2streams.len && h2_waits_for(h2streams[k], key) else { return; }
             let i = h2streams[k].slot;
             guard conns[i].fd >= 0 && conns[i].state == OPEN else { return; }
-            // The wait's timer stays booked through the call, for wait_left;
+            // The wait's timer stays booked through the call, for wait_on;
             // retire gives it back unless the handler waits again.
             let kind = mail_kind(h2streams[k].x.stream, key);
             h2streams[k].x.stream.waiting = false;
@@ -785,6 +795,7 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         var timeout: i32 = if hot || turns.len > 0 || woken_n > 0 { 0 } else { ((wait_for(wait_timers) + 999) / 1000) as i32 };
         if h3_serves(tls) { timeout = h3_wait(tls, now, timeout); }
         let n = net_epoll_wait(ep, events, timeout);
+        pass++;
         if n == -EINTR { continue; }
         guard n >= 0 else {
             failed = Error { call: "epoll_wait", code: -n };
@@ -823,8 +834,9 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
                 continue;
             }
             let i = ev.tag as i64;
-            // A WAKE earlier in the batch may have closed it.
-            if conns[i].fd < 0 { continue; }
+            // A WAKE earlier in the batch may have closed it, and an accept
+            // given its slot to another.
+            if conns[i].fd < 0 || conns[i].pass == pass { continue; }
             conns[i].empty = false;
             // The turns below pass hup without an event, so the shutdown is kept here.
             if ev.events & EPOLLRDHUP != 0 { conns[i].shut = true; }

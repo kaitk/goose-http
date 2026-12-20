@@ -2,14 +2,15 @@
 // responses of 4 MB and 100 KB, /plaintext a short one. /stream is an
 // upgraded publisher that refills at each DRAINED, and /tick a begun response
 // that sends 32 KB at each of its 2 ms TIMEOUTs: neither ends by itself.
-// Their CLOSED goes to stderr.
+// /held is /stream with its client's bytes held back by a wait it asks
+// again at each DRAINED and TIMEOUT. Their CLOSED goes to stderr.
 import std;
 import os;
 import http from "../../";
 import hash from "github.com/kaitk/goose-hash@v0.0.8";
 import http.websocket;
 
-struct State { ws: http::WebSocket = http::WebSocket { .. }, ticking: bool = false }
+struct State { ws: http::WebSocket = http::WebSocket { .. }, ticking: bool = false, held: bool = false }
 
 fn bytes(out: http::Reply, n: i64) {
     var body: u8[>..] = [];
@@ -20,7 +21,7 @@ fn bytes(out: http::Reply, n: i64) {
 fn handle(ev: http::Event, state: State&, out: http::Reply) {
     let data: u8[32768] = ['x'; 32768];
     if ev.kind == http::CLOSED {
-        write_stderr(if state.ticking { "closed /tick\n" } else { "closed /stream\n" });
+        write_stderr(if state.ticking { "closed /tick\n" } else if state.held { "closed /held\n" } else { "closed /stream\n" });
         return;
     }
     if ev.kind == http::REQUEST {
@@ -44,6 +45,11 @@ fn handle(ev: http::Event, state: State&, out: http::Reply) {
             return;
         }
         guard http::ws_upgrade(ev.req, state.ws, out) else { return; }
+        state.held = ev.req.target == "/held";
+    } else if ev.kind == http::TIMEOUT && state.held {
+        http::later(out, 200);
+        http::hold_input(out);
+        return;
     } else if ev.kind == http::TIMEOUT && state.ticking {
         http::send(out, data);
         http::later(out, 2);
@@ -54,6 +60,10 @@ fn handle(ev: http::Event, state: State&, out: http::Reply) {
     }
     http::ws_send(out, http::WS_BINARY, data[..8192]);
     assert(http::after_drain(out));
+    if state.held {
+        http::later(out, 200);
+        http::hold_input(out);
+    }
 }
 
 thread_fn worker(cfg: http::Config) {
