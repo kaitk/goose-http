@@ -461,7 +461,8 @@ fn waits_for(c, key: u64) -> bool {
 // them (hold_input); a request body still to come waits, unless the wait
 // takes it (take_input), which the sign of wait_ms says. Once the body has
 // ended, what follows is the next request's, which waits.
-fn holds_input(x) -> bool {
+// Inline: as a call it cost io_uring 10 instructions a request sent alone.
+inline fn holds_input(x) -> bool {
     return x.stream.waiting && (x.body == BodyReader.None || (x.body == BodyReader.Raw) == (x.stream.wait_ms < 0));
 }
 
