@@ -7,6 +7,7 @@ epoll, twice: 200 waited
 epoll, a wake during a reply wait: 200 WAKE 7, waits on, REPLY 9 reply
 epoll, replies too late: 200 first after second: STALE, REPLY 2 new, after TIMEOUT: STALE, waited
 epoll, wakes while it waits: 200 after many wakes: true, at the limit: true
+epoll, mails itself while it waits: 200 after many wakes: true, at the limit: true
 epoll, max_waiting taken: 200 no room
 epoll, max_waiting taken, long: 200 waited
 epoll, after an upload: 200 waited

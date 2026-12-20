@@ -2741,8 +2741,9 @@ woken. A time left in milliseconds, given back to `later`, was rejected: each wa
 would cut up to a millisecond from the limit, and a wait woken every 100 µs would end
 after a tenth of it. A `later` at the same exchange cancels and books again, so a
 re-wait never finds the room its own wait holds taken. At `CLOSED` and `DONE` the
-handler's stream has no box, so `later` there finds no room: nothing would end that
-wait or give back its timer. `later` keeps `hold_input` and
+handler's stream has a timer slot of `OVER`, so `later` there finds no room: nothing
+would end that wait or give back its timer. Hiding the box was rejected: it changed the
+address a handler's table of exchanges is keyed by. `later` keeps `hold_input` and
 `take_input` when the exchange already waits, at a second `later` in one call or one
 at `BODY`.
 
@@ -2756,8 +2757,11 @@ was queued for an earlier wait is dropped. The box opens with `key_shift` 43 and
 live keys a slot, and `LATER_LAST` drops to 2^43 − 2^32. No exchange key reaches bit
 43: a connection makes at most 2^32 − 1 requests (`MAX_REQUESTS`, which caps
 `Config.max_requests`), and a close moves the counter past its keys only when they're
-ahead of it, so a close from before the counter ran round doesn't make it run round
-again and draw numbers it has just drawn. The trade-off: the box's
+at most that far ahead of it, as a connection's since the counter last ran round are,
+so closes from before then, however many, don't make it run round again and draw
+numbers it has just drawn. A wait's limit ends at its deadline: `wait_on` after it, as
+at a `WAKE` the loop takes before its sweep, finds no room, so a handler that mails
+itself can't keep a wait past its limit. The trade-off: the box's
 table doubles its address space, committed as keys reach its pages, and a later key's
 number repeats after three months of a million requests a second rather than seven.
 

@@ -51,15 +51,28 @@ fn handle(ev: http::Event, st: St&, out: http::Reply) {
         st.since = http::timer_clock();
         http::later(out, 100);
         http::wake(out.stream.later, 0);
+    } else if ev.kind == http::REQUEST && ev.req.target == "/sends" {
+        // As /wakes, but by mail, which the loop takes before its timers.
+        st.since = -http::timer_clock();
+        http::later(out, 100);
+        assert(http::mail_send(out.stream.later, 0, "") == http::SENT);
+    } else if ev.kind == http::WAKE && st.since < 0 {
+        st.waits++;
+        http::wait_on(out);
+        if out.stream.waiting {
+            assert(http::mail_send(out.stream.later, 0, "") == http::SENT);
+            return;
+        }
+        // The limit passed before the TIMEOUT came: wait_on found no room.
+        at_limit(st, out, -st.since);
     } else if ev.kind == http::WAKE && st.since > 0 {
         st.waits++;
         http::wait_on(out);
-        http::wake(out.stream.later, 0);
+        if out.stream.waiting { http::wake(out.stream.later, 0); } else { at_limit(st, out, st.since); }
+    } else if ev.kind == http::TIMEOUT && st.since < 0 {
+        at_limit(st, out, -st.since);
     } else if ev.kind == http::TIMEOUT && st.since > 0 {
-        // Each wake's wait_on kept the limit: neither early nor late.
-        let ms = (http::timer_clock() - st.since) / 1000;
-        format(st.log, "after many wakes: ", st.waits > 100, ", at the limit: ", ms >= 100 && ms < 1000);
-        http::respond(out, 200, "text/plain", st.log);
+        at_limit(st, out, st.since);
     } else if ev.kind == http::REQUEST && ev.req.target == "/late" {
         let first = http::later_reply(out, 2000);
         assert(http::mail_send(first, 1, "old") == http::SENT);
@@ -103,6 +116,14 @@ fn handle(ev: http::Event, st: St&, out: http::Reply) {
         }
         http::respond(out, 200, "text/plain", "waited");
     }
+}
+
+// /wakes' and /sends' answer, at the end of a wait that began at since: each
+// wait_on kept the limit, neither early nor late.
+fn at_limit(st: St&, out: http::Reply, since: i64) {
+    let ms = (http::timer_clock() - since) / 1000;
+    format(st.log, "after many wakes: ", st.waits > 100, ", at the limit: ", ms >= 100 && ms < 1000);
+    http::respond(out, 200, "text/plain", st.log);
 }
 
 thread_fn epoll_worker(cfg: http::Config) {
@@ -179,6 +200,7 @@ fn main() {
     get("epoll, a wake during a reply wait", b, "/reply");
     get("epoll, replies too late", b, "/late");
     get("epoll, wakes while it waits", b, "/wakes");
+    get("epoll, mails itself while it waits", b, "/sends");
     full("epoll, max_waiting taken", e);
     after_upload("epoll, after an upload", e);
     http::stop();

@@ -549,14 +549,15 @@ else { out.respond(503, "text/plain", "busy"); return; }
   closes, so a wait asked again without room is never called again and again
   ([decision](decisions.md#later-books-its-timer-in-the-call-and-a-reply-has-an-address-of-its-own)).
 - `later` at `CLOSED`, or at `DONE`, finds no room too: the exchange is over, and
-  nothing would end its wait. `out.stream.later` still names it, for a handler's table
-  of exchanges.
+  nothing would end its wait. `out.stream.later` is still the address it had, for a
+  handler's table of exchanges.
 - `out.wait_on()` waits again until the limit the wait was booked with, to the
   microsecond, and returns the exchange's address, as `later` does. The timer stays
   booked through the `WAKE` or `REPLY` call, so a handler woken by mail that wasn't
   what it waited for waits on without moving its limit, however often it's woken; a
-  `later` there starts a new limit. An exchange whose limit has passed, as at
-  `TIMEOUT`, or that hasn't waited, finds no room.
+  `later` there starts a new limit. An exchange whose limit has passed, at `TIMEOUT` or
+  at mail the loop took before its `TIMEOUT` came, or that hasn't waited, finds no
+  room.
 - `out.later_reply(ms)` is `later`, but returns an address of the wait's own, for a
   job's reply: mail to it calls the handler with `REPLY`, and mail to the exchange's
   address, as a publisher's wake, still comes as `WAKE`, so neither is taken for the

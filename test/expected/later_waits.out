@@ -7,6 +7,7 @@ serve, twice: 200 waited
 serve, a wake during a reply wait: 200 WAKE 7, waits on, REPLY 9 reply
 serve, replies too late: 200 first after second: STALE, REPLY 2 new, after TIMEOUT: STALE, waited
 serve, wakes while it waits: 200 after many wakes: true, at the limit: true
+serve, mails itself while it waits: 200 after many wakes: true, at the limit: true
 serve, max_waiting taken: 200 no room
 serve, max_waiting taken, long: 200 waited
 serve, after an upload: 200 waited

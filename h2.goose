@@ -321,11 +321,11 @@ fn h2_abandon<S, H>(st: H2Stream<S>&, fd: i32) {
     guard owed else { return; }
     var sink: u8[>..] = [];
     let none = Request { .. };
-    let box = over(x.stream);
+    x.stream.timer = Handle { slot: OVER, gen: 0 };
     H(Event { kind: CLOSED, req: none, data: "", whole: false, trailers: "" }, &x.state,
       Reply { buf: sink, common: "", keep_alive: x.keep_alive, minor: H2_MINOR, head: x.head, stream: x.stream,
               fd: fd });
-    x.stream.later.box = box;
+    x.stream.timer = Handle { .. };
     x.stream.open = false;
 }
 

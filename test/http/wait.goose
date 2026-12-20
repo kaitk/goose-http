@@ -34,13 +34,16 @@ fn test_wait_liveness(box: http::Box) {
     var closed = false;
     http::abandon(c) { ev, st, out =>
         assert(ev.kind == http::CLOSED && !http::mail_live(to));
+        // The address a table of exchanges was keyed by at REQUEST.
+        let at_closed = out.stream.later;
+        assert(at_closed.key == to.key && at_closed.box.slot == to.box.slot && at_closed.box.gen == to.box.gen);
         let again = http::later(out, 1000);
-        assert(!out.stream.waiting && again.box.slot < 0 && out.stream.later.key == to.key);
+        assert(!out.stream.waiting && again.box.slot < 0 && http::wait_on(out).box.slot < 0);
         closed = true;
     };
     assert(closed && !http::mail_live(to) && http::wait_timers.count == 0 && !http::armed(http::wait_timers, c.x.stream.timer));
-    assert(c.x.stream.later.box.slot == to.box.slot);
     print("later and abandon: the timer is booked at the call, the key goes stale, and later at CLOSED doesn't wait");
+    print("  the address at CLOSED is the one later gave");
     c.x = http::Exchange<bool> { .. };
     c.x.stream.later = to;
     var input: u8[>..] = [];
@@ -362,8 +365,10 @@ fn test_later_at_done(box: http::Box) {
     fn logs(ev: http::Event, st: bool&, out: http::Reply) {
         if ev.kind == http::DONE {
             done++;
+            let to = out.stream.later;
             http::later(out, 1000);
-            assert(!out.stream.waiting);
+            assert(!out.stream.waiting && out.stream.later.key == to.key && out.stream.later.box.slot == to.box.slot);
+            assert(to.key == c.x.stream.later.key && to.box.slot == c.x.stream.later.box.slot);
         } else {
             http::respond(out, 200, "text/plain", "ok");
         }
@@ -408,6 +413,19 @@ fn test_wait_on(box: http::Box) {
     assert(c.x.stream.waiting && http::wait_timers.count == 1);
     print("wait_on: 1000 wakes kept the limit ", kept, " times");
     http::abandon(c) { ev, st, out => };
+    // Mail the loop takes after the limit, before its TIMEOUT: wait_on finds
+    // no room, and the handler answers.
+    var d = conn(box, 4);
+    var keep = true;
+    let reply = http::Reply { buf: out, common: check::COMMON, keep_alive: keep, minor: 1, head: false, stream: d.x.stream };
+    http::later(reply, 0);
+    sleep_ms(2);
+    d.x.stream.waiting = false;
+    assert(http::armed(http::wait_timers, d.x.stream.timer));
+    let late = http::wait_on(reply);
+    assert(late.box.slot < 0 && !d.x.stream.waiting);
+    print("wait_on after the limit, before its TIMEOUT: no room");
+    http::abandon(d) { ev, st, out => };
 }
 
 // A wait_socket that fails leaves the wait it would have joined as it was:

@@ -75,8 +75,15 @@ fn main() {
     var old = WaitingConn { fd: 1, state: http::OPEN, .. };
     old.x.stream.later = http::address(box, http::later_base(1) | (http::LATER_LAST + 5));
     http::abandon(old) { ev, st, out => };
+    // Two in a row, the first far behind the last number: neither moves it.
+    var mid = WaitingConn { fd: 1, state: http::OPEN, .. };
+    mid.x.stream.later = http::address(box, http::later_base(1) | (1 << 42));
+    http::abandon(mid) { ev, st, out => };
+    var top = WaitingConn { fd: 1, state: http::OPEN, .. };
+    top.x.stream.later = http::address(box, http::later_base(1) | http::LATER_LAST);
+    http::abandon(top) { ev, st, out => };
     let then = http::later_draw();
-    print("a close from before the wrap: next draw ", if then == first + 1 { "goes on" } else { "repeats" });
+    print("closes from before the wrap: next draw ", if then == first + 1 { "goes on" } else { "repeats" });
 
     // A connection drawn at the last number, at its last request: its key
     // stays below REPLY_BIT, and the response closes it.

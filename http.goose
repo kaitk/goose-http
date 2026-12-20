@@ -390,6 +390,7 @@ struct Event {
 //   else { http::respond(out, 503, "text/plain", ""); return; }
 fn later(out: Reply, ms: i64) -> MailAddress {
     let s .= out.stream;
+    guard s.timer.slot != OVER else { return MailAddress { .. }; }
     let held = s.waiting && s.wait_ms < 0;
     let limit = max(ms, 0);
     // The clock counts whole microseconds down: the extra one keeps the wait
@@ -435,12 +436,15 @@ fn later_reply(out: Reply, ms: i64) -> MailAddress {
 // waited for, as later_reply's handler by a publisher's wake, which keeps the
 // limit rather than extend it. Its timer stays booked through those calls. As
 // later otherwise, and with the same address: later_reply's stays live. An
-// exchange whose limit has passed, as at TIMEOUT, or that hasn't waited,
-// finds no room: out.stream.waiting is false, and the address takes no
-// message.
+// exchange whose limit has passed, whether or not its TIMEOUT has come yet,
+// or that hasn't waited, finds no room: out.stream.waiting is false, and the
+// address takes no message.
 fn wait_on(out: Reply) -> MailAddress {
     let s .= out.stream;
-    guard s.later.box.slot >= 0 && armed(wait_timers, s.timer) else { return MailAddress { .. }; }
+    let t = s.timer;
+    guard s.later.box.slot >= 0 && armed(wait_timers, t) && wait_timers.cells[t.slot].at > timer_clock() else {
+        return MailAddress { .. };
+    }
     // A fresh wait holds the input as a wait does by default.
     if !s.waiting && s.wait_ms < 0 { s.wait_ms = -1 - s.wait_ms; }
     s.waiting = true;
@@ -494,15 +498,10 @@ fn retire(s: Stream&) {
     forget_reply(s);
 }
 
-// Hides s's box from later, which then finds no room, for a call at CLOSED or
-// DONE, after which nothing would end a wait or give back its timer. The key
-// stays, for a handler's table of exchanges. Returns the box, which the
-// caller puts back.
-fn over(s: Stream&) -> Handle {
-    let box = s.later.box;
-    s.later.box = Handle { .. };
-    return box;
-}
+// Stream.timer's slot for a call at CLOSED or DONE, after which nothing
+// would end a wait or give back its timer: later then finds no room, and the
+// exchange's address stays as it was, for a handler's table of exchanges.
+let OVER: i32 = -2;
 
 // Makes later_reply's address stale: at TIMEOUT, which ends what it waited
 // for, and once the exchange no longer waits.
@@ -542,10 +541,12 @@ let LATER_LAST: u64 = (1 << 43) - (1 << 32);
 // REPLY_BIT (Config.max_requests).
 let MAX_REQUESTS: i64 = (1 << 32) - 1;
 // Moves the counter past a closed connection's last number, n, unless it's
-// behind, as one drawn before the counter last ran round is: moving back up
-// to it would run round again, and draw again numbers drawn just before.
+// from before the counter last ran round: moving up to that would run round
+// again, and draw again numbers drawn just before. A connection's numbers
+// since then are at most MAX_REQUESTS past the counter, which was at or past
+// its first when it opened; one from before is further ahead, or behind.
 fn moved_past(n: u64) {
-    if n > later_n && n - later_n < 1 << 42 { later_n = n; }
+    if n > later_n && n - later_n <= MAX_REQUESTS as u64 { later_n = n; }
 }
 fn later_draw() -> u64 {
     later_n = if later_n < LATER_LAST { later_n + 1 } else { SOCKET_KEYS };
@@ -731,11 +732,11 @@ fn abandon<H, C>(c: C&) {
     guard owed else { return; }
     var sink: u8[>..] = [];
     let none = Request { .. };
-    let box = over(x.stream);
+    x.stream.timer = Handle { slot: OVER, gen: 0 };
     H(Event { kind: CLOSED, req: none, data: "", whole: false, trailers: "" }, &x.state,
       Reply { buf: sink, common: "", keep_alive: x.keep_alive, minor: x.minor, head: x.head, stream: x.stream,
             fd: c.fd });
-    x.stream.later.box = box;
+    x.stream.timer = Handle { .. };
     x.stream.open = false;
     x.body = BodyReader.None;
 }
@@ -791,7 +792,7 @@ fn answer<S, H, ROOM, C>(c: C&, rbuf: u8[:], rlen: i64, wbuf: u8[>..]&, common: 
         var sink: u8[>..] = [];
         var keep = x.keep_alive;
         var st = x.stream;
-        over(st);
+        st.timer = Handle { slot: OVER, gen: 0 };
         H(Event { kind: DONE, req: head, data: "", whole: false, trailers: "", status: status, sent: sent,
                   ms: now - began }, &x.state,
           Reply { buf: sink, common: "", keep_alive: keep, minor: x.minor, head: x.head, stream: st, fd: c.fd });

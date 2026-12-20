@@ -502,8 +502,9 @@ so a reply sent in pieces finds it live between one piece and the handler's next
 `later`, and is cleared once the handler answers or stops waiting, and before
 `TIMEOUT` and `CLOSED`. The timer stays booked through `WAKE` and `REPLY`, so
 `wait_on` waits again until it, and goes back when the handler returns without waiting.
-At `CLOSED` and `DONE` the loop hides the box from the handler's stream (`over`), so a
-`later` there books nothing that the loop would have to give back.
+At `CLOSED` and `DONE` the handler's stream has a timer slot of `OVER`, so a `later`
+there books nothing that the loop would have to give back, and its address stays the
+one the exchange had.
 `later_reply`'s key is fresh for each wait and is checked at delivery (`mail_kind`),
 so a reply queued for an earlier wait is dropped rather than reach this one.
 
