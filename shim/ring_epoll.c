@@ -10,8 +10,11 @@
    empty, both again at each edge-triggered event. On macOS the listener is
    level-triggered and net_accept declines past the worker's share
    (shim/kqueue.c), so the listener is watched only while an accept goes on.
-   A send's bytes are copied and sent in the next ur_wait, and what the
-   socket doesn't take waits for its writable edge, which is watched only
+   A send's bytes are copied and sent from the next ur_wait on, but for a
+   burst's last pass (RP(send_pass)) on a registered, writable socket with
+   nothing queued, which is sent inside the call, and only what the socket
+   doesn't take is copied. A send goes on until EAGAIN, and then waits for
+   the socket's writable edge, which is watched only
    then: kqueue reports EV_CLEAR's write filter as each ACK frees buffer
    space. Completions that don't fit in ur_wait's out wait in a queue for the
    next call. Every call returns the same Linux errno values as the rest of

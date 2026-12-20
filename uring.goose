@@ -508,7 +508,10 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
                 // where the socket takes it, so the shutdown follows at once,
                 // as serve_epoll's does: one a pass later finds the client
                 // closed first, which then holds the TIME_WAIT, and its
-                // connects slow as those fill its ports.
+                // connects slow as those fill its ports. On IOCP's ring and
+                // a direct descriptor (Config.ring_direct), the pass reports
+                // the send only through its completion, so the shutdown
+                // waits for that.
                 if c.tls < 0 && c.queued == 0 && wbuf.len > 0 && shared_pending() == 0 {
                     let e = ring_send_pass(r, c.fd, c.tag, wbuf, false);
                     guard e >= 0 else { return Error { call: "send", code: -e } from spin; }
