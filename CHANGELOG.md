@@ -2,6 +2,35 @@
 
 What each tag adds. Each release names the Goose compiler it was built and tested with.
 
+## v0.8.12 (2026-12-20)
+
+`http::serve`'s ring closes a connection as soon as its last response goes, and finds a
+wait's sockets without a scan of every wait; `http::hangup` stops a wait on io_uring.
+Goose `v2026.6`, goose-hash `v0.0.8`, goose-tls `v0.0.10`, and goose-compress `v0.1.7`,
+as in v0.8.11.
+
+Changed:
+
+- On `http::serve`'s ring, io_uring or its emulation, a connection that closes after its
+  response sends that last response inside the call and shuts down in the same pass, as
+  `http::serve_epoll` does, rather than a pass later. The client then no longer holds
+  the TIME_WAIT, so new connections a second with `Connection: close` roughly doubled
+  on one worker: 26k to 51k on io_uring, 23k to 44k on the emulation. IOCP's ring and
+  `Config.ring_direct` still wait for the send's completion.
+- On `serve`'s ring, the sockets an exchange watches with `wait_socket` are found by its
+  slot rather than by a scan of every record, so a wait no longer slows as more
+  exchanges wait, or after a spike of them. Beside 10,000 waiting exchanges, one worker
+  answers 146k requests a second rather than 71k on io_uring, and 113k rather than 42k
+  on the emulation.
+
+Fixed:
+
+- On io_uring, `http::hangup` of a socket that an exchange still waits on stops
+  watching it. The exchange could be woken by the closed socket, or by another socket
+  that took its number, and the socket stayed open until the wait ended. The exchange
+  now gets `TIMEOUT`, as on the other loops, and the socket closes once the kernel ends
+  its poll, which the loop cancels at its next wait.
+
 ## v0.8.11 (2026-12-20)
 
 A plain HTTP/1.x client that shuts its side after its requests gets its whole responses
