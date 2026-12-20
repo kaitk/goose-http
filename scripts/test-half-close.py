@@ -125,9 +125,7 @@ for loop in ("uring", "epoll"):
 
             # An upgraded publisher, and a begun response that waits, whose
             # client shuts its side but keeps reading: both end at once.
-            # serve_epoll doesn't see the shutdown while its sends to a publisher's
-            # reader keep up, so /stream is checked on serve alone.
-            for path in (b"/stream", b"/tick") if loop == "uring" else (b"/tick",):
+            for path in (b"/stream", b"/tick"):
                 s = connect()
                 s.sendall(get(path) if path == b"/tick" else
                           b"GET /stream HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\n"

@@ -32,6 +32,7 @@ struct EpollConn<S> {
     ready:     bool,    // another turn is owed for reads or an upgraded drain credit
     listed:    bool,    // in turns
     empty:     bool = false, // a recv found the socket empty, and no edge came since
+    shut:      bool = false, // the client shut its side (RDHUP)
     h2:        i32  = -1, // an h2 connection's H2Conn, in the worker's pool; -1 for HTTP/1.1,
     // and -2 for HTTP/1.1 that a TLS handshake's ALPN chose
     tls:      i32 = -1,    // a TLS connection's slot in the TlsServer (http.tls); -1 for none
@@ -464,7 +465,9 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             woff = 0;
             sealed = 0;
             shared_settle();
-            if c.x.stream.framing == Framing.RawDrain && c.state == OPEN && c.x.stream.open {
+            // A publisher whose client shut its side gets no more credits: it
+            // reads what's left, and the recv that finds the end closes it.
+            if c.x.stream.framing == Framing.RawDrain && c.state == OPEN && c.x.stream.open && !c.shut {
                 // One credit per turn keeps a publisher with a fast reader
                 // from delaying other sockets, mail, and the timer sweep.
                 if credited {
@@ -528,7 +531,7 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
                 guard r > 0 else { return false; }   // closed, reset, or a failed handshake
                 got += r;
                 rlen += r;
-                drained = empty && !hup;
+                drained = empty && !hup && !c.shut;
                 // The first plaintext: if ALPN chose h2, the preface goes to
                 // the h2 driver, never to answer, in the turn go lists the
                 // connection for.
@@ -558,7 +561,7 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             }
             got += r;
             if c.state == OPEN { rlen += r; }
-            drained = r < room && !hup;
+            drained = r < room && !hup && !c.shut;
             c.empty = drained;
         }
     }
@@ -823,6 +826,8 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             // A WAKE earlier in the batch may have closed it.
             if conns[i].fd < 0 { continue; }
             conns[i].empty = false;
+            // The turns below pass hup without an event, so the shutdown is kept here.
+            if ev.events & EPOLLRDHUP != 0 { conns[i].shut = true; }
             go(i, ev.events & (EPOLLRDHUP | EPOLLHUP | EPOLLERR) != 0, none);
         }
         // One more turn each for the connections listed so far, after this

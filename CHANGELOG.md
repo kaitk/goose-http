@@ -33,6 +33,14 @@ Changed:
   key's number repeats after 2^43 of the worker's requests and streams rather than
   2^44. `Stream.rearm` is gone; `Stream` has `timer` and `reply`.
 
+Fixed:
+
+- `http::serve_epoll` closes an upgraded publisher, one that sends again at each
+  `DRAINED`, whose client shuts its side and keeps reading, and the handler gets
+  `CLOSED`, as `http::serve` does. It went on sending for as long as the client read:
+  the loop sent and granted the next credit without reading the socket, so it never
+  saw the shutdown.
+
 ## v0.8.12 (2026-12-20)
 
 `http::serve`'s ring closes a connection as soon as its last response goes, and finds a

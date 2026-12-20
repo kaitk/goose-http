@@ -628,3 +628,15 @@ P and Q, peak MiB:
 
 Every run passed. madeyoureset and settings-flood stay near 100 MiB on both. The
 small-box harness has no setup for madeyoureset, so it ran only here.
+
+## A publisher whose client shuts its side (2026-12-20)
+
+On `serve_epoll`, an upgraded publisher that sends again at each `DRAINED` kept going
+when its client shut its side and kept reading: 1.6 GB in 5 s on macOS, for as long as
+the client read. `advance` sent and granted the next credit without a `recv`, so it
+never saw the end. The loop now keeps RDHUP's edge on the connection, grants no credit
+after it, and the `recv` that finds the end closes the connection with `CLOSED`, as
+`serve` does. A plain HTTP/1.x connection still sends its responses before it reads, so
+pipelined requests followed by a shutdown still get them all, and a client that
+doesn't read is still closed by `write_ms`. `scripts/test-half-close.py` checks
+`/stream` on both loops now, beside `/tick`; it fails on epoll without the change.
