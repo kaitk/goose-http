@@ -508,6 +508,13 @@ one the exchange had.
 `later_reply`'s key is fresh for each wait and is checked at delivery (`mail_kind`),
 so a reply queued for an earlier wait is dropped rather than reach this one.
 
+Below its slot, a key has a number that each slot counts for itself (`later_draw`): a
+worker keeps one in two arrays, by connection slot and by h2 stream pool index, that
+grow as a loop with a box reaches a slot, 8 bytes each. Each HTTP/1.x request, each h2
+stream, and each `later_reply` takes its slot's next number, and a close changes none,
+so a slot's numbers repeat after 2^43 − 2^20 draws in that slot, whatever other slots
+do ([decision](decisions.md#each-slot-counts-its-own-exchange-and-reply-keys)).
+
 A send never blocks: it returns `SENT`, `FULL`, `TOO_LONG`, or `STALE`, the last for
 an exchange that no longer waits. `mail_live` checks whether the address is still live
 without sending. A send that saw a key live just before it was cleared can still be

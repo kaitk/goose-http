@@ -34,14 +34,18 @@ Changed:
   `Config.max_waiting` refused every wait.
 - `wait_socket` returns `EAGAIN` when there's no room to wait, and one that fails
   leaves a wait the exchange already has as it was, its limit included.
-- `Config.max_requests` of 0 now means 2^32 − 1 requests a connection, which keeps an
-  exchange's key below the bit that marks a reply's.
 - A `later` while the exchange already waits, a second in one call or one at `BODY`,
   keeps what `hold_input` or `take_input` asked.
 - A worker's box keeps two keys a slot, the exchange's and its reply's, so its live-key
-  table takes twice the address space, committed as keys reach its pages, and a later
-  key's number repeats after 2^43 of the worker's requests and streams rather than
-  2^44. `Stream.rearm` is gone; `Stream` has `timer` and `reply`.
+  table takes twice the address space, committed as keys reach its pages.
+  `Stream.rearm` is gone; `Stream` has `timer` and `reply`.
+- Each connection slot and h2 stream slot counts its own exchange and reply keys, where
+  the worker had one counter, so an ended exchange's address stays `STALE` until its
+  slot has drawn 2^43 − 2^20 more numbers, about 102 days at a million requests,
+  streams, and replies a second in that one slot, whatever other slots do. With the
+  worker's counter, a connection opened just before the counter ran round could bring
+  a key used seconds before back at its close. A worker keeps 8 bytes for each slot it
+  has reached ([decision](docs/decisions.md#each-slot-counts-its-own-exchange-and-reply-keys)).
 - `docs/api.md` and the known issues say that a plain HTTP/1.x client that shuts its
   sending side gets no answer that waits (`later`, `wait_socket`) when the loop sees the
   shutdown before the answer is ready, as with Node and nginx; Go's `net/http` answers.

@@ -155,9 +155,8 @@ call's result to a reference parameter.
   `\r`, `\b`, and `\f` in their short forms, and other control bytes as `\u00XX`. It
   looks for a byte to escape 16 bytes at a time, where `json::format_string` tests each
   byte.
-- `Config.max_requests` caps a connection's requests; 0, the default, caps them at
-  2^32 − 1. `http::body_within(st.taken, ev,
-  out, limit)` at `REQUEST` and each `BODY` answers 413 past a route's own limit.
+- `Config.max_requests` caps a connection's requests; 0, the default, sets no limit.
+  `http::body_within(st.taken, ev, out, limit)` at `REQUEST` and each `BODY` answers 413 past a route's own limit.
 - `ev.gather(st.body, out, limit) { req, body, o => }`, called with every event
   of a handler with state, calls its block once with the whole body, however large, up
   to `limit` bytes. `st.body` is an `http::Gather` in the request's state. A body that
@@ -618,6 +617,16 @@ if !out.stream.waiting { out.respond(504, "text/plain", "timeout"); return; }
 - A send to an exchange that no longer waits returns `STALE`. A message already
   queued or in flight when the wait ends can still be dropped by the loop. At stop,
   a waiting exchange gets `Config.grace_ms`, then `CLOSED`.
+- An ended exchange's address, or an old `later_reply` address, stays stale until its
+  slot has drawn 2^43 − 2^20 more numbers; then it can reach the exchange that waits
+  in that slot. A slot is an HTTP/1.x connection's place in the worker, or an h2
+  stream's, and both are reused. Each request on an HTTP/1.x connection, each h2
+  stream, and each `later_reply` draws one number from its slot; other slots' traffic
+  and the order connections close don't count. At a million draws a second in one
+  slot, its numbers come round after about 102 days; at 100,000, 2.8 years; at
+  10,000, 28 years; at 1,000, 279 years. So drop an address once its exchange gets
+  `CLOSED` or a send to it returns `STALE`, rather than keep it
+  ([decision](decisions.md#each-slot-counts-its-own-exchange-and-reply-keys)).
 - The exchange's address is `out.stream.later` from its first call to its last, over
   HTTP/1.1, h2, and HTTP/3, and no other exchange of the worker has its key in that
   time, so a worker's own table of exchanges can be keyed by it.
