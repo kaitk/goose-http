@@ -170,8 +170,9 @@ Decided 2026-10-14. Replaces clearing the key before `WAKE`, in the entry above.
 before the handler returns. The key stays live through a `WAKE` and is cleared after
 the handler returns without waiting again, so a reply sent in pieces never finds it
 stale between one piece and the handler's next `later`. It is cleared before
-`TIMEOUT` and `CLOSED`, and when a handler answers or stops waiting instead of
-waiting. An exchange that finds no room to wait isn't marked at all (2026-12-20,
+`TIMEOUT` and `CLOSED` (since 2026-10-28, an upgraded exchange's stays live through
+`TIMEOUT`, a tick that ends nothing), and when a handler answers or stops waiting
+instead of waiting. An exchange that finds no room to wait isn't marked at all (2026-12-20,
 [later books its timer in the call](#later-books-its-timer-in-the-call-and-a-reply-has-an-address-of-its-own)). `Stream.live` records whether the key is marked, so
 only an exchange that waited pays for an atomic write. This covers io_uring, epoll,
 kqueue, and IOCP through their shared Goose paths.
@@ -551,13 +552,14 @@ of the slot's own
 ([each slot counts its own exchange and reply keys](#each-slot-counts-its-own-exchange-and-reply-keys)).
 
 Below its 20 bits of slot, a `later` key has a 44-bit number, from a counter of the
-worker's (`later_draw`). A connection draws one as it opens, each HTTP/1.1 request
-adds one to its key, and its close moves the counter past its last key; an h2 stream
-draws one as it opens. So no number repeats in a slot until the worker has counted
-2^44 requests and streams, about seven months at a million a second, and a reply held
-past its exchange's end returns `STALE` until then. The key is the exchange's while it lasts,
-which makes it the worker's handle for an exchange: an HTTP/3 exchange, which can't
-wait yet and has no box entry, draws a number too, in the worker's own slot.
+worker's (`later_draw`, as it was then). A connection draws one as it opens, each
+HTTP/1.1 request adds one to its key, and its close moves the counter past its last
+key; an h2 stream draws one as it opens. So no number repeats in a slot until the
+worker has counted 2^44 requests and streams, about seven months at a million a
+second, and a reply held past its exchange's end returns `STALE` until then. The key is
+the exchange's while it lasts, which makes it the worker's handle for an exchange: an
+HTTP/3 exchange, which can't wait yet and has no box entry, draws a number too, in the
+worker's own slot.
 
 The key had 24 bits of the connection's generation and 20 of the exchange's number
 on its connection. The generation repeated after 2^24 accepts on one worker, about
@@ -2743,7 +2745,8 @@ would cut up to a millisecond from the limit, and a wait woken every 100 µs wou
 after a tenth of it. A `later` at the same exchange cancels and books again, so a
 re-wait never finds the room its own wait holds taken. At `CLOSED` and `DONE` the
 handler's stream has a timer slot of `OVER`, so `later` there finds no room: nothing
-would end that wait or give back its timer. Hiding the box was rejected: it changed the
+would end that wait or give back its timer. HTTP/3's `CLOSED` needs no `OVER`: with no
+box, `later` finds no room there already. Hiding the box was rejected: it changed the
 address a handler's table of exchanges is keyed by. `later` keeps `hold_input` and
 `take_input` when the exchange already waits, at a second `later` in one call or one
 at `BODY`.

@@ -155,8 +155,10 @@ call's result to a reference parameter.
   `\r`, `\b`, and `\f` in their short forms, and other control bytes as `\u00XX`. It
   looks for a byte to escape 16 bytes at a time, where `json::format_string` tests each
   byte.
-- `Config.max_requests` caps a connection's requests; 0, the default, sets no limit.
-  `http::body_within(st.taken, ev, out, limit)` at `REQUEST` and each `BODY` answers 413 past a route's own limit.
+- `Config.max_requests` caps an HTTP/1.x connection's requests; 0, the default, sets
+  no limit. h2 and HTTP/3 connections take streams past it.
+  `http::body_within(st.taken, ev, out, limit)` at `REQUEST` and each `BODY` answers
+  413 past a route's own limit.
 - `ev.gather(st.body, out, limit) { req, body, o => }`, called with every event
   of a handler with state, calls its block once with the whole body, however large, up
   to `limit` bytes. `st.body` is an `http::Gather` in the request's state. A body that
@@ -618,18 +620,24 @@ if !out.stream.waiting { out.respond(504, "text/plain", "timeout"); return; }
   queued or in flight when the wait ends can still be dropped by the loop. At stop,
   a waiting exchange gets `Config.grace_ms`, then `CLOSED`.
 - An ended exchange's address, or an old `later_reply` address, stays stale until its
-  slot has drawn 2^43 − 2^20 more numbers; then it can reach the exchange that waits
-  in that slot. A slot is an HTTP/1.x connection's place in the worker, or an h2
-  stream's, and both are reused. Each request on an HTTP/1.x connection, each h2
-  stream, and each `later_reply` draws one number from its slot; other slots' traffic
-  and the order connections close don't count. At a million draws a second in one
+  slot has drawn 2^43 − 2^20 numbers counted from the address's own; then it can reach
+  the exchange that waits in that slot. Each `later_reply` while the exchange lasts
+  draws one of them, so less of that time is left once the exchange ends. A slot is an
+  HTTP/1.x connection's place in the worker, or an h2 stream's, and both are reused.
+  Each request on an HTTP/1.x connection, each h2 stream, and each `later_reply` that
+  waits draws one number from its slot, in a loop with a box: a refused `later_reply`
+  draws nothing, nor does any exchange without a box. Other slots' traffic and the
+  order connections close don't count. At a million draws a second in one
   slot, its numbers come round after about 102 days; at 100,000, 2.8 years; at
   10,000, 28 years; at 1,000, 279 years. So drop an address once its exchange gets
   `CLOSED` or a send to it returns `STALE`, rather than keep it
   ([decision](decisions.md#each-slot-counts-its-own-exchange-and-reply-keys)).
 - The exchange's address is `out.stream.later` from its first call to its last, over
   HTTP/1.1, h2, and HTTP/3, and no other exchange of the worker has its key in that
-  time, so a worker's own table of exchanges can be keyed by it.
+  time, so a worker's own table of exchanges can be keyed by it. Without a box, and
+  on HTTP/3, the next exchange in the slot can get an ended exchange's key at once:
+  no mail reaches it, since sends to those addresses return `STALE`, but a table keyed
+  by the address must drop the entry once the exchange answers or gets `CLOSED`.
 - `http::mail_live(address)` tells any thread whether the box accepts that key now,
   so a lane can skip work for a client that is no longer waiting. It is a snapshot:
   a later send can still return `STALE`. The key stays live through `WAKE` while the

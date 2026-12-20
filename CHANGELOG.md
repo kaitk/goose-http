@@ -41,8 +41,9 @@ Changed:
   `Stream.rearm` is gone; `Stream` has `timer` and `reply`.
 - Each connection slot and h2 stream slot counts its own exchange and reply keys, where
   the worker had one counter, so an ended exchange's address stays `STALE` until its
-  slot has drawn 2^43 − 2^20 more numbers, about 102 days at a million requests,
-  streams, and replies a second in that one slot, whatever other slots do. With the
+  slot has drawn 2^43 − 2^20 numbers counted from the address's own, the exchange's
+  `later_reply` calls included, about 102 days at a million requests, streams, and
+  replies a second in that one slot, whatever other slots do. With the
   worker's counter, a connection opened just before the counter ran round could bring
   a key used seconds before back at its close. A worker keeps 8 bytes for each slot it
   has reached ([decision](docs/decisions.md#each-slot-counts-its-own-exchange-and-reply-keys)).

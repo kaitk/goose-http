@@ -522,12 +522,13 @@ fn forget_reply(s: Stream&) {
 // connection's or, past them, an h2 stream's (h2_key), and below it the
 // slot's next number (later_draw), so a message for an exchange that has
 // ended matches none that waits in the slot until the slot's numbers come
-// round again. Each HTTP/1.1 request and h2 stream draws one, and so does
-// each later_reply. The key stays the exchange's while it lasts, so a
-// worker's exchanges at once have keys apart. The rings find a key's armed
-// sockets by its slot, with the same shift (shim/uring.c's UR_KEY_SLOT). A
-// slot has two live entries in the box, which takes a key's entry from the
-// bits above 43: the exchange's, and with REPLY_BIT, later_reply's.
+// round again. Each HTTP/1.x request and h2 stream draws one, and so does
+// each later_reply that waits, in a loop with a box. The key stays the
+// exchange's while it lasts, so a worker's exchanges at once have keys
+// apart. The rings find a key's armed sockets by its slot, with the same
+// shift (shim/uring.c's UR_KEY_SLOT). A slot has two live entries in the
+// box, which takes a key's entry from the bits above 43: the exchange's, and
+// with REPLY_BIT, later_reply's.
 fn later_base(slot: i64) -> u64 { (slot as u64) << 44 }
 fn later_slot(key: u64) -> i64 { (key >> 44) as i64 }
 let SLOT_BITS: u64 = 0xFFFFF00000000000;
@@ -729,8 +730,9 @@ fn call_worker<S, H>(fresh: const S&, tag: i32, bytes: const u8[:]) {
       Reply { buf: sink, common: "", keep_alive: keep, minor: 1, head: false, stream: stream });
 }
 
-// Calls H with CLOSED for c's exchange, if it was owed another call. Its
-// connection's next in the slot draws a number past its last key's.
+// Calls H with CLOSED for c's exchange, if it was owed another call. The
+// slot's number stays as it is: the next connection's first request draws
+// the one after.
 fn abandon<H, C>(c: C&) {
     let x .= c.x;
     let owed = x.stream.open || x.stream.waiting || (!x.skip && x.body != BodyReader.None);
