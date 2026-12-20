@@ -490,15 +490,20 @@ can end. Goose's typed queues have no bound, let any thread receive, and can't w
 an event loop. A loop opens a box and a timer table only when `Config.mail_slots` and
 `Config.max_waiting` are positive.
 
-Each worker's box tracks the keys of exchanges that wait, in an atomic table of
-`Config.max_conns` entries: 8 bytes each, 128 KiB at the default, of which a worker
-commits only the pages its connections' keys reach. Its timer table adds a cell as a
-wait needs one, up to `Config.max_waiting`, and keeps it, so a worker's waits cost what
-its busiest moment held. `later` marks the
-exchange's key live before it returns, so a reply can arrive before the handler
-returns. The key stays live through `WAKE`, so a reply sent in pieces finds it live
-between one piece and the handler's next `later`, and is cleared once the handler
-answers or stops waiting, and before `TIMEOUT` and `CLOSED`.
+Each worker's box tracks the keys of exchanges that wait, in an atomic table of two
+entries per `Config.max_conns` slot, the exchange's key and its reply's (`key_shift`
+43, bit 43 marking the reply's): 8 bytes each, 256 KiB at the default, of which a
+worker commits only the pages its connections' keys reach. Its timer table adds a cell
+as a wait needs one, up to `Config.max_waiting`, and keeps it, so a worker's waits cost
+what its busiest moment held. `later` books the timer and marks the exchange's key
+live before it returns, so the handler knows in the call whether it has room to wait,
+and a reply can arrive before the handler returns. The key stays live through `WAKE`,
+so a reply sent in pieces finds it live between one piece and the handler's next
+`later`, and is cleared once the handler answers or stops waiting, and before
+`TIMEOUT` and `CLOSED`. The timer stays booked through `WAKE` and `REPLY`, so
+`wait_left` reads it, and goes back when the handler returns without waiting.
+`later_reply`'s key is fresh for each wait and is checked at delivery (`mail_kind`),
+so a reply queued for an earlier wait is dropped rather than reach this one.
 
 A send never blocks: it returns `SENT`, `FULL`, `TOO_LONG`, or `STALE`, the last for
 an exchange that no longer waits. `mail_live` checks whether the address is still live

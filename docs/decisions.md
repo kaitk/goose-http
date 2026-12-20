@@ -171,8 +171,8 @@ before the handler returns. The key stays live through a `WAKE` and is cleared a
 the handler returns without waiting again, so a reply sent in pieces never finds it
 stale between one piece and the handler's next `later`. It is cleared before
 `TIMEOUT` and `CLOSED`, and when a handler answers or stops waiting instead of
-waiting. An exchange whose timer cannot be armed waits until its `TIMEOUT` comes, in
-the same pass, so its key is cleared then (2026-12-10). `Stream.live` records whether the key is marked, so
+waiting. An exchange that finds no room to wait isn't marked at all (2026-12-20,
+[later books its timer in the call](#later-books-its-timer-in-the-call-and-a-reply-has-an-address-of-its-own)). `Stream.live` records whether the key is marked, so
 only an exchange that waited pays for an atomic write. This covers io_uring, epoll,
 kqueue, and IOCP through their shared Goose paths.
 
@@ -207,9 +207,9 @@ what arrives without a bound. `http::hold_input(out)` makes the wait the call be
 hold them, as any other exchange's wait does, until it ends. The hold belongs to the
 wait, not the connection, so a pause can't outlive the wait that asked for it, and a
 handler that forgets to resume can't stall the connection. It's kept in the sign of
-`Stream.wait_ms` (`-1 - ms`), which only `start_wait` takes as a time and each `later`
-sets again: no field is added, nothing clears it, and `holds_input` reads it only when the
-exchange waits. Rejected: a `Framing` variant, which `after_drain`'s `RawDrain` and the
+`Stream.wait_ms` (`-1 - ms`), which each fresh `later` sets again (a `later` while the
+exchange already waits keeps it, since 2026-12-20): no field is added, nothing clears
+it, and `holds_input` reads it only when the exchange waits. Rejected: a `Framing` variant, which `after_drain`'s `RawDrain` and the
 loops' return to `Raw` would overwrite while both directions' flow control run at once.
 
 ## A wait may take a request's body
@@ -445,7 +445,8 @@ concept for two programs. `mail_queued` stays for `lane_send`, outside the user 
 
 ## Without waiting configured, later gets TIMEOUT at once
 
-Decided 2026-10-19, task 043.
+Decided 2026-10-19, task 043. Replaced 2026-12-20: `later` finds no room in the call
+([later books its timer in the call](#later-books-its-timer-in-the-call-and-a-reply-has-an-address-of-its-own)).
 
 With `Config.mail_slots` or `Config.max_waiting` at 0, `later` finds no timer cell, and
 its exchange gets `TIMEOUT` on the loop's next pass, as one past `max_waiting` does. The
@@ -551,7 +552,8 @@ Below its 20 bits of slot, a `later` key has a 44-bit number, from a counter of 
 worker's (`later_draw`). A connection draws one as it opens, each HTTP/1.1 request
 adds one to its key, and its close moves the counter past its last key; an h2 stream
 draws one as it opens. So no number repeats in a slot until the worker has counted
-2^44 requests and streams, about seven months at a million a second, and a reply held
+2^44 requests and streams, about seven months at a million a second (2^43, about
+three months, since 2026-12-20, when bit 43 came to mark a reply's key), and a reply held
 past its exchange's end returns `STALE` until then. The key is the exchange's while it lasts,
 which makes it the worker's handle for an exchange: an HTTP/3 exchange, which can't
 wait yet and has no box entry, draws a number too, in the worker's own slot.
@@ -1998,7 +2000,7 @@ epoll loop, Docker on an M1 Pro).
 Every listener may now carry h2 streams, so a loop with a box (`Config.mail_slots` and
 `Config.max_waiting`) always keeps their live entries (`h2_live_keys`): about 8 MB of
 address space at the default `max_conns`, zeroed by `calloc`, so its pages are committed
-only as streams use them.
+only as streams use them. Two keys a slot, since 2026-12-20, make it about 16 MB.
 
 Rejected: a listener mode or setting for it, another name a porter would learn; and
 `Upgrade: h2c` (RFC 7540 §3.2), which RFC 9113 removed.
@@ -2714,6 +2716,47 @@ connection at once on `serve_epoll`, but on `serve` an exchange that waited kept
 connection, over HTTP/1.1 and h2: it stopped being open, so nothing resumed the wait, and
 the sweep went on skipping it. The sweep now skips only an open connection, so this one
 closes after `linger_ms`, with `CLOSED` to its handler.
+
+## Later books its timer in the call, and a reply has an address of its own
+
+Decided 2026-12-20. Replaces
+[without waiting configured, later gets TIMEOUT at once](#without-waiting-configured-later-gets-timeout-at-once).
+
+`later` books the wait's timer when it's called, not after the handler returns. With
+no room, waiting off, `Config.max_waiting` taken, or on HTTP/3, the exchange doesn't
+wait: `out.stream.waiting` is false after the call, and the address returned takes no
+message. Before, the room was known only after the handler had returned, and its
+`TIMEOUT` came on the next pass tagged `NO_ROOM`. A handler had sent its job by then,
+so it answered 503 after work had started for a client nobody would answer; and one
+that waited again at that `TIMEOUT` met no room again and was called again on each
+pass, a spin. Now it knows before it sends. A handler that ignores it answers nothing
+and gets 500, and an open response whose `MORE` neither sends nor waits closes, so
+neither path loops. The overdue lists, `start_wait`, and `Stream.rearm` are gone from
+the loops; `NO_ROOM` with them.
+
+The timer is the exchange's (`Stream.timer`) from `later` to the end of the wait, and
+stays booked through `WAKE` and `REPLY`, so `wait_left` reads what's left of
+the limit, and a handler woken in the middle waits on with
+`later(out.wait_left())`; a `later` at the same exchange cancels and books again, so a
+re-wait never finds the room its own wait holds taken. `later` keeps `hold_input` and
+`take_input` when the exchange already waits, at a second `later` in one call or one
+at `BODY`.
+
+`later_reply` is `later` with a second key of the wait's own: the exchange's slot and
+a fresh number, with bit 43 set. Mail to it comes as `REPLY`, and mail to the
+exchange's key still comes as `WAKE`, so a stream that has given its address to a
+publisher can ask a lane and tell the two apart. The reply key stays live while the
+exchange waits on, and goes stale at `TIMEOUT`, at the end of the wait, and at the
+next `later_reply`; each key is checked when its mail is delivered, so a reply that
+was queued for an earlier wait is dropped. The box opens with `key_shift` 43 and two
+live keys a slot, and `LATER_LAST` drops to 2^43 − 2^32. The trade-off: the box's
+table doubles its address space, committed as keys reach its pages, and a later key's
+number repeats after three months of a million requests a second rather than seven.
+
+Rejected: keeping `TIMEOUT` with `NO_ROOM` and adding a refusal flag, which a
+`MORE`–`TIMEOUT` cycle could still spin through and which kept the overdue state;
+and telling replies from wakes by the tag, which a sender chooses and a late reply
+carries as well as a current one.
 
 ## Not yet decided
 

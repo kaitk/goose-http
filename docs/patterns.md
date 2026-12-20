@@ -196,7 +196,8 @@ sequenceDiagram
     participant W as Worker loop
     participant B as Lane
     C->>W: GET /primes/1000000
-    Note over W: REQUEST: later(out, 2000)<br/>returns the reply's address
+    Note over W: REQUEST: later(out, 2000)<br/>books the timer, returns the reply's address
+    Note over W: no room to wait:<br/>answer 503 at once, send nothing
     W->>B: lane_send_value(primes, JOB, job)
     Note over W: FULL instead of SENT:<br/>answer 503 at once
     Note over W: serves other connections
@@ -218,7 +219,13 @@ sequenceDiagram
   out before it starts. For more at once, give the lane several threads
   (`LaneConfig.threads`): each has its own box, and a send goes to the least busy.
 - **A wait isn't free.** It holds the connection, a timer, and any requests pipelined
-  behind it, and a worker waits for at most `Config.max_waiting` at once. Work that
+  behind it, and a worker waits for at most `Config.max_waiting` at once. `later` books
+  the timer in the call, so check `out.stream.waiting` before sending the job: past
+  the limit, the handler answers 503 and nothing runs.
+- **A job's reply has an address of its own.** A handler that has also given its
+  exchange's address to a publisher, as a stream of events does, asks with
+  `http::later_reply`: the reply comes as `REPLY`, the publisher's wakes as `WAKE`, and
+  a reply after the wait's `TIMEOUT` is `STALE` rather than reach the next wait. Work that
   takes minutes is better as a background task, which the client asks about after a
   `202 Accepted`.
 
@@ -274,7 +281,7 @@ loop answers or closes rather than grow:
 | A client that stops taking its response, one paused with `later` included | `write_ms`, 10 s; on h2, `idle_ms` from when its socket last took some | the connection closes |
 | Responses queued and not yet sent | `max_queued`, 64 KB | the loop stops reading from the connection until the client takes them |
 | Connections | `max_conns`, 16,384 per worker | new ones are refused |
-| Routes waiting at once | `max_waiting` | `later`'s exchange gets `TIMEOUT` at once |
+| Routes waiting at once | `max_waiting` | `later` finds no room in the call, and the handler answers, such as 503 |
 | Jobs waiting for a thread | the slots its box opened with | `FULL`: the handler answers, such as 503 |
 
 A slow client is the loop's to bound: `max_queued` and `MORE` keep a response it reads

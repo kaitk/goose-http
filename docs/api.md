@@ -307,7 +307,8 @@ thread_fn worker(cfg: http::Config) {
 | `MORE` | A response is open, the body has ended, and the connection has room to send. |
 | `CLOSED` | The connection closed while the handler was owed a call. Release what `st` holds. |
 | `WAKE` | A message came to the address `later` returned: its bytes in `ev.data`, its tag in `ev.tag`. ([Answers that wait](#answers-that-wait)) |
-| `TIMEOUT` | `later`'s time limit passed first, or there was no room to wait, which `ev.tag == http::NO_ROOM` says. |
+| `REPLY` | A message came to the address `later_reply` returned, rather than to the exchange's own: as `WAKE` otherwise. |
+| `TIMEOUT` | `later`'s time limit passed first. |
 | `DRAINED` | An upgraded connection's output that `after_drain` asked about has reached the socket. ([WebSocket](#websocket)) |
 | `WORKER` | Mail came to the worker's own address, `http::worker_address()`: its bytes in `ev.data`, its tag in `ev.tag`. It belongs to no exchange. ([Worker addresses](#worker-addresses)) |
 | `DONE` | With `Config.log`, the response is whole: `ev.status`, `ev.sent` bytes, and `ev.ms` from the head's first byte, for an access log. `ev.req` is the request only when it was answered at `REQUEST`. |
@@ -342,7 +343,8 @@ thread_fn worker(cfg: http::Config) {
   after its `WAKE` or `TIMEOUT`. A proxy whose upstream can't take more holds them
   until `wait_socket` says it can, and past about a read buffer's worth, the client's
   sends wait in the socket instead of in the proxy's memory. The next wait takes them
-  again unless it holds them too. `upgrade` answers at `REQUEST`, or at the `WAKE` or
+  again unless it holds them too; a `later` while the exchange waits, a second in the
+  call or one at `BODY`, keeps the hold, as it keeps `take_input`'s. `upgrade` answers at `REQUEST`, or at the `WAKE` or
   `TIMEOUT` of a wait that began there, once the request's body has ended, as a proxy
   answers after its upstream's 101: the bytes the client sent meanwhile then come as
   `BODY` too.
@@ -511,13 +513,13 @@ answer later without blocking its worker. How to shape that work, with a diagram
 upgraded, and `/delay/MS` waits for a timer.
 
 `Config.mail_slots` and `Config.max_waiting` turn waiting on; both are 0 by default, and
-then a loop opens no box and arms no timer: each `later` gets `TIMEOUT` at once, on the
-loop's next pass, and its address takes no message.
+then a loop opens no box and arms no timer: no `later` has room to wait.
 
 ```rust
-// At REQUEST: the reply's address, with a time limit the handler must give.
+// At REQUEST: the reply's address, with a time limit the handler must give. With no
+// room to wait, later says so at once, and the job isn't sent.
 let job = Job { reply: out.later(5000), .. };
-guard http::lane_send_value(lane, JOB, job) == http::SENT
+guard out.stream.waiting && http::lane_send_value(lane, JOB, job) == http::SENT
 else { out.respond(503, "text/plain", "busy"); return; }
 
 // At WAKE: ev.data and ev.tag are what the lane sent to reply.
@@ -527,9 +529,40 @@ else { out.respond(503, "text/plain", "busy"); return; }
 - `out.later(ms)` makes the exchange wait for a message to the address it
   returns, then calls the handler with `WAKE` or `TIMEOUT`. After `begin`, or at
   `MORE`, it pauses an open response, for Server-Sent Events and long polling. A call
-  that writes a whole response doesn't wait. A worker holds at most
-  `Config.max_waiting` exchanges waiting at once; past it, `later` gives `TIMEOUT` at
-  once, with the tag `http::NO_ROOM`, so a handler can answer 503 rather than 504.
+  that writes a whole response doesn't wait.
+- `later` books the wait's timer when it's called. A worker holds at most
+  `Config.max_waiting` exchanges waiting at once; past it, or with waiting off, or on
+  HTTP/3, `later` finds no room, and the exchange doesn't wait: `out.stream.waiting`
+  is false after the call, and the address returned takes no message. The handler
+  answers then, as one that can't hand its work on does, with 503 rather than the 504
+  of a time limit. One that ignores it and answers nothing gets 500, as any handler
+  that answers nothing, and an open response whose `MORE` neither sends nor waits
+  closes, so a wait asked again without room is never called again and again
+  ([decision](decisions.md#later-books-its-timer-in-the-call-and-a-reply-has-an-address-of-its-own)).
+- `out.wait_left()` is how many milliseconds the exchange's time limit has left, read
+  from its timer: 0 once it has passed, as at `TIMEOUT`, and for an exchange that
+  hasn't waited. The timer stays booked through the `WAKE` or `REPLY` call, so a
+  handler that waits again with `out.later(out.wait_left())` keeps the limit it gave.
+- `out.later_reply(ms)` is `later`, but returns an address of the wait's own, for a
+  job's reply: mail to it calls the handler with `REPLY`, and mail to the exchange's
+  address, as a publisher's wake, still comes as `WAKE`, so neither is taken for the
+  other. The reply's address stays live while the exchange waits, through `WAKE` and
+  `REPLY` while the handler calls `later` again: a handler woken during the wait waits
+  on for the reply, and a reply can come in pieces. `TIMEOUT`, the end of the wait,
+  and the next `later_reply` make it stale, so a reply too late for its wait returns
+  `STALE`, and one already queued is dropped, rather than reach the next wait.
+
+```rust
+// At REQUEST, a stream that has given out.stream.later to a publisher asks a lane.
+let job = Job { reply: out.later_reply(5000), .. };
+guard out.stream.waiting && http::lane_send_value(lane, JOB, job) == http::SENT
+else { out.respond(503, "text/plain", "busy"); return; }
+
+// At WAKE: the publisher's, while the job runs; wait on for the reply.
+out.later(out.wait_left());
+// At REPLY: ev.data and ev.tag are the job's reply.
+```
+
 - Requests pipelined behind a waiting exchange wait in the read buffer, and reading
   stops once it's full.
 - A request's body waits too, unless the call that began the wait also called
@@ -564,8 +597,8 @@ else { out.respond(503, "text/plain", "busy"); return; }
   a later send can still return `STALE`. The key stays live through `WAKE` while the
   handler calls `later` again, so a reply can go in pieces back to back; it is
   cleared once the handler returns without waiting, and before `TIMEOUT` or
-  `CLOSED`. After an upgrade a `TIMEOUT` is a tick that ends nothing, so the key
-  stays live through it as through `WAKE`.
+  `CLOSED`. After an upgrade a `TIMEOUT` is a tick that ends nothing, so the
+  exchange's key stays live through it as through `WAKE`; `later_reply`'s doesn't.
 - A thread owns a box: `http::mail_open(slots, size)`, which returns the box
   and an `http::Error`, `http::mail_wait(box, ms)`, `http::mail_take(box) { key, tag, bytes => }`. `http::mail_send(address, tag,
   bytes)` returns `SENT`, `FULL` (no slot free), `TOO_LONG` (longer than a slot), or
@@ -656,10 +689,12 @@ for to in st.readers { to.wake(ev.tag); }
   returns, right after the worker's mail or at the end of the loop's pass. `STALE`
   for an exchange that doesn't wait. Past 512 wakes waiting, and from another
   thread, it's `mail_send`, and returns what that does.
-- The box has one key more than `Config.max_conns`, for the worker's address, so
-  `max_conns` stays below 2^20. Where a listener may speak h2, it has one for each
-  stream the connections may open at once too, up to 2^20 keys in all
-  ([decision](decisions.md#an-h2-stream-is-an-exchange)).
+- The box has one slot of keys more than `Config.max_conns`, for the worker's
+  address, so `max_conns` stays below 2^20. Where a listener may speak h2, it has one
+  for each stream the connections may open at once too, up to 2^20 slots in all
+  ([decision](decisions.md#an-h2-stream-is-an-exchange)). Each slot has two keys, the
+  exchange's and `later_reply`'s, 16 bytes of address space that the box commits as
+  keys reach its pages.
 
 ### Lanes
 
@@ -801,8 +836,9 @@ out.wait_socket(st.s, http::READABLE, 1000);
   `http::SOCKET_READY`, or with `TIMEOUT`. A message to the exchange's address ends the
   wait too, as after `later`. Its `http::Error` is 0, or the error of watching the
   socket, such as `ENOSYS` on IOCP, where the exchange doesn't wait and the handler
-  answers. Without waiting turned on, `TIMEOUT` comes at once and nothing watches the
-  socket. A socket has one wait at a time: on
+  answers. With no room to wait, as without waiting turned on, it's `EAGAIN`, the
+  exchange doesn't wait, and nothing watches the socket. A socket has one wait at a
+  time: on
   epoll, kqueue, and the emulated ring, a second `wait_socket` on it replaces the
   first's events and exchange.
 - A wait that ends another way, by `TIMEOUT`, by mail, or at `CLOSED`, leaves the
@@ -1512,7 +1548,8 @@ fn main() {
   together with GSO where the kernel can segment them. On macOS, `SO_REUSEPORT` gives
   every datagram to one of the workers' sockets. `http::serve` serves h3 over
   io_uring and its emulation; on Windows it fails with `ENOSYS`.
-- Not yet: an exchange can't wait, so `later` gets `TIMEOUT` with `NO_ROOM` at once;
+- Not yet: an exchange can't wait, so `later` and `later_reply` find no room, in the
+  call, and the exchange doesn't wait;
   no 0-RTT, no connection migration, no Retry, and no QPACK dynamic table, which
   this side gives no capacity.
 

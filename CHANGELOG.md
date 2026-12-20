@@ -2,6 +2,37 @@
 
 What each tag adds. Each release names the Goose compiler it was built and tested with.
 
+## Unreleased
+
+Added:
+
+- `http::later_reply(out, ms)` is `later` with an address of the wait's own, for a
+  job's reply: mail to it calls the handler with `REPLY`, a new event kind, and mail to
+  the exchange's address still comes as `WAKE`, so a stream that has given its address
+  to a publisher can ask a lane and tell the two apart. The address goes stale at
+  `TIMEOUT` and at the end of the wait, and a reply queued for an earlier wait is
+  dropped, so a late reply returns `STALE` rather than reach the next wait.
+- `http::wait_left(out)` gives the milliseconds left of the wait's limit, so a handler
+  woken in the middle waits on with `later(out, wait_left(out))`.
+
+Changed:
+
+- `later` books its timer in the call. With no room to wait, waiting off,
+  `Config.max_waiting` taken, or on HTTP/3, the exchange doesn't wait:
+  `out.stream.waiting` is false after the call, and the address returned takes no
+  message, so a handler answers 503 before it sends its job. `TIMEOUT` with the tag
+  `http::NO_ROOM` no longer comes, and `NO_ROOM` is gone: a handler that checked it
+  checks `out.stream.waiting` after `later` instead. A handler that waited again at
+  that `TIMEOUT` was called again on every pass; one that ignores the refusal now
+  answers nothing and gets 500, or, at `MORE`, closes.
+- `wait_socket` returns `EAGAIN` when there's no room to wait.
+- A `later` while the exchange already waits, a second in one call or one at `BODY`,
+  keeps what `hold_input` or `take_input` asked.
+- A worker's box keeps two keys a slot, the exchange's and its reply's, so its live-key
+  table takes twice the address space, committed as keys reach its pages, and a later
+  key's number repeats after 2^43 of the worker's requests and streams rather than
+  2^44. `Stream.rearm` is gone; `Stream` has `timer` and `reply`.
+
 ## v0.8.12 (2026-12-20)
 
 `http::serve`'s ring closes a connection as soon as its last response goes, and finds a
