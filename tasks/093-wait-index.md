@@ -29,7 +29,7 @@ once while nothing is armed. HTTP/3's keys sit in the top slot and hash like any
   every step passed but `test-examples.sh`, whose h3 example wasn't listening after
   10 s while other agents' builds ran; it passed alone, on the same build.
 - [x] Many waits, below.
-- [ ] Instructions per request, below.
+- [x] Instructions per request, below.
 - [x] HttpArena, below.
 
 ## Many waits
@@ -56,6 +56,20 @@ requests per second:
 The server's RSS at 10,000 parked: 6,444 KB before and 6,476 KB after on io_uring,
 7,092 KB and 7,240 KB on the emulation, whose fd index takes 4 bytes per fd up to the
 highest armed.
+
+## Instructions per request
+
+`bench/count.sh` (perf stat, one worker on CPU 0, h2load 256 connections with 16 in
+flight, N 5,000,000, 3 runs), the benchmark server built by `scripts/build.sh` at v0.8.11
+and at `33011461`, on Tiamat, 2026-12-20. User instructions per request, the same in
+each run:
+
+| Loop | Box | v0.8.11 | This change |
+|---|---|---:|---:|
+| epoll | none | 837.9 | 837.9 |
+| io_uring | none | 881.3 | 881.4 |
+| epoll | `MAIL_SLOTS=256 MAX_WAITING=16384`, as the HttpArena entry | 837.9 | 837.9 |
+| io_uring | the same | 881.3 | 881.4 |
 
 ## HttpArena
 
