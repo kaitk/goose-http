@@ -578,11 +578,14 @@ fn answered_early() {
     request(input, 1, "POST", "/wait", "", false);
     request(input, 3, "POST", "/wait-upload", "", false);
     http::h2_write_data(input, 3, big, false);
+    // Just short of what reaches the handler in pieces, so that the next
+    // read has both streams' calls.
+    http::h2_write_data(input, 1, big[..8000], false);
     feed(input);
     print("  timers: ", timers.count);
     input.clear();
     http::h2_write_data(input, 3, "body", true);
-    http::h2_write_data(input, 1, big, false);
+    http::h2_write_data(input, 1, big[..1000], false);
     feed(input);
     print("  timers: ", timers.count, ", owed TIMEOUT: ", overdue.len);
     timers = http::timer_table(0);
