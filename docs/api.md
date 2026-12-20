@@ -865,6 +865,10 @@ loop {
 }
 ```
 
+The loop above isn't for a response to an upgrade: after a 101, bytes pass both ways
+([upgrades](#streaming)), so a proxy that sends its client's `Upgrade` on handles that
+head apart.
+
 | `p.kind` | What it found |
 |---|---|
 | `RESPONSE_MORE` | Nothing more yet: the bytes after `p.used` are the start of a part, which the program keeps |
