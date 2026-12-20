@@ -1,7 +1,6 @@
 # 088: An upgraded exchange holds its client's bytes while it waits
 
-Status: in-progress (asked for 2026-12-19, Waddle's change D). Built and tested; the
-instruction counts remain.
+Status: done (asked for 2026-12-19, Waddle's change D; done 2026-12-20).
 
 An upgraded exchange gets its client's bytes as `BODY` while it waits
 ([decision](../docs/decisions.md#an-upgraded-connection-is-read-while-it-waits)). A
@@ -31,4 +30,6 @@ no field, and no code on a path that doesn't wait. HTTP/1.1 only, as upgrades ar
 - [x] `test/run_tests.py` passes on macOS and in an arm64 Linux container (2026-12-20)
 - [x] Instructions per request: `http::answer`'s, counted in-process, unchanged but for
       gcc's layout, and +1 on a wait's path (task 090's table). `bench/gate.sh`
-      couldn't run (task 086).
+      couldn't run (task 086). On x86-64, the loops' own counts under perf, v0.8.9
+      against `6b97902b`, moved by under 0.3% on io_uring and epoll (task 089's table,
+      2026-12-20).
