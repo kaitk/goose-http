@@ -14,7 +14,10 @@ Added:
   dropped, so a late reply returns `STALE` rather than reach the next wait.
 - `http::wait_on(out)` waits again until the limit the wait was booked with, to the
   microsecond, so a handler woken by mail that wasn't what it waited for, as a
-  publisher's wake during a reply wait, waits on without moving its limit.
+  publisher's wake during a reply wait, waits on without moving its limit. Past the
+  limit, before its `TIMEOUT` comes, it finds no room and the exchange doesn't wait, so
+  a handler checks `out.stream.waiting` after it and answers as at `TIMEOUT`:
+  `if !out.stream.waiting { out.respond(504, ...); }`. One that doesn't gets 500.
 
 Changed:
 

@@ -557,7 +557,9 @@ else { out.respond(503, "text/plain", "busy"); return; }
   what it waited for waits on without moving its limit, however often it's woken; a
   `later` there starts a new limit. An exchange whose limit has passed, at `TIMEOUT` or
   at mail the loop took before its `TIMEOUT` came, or that hasn't waited, finds no
-  room.
+  room: `out.stream.waiting` is false after the call, and the handler answers as at
+  `TIMEOUT`, or gets 500. On an upgraded exchange, a `wait_on` at `BODY` or `DRAINED`
+  after the limit ends the wait there, and no `TIMEOUT` follows.
 - `out.later_reply(ms)` is `later`, but returns an address of the wait's own, for a
   job's reply: mail to it calls the handler with `REPLY`, and mail to the exchange's
   address, as a publisher's wake, still comes as `WAKE`, so neither is taken for the
@@ -577,7 +579,9 @@ guard out.stream.waiting && http::lane_send_value(lane, JOB, job) == http::SENT
 else { out.respond(503, "text/plain", "busy"); return; }
 
 // At WAKE: the publisher's, while the job runs; wait on for the reply, in the same limit.
+// Past the limit, before its TIMEOUT, it finds no room: answer as at TIMEOUT.
 out.wait_on();
+if !out.stream.waiting { out.respond(504, "text/plain", "timeout"); return; }
 // At REPLY: ev.data and ev.tag are the job's reply.
 ```
 
