@@ -59,4 +59,8 @@ hasn't taken.
       `answer`; the wait's path gains 4, the checks B, C, and D added there. Not
       measured: the loops' own costs on epoll and io_uring, and x86-64.
 - [ ] An opt-in for a small body's head before its body, and an abort, if Waddle's
-      proxy shows it needs them
+      proxy shows it needs them. Waddle's task 001 spike, on `6b97902b`, found one more
+      (2026-12-20): `MORE` comes only once the request's body has ended, so a response
+      that an upstream begins during an upload has no flow control to the client. A
+      handler that waits for `MORE` there stalls until `body_ms`; the spike passes such
+      a response on as it arrives instead. Waddle's task 004 decides whether it needs more
