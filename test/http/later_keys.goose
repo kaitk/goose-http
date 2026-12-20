@@ -3,7 +3,8 @@
 // it, where the key's 20-bit number of the request repeated, stays STALE,
 // and the exchange that waits then gets the reply. Its close moves the
 // worker's counter past its keys, so the slot's next connection starts past
-// them. The counter's own wrap stays at or above SOCKET_KEYS.
+// them, unless they were drawn before the counter's own wrap, which stays at
+// or above SOCKET_KEYS. A connection's keys stay below REPLY_BIT.
 import std;
 import http from "../../";
 import check from "../";
@@ -68,5 +69,25 @@ fn main() {
     let last = http::later_draw();
     let first = http::later_draw();
     print("past the last number: ", if last == http::LATER_LAST && first == http::SOCKET_KEYS { "SOCKET_KEYS again" } else { "wrong" });
+
+    // A connection drawn before the wrap closes after it: the counter doesn't
+    // go back up to its keys, which would wrap again and draw first again.
+    var old = WaitingConn { fd: 1, state: http::OPEN, .. };
+    old.x.stream.later = http::address(box, http::later_base(1) | (http::LATER_LAST + 5));
+    http::abandon(old) { ev, st, out => };
+    let then = http::later_draw();
+    print("a close from before the wrap: next draw ", if then == first + 1 { "goes on" } else { "repeats" });
+
+    // A connection drawn at the last number, at its last request: its key
+    // stays below REPLY_BIT, and the response closes it.
+    var long = WaitingConn { fd: 1, state: http::OPEN, .. };
+    long.x.stream.later = http::address(box, http::later_base(1) | (http::LATER_LAST + (http::MAX_REQUESTS - 1) as u64));
+    long.x.served = http::MAX_REQUESTS - 1;
+    input.clear();
+    input.append("GET / HTTP/1.1\r\nHost: x\r\n\r\n");
+    out.clear();
+    http::answer(long, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, handle) { false };
+    print("the last request a connection makes: closes ", long.state == http::CLOSING,
+          ", its key below REPLY_BIT ", (long.x.stream.later.key & http::REPLY_BIT) == 0);
     http::mail_close(box);
 }

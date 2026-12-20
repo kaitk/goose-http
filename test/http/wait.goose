@@ -26,17 +26,21 @@ fn test_wait_liveness(box: http::Box) {
     assert(http::mail_send(to, 0, "now") == http::SENT);
     // The timer is booked at the call; a second later replaces it.
     assert(c.x.stream.waiting && http::armed(http::wait_timers, c.x.stream.timer) && http::wait_timers.count == 1);
-    let left = http::wait_left(reply);
-    assert(left > 900 && left <= 1000);
+    let left = http::wait_timers.cells[c.x.stream.timer.slot].at - http::timer_clock();
+    assert(left > 900000 && left <= 1000001);
     http::later(reply, 1000);
     assert(http::wait_timers.count == 1);
+    // later at CLOSED finds no room: nothing would end that wait.
     var closed = false;
     http::abandon(c) { ev, st, out =>
         assert(ev.kind == http::CLOSED && !http::mail_live(to));
+        let again = http::later(out, 1000);
+        assert(!out.stream.waiting && again.box.slot < 0 && out.stream.later.key == to.key);
         closed = true;
     };
-    assert(closed && !http::mail_live(to) && http::wait_timers.count == 0 && http::wait_left(reply) == 0);
-    print("later and abandon: the timer is booked at the call, and the key goes stale");
+    assert(closed && !http::mail_live(to) && http::wait_timers.count == 0 && !http::armed(http::wait_timers, c.x.stream.timer));
+    assert(c.x.stream.later.box.slot == to.box.slot);
+    print("later and abandon: the timer is booked at the call, the key goes stale, and later at CLOSED doesn't wait");
     c.x = http::Exchange<bool> { .. };
     c.x.stream.later = to;
     var input: u8[>..] = [];
@@ -328,7 +332,7 @@ fn test_no_room(box: http::Box) {
         calls++;
         if ev.kind == http::REQUEST && ev.req.target == "/open" { http::begin(out, 200, -1); }
         let to = http::later(out, 1000);
-        assert(!out.stream.waiting && to.box.slot < 0 && !http::mail_live(to) && http::wait_left(out) == 0);
+        assert(!out.stream.waiting && to.box.slot < 0 && !http::mail_live(to) && http::wait_on(out).box.slot < 0);
     }
     input.append(GET);
     let r1, d1, f1 = http::answer(c, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, ignores) { false };
@@ -344,6 +348,87 @@ fn test_no_room(box: http::Box) {
     print("  an open response that waits again at MORE without room closes after one MORE");
 }
 
+// later at DONE, the access log's call, finds no room: its stream is a copy
+// that nothing waits on.
+fn test_later_at_done(box: http::Box) {
+    let nothing = http::Request { .. };
+    let cfg = http::Config { log: true, .. };
+    let none = http::Event { kind: http::NO_EVENT, req: nothing, .. };
+    let fresh = false;
+    var out:   u8[>..] = [];
+    var input: u8[>..] = [];
+    var done = 0;
+    var c = conn(box, 1);
+    fn logs(ev: http::Event, st: bool&, out: http::Reply) {
+        if ev.kind == http::DONE {
+            done++;
+            http::later(out, 1000);
+            assert(!out.stream.waiting);
+        } else {
+            http::respond(out, 200, "text/plain", "ok");
+        }
+    }
+    input.append(GET);
+    let r, d, f = http::answer(c, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, logs) { false };
+    assert(done == 1 && http::wait_timers.count == 0 && !http::mail_live(c.x.stream.later));
+    print("later at DONE doesn't wait, and books no timer");
+}
+
+// wait_on keeps the limit the wait was booked with, to the microsecond,
+// through any number of wakes; it finds no room for an exchange that hasn't
+// waited.
+fn test_wait_on(box: http::Box) {
+    let nothing = http::Request { .. };
+    let cfg = http::Config { .. };
+    let none = http::Event { kind: http::NO_EVENT, req: nothing, .. };
+    let woken = http::Event { kind: http::WAKE, req: nothing, .. };
+    let fresh = false;
+    var out:   u8[>..] = [];
+    var input: u8[>..] = [];
+    var c = conn(box, 2);
+    var at = 0;
+    var kept = 0;
+    fn waits(ev: http::Event, st: bool&, out: http::Reply) {
+        if ev.kind == http::REQUEST {
+            assert(http::wait_on(out).box.slot < 0 && !out.stream.waiting);
+            http::later(out, 100);
+            at = http::wait_timers.cells[out.stream.timer.slot].at;
+        } else {
+            let to = http::wait_on(out);
+            if out.stream.waiting && to.key == out.stream.later.key && http::wait_timers.cells[out.stream.timer.slot].at == at { kept++; }
+        }
+    }
+    input.append(GET);
+    let r, d, f = http::answer(c, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, waits) { false };
+    for i in 1000 {
+        // As the loop's delivered does.
+        c.x.stream.waiting = false;
+        http::answer(c, input, 0, out, check::COMMON, cfg, fresh, false, 0, woken, waits) { false };
+    }
+    assert(c.x.stream.waiting && http::wait_timers.count == 1);
+    print("wait_on: 1000 wakes kept the limit ", kept, " times");
+    http::abandon(c) { ev, st, out => };
+}
+
+// A wait_socket that fails leaves the wait it would have joined as it was:
+// here, with no loop to watch the socket, ENOSYS.
+fn test_wait_socket_fails(box: http::Box) {
+    var c = conn(box, 3);
+    var out: u8[>..] = [];
+    var keep = true;
+    let reply = http::Reply { buf: out, common: check::COMMON, keep_alive: keep, minor: 1, head: false, stream: c.x.stream };
+    let to = http::later_reply(reply, 5000);
+    let t = c.x.stream.timer;
+    let at = http::wait_timers.cells[t.slot].at;
+    let e = http::wait_socket(reply, http::Socket { fd: 0 }, http::READABLE, 10);
+    assert(e.code == http::ENOSYS);
+    let s = c.x.stream;
+    assert(s.waiting && http::armed(http::wait_timers, s.timer) && http::wait_timers.cells[s.timer.slot].at == at);
+    assert(http::mail_live(to) && http::wait_timers.count == 1);
+    print("a wait_socket that fails leaves the wait, its limit, and its reply's address as they were");
+    http::abandon(c) { ev, st, out => };
+}
+
 fn main() {
     let box, err = http::mail_open(2, 8, 0, 2 * 10, http::KEY_SHIFT);
     assert(err.code == 0);
@@ -355,5 +440,9 @@ fn main() {
     test_take_input(box);
     test_early_answer_frees_timer(box);
     test_no_room(box);
+    http::timer_reset(http::wait_timers, 8);
+    test_later_at_done(box);
+    test_wait_on(box);
+    test_wait_socket_fails(box);
     http::mail_close(box);
 }

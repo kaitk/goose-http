@@ -2735,10 +2735,14 @@ neither path loops. The overdue lists, `start_wait`, and `Stream.rearm` are gone
 the loops; `NO_ROOM` with them.
 
 The timer is the exchange's (`Stream.timer`) from `later` to the end of the wait, and
-stays booked through `WAKE` and `REPLY`, so `wait_left` reads what's left of
-the limit, and a handler woken in the middle waits on with
-`later(out.wait_left())`; a `later` at the same exchange cancels and books again, so a
-re-wait never finds the room its own wait holds taken. `later` keeps `hold_input` and
+stays booked through `WAKE` and `REPLY`, so a handler woken in the middle waits on
+with `wait_on`, which keeps the booked timer: its limit doesn't move, however often it's
+woken. A time left in milliseconds, given back to `later`, was rejected: each wake
+would cut up to a millisecond from the limit, and a wait woken every 100 µs would end
+after a tenth of it. A `later` at the same exchange cancels and books again, so a
+re-wait never finds the room its own wait holds taken. At `CLOSED` and `DONE` the
+handler's stream has no box, so `later` there finds no room: nothing would end that
+wait or give back its timer. `later` keeps `hold_input` and
 `take_input` when the exchange already waits, at a second `later` in one call or one
 at `BODY`.
 
@@ -2749,9 +2753,18 @@ publisher can ask a lane and tell the two apart. The reply key stays live while 
 exchange waits on, and goes stale at `TIMEOUT`, at the end of the wait, and at the
 next `later_reply`; each key is checked when its mail is delivered, so a reply that
 was queued for an earlier wait is dropped. The box opens with `key_shift` 43 and two
-live keys a slot, and `LATER_LAST` drops to 2^43 − 2^32. The trade-off: the box's
+live keys a slot, and `LATER_LAST` drops to 2^43 − 2^32. No exchange key reaches bit
+43: a connection makes at most 2^32 − 1 requests (`MAX_REQUESTS`, which caps
+`Config.max_requests`), and a close moves the counter past its keys only when they're
+ahead of it, so a close from before the counter ran round doesn't make it run round
+again and draw numbers it has just drawn. The trade-off: the box's
 table doubles its address space, committed as keys reach its pages, and a later key's
 number repeats after three months of a million requests a second rather than seven.
+
+A handler woken during a reply wait that waits again with `later_reply`, not
+`wait_on`, asks for a new reply, and the job's then finds its address `STALE`. It isn't
+refused: at `REPLY` the same call asks the next job, and the stream doesn't record which
+mail woke it. `docs/api.md` says so where `later_reply` is described.
 
 Rejected: keeping `TIMEOUT` with `NO_ROOM` and adding a refusal flag, which a
 `MORE`–`TIMEOUT` cycle could still spin through and which kept the overdue state;

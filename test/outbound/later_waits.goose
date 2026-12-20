@@ -13,7 +13,7 @@ import http from "../../";
 // 300 ms, holding a worker's one waiting exchange. /ignore and /ignore-open
 // wait, and answer nothing when they find no room; /calls answers how many
 // calls those got. /reply and /late wait for replies (later_reply).
-struct St { waits: i64 = 0, reply: http::MailAddress = http::MailAddress { .. }, log: u8[..96] = "" }
+struct St { waits: i64 = 0, reply: http::MailAddress = http::MailAddress { .. }, log: u8[..96] = "", since: i64 = 0 }
 
 // The handler's calls for /ignore and /ignore-open, on this worker.
 var calls = 0;
@@ -44,6 +44,19 @@ fn handle(ev: http::Event, st: St&, out: http::Reply) {
     } else if ev.kind == http::REQUEST && ev.req.target == "/reply" {
         st.reply = http::later_reply(out, 2000);
         assert(http::wake(out.stream.later, 7) == http::SENT);
+    } else if ev.kind == http::REQUEST && ev.req.target == "/wakes" {
+        st.since = http::timer_clock();
+        http::later(out, 100);
+        http::wake(out.stream.later, 0);
+    } else if ev.kind == http::WAKE && st.since > 0 {
+        st.waits++;
+        http::wait_on(out);
+        http::wake(out.stream.later, 0);
+    } else if ev.kind == http::TIMEOUT && st.since > 0 {
+        // Each wake's wait_on kept the limit: neither early nor late.
+        let ms = (http::timer_clock() - st.since) / 1000;
+        format(st.log, "after many wakes: ", st.waits > 100, ", at the limit: ", ms >= 100 && ms < 1000);
+        http::respond(out, 200, "text/plain", st.log);
     } else if ev.kind == http::REQUEST && ev.req.target == "/late" {
         let first = http::later_reply(out, 2000);
         assert(http::mail_send(first, 1, "old") == http::SENT);
@@ -58,9 +71,12 @@ fn handle(ev: http::Event, st: St&, out: http::Reply) {
         format(st.log, "WAKE ", ev.tag);
         assert(http::mail_send(st.reply, 9, "reply") == http::SENT);
         // The rest of the limit, which the WAKE didn't end.
-        http::later(out, http::wait_left(out));
-        let left = http::wait_left(out);
-        if left > 1000 && left < 2000 { st.log.append(", waits on"); }
+        let t = out.stream.timer;
+        let at = http::wait_timers.cells[t.slot].at;
+        http::wait_on(out);
+        if out.stream.waiting && out.stream.timer.slot == t.slot && http::wait_timers.cells[t.slot].at == at {
+            st.log.append(", waits on");
+        }
     } else if ev.kind == http::REPLY && st.log.len > 0 && st.log[0] == 'W' {
         format(st.log, ", REPLY ", ev.tag, " ", ev.data);
         http::respond(out, 200, "text/plain", st.log);
@@ -159,6 +175,7 @@ fn main() {
     get("serve, twice", p + 1, "/again");
     get("serve, a wake during a reply wait", p + 1, "/reply");
     get("serve, replies too late", p + 1, "/late");
+    get("serve, wakes while it waits", p + 1, "/wakes");
     full("serve, max_waiting taken", p + 2);
     after_upload("serve, after an upload", p + 2);
     http::stop();

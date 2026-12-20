@@ -102,7 +102,7 @@ struct Config {
     // the connection drops to stay open; past them, it closes.
     max_drain: i64 = MAX_BODY,
     // The most requests one connection may make, the last of which is
-    // answered with Connection: close; 0 for no limit.
+    // answered with Connection: close; 0 for no limit but MAX_REQUESTS.
     max_requests: i64 = 0,
     // A worker's write buffer grows to hold any response whole. Past this
     // many bytes, the worker sends what it holds before it answers more: the
@@ -430,15 +430,25 @@ fn later_reply(out: Reply, ms: i64) -> MailAddress {
     return MailAddress { box: s.later.box, key: s.reply };
 }
 
-// The milliseconds left of the exchange's time limit, from the clock read
-// now: for a handler that waits again after a WAKE that wasn't what it
-// waited for, as later_reply's handler does, without extending the limit.
-// 0 once the limit has passed, as at TIMEOUT, and for an exchange that
-// hasn't waited.
-fn wait_left(out: Reply) -> i64 {
-    let t = out.stream.timer;
-    guard armed(wait_timers, t) else { return 0; }
-    return max(wait_timers.cells[t.slot].at - timer_clock(), 0) / 1000;
+// Waits again until the time limit the wait was booked with, to the
+// microsecond: for a handler woken by a WAKE or REPLY that wasn't what it
+// waited for, as later_reply's handler by a publisher's wake, which keeps the
+// limit rather than extend it. Its timer stays booked through those calls. As
+// later otherwise, and with the same address: later_reply's stays live. An
+// exchange whose limit has passed, as at TIMEOUT, or that hasn't waited,
+// finds no room: out.stream.waiting is false, and the address takes no
+// message.
+fn wait_on(out: Reply) -> MailAddress {
+    let s .= out.stream;
+    guard s.later.box.slot >= 0 && armed(wait_timers, s.timer) else { return MailAddress { .. }; }
+    // A fresh wait holds the input as a wait does by default.
+    if !s.waiting && s.wait_ms < 0 { s.wait_ms = -1 - s.wait_ms; }
+    s.waiting = true;
+    if !s.live {
+        s.live = true;
+        mail_mark(Box { handle: s.later.box }, s.later.key, true);
+    }
+    return s.later;
 }
 
 // The timer table of the calling thread's loop, which later books waits in:
@@ -484,6 +494,16 @@ fn retire(s: Stream&) {
     forget_reply(s);
 }
 
+// Hides s's box from later, which then finds no room, for a call at CLOSED or
+// DONE, after which nothing would end a wait or give back its timer. The key
+// stays, for a handler's table of exchanges. Returns the box, which the
+// caller puts back.
+fn over(s: Stream&) -> Handle {
+    let box = s.later.box;
+    s.later.box = Handle { .. };
+    return box;
+}
+
 // Makes later_reply's address stale: at TIMEOUT, which ends what it waited
 // for, and once the exchange no longer waits.
 fn forget_reply(s: Stream&) {
@@ -513,11 +533,20 @@ let KEY_SHIFT: i32 = 43;
 
 // The worker's last drawn number. Numbers run from SOCKET_KEYS, so that
 // wait_socket takes slot 0's keys, to LATER_LAST, which leaves an HTTP/1.1
-// connection 2^32 requests below the slot's bits and every key below the
-// loops' own tags and REPLY_BIT, and then again: they repeat after 2^43
-// requests, streams, and replies, about three months at a million a second.
+// connection MAX_REQUESTS requests below REPLY_BIT, and so every key below
+// the loops' own tags, and then again: they repeat after 2^43 requests,
+// streams, and replies, about three months at a million a second.
 var later_n: u64 = SOCKET_KEYS;
 let LATER_LAST: u64 = (1 << 43) - (1 << 32);
+// The most requests a connection makes, so that its keys stay below
+// REPLY_BIT (Config.max_requests).
+let MAX_REQUESTS: i64 = (1 << 32) - 1;
+// Moves the counter past a closed connection's last number, n, unless it's
+// behind, as one drawn before the counter last ran round is: moving back up
+// to it would run round again, and draw again numbers drawn just before.
+fn moved_past(n: u64) {
+    if n > later_n && n - later_n < 1 << 42 { later_n = n; }
+}
 fn later_draw() -> u64 {
     later_n = if later_n < LATER_LAST { later_n + 1 } else { SOCKET_KEYS };
     return later_n;
@@ -698,13 +727,15 @@ fn abandon<H, C>(c: C&) {
     let owed = x.stream.open || x.stream.waiting || (!x.skip && x.body != BodyReader.None);
     x.stream.waiting = false;
     retire(x.stream);
-    later_n = max(later_n, x.stream.later.key & ~SLOT_BITS);
+    moved_past(x.stream.later.key & ~SLOT_BITS);
     guard owed else { return; }
     var sink: u8[>..] = [];
     let none = Request { .. };
+    let box = over(x.stream);
     H(Event { kind: CLOSED, req: none, data: "", whole: false, trailers: "" }, &x.state,
       Reply { buf: sink, common: "", keep_alive: x.keep_alive, minor: x.minor, head: x.head, stream: x.stream,
             fd: c.fd });
+    x.stream.later.box = box;
     x.stream.open = false;
     x.body = BodyReader.None;
 }
@@ -745,7 +776,7 @@ fn answer<S, H, ROOM, C>(c: C&, rbuf: u8[:], rlen: i64, wbuf: u8[>..]&, common: 
     let max_line = cfg.max_line;
     let max_fields = cfg.max_fields;
     let write_buffer = cfg.write_buffer;
-    let max_requests = cfg.max_requests;
+    let max_requests = if cfg.max_requests <= 0 { MAX_REQUESTS } else { min(cfg.max_requests, MAX_REQUESTS) };
     let log = cfg.log;
 
     // Sends what wbuf holds, and closes.
@@ -760,6 +791,7 @@ fn answer<S, H, ROOM, C>(c: C&, rbuf: u8[:], rlen: i64, wbuf: u8[>..]&, common: 
         var sink: u8[>..] = [];
         var keep = x.keep_alive;
         var st = x.stream;
+        over(st);
         H(Event { kind: DONE, req: head, data: "", whole: false, trailers: "", status: status, sent: sent,
                   ms: now - began }, &x.state,
           Reply { buf: sink, common: "", keep_alive: keep, minor: x.minor, head: x.head, stream: st, fd: c.fd });
@@ -983,7 +1015,7 @@ fn answer<S, H, ROOM, C>(c: C&, rbuf: u8[:], rlen: i64, wbuf: u8[>..]&, common: 
         // The request's state goes straight into c's slot, whose stream no
         // response holds open between requests.
         x.served++;
-        x.keep_alive = req.keep_alive && !stopping && (max_requests <= 0 || x.served < max_requests);
+        x.keep_alive = req.keep_alive && !stopping && x.served < max_requests;
         x.state = fresh;
         // The exchange's address for later (later_base). Without a box the
         // key still finds the exchange for its TIMEOUT.

@@ -155,7 +155,8 @@ call's result to a reference parameter.
   `\r`, `\b`, and `\f` in their short forms, and other control bytes as `\u00XX`. It
   looks for a byte to escape 16 bytes at a time, where `json::format_string` tests each
   byte.
-- `Config.max_requests` caps a connection's requests. `http::body_within(st.taken, ev,
+- `Config.max_requests` caps a connection's requests; 0, the default, caps them at
+  2^32 − 1. `http::body_within(st.taken, ev,
   out, limit)` at `REQUEST` and each `BODY` answers 413 past a route's own limit.
 - `ev.gather(st.body, out, limit) { req, body, o => }`, called with every event
   of a handler with state, calls its block once with the whole body, however large, up
@@ -336,9 +337,10 @@ thread_fn worker(cfg: http::Config) {
 - A plain HTTP/1.x client that shuts its sending side after its requests, as OpenBSD's
   `nc -N` does, gets the responses its handler writes at once, whole or at `MORE`, and
   the connection closes after the last; one that doesn't read is closed after
-  `Config.write_ms`. Anything else takes the shutdown as the client gone, and the
-  handler gets `CLOSED`: a response that waits (`later`, `wait_socket`), so a deferred
-  answer never goes, an upgraded connection, a body still to come, TLS, and h2. Node and
+  `Config.write_ms`. Anything else takes the shutdown as the client gone once the loop
+  sees it, and the handler gets `CLOSED`: a response that waits (`later`,
+  `wait_socket`), whose deferred answer is lost when the loop sees the shutdown before
+  the answer is ready, an upgraded connection, a body still to come, TLS, and h2. Node and
   nginx do the same; Go's `net/http` sends a deferred answer too.
 - `Expect: 100-continue` gets `100 Continue` unless the handler answers at `REQUEST`.
 - `req.upgrade_of()`: the protocol asked for, such as `websocket`.
@@ -546,18 +548,26 @@ else { out.respond(503, "text/plain", "busy"); return; }
   that answers nothing, and an open response whose `MORE` neither sends nor waits
   closes, so a wait asked again without room is never called again and again
   ([decision](decisions.md#later-books-its-timer-in-the-call-and-a-reply-has-an-address-of-its-own)).
-- `out.wait_left()` is how many milliseconds the exchange's time limit has left, read
-  from its timer: 0 once it has passed, as at `TIMEOUT`, and for an exchange that
-  hasn't waited. The timer stays booked through the `WAKE` or `REPLY` call, so a
-  handler that waits again with `out.later(out.wait_left())` keeps the limit it gave.
+- `later` at `CLOSED`, or at `DONE`, finds no room too: the exchange is over, and
+  nothing would end its wait. `out.stream.later` still names it, for a handler's table
+  of exchanges.
+- `out.wait_on()` waits again until the limit the wait was booked with, to the
+  microsecond, and returns the exchange's address, as `later` does. The timer stays
+  booked through the `WAKE` or `REPLY` call, so a handler woken by mail that wasn't
+  what it waited for waits on without moving its limit, however often it's woken; a
+  `later` there starts a new limit. An exchange whose limit has passed, as at
+  `TIMEOUT`, or that hasn't waited, finds no room.
 - `out.later_reply(ms)` is `later`, but returns an address of the wait's own, for a
   job's reply: mail to it calls the handler with `REPLY`, and mail to the exchange's
   address, as a publisher's wake, still comes as `WAKE`, so neither is taken for the
   other. The reply's address stays live while the exchange waits, through `WAKE` and
-  `REPLY` while the handler calls `later` again: a handler woken during the wait waits
-  on for the reply, and a reply can come in pieces. `TIMEOUT`, the end of the wait,
-  and the next `later_reply` make it stale, so a reply too late for its wait returns
-  `STALE`, and one already queued is dropped, rather than reach the next wait.
+  `REPLY` while the handler calls `wait_on` or `later` again: a handler woken during
+  the wait waits on for the reply, and a reply can come in pieces. `TIMEOUT`, the end
+  of the wait, and the next `later_reply` make it stale, so a reply too late for its
+  wait returns `STALE`, and one already queued is dropped, rather than reach the next
+  wait. So a handler woken during a reply wait waits on with `wait_on`, not
+  `later_reply`: that asks for a new reply, and the job's own then finds its address
+  `STALE`.
 
 ```rust
 // At REQUEST, a stream that has given out.stream.later to a publisher asks a lane.
@@ -565,8 +575,8 @@ let job = Job { reply: out.later_reply(5000), .. };
 guard out.stream.waiting && http::lane_send_value(lane, JOB, job) == http::SENT
 else { out.respond(503, "text/plain", "busy"); return; }
 
-// At WAKE: the publisher's, while the job runs; wait on for the reply.
-out.later(out.wait_left());
+// At WAKE: the publisher's, while the job runs; wait on for the reply, in the same limit.
+out.wait_on();
 // At REPLY: ev.data and ev.tag are the job's reply.
 ```
 
@@ -594,9 +604,12 @@ out.later(out.wait_left());
   and `http::end` stops the wait and closes. A client that closes meanwhile gets the
   handler `CLOSED`, and the reply then finds the address `STALE`.
 - A plain HTTP/1.x client that shuts its sending side while its exchange waits gets no
-  answer: the loop takes it as gone, the handler gets `CLOSED`, and the reply finds the
-  address `STALE`, as Node and nginx do; Go's `net/http` answers. An answer written at
-  `REQUEST` still goes ([handler](#handler)).
+  answer once the loop sees the shutdown before the answer is ready: it takes the
+  client as gone, the handler gets `CLOSED`, and the reply finds the address `STALE`,
+  as Node and nginx do; Go's `net/http` answers. The loop sees it only after the bytes
+  before it, so a client whose pipelined requests fill the read buffer may still get
+  every answer; neither is to be counted on. An answer written at `REQUEST` still goes
+  ([handler](#handler)).
 - A send to an exchange that no longer waits returns `STALE`. A message already
   queued or in flight when the wait ends can still be dropped by the loop. At stop,
   a waiting exchange gets `Config.grace_ms`, then `CLOSED`.
@@ -848,7 +861,8 @@ out.wait_socket(st.s, http::READABLE, 1000);
   wait too, as after `later`. Its `http::Error` is 0, or the error of watching the
   socket, such as `ENOSYS` on IOCP, where the exchange doesn't wait and the handler
   answers. With no room to wait, as without waiting turned on, it's `EAGAIN`, the
-  exchange doesn't wait, and nothing watches the socket. A socket has one wait at a
+  exchange doesn't wait, and nothing watches the socket. A call that fails leaves a
+  wait the exchange already has as it was, its limit included. A socket has one wait at a
   time: on
   epoll, kqueue, and the emulated ring, a second `wait_socket` on it replaces the
   first's events and exchange.

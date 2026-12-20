@@ -12,8 +12,9 @@ Added:
   to a publisher can ask a lane and tell the two apart. The address goes stale at
   `TIMEOUT` and at the end of the wait, and a reply queued for an earlier wait is
   dropped, so a late reply returns `STALE` rather than reach the next wait.
-- `http::wait_left(out)` gives the milliseconds left of the wait's limit, so a handler
-  woken in the middle waits on with `later(out, wait_left(out))`.
+- `http::wait_on(out)` waits again until the limit the wait was booked with, to the
+  microsecond, so a handler woken by mail that wasn't what it waited for, as a
+  publisher's wake during a reply wait, waits on without moving its limit.
 
 Changed:
 
@@ -25,7 +26,13 @@ Changed:
   checks `out.stream.waiting` after `later` instead. A handler that waited again at
   that `TIMEOUT` was called again on every pass; one that ignores the refusal now
   answers nothing and gets 500, or, at `MORE`, closes.
-- `wait_socket` returns `EAGAIN` when there's no room to wait.
+- `later` at `CLOSED` or `DONE` finds no room: it booked a timer that nothing gave
+  back, so a handler that waited at every event leaked one per closed connection until
+  `Config.max_waiting` refused every wait.
+- `wait_socket` returns `EAGAIN` when there's no room to wait, and one that fails
+  leaves a wait the exchange already has as it was, its limit included.
+- `Config.max_requests` of 0 now means 2^32 − 1 requests a connection, which keeps an
+  exchange's key below the bit that marks a reply's.
 - A `later` while the exchange already waits, a second in one call or one at `BODY`,
   keeps what `hold_input` or `take_input` asked.
 - A worker's box keeps two keys a slot, the exchange's and its reply's, so its live-key
@@ -33,8 +40,9 @@ Changed:
   key's number repeats after 2^43 of the worker's requests and streams rather than
   2^44. `Stream.rearm` is gone; `Stream` has `timer` and `reply`.
 - `docs/api.md` and the known issues say that a plain HTTP/1.x client that shuts its
-  sending side gets no answer that waits (`later`, `wait_socket`), as with Node and
-  nginx; Go's `net/http` answers. The behavior is unchanged.
+  sending side gets no answer that waits (`later`, `wait_socket`) when the loop sees the
+  shutdown before the answer is ready, as with Node and nginx; Go's `net/http` answers.
+  The behavior is unchanged.
 
 Fixed:
 

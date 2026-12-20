@@ -1,4 +1,4 @@
-later and abandon: the timer is booked at the call, and the key goes stale
+later and abandon: the timer is booked at the call, the key goes stale, and later at CLOSED doesn't wait
 an answer at once: the key goes stale
 a reply in pieces: live through WAKE, stale once answered
 waiting: the pipelined request is held back
@@ -12,3 +12,6 @@ take_input: R B:abc B:defghij E
 an early answer: timers armed: 0
 no room: later doesn't wait, and a handler that answers nothing gets 500
   an open response that waits again at MORE without room closes after one MORE
+later at DONE doesn't wait, and books no timer
+wait_on: 1000 wakes kept the limit 1000 times
+a wait_socket that fails leaves the wait, its limit, and its reply's address as they were

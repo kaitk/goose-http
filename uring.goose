@@ -671,7 +671,7 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             guard k < h2streams.len && h2_waits_for(h2streams[k], key) else { return; }
             let s .= conns[h2streams[k].slot];
             guard s.fd >= 0 && s.state == OPEN else { return; }
-            // The wait's timer stays booked through the call, for wait_left;
+            // The wait's timer stays booked through the call, for wait_on;
             // retire gives it back unless the handler waits again.
             let kind = mail_kind(h2streams[k].x.stream, key);
             h2streams[k].x.stream.waiting = false;

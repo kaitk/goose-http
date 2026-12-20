@@ -129,13 +129,20 @@ fn wait_socket(out: Reply, s: Socket, events: u32, ms: i64) -> Error {
     guard out.stream.later.box.slot < 0 || (key >= SOCKET_KEYS && key < EPOLL_WAKE - MAX_LISTENERS) else {
         return Error { call: "wait_socket", code: EINVAL };
     }
-    let was = out.stream.waiting;
+    // A failed call leaves the wait as it was: its state, and its timer's due
+    // time, which later replaces.
+    let st .= out.stream;
+    let was = st.waiting;
+    let was_ms = st.wait_ms;
+    let at = if armed(wait_timers, st.timer) { wait_timers.cells[st.timer.slot].at } else { -1 };
     later(out, ms);
-    guard out.stream.waiting else { return Error { call: "wait_socket", code: EAGAIN }; }
+    guard st.waiting else { return Error { call: "wait_socket", code: EAGAIN }; }
     let r = net_arm(s.fd, events, key);
     guard r == 0 else {
-        // The wait it was asked to add to stands, without s.
-        out.stream.waiting = was;
+        cancel(wait_timers, st.timer);
+        st.timer = if at >= 0 { arm(wait_timers, key, at) } else { Handle { .. } };
+        st.waiting = was;
+        st.wait_ms = was_ms;
         return Error { call: "wait_socket", code: -r };
     }
     return no_error();
