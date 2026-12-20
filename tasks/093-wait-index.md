@@ -1,6 +1,6 @@
 # 093: Armed sockets found by their key's slot
 
-Status: in-progress
+Status: done (2026-12-20, in v0.8.12, with `http::hangup` stopping a wait on io_uring).
 
 `wait_socket` on `serve`'s ring keeps a record per armed socket. Finding a key's records
 scanned every record ever made: `ur_disarm` on io_uring, after every `WAKE` or `TIMEOUT`,
