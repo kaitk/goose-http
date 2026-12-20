@@ -712,6 +712,7 @@ int32_t RP(send_pass)(int64_t h, int32_t fd, uint64_t tag, rp_bytes data, uint8_
             rp_emit(u, none, &n, tag, (int32_t)w, -1, 0, 1);
             return 0;
         }
+        if (w == -RP_EAGAIN) f->writable = 0;
         if (w > 0) {
             rp_emit(u, none, &n, tag, (int32_t)w, -1, 1, 1);
             data.data += w;

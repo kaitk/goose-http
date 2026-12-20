@@ -1,8 +1,9 @@
 #!/bin/sh
 # Builds and tests mailbox and direct drain publishers on the two Unix loops,
 # send_shared on each, clients that shut their side after a request, and on
-# Linux the uring_send and uring_slots fixtures, which need io_uring, and
-# ring_shared, the rings' gathered sends, on io_uring where it can.
+# Linux the uring_send and uring_slots fixtures, which need io_uring,
+# ring_epoll_send, the emulated ring's inline pass, and ring_shared, the
+# rings' gathered sends, on io_uring where it can.
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
 . "$root/scripts/goose.sh"
@@ -32,6 +33,10 @@ if [ "$(uname -s)" = Linux ]; then
         "$root/scripts/fixtures/uring_send.c" "$root/shim/ring_epoll.c" "$root/shim/net.c" \
         "$root/shim/mail.c" "$root/shim/shared.c" -luring -lpthread
     "$root/build/uring-send"
+    "${CC:-gcc}" -Wall -Werror -I "$root/scripts/fixtures" -o "$root/build/ring-epoll-send" \
+        "$root/scripts/fixtures/ring_epoll_send.c" "$root/shim/net.c" "$root/shim/mail.c" \
+        "$root/shim/shared.c" -lpthread
+    "$root/build/ring-epoll-send"
     "${CC:-gcc}" -Wall -Werror -I "$root/scripts/fixtures" -o "$root/build/uring-slots" \
         "$root/scripts/fixtures/uring_slots.c" "$root/shim/ring_epoll.c" "$root/shim/net.c" \
         "$root/shim/mail.c" "$root/shim/shared.c" -luring -lpthread
