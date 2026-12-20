@@ -334,7 +334,10 @@ suite's last stage fails with "h3 isn't listening after 10 s". Run
 - Under callgrind 3.26 (2026-12-19), the epoll server of v0.8.9 (`970f61c8`, Goose
   v2026.6) didn't start in Docker Desktop on an M1 Pro: `goose runtime error: cannot
   reserve data stack address space`, before its first request, so `bench/gate.sh` got
-  no count at base or head.
+  no count at base or head. On x86-64 (Docker Desktop on WSL2, kernel 6.18.58.1) the
+  same happened at v0.8.9 and `6b97902b`, under `--tool=none` too, so it's valgrind's,
+  not callgrind's (2026-12-20). On Linux, `bench/instructions.sh` and `bench/count.sh`
+  under perf count instead.
 - Under callgrind 3.26 (2026-12-10), the TLS build (`TLS=1`, Goose v2026.6) runs out
   of address space at its first TLS handshake, with 137 GB mapped, on epoll, uring,
   and uring-epoll alike, so `callgrind_control` gets no count over TLS. Cachegrind
