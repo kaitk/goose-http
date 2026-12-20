@@ -100,7 +100,7 @@ extern fn ring_bind(r: i64, tag: u64) = "ur_bind";
 extern fn ring_socket(r: i64, k: i32) -> u64 = "ur_socket";
 // Cancels the readiness of each socket armed for a key whose bits under
 // mask are key's. A completion already queued for one comes as ring_socket's
-// 0.
+// 0. mask keeps the slot's bits (SLOT_BITS), by which the ring finds them.
 extern fn ring_disarm(r: i64, key: u64, mask: u64) = "ur_disarm";
 // Tears the ring down, with whatever is still queued on it. Windows keeps a
 // completion port's memory: it completes the cancels of closed sockets'

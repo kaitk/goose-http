@@ -1,0 +1,256 @@
+// The records of sockets armed on serve's ring (net_arm, as wait_socket arms
+// them), which the ring finds by the slot of their key: the table grown
+// while records are reported and stale; many at once, and those disarmed
+// then dropped; a wait after the spike; two sockets for one key; a disarm by
+// slot beside keys of other slots on the same chain, an h3 listener's among
+// them; an fd armed again under another slot; a socket readable after its
+// disarm, armed again, and an fd closed and reused; a completion read after
+// its slot's disarm, and one read after its socket is armed again; and a
+// ring destroyed with records polling and reported. On io_uring, then on
+// its emulation. Windows has no net_arm.
+import std;
+import http from "../../";
+
+let TAG: u64 = 0xFFFFFFFA;
+let N = 300;
+let SLOT_BITS: u64 = 0xFFFFF00000000000;
+let H3_KEY:    u64 = 0xFFFFFFFFFFFFFFF0;
+
+fn key(slot: i64, n: i64) -> u64 { (slot as u64) << 44 | (n as u64) }
+
+struct Pair { c: i32, s: i32 }
+
+// A connected socket, c, whose peer s takes what the test sends.
+fn pair(l: i32, port: i32) -> Pair {
+    let c, e = http::connect("127.0.0.1", port, 1000);
+    assert(e.code == 0);
+    let s = http::net_accept(l, 0);
+    assert(s >= 0);
+    return Pair { c: c.fd, s: s };
+}
+
+fn poke(p: Pair) { assert(http::net_send(p.s, "x") == 1); }
+
+fn close(p: Pair) {
+    http::net_close(p.c);
+    http::net_close(p.s);
+}
+
+// The keys of the completions that come until none has for ms.
+fn collect(r: i64, ms: i32) -> u64[>..] {
+    var keys: u64[>..]              = [];
+    var out:  http::Completion[>..] = [];
+    out.resize(64, http::Completion { tag: 0, res: 0, buf: 0, more: false, send: false });
+    loop {
+        let n = http::ring_wait(r, out, ms * 1000, 0);
+        assert(n >= 0);
+        if n == 0 { break; }
+        for c in out[..n] {
+            if c.tag == TAG { keys.push(http::ring_socket(r, c.buf)); }
+        }
+    }
+    return keys;
+}
+
+// The keys in order, as the two rings report them in orders of their own.
+fn show(name: const u8[:], got: const u64[:]) {
+    var keys: u64[>..] = [];
+    for k in got {
+        keys.push(k);
+        var i = keys.len - 1;
+        while i > 0 && keys[i - 1] > keys[i] {
+            let t = keys[i];
+            keys[i] = keys[i - 1];
+            keys[i - 1] = t;
+            i--;
+        }
+    }
+    var line: u8[>..] = [];
+    format(line, name, ":");
+    for k in keys { format(line, " ", k >> 44, "/", k & 0xFFFFFFFF); }
+    print(line);
+}
+
+fn arm(p: Pair, k: u64) { assert(http::net_arm(p.c, http::EPOLLIN, k) == 0); }
+
+fn run(l: i32, port: i32, flags: i32) {
+    let r = http::ring_create(256, 16, 4096, flags);
+    assert(r > 0);
+    http::ring_bind(r, TAG);
+
+    // Many at once, half of them readable, the rest disarmed and then poked.
+    var many: Pair[>..] = [];
+    for i in N { many.push(pair(l, port)); }
+    for i in N { arm(many[i], key(i, 1000 + i)); }
+    for i in N { if i % 2 == 1 { poke(many[i]); } }
+    let got = collect(r, 200);
+    var seen: bool[>..] = [];
+    seen.resize(N, false);
+    var right = got.len == N / 2;
+    for k in got {
+        let i = (k >> 44) as i64;
+        if i >= N || i % 2 == 0 || seen[i] || k != key(i, 1000 + i) { right = false; }
+        else { seen[i] = true; }
+    }
+    print("many: ", got.len, " of ", N / 2, " readable reported, each its own key: ", right);
+    for i in N { if i % 2 == 0 { http::ring_disarm(r, key(i, 1000 + i), ~0); } }
+    for i in N { if i % 2 == 0 { poke(many[i]); } }
+    show("disarmed, then poked", collect(r, 100));
+
+    // After the spike, a socket ready at once reports the key it's armed for.
+    arm(many[0], key(0, 7));
+    arm(many[1], key(1, 7));
+    show("after the spike", collect(r, 100));
+    for p in many { close(p); }
+
+    // Two sockets for one key: the first wakes it, and its disarm drops the
+    // other.
+    let a = pair(l, port);
+    let b = pair(l, port);
+    arm(a, key(7, 1));
+    arm(b, key(7, 1));
+    poke(a);
+    show("two for one key", collect(r, 100));
+    http::ring_disarm(r, key(7, 1), ~0);
+    poke(b);
+    show("the other, disarmed", collect(r, 100));
+    close(a);
+    close(b);
+
+    // Keys of slot 9, two of them, beside slots that share its chain at
+    // every size of the table, and an h3 listener's key in the top slot
+    // beside slot 511's.
+    var ps: Pair[>..] = [];
+    for i in 6 { ps.push(pair(l, port)); }
+    let keys: u64[6] = [key(9, 1), key(9, 2), key(9 + 512, 1), key(9 + 1024, 1), H3_KEY, key(511, 3)];
+    for i in 6 { arm(ps[i], keys[i]); }
+    http::ring_disarm(r, key(9, 5), SLOT_BITS);
+    http::ring_disarm(r, key(511, 3), ~0);
+    for p in ps { poke(p); }
+    show("slot 9 and 511 disarmed", collect(r, 100));
+    for p in ps { close(p); }
+
+    // An fd armed again under another slot moves to that slot's chain: the
+    // old slot's disarm leaves it. io_uring polls twice, and drops the first.
+    let m = pair(l, port);
+    arm(m, key(30, 1));
+    arm(m, key(31, 1));
+    http::ring_disarm(r, key(30, 1), SLOT_BITS);
+    poke(m);
+    show("armed again under slot 31", collect(r, 100));
+    close(m);
+
+    // A socket readable after its disarm reports nothing, and once armed
+    // again, its new key; an fd closed and reused, only the new socket's key.
+    let e = pair(l, port);
+    arm(e, key(22, 1));
+    http::ring_disarm(r, key(22, 1), ~0);
+    poke(e);
+    show("readable after its disarm", collect(r, 100));
+    arm(e, key(23, 1));
+    show("armed again", collect(r, 100));
+    arm(e, key(24, 1));
+    http::ring_disarm(r, key(24, 1), ~0);
+    let fd = e.c;
+    close(e);
+    // Unix gives the lowest fds free: e's.
+    let f = pair(l, port);
+    assert(f.c == fd || f.s == fd);
+    arm(f, key(25, 1));
+    poke(f);
+    show("its fd reused", collect(r, 100));
+    close(f);
+
+    // A completion read after its slot's disarm, as a connection closes
+    // between: ring_socket gives 0.
+    let g = pair(l, port);
+    arm(g, key(40, 1));
+    poke(g);
+    var bufs = held(r, 1);
+    http::ring_disarm(r, key(40, 2), SLOT_BITS);
+    print("read after its slot's disarm: ", http::ring_socket(r, bufs[0]));
+    show("then", collect(r, 100));
+
+    // Armed again under another key before its completion is read: the
+    // completion gives the old key, and the socket, still readable, the new.
+    arm(g, key(41, 1));
+    bufs = held(r, 1);
+    arm(g, key(42, 1));
+    print("armed again before its completion is read: slot ", http::ring_socket(r, bufs[0]) >> 44);
+    show("then", collect(r, 100));
+    close(g);
+
+    // At the end, sockets polling and one reported, unread, go with the ring.
+    var last: Pair[>..] = [];
+    for i in 3 {
+        last.push(pair(l, port));
+        arm(last[i], key(50 + i, 1));
+    }
+    poke(last[0]);
+    bufs = held(r, 1);
+    http::ring_destroy(r);
+    for p in last { close(p); }
+}
+
+// The bufs of the next n socket completions, which stay unread.
+fn held(r: i64, n: i64) -> i32[>..] {
+    var bufs: i32[>..]              = [];
+    var out:  http::Completion[>..] = [];
+    out.resize(8, http::Completion { tag: 0, res: 0, buf: 0, more: false, send: false });
+    for i in 200 {
+        let got = http::ring_wait(r, out, 20000, 0);
+        assert(got >= 0);
+        for c in out[..got] { if c.tag == TAG { bufs.push(c.buf); } }
+        if bufs.len >= n { break; }
+    }
+    assert(bufs.len == n);
+    return bufs;
+}
+
+// The table doubles while records are reported, unread, and stale, their
+// cancels or completions still to come: each reads as it should after.
+fn grow(l: i32, port: i32, flags: i32) {
+    let r = http::ring_create(256, 16, 4096, flags);
+    assert(r > 0);
+    http::ring_bind(r, TAG);
+    var ps: Pair[>..] = [];
+    for i in 15 {
+        ps.push(pair(l, port));
+        arm(ps[i], key(i, 1));
+    }
+    for i in 5 { poke(ps[i]); }
+    let bufs = held(r, 5);
+    for i in 5..10 { http::ring_disarm(r, key(i, 1), ~0); }
+    for i in 15..50 {
+        ps.push(pair(l, port));
+        arm(ps[i], key(i, 1));
+    }
+    var reported: u64[>..] = [];
+    for b in bufs { reported.push(http::ring_socket(r, b)); }
+    show("grown: the reported", reported);
+    for i in 5..50 { poke(ps[i]); }
+    let got = collect(r, 100);
+    var right = got.len == 40;
+    for k in got {
+        let i = (k >> 44) as i64;
+        if i < 10 || i >= 50 || k != key(i, 1) { right = false; }
+    }
+    print("grown: ", got.len, " of 40 polling reported, each its own key: ", right);
+    http::ring_destroy(r);
+    for p in ps { close(p); }
+}
+
+fn main() {
+    let a, ok = http::address("127.0.0.1");
+    assert(ok);
+    let l = http::net_listen(a.ip, 0, 1024, 0);
+    assert(l >= 0);
+    let port = http::net_port(l);
+    print("ring");
+    grow(l, port, 0);
+    run(l, port, 0);
+    print("emulated");
+    grow(l, port, http::RING_EMULATE);
+    run(l, port, http::RING_EMULATE);
+    http::net_close(l);
+}

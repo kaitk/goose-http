@@ -562,15 +562,17 @@ close cancel the poll, which would otherwise hold the socket open after the hand
 hangs it up
 ([decisions](decisions.md#io_uring-cancels-a-sockets-poll-when-its-wait-ends)). The
 exchange and h2 stream code, which every loop shares, cancels through `net_disarm`,
-which does nothing on a thread that `ring_bind` didn't bind.
+which does nothing on a thread that `ring_bind` didn't bind. A cancel finds the key's
+records on a chain by the key's slot, in a table that doubles with the records, so a
+wait costs the same however many others wait, also after a spike.
 
 The emulated ring (`shim/ring_epoll.c`) takes `ring_bind` too, and keeps the same
 records: `net_arm` registers the socket once on the emulation's own epoll instance or
 kqueue, tagged above every connection's, and its event becomes the `RING_SOCKET`
 completion. A disarm drops the record but leaves the registration, since the socket may
 be closed and its number reused by then; a later event finds no record polling for its
-socket, and is dropped. A thread with neither loop nor ring, or one running IOCP, gets
-`ENOSYS`.
+socket, and is dropped. The record polling for a socket is found by its number. A
+thread with neither loop nor ring, or one running IOCP, gets `ENOSYS`.
 
 What comes back on an outbound socket is the program's to read. For HTTP/1.1, the
 optional module `http.response` (`response.goose`) reads a response from bytes alone,

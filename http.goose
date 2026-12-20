@@ -434,7 +434,8 @@ fn retire(s: Stream&) {
 // (later_draw), and each HTTP/1.1 request on it adds one, which its close
 // moves the counter past (abandon); an h2 stream draws one of its own. The
 // key stays the exchange's while it lasts, so a worker's exchanges at once
-// have keys apart.
+// have keys apart. The rings find a key's armed sockets by its slot, with
+// the same shift (shim/uring.c's UR_KEY_SLOT).
 fn later_base(slot: i64) -> u64 { (slot as u64) << 44 }
 fn later_slot(key: u64) -> i64 { (key >> 44) as i64 }
 let SLOT_BITS: u64 = 0xFFFFF00000000000;

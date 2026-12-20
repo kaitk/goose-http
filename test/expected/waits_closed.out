@@ -1,0 +1,4 @@
+ring: 20 ready, 0 timed out, 20 closed
+then: 0 ready, 60 timed out, 0 closed
+emulated: 20 ready, 0 timed out, 20 closed
+then: 0 ready, 60 timed out, 0 closed
