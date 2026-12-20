@@ -55,12 +55,13 @@ listening() {
 
 # Windows has no epoll (shim/net_win.c), and no fd limit for native
 # programs. A send there fails with ECONNRESET where Linux's fails with
-# EPIPE, and no signal goes with either.
+# EPIPE, and no signal goes with either, so a recv that fails with it, which
+# on a loaded runner is all the server sees, shows as much.
 modes="echo-blocking echo-epoll"
 send_error='send: Broken pipe'
 if [ -n "$windows" ]; then
     modes=echo-blocking
-    send_error='send: Connection reset by peer'
+    send_error='Connection reset by peer'
 else
     # The many-client run makes 10000 connections, up to 100 at once.
     ulimit -n 65536

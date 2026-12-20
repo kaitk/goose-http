@@ -94,10 +94,11 @@ fn main() {
     var base: u8[>..] = [];
     format(base, "http://127.0.0.1:", port);
 
-    // 10 bytes over 200 ms, none of them later than the limit on each wait.
+    // 10 bytes over 200 ms, none of them later than the limit on each wait. A
+    // loaded macOS runner took over a second, so only a hang is too late.
     var session = http::session(1000);
     print("== no deadline");
-    timed(session, str(base, "/short"), 150, 1000);
+    timed(session, str(base, "/short"), 150, 5000);
 
     print("== a deadline 300 ms away");
     session.deadline = http::deadline(300);
@@ -123,7 +124,7 @@ fn main() {
 
     print("== a deadline that leaves time");
     session.deadline = http::deadline(5000);
-    timed(session, str(base, "/short"), 150, 1000);
+    timed(session, str(base, "/short"), 150, 5000);
 
     session.deadline = -1;
     let r, e = http::get(session, str(base, "/quit"));
