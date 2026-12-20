@@ -54,6 +54,17 @@ weren't there.
   already. The server's startup line names an emulated ring, so the benchmark scripts
   need no setting that enforces io_uring.
 
+## No surprises
+
+For ordinary web work, goose-http's API should do what someone coming from Express, Go's
+`net/http`, or FastAPI expects (2026-12-20). A surprise is a gotcha: a silent loss, a
+spin, a name that means something else elsewhere, a default that bites, or a rule a
+caller must know to avoid a bug. Fix one in goose-http's own API here; one in Goose is
+reported to its maintainer, as for any gap there. The fix is usually a name, a default,
+or a clear refusal, not a redesign; speed, security, and readable code stay as they are.
+A longer API is fine when it leads to the right use. One that stays, because the
+alternative costs more, is said in `docs/api.md` where a caller meets it.
+
 ## Working beside other agents
 
 Several agents work in these repositories at once (2026-10-20).
