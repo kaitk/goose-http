@@ -73,8 +73,8 @@ about 190 instructions per request in the benchmark server.
 
 Don't `return` from a handler written as a block. A block's `return` returns from the
 function the block is written in, the worker's `thread_fn`, which ends its loop with
-the request unanswered and the client waiting. Neither the loop nor the compiler can
-catch it
+the request unanswered and the client waiting. A `defer` in the loop could catch it,
+but the loop has none for this, and the compiler can't refuse it
 ([findings](goose-findings.md#a-function-cant-keep-its-block-from-returning-past-it)).
 A handler that returns early is a function: passed by name, as `upload/` does, or
 called from the block, as `api/` and `later/` do.
