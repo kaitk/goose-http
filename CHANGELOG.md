@@ -48,10 +48,13 @@ Fixed:
 
 - `http::serve_epoll` closes an upgraded publisher, one that sends again at each
   `DRAINED`, whose client shuts its side and keeps reading, and the handler gets
-  `CLOSED`, as `http::serve` does. It went on sending for as long as the client read:
-  the loop sent and granted the next credit without reading the socket, so it never
-  saw the shutdown. One whose wait holds a read buffer's worth of its client's bytes
-  closes at the shutdown too, since the loop can't read to the end past them.
+  `CLOSED`, as `http::serve` does for a publisher that reads its client. It went on
+  sending for as long as the client read: the loop sent and granted the next credit
+  without reading the socket, so it never saw the shutdown. On both loops, an upgraded
+  exchange whose wait holds a full input buffer (`hold_input`) still keeps going after
+  its client shuts its side, until its wait ends or the client stops reading: the loop
+  reads to the end only after the held bytes, which come as `BODY` once the hold ends
+  ([known issues](docs/known-issues.md)).
 - On `http::serve_epoll`, an event left in a batch for a connection that closed in the
   same batch no longer reaches the connection accepted into its slot, which could take
   the old one's shutdown for its own.

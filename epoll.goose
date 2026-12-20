@@ -523,13 +523,7 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             // 413, so an OPEN connection always has room to read into.
             if rlen == 0 { c.x.since = now; }
             let room = if c.state == DRAINING { rbuf.len } else { rbuf.len - rlen };
-            if room == 0 && c.x.stream.waiting {
-                // The end can't be read past the held bytes: an upgraded
-                // exchange, whose wait may never end, closes at the shutdown
-                // instead, as it would at that recv.
-                guard !(c.shut && raw(c.x.stream)) else { return false; }
-                return wait(c, progress);
-            }
+            if room == 0 && c.x.stream.waiting { return wait(c, progress); }
             if c.tls >= 0 && c.state == OPEN {
                 // 0: the handshake has bytes to send before it reads more.
                 let r, empty = tls_recv(tls, c.tls, c.fd, rbuf[rlen..]);

@@ -141,29 +141,6 @@ for loop in ("uring", "epoll"):
                 if not closed_in(log, f"closed {path.decode()}", 1):
                     fail(f"{path.decode()} got no CLOSED")
                 s.close()
-
-            # A publisher whose wait holds its client's bytes, a read buffer's
-            # worth and more, when the client shuts its side and keeps reading:
-            # the end can't be read past them, and the shutdown closes it.
-            # serve stops reading once it holds a buffer's worth, and goes on
-            # publishing, so this is serve_epoll's alone.
-            if loop == "epoll":
-                s = connect()
-                s.sendall(b"GET /held HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\n"
-                          b"Connection: Upgrade\r\nSec-WebSocket-Version: 13\r\n"
-                          b"Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n")
-                head, _ = read_all(s, .3)
-                if not head.startswith(b"HTTP/1.1 101"):
-                    fail(f"/held: {bytes(head[:40])!r}")
-                s.sendall(b"x" * 20000)
-                time.sleep(.2)
-                s.shutdown(socket.SHUT_WR)
-                _, closed = read_all(s, .8)
-                if not closed:
-                    fail("/held still open after its client shut its side")
-                if not closed_in(log, "closed /held", 1):
-                    fail("/held got no CLOSED")
-                s.close()
         finally:
             proc.terminate()
             try:

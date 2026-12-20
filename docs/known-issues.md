@@ -23,9 +23,19 @@ A plain HTTP/1.x client that shuts its sending side after a whole request, as
 none to one that waits (`later`, `wait_socket`) when the loop sees the shutdown before
 the answer is ready: it takes the shutdown as the client gone, and the handler gets
 `CLOSED`. The loop sees it only after the bytes before it, so pipelined requests that
-fill the read buffer can delay it past the answer, which then goes. Node and nginx do the same; Go's
-`net/http` answers. A test of a deferred route keeps its sending side open until the
-answer comes ([API](api.md#answers-that-wait)).
+fill the read buffer can delay it past the answer, which then goes. Node and nginx do
+the same; Go's `net/http` answers. A test of a deferred route keeps its sending side
+open until the answer comes ([API](api.md#answers-that-wait)).
+
+### A held upgraded connection outlives its client's shutdown
+
+On both loops, an upgraded exchange whose wait holds a full input buffer
+(`hold_input`) keeps going after its client shuts its side, until its wait ends or
+the client stops reading. The loop reads to the end only after the bytes it holds,
+which come as `BODY` once the hold ends; the read that finds the end then gives the
+handler `CLOSED`. A publisher that holds its client's bytes while it waits for an
+upstream ends the hold when the upstream takes more, so this lasts as long as that
+wait.
 
 ## WSL2 on Windows
 
