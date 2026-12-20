@@ -510,6 +510,8 @@ int32_t net_arm(int32_t fd, uint32_t events, uint64_t tag) {
 
 void net_disarm(uint64_t tag) { (void)tag; }
 
+void net_unarm(int32_t fd) { (void)fd; }
+
 int32_t net_epoll_create(void) { return -NET_ENOSYS; }
 
 int32_t net_epoll_ctl(int32_t ep, int32_t op, int32_t fd, uint32_t events, uint64_t tag) {

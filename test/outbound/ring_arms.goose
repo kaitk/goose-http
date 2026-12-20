@@ -4,10 +4,11 @@
 // then dropped; a wait after the spike; two sockets for one key; a disarm by
 // slot beside keys of other slots on the same chain, an h3 listener's among
 // them; an fd armed again under another slot; a socket readable after its
-// disarm, armed again, and an fd closed and reused, after a disarm and with
-// none; a completion read after its slot's disarm, and one read after its
-// socket is armed again; and a ring destroyed with records polling and
-// reported. On io_uring, then on its emulation. Windows has no net_arm.
+// disarm, armed again, and an fd closed and reused after a disarm; sockets
+// hung up while armed, their fds reused or not, polling, one of two for a
+// key, or reported; a completion read after its slot's disarm, and one read
+// after its socket is armed again; and a ring destroyed with records polling
+// and reported. On io_uring, then on its emulation. Windows has no net_arm.
 import std;
 import http from "../../";
 
@@ -72,6 +73,11 @@ fn show(name: const u8[:], got: const u64[:]) {
 }
 
 fn arm(p: Pair, k: u64) { assert(http::net_arm(p.c, http::EPOLLIN, k) == 0); }
+
+fn hangup(fd: i32) {
+    var s = http::Socket { fd: fd };
+    http::hangup(s);
+}
 
 fn run(l: i32, port: i32, flags: i32) {
     let r = http::ring_create(256, 16, 4096, flags);
@@ -161,25 +167,57 @@ fn run(l: i32, port: i32, flags: i32) {
     show("its fd reused", collect(r, 100));
     close(f);
 
-    // An fd closed while armed, with no disarm, and reused by a socket armed
-    // under another slot: the old key's disarm leaves the new one, which
-    // alone comes, also once the old socket's peer closes. io_uring's poll
-    // holds the old socket open until that disarm. A wait submits the poll
-    // before the close: io_uring would poll the reused fd with an
-    // unsubmitted one.
+    // Sockets hung up while armed, with no disarm: hangup stops watching
+    // each. The socket that reuses the fd reports only its own key, also
+    // once the old socket's peer closes; with no reuse, nothing comes. A
+    // poll already in the kernel holds its socket open: the hangup cancels
+    // it, so the peer sees the close at the next wait. Of two sockets armed
+    // for one key, the other still wakes it, once.
     let h = pair(l, port);
     arm(h, key(26, 1));
-    assert(collect(r, 20).len == 0);
-    http::net_close(h.c);
+    hangup(h.c);
     let j = pair(l, port);
     assert(j.c == h.c);
     arm(j, key(27, 1));
-    http::ring_disarm(r, key(26, 1), ~0);
     poke(j);
-    show("closed while armed, its fd reused", collect(r, 100));
+    show("hung up while armed, its fd reused", collect(r, 100));
     http::net_close(h.s);
     show("then", collect(r, 100));
     close(j);
+    let n = pair(l, port);
+    arm(n, key(28, 1));
+    hangup(n.c);
+    show("hung up while armed", collect(r, 100));
+    http::net_close(n.s);
+    let q = pair(l, port);
+    arm(q, key(29, 1));
+    assert(collect(r, 20).len == 0);
+    hangup(q.c);
+    show("hung up while polling", collect(r, 100));
+    var one: u8[4] = [0; 4];
+    print("its peer sees the close: ", http::net_poll(q.s, http::EPOLLIN, 1000) > 0 && http::net_recv(q.s, one) == 0);
+    http::net_close(q.s);
+    let a2 = pair(l, port);
+    let b2 = pair(l, port);
+    arm(a2, key(32, 1));
+    arm(b2, key(32, 1));
+    hangup(a2.c);
+    poke(b2);
+    show("one of two hung up", collect(r, 100));
+    http::net_close(a2.s);
+    close(b2);
+
+    // A completion read after its socket's hangup: io_uring drops it, and
+    // the emulation still gives its key, as readiness already read.
+    let c2 = pair(l, port);
+    arm(c2, key(33, 1));
+    poke(c2);
+    let rb = held(r, 1);
+    hangup(c2.c);
+    let k2 = http::ring_socket(r, rb[0]);
+    print("read after its hangup: none or its key: ", k2 == 0 || k2 == key(33, 1));
+    show("then", collect(r, 100));
+    http::net_close(c2.s);
 
     // A completion read after its slot's disarm, as a connection closes
     // between: ring_socket gives 0.

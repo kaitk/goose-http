@@ -106,6 +106,7 @@ struct ur_arm {
     uint64_t key;
     int32_t state;
     int32_t next;           /* the next on its chain, or free, or -1 */
+    int32_t fd;             /* for ur_unarm */
 };
 
 /* A key's slot, http.goose's later_slot: its exchange's, the same for every
@@ -279,7 +280,8 @@ static _Thread_local struct ur *ur_direct;
 int64_t net_waker(int32_t ep, uint64_t tag);
 int32_t net_waker_fd(int64_t w);
 void net_waker_clear(int64_t w);
-void net_loop_ring(int32_t (*arm)(int32_t fd, uint32_t events, uint64_t tag), void (*disarm)(uint64_t tag));
+void net_loop_ring(int32_t (*arm)(int32_t fd, uint32_t events, uint64_t tag), void (*disarm)(uint64_t tag),
+                   void (*unarm)(int32_t fd));
 void net_direct_ring(int32_t (*close_fd)(int32_t), int32_t (*peer)(int32_t, uint8_t *),
                      int32_t (*shut)(int32_t, int32_t));
 static int32_t ur_direct_close(int32_t fd);
@@ -1135,7 +1137,7 @@ static int32_t ur_arm(int32_t fd, uint32_t events, uint64_t key) {
         if (u->narms == u->caparms && ur_arms_grow(u) < 0) return -ENOMEM;
         k = u->narms++;
     }
-    u->arms[k] = (struct ur_arm){ .key = key, .state = UR_ARM_POLLING };
+    u->arms[k] = (struct ur_arm){ .key = key, .state = UR_ARM_POLLING, .fd = fd };
     ur_arm_link(u, k);
     u->live++;
     struct io_uring_sqe *sqe = ur_sqe(u);
@@ -1145,9 +1147,10 @@ static int32_t ur_arm(int32_t fd, uint32_t events, uint64_t key) {
 }
 
 static void ur_disarm_bound(uint64_t key);
+static void ur_unarm(int32_t fd);
 
-/* Makes net_arm and net_disarm, on the calling thread, arm sockets on ring h,
-   with completions of tag, until h is destroyed. */
+/* Makes net_arm, net_disarm, and net_unarm, on the calling thread, arm
+   sockets on ring h, with completions of tag, until h is destroyed. */
 void ur_bind(int64_t h, uint64_t tag) {
     if (UR_EMULATED(h)) {
         urp_bind(UR_POLL(h), tag);
@@ -1156,7 +1159,7 @@ void ur_bind(int64_t h, uint64_t tag) {
     struct ur *u = (struct ur *)(intptr_t)h;
     u->stag = tag;
     ur_bound = u;
-    net_loop_ring(ur_arm, ur_disarm_bound);
+    net_loop_ring(ur_arm, ur_disarm_bound, ur_unarm);
 }
 
 static void ur_arm_free(struct ur *u, int32_t k) {
@@ -1165,9 +1168,22 @@ static void ur_arm_free(struct ur *u, int32_t k) {
     u->freearm = k + 1;
 }
 
-/* Makes stale every socket armed for a key whose bits under mask are key's,
-   and cancels its poll if it's still in the kernel, which holds the socket
-   open until then. mask keeps the slot's bits (UR_KEY_SLOT), so only key's
+/* Makes record k, taken off its chain, stale, and cancels its poll if it's
+   still in the kernel, which holds the socket open until then. */
+static void ur_arm_stale(struct ur *u, int32_t k) {
+    struct ur_arm *a = &u->arms[k];
+    if (a->state == UR_ARM_POLLING) {
+        struct io_uring_sqe *sqe = ur_sqe(u);
+        io_uring_prep_cancel64(sqe, (uint64_t)k << 2 | UR_ARMED, 0);
+        io_uring_sqe_set_data64(sqe, UR_QUIET);
+        sqe->flags |= IOSQE_CQE_SKIP_SUCCESS;
+    }
+    a->state = UR_ARM_STALE;
+    u->live--;
+}
+
+/* Makes stale every socket armed for a key whose bits under mask are key's
+   (ur_arm_stale). mask keeps the slot's bits (UR_KEY_SLOT), so only key's
    chain holds them. */
 void ur_disarm(int64_t h, uint64_t key, uint64_t mask) {
     if (UR_EMULATED(h)) {
@@ -1184,20 +1200,32 @@ void ur_disarm(int64_t h, uint64_t key, uint64_t mask) {
             continue;
         }
         *p = a->next;
-        if (a->state == UR_ARM_POLLING) {
-            struct io_uring_sqe *sqe = ur_sqe(u);
-            io_uring_prep_cancel64(sqe, (uint64_t)k << 2 | UR_ARMED, 0);
-            io_uring_sqe_set_data64(sqe, UR_QUIET);
-            sqe->flags |= IOSQE_CQE_SKIP_SUCCESS;
-        }
-        a->state = UR_ARM_STALE;
-        u->live--;
+        ur_arm_stale(u, k);
     }
 }
 
 /* net_disarm's: the sockets armed for key on the bound ring. */
 static void ur_disarm_bound(uint64_t key) {
     ur_disarm((int64_t)(intptr_t)ur_bound, key, ~(uint64_t)0);
+}
+
+/* net_unarm's: makes stale every record of fd, polling or reported, on the
+   bound ring, before fd closes. A poll not yet submitted would otherwise
+   watch whatever socket takes the fd next, or complete with -EBADF, and one
+   in the kernel would hold the socket open; either would wake its key. A
+   scan of the records, which stops at the last live one: hangups are rarer
+   than arms, and an index by fd would cost every arm. */
+static void ur_unarm(int32_t fd) {
+    struct ur *u = ur_bound;
+    int32_t left = u->live;
+    for (int32_t k = 0; left > 0 && k < u->narms; k++) {
+        struct ur_arm *a = &u->arms[k];
+        if (a->state != UR_ARM_POLLING && a->state != UR_ARM_REPORTED) continue;
+        left--;
+        if (a->fd != fd) continue;
+        ur_arm_unlink(u, k);
+        ur_arm_stale(u, k);
+    }
 }
 
 /* The key of the armed socket whose completion had buf k, or 0 when it was
@@ -1496,7 +1524,7 @@ void ur_destroy(int64_t h) {
     free(u->chains);
     if (ur_bound == u) {
         ur_bound = NULL;
-        net_loop_ring(NULL, NULL);
+        net_loop_ring(NULL, NULL, NULL);
     }
     free(u);
 }

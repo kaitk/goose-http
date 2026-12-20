@@ -102,9 +102,12 @@ fn recv(s: Socket, buf: u8[:]) -> i64 { net_recv(s.fd, buf) }
 // closed.
 fn send(s: Socket, data: const u8[:]) -> i64 { net_send(s.fd, data) }
 
-// Closes the socket, if it's open, and leaves s with none.
+// Closes the socket, if it's open, and leaves s with none. The loop stops
+// watching it: an exchange that waits on it isn't woken by it, except by
+// readiness the loop had already read.
 fn hangup(s: Socket&) {
     guard s.fd >= 0 else { return; }
+    net_unarm(s.fd);
     net_close(s.fd);
     s.fd = -1;
 }

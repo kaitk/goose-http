@@ -84,7 +84,8 @@ int64_t net_waker(int32_t ep, uint64_t tag);
 int64_t net_sendfile(int32_t s, int64_t fd, int64_t off, int64_t len);
 void net_file_close(int64_t fd);
 int32_t net_arm_on(int32_t ep, int32_t fd, uint32_t events, uint64_t tag);
-void net_loop_ring(int32_t (*arm)(int32_t fd, uint32_t events, uint64_t tag), void (*disarm)(uint64_t tag));
+void net_loop_ring(int32_t (*arm)(int32_t fd, uint32_t events, uint64_t tag), void (*disarm)(uint64_t tag),
+                   void (*unarm)(int32_t fd));
 
 /* From shim/shared.c: a gathered send's claim on its bytes. */
 struct shared_claim *shared_claim_take(const uint8_t *data, int64_t len);
@@ -653,12 +654,14 @@ static void rp_disarm_bound(uint64_t key) {
 }
 
 /* Makes net_arm and net_disarm, on the calling thread, arm sockets on ring
-   h, with completions of tag, until h is destroyed. */
+   h, with completions of tag, until h is destroyed. net_unarm has nothing to
+   do: closing a socket takes it out of the poller, and arming its fd again
+   takes over its record. */
 void RP(bind)(int64_t h, uint64_t tag) {
     struct rp *u = (struct rp *)(intptr_t)h;
     u->stag = tag;
     rp_bound = u;
-    net_loop_ring(rp_arm, rp_disarm_bound);
+    net_loop_ring(rp_arm, rp_disarm_bound, NULL);
 }
 
 /* The key of the armed socket whose completion had buf k, or 0 when it was
@@ -890,7 +893,7 @@ void RP(destroy)(int64_t h) {
     free(u->byfd);
     if (rp_bound == u) {
         rp_bound = NULL;
-        net_loop_ring(NULL, NULL);
+        net_loop_ring(NULL, NULL, NULL);
     }
     free(u);
 }

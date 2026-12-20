@@ -4,6 +4,8 @@
 /refused: HTTP/1.1 502 Bad Gateway: connect refused
 /timeout: HTTP/1.1 504 Gateway Timeout: connect timed out
 /hangup: HTTP/1.1 200 OK: hung up
+the backend: closed at once
+/dropped: HTTP/1.1 200 OK: timed out
 /ping: HTTP/1.1 200 OK: pongpong
 /answered: HTTP/1.1 200 OK: answered
 /ping: HTTP/1.1 200 OK: pongpong
@@ -27,6 +29,8 @@ serve /refused: HTTP/1.1 502 Bad Gateway: connect refused
 serve /timeout: HTTP/1.1 504 Gateway Timeout: connect timed out
 serve /stale: HTTP/1.1 200 OK: no stale wake
 serve /hangup: HTTP/1.1 200 OK: hung up
+the backend: closed at once
+serve /dropped: HTTP/1.1 200 OK: timed out
 serve /ping: HTTP/1.1 200 OK: pongpong
 serve /answered: HTTP/1.1 200 OK: answered
 serve /ping: HTTP/1.1 200 OK: pongpong
@@ -42,6 +46,8 @@ emulated /refused: HTTP/1.1 502 Bad Gateway: connect refused
 emulated /timeout: HTTP/1.1 504 Gateway Timeout: connect timed out
 emulated /stale: HTTP/1.1 200 OK: no stale wake
 emulated /hangup: HTTP/1.1 200 OK: hung up
+the backend: closed at once
+emulated /dropped: HTTP/1.1 200 OK: timed out
 emulated /ping: HTTP/1.1 200 OK: pongpong
 emulated /answered: HTTP/1.1 200 OK: answered
 emulated /ping: HTTP/1.1 200 OK: pongpong

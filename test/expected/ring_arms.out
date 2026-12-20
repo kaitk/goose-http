@@ -11,7 +11,13 @@ armed again under slot 31: 31/1
 readable after its disarm:
 armed again: 23/1
 its fd reused: 25/1
-closed while armed, its fd reused: 27/1
+hung up while armed, its fd reused: 27/1
+then:
+hung up while armed:
+hung up while polling:
+its peer sees the close: true
+one of two hung up: 32/1
+read after its hangup: none or its key: true
 then:
 read after its slot's disarm: 0
 then:
@@ -30,7 +36,13 @@ armed again under slot 31: 31/1
 readable after its disarm:
 armed again: 23/1
 its fd reused: 25/1
-closed while armed, its fd reused: 27/1
+hung up while armed, its fd reused: 27/1
+then:
+hung up while armed:
+hung up while polling:
+its peer sees the close: true
+one of two hung up: 32/1
+read after its hangup: none or its key: true
 then:
 read after its slot's disarm: 0
 then:

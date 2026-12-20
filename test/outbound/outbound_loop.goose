@@ -5,7 +5,8 @@
 // and a socket hung up at TIMEOUT, which the backend must see closed before
 // it takes the next connection. On serve's ring, io_uring or its emulation, a
 // socket that becomes readable after its wait timed out doesn't wake the
-// exchange's next wait. A handler
+// exchange's next wait. A socket hung up in the call that waits on it closes
+// at once, and the wait times out rather than wake. A handler
 // that answers in the call that waited, over HTTP/1.1 or h2c, a stream reset
 // while it waits, and one refused 413 for its body while it waits, each hang
 // up a socket that the backend must see closed, as at TIMEOUT. A tunnel
@@ -70,7 +71,8 @@ fn send_text(fd: i32, text: const u8[:]) {
 // each sends: p answers pong to each p, c counts the bytes until the client
 // shuts its side and answers the count, w reads until the client closes, or
 // for 10 s, so a socket left open fails the next route rather than the run,
-// and answers nothing, x closes at once, and q ends.
+// and answers nothing, e says whether the client closes within 500 ms, x
+// closes at once, and q ends.
 thread_fn backend(lfd: i32) {
     var buf: u8[>..] = [];
     buf.resize(65536, 0);
@@ -99,6 +101,18 @@ thread_fn backend(lfd: i32) {
                 let until = http::deadline(10000);
                 while http::ready_by(http::Socket { fd: fd }, http::READABLE, until) > 0 && http::net_recv(fd, buf) > 0 {}
                 break;
+            } else if cmd == 'e' {
+                let until = http::deadline(500);
+                var closed = false;
+                while http::ready_by(http::Socket { fd: fd }, http::READABLE, until) > 0 {
+                    let m = http::net_recv(fd, buf);
+                    if m <= 0 {
+                        closed = m == 0;
+                        break;
+                    }
+                }
+                print("the backend: ", if closed { "closed at once" } else { "still open" });
+                break;
             }
         }
         if counting {
@@ -125,6 +139,7 @@ let CUT:        u8 = 10;
 let HELD:       u8 = 11;
 let UPLOAD:     u8 = 12;
 let OPEN_BIG:   u8 = 13;
+let DROPPED:    u8 = 14;
 
 // A request's state: its backend socket, what it's doing, and what it got.
 struct St {
@@ -162,6 +177,7 @@ fn handle(ev: http::Event, st: St&, out: http::Reply, ports: Ports, large: const
         else if path == "/large" { st.route = LARGE_SEND; }
         else if path == "/closes" { st.route = CLOSES; }
         else if path == "/hangup" { st.route = HANGUP; }
+        else if path == "/dropped" { st.route = DROPPED; }
         else if path == "/stale" { st.route = STALE; }
         else if path == "/reset" { st.route = RESET; }
         else if path == "/answered" { st.route = ANSWERED; }
@@ -254,6 +270,10 @@ fn handle(ev: http::Event, st: St&, out: http::Reply, ports: Ports, large: const
         return;
     }
     if ev.kind == http::TIMEOUT {
+        if st.route == DROPPED && !st.connecting {
+            answer(st, out, 200, "timed out");
+            return;
+        }
         if st.route == HANGUP && !st.connecting {
             answer(st, out, 200, "hung up");
             return;
@@ -275,6 +295,10 @@ fn handle(ev: http::Event, st: St&, out: http::Reply, ports: Ports, large: const
         answer(st, out, 500, "stale wake");
         return;
     }
+    if st.route == DROPPED && !st.connecting {
+        answer(st, out, 500, "woken by a socket hung up");
+        return;
+    }
     if st.connecting {
         let c = http::connected(st.s);
         if c.code == http::EINPROGRESS {
@@ -291,6 +315,14 @@ fn handle(ev: http::Event, st: St&, out: http::Reply, ports: Ports, large: const
             assert(http::send(st.s, "w") == 1);
         }
         if st.route == STALE { assert(http::send(st.s, "c") == 1); }
+        // A socket hung up in the call that waits on it: nothing watches it
+        // after, so the wait times out, and the backend sees it close at once.
+        if st.route == DROPPED {
+            assert(http::send(st.s, "e") == 1);
+            http::wait_socket(out, st.s, http::READABLE, 2000);
+            http::hangup(st.s);
+            return;
+        }
         if st.route == UPLOAD && st.sent == 1 {
             assert(http::send(st.s, "p") == 1);
             st.sent = 2;
@@ -306,8 +338,7 @@ fn handle(ev: http::Event, st: St&, out: http::Reply, ports: Ports, large: const
         // response, so the client knows to reset the stream while it waits;
         // the second answers in the call that waited, which ends the wait,
         // and keeps the socket, as a pool would, for the next request to
-        // hang up. A socket hung up in that call would close before the loop
-        // submits its poll.
+        // hang up.
         if st.route == RESET {
             http::begin(out, 200, -1);
             http::send(out, "waiting");
@@ -552,7 +583,7 @@ fn held(address: const u8[:]) -> u8[>..] {
 
 // serve's routes on the loop at address, which label names.
 fn on_ring(label: const u8[:], address: const u8[:], h2_address: const u8[:]) {
-    for path in ["/ping", "/large", "/closes", "/refused", "/timeout", "/stale", "/hangup", "/ping", "/answered",
+    for path in ["/ping", "/large", "/closes", "/refused", "/timeout", "/stale", "/hangup", "/dropped", "/ping", "/answered",
                  "/ping"] {
         print(label, " ", path, ": ", get(address, path));
     }
@@ -782,6 +813,7 @@ fn main() {
     on_epoll(epoll, "/timeout");
     // A socket still open would keep the backend from the next connection.
     on_epoll(epoll, "/hangup");
+    on_epoll(epoll, "/dropped");
     on_epoll(epoll, "/ping");
     on_epoll(epoll, "/answered");
     on_epoll(epoll, "/ping");

@@ -702,7 +702,9 @@ void net_loop_bind(int32_t ep) {
 static _Thread_local int32_t (*net_loop_arm)(int32_t fd, uint32_t events, uint64_t tag);
 static _Thread_local void (*net_loop_disarm)(uint64_t tag);
 
-void net_loop_ring(int32_t (*arm)(int32_t fd, uint32_t events, uint64_t tag), void (*disarm)(uint64_t tag)) {
+void net_loop_ring(int32_t (*arm)(int32_t fd, uint32_t events, uint64_t tag), void (*disarm)(uint64_t tag),
+                   void (*unarm)(int32_t fd)) {
+    (void)unarm;
     net_loop_arm = arm;
     net_loop_disarm = disarm;
 }
@@ -737,6 +739,10 @@ int32_t net_arm(int32_t fd, uint32_t events, uint64_t tag) {
 void net_disarm(uint64_t tag) {
     if (net_loop_disarm) net_loop_disarm(tag);
 }
+
+/* Nothing: closing a socket deletes its filters, and the emulated ring's
+   record goes when its fd is armed again. */
+void net_unarm(int32_t fd) { (void)fd; }
 
 int32_t net_epoll_create(void) {
     int r = kqueue();

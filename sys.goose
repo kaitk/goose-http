@@ -151,6 +151,10 @@ extern fn net_arm(fd: i32, events: u32, tag: u64) -> i32;
 // socket open until its event, and the emulation drops its record. Nothing
 // on epoll_loop's poller: closing a socket takes it out.
 extern fn net_disarm(tag: u64);
+// Drops what net_arm armed for fd on that ring, before fd closes: an
+// io_uring poll not yet submitted would watch the socket that takes the fd
+// next, and one submitted holds the socket open. Nothing elsewhere.
+extern fn net_unarm(fd: i32);
 
 extern fn net_epoll_create() -> i32;
 // The kernel keeps tag with fd's registration and returns it in PollEvent.tag.

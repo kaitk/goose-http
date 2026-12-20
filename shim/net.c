@@ -614,15 +614,19 @@ void net_loop_bind(int32_t ep) {
     net_loop_ep = ep;
 }
 
-/* How the ring the calling thread runs arms a socket and disarms a key, if
-   it runs one: shim/uring.c's ur_bind sets them, for io_uring or its
-   emulation, so a program without uring.c, such as a mail test, links. */
+/* How the ring the calling thread runs arms a socket, disarms a key, and
+   drops a socket's arms, if it runs one: shim/uring.c's ur_bind sets them,
+   for io_uring or its emulation, so a program without uring.c, such as a
+   mail test, links. */
 static _Thread_local int32_t (*net_loop_arm)(int32_t fd, uint32_t events, uint64_t tag);
 static _Thread_local void (*net_loop_disarm)(uint64_t tag);
+static _Thread_local void (*net_loop_unarm)(int32_t fd);
 
-void net_loop_ring(int32_t (*arm)(int32_t fd, uint32_t events, uint64_t tag), void (*disarm)(uint64_t tag)) {
+void net_loop_ring(int32_t (*arm)(int32_t fd, uint32_t events, uint64_t tag), void (*disarm)(uint64_t tag),
+                   void (*unarm)(int32_t fd)) {
     net_loop_arm = arm;
     net_loop_disarm = disarm;
+    net_loop_unarm = unarm;
 }
 
 /* Cancels what net_arm armed for tag on the calling thread's ring: io_uring's
@@ -630,6 +634,13 @@ void net_loop_ring(int32_t (*arm)(int32_t fd, uint32_t events, uint64_t tag), vo
    on epoll: closing a socket takes it out of the poller. */
 void net_disarm(uint64_t tag) {
     if (net_loop_disarm) net_loop_disarm(tag);
+}
+
+/* Drops what net_arm armed for fd on the calling thread's io_uring ring,
+   before fd closes. Nothing elsewhere: closing it takes it out of the
+   poller. */
+void net_unarm(int32_t fd) {
+    if (net_loop_unarm) net_loop_unarm(fd);
 }
 
 /* Watches fd on epoll instance ep for events once: its next event carries
