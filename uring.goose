@@ -343,7 +343,7 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         return c.queued - (if i < file_bytes.len { file_bytes[i] } else { 0 });
     }
 
-    fn queue(c: RingConn<S>&, n: i64) {
+    inline fn queue(c: RingConn<S>&, n: i64) {
         c.queued += n;
         guard blocked(c) else { return; }
         let i = (c.tag & 0xFFFFFFFF) as i64;
@@ -509,8 +509,14 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
                 // as serve_epoll's does: one a pass later finds the client
                 // closed first, which then holds the TIME_WAIT, and its
                 // connects slow as those fill its ports.
-                if c.tls < 0 && c.queued == 0 && wbuf.len > 0 && shared_pending() == 0 { flush_pass(c, false); }
-                else { flush(c); }
+                if c.tls < 0 && c.queued == 0 && wbuf.len > 0 && shared_pending() == 0 {
+                    let e = ring_send_pass(r, c.fd, c.tag, wbuf, false);
+                    guard e >= 0 else { return Error { call: "send", code: -e } from spin; }
+                    if e != 1 { queue(c, wbuf.len); }
+                    wbuf.clear();
+                } else {
+                    flush(c);
+                }
                 drain(c);
                 cancel(timers, c.x.timer);
                 return;
