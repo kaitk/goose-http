@@ -71,13 +71,13 @@ A handler passed by name, `http::serve(cfg, route)`, should be an `inline fn`, a
 `server/routes.goose`. As a call, it keeps `http::start` from folding a constant status:
 about 190 instructions per request in the benchmark server.
 
-Don't `return` from a handler written as a block. A block's `return` returns from the
-function the block is written in, the worker's `thread_fn`, which ends its loop with
-the request unanswered and the client waiting. A `defer` in the loop could catch it,
-but the loop has none for this, and the compiler can't refuse it
-([findings](goose-findings.md#a-function-cant-keep-its-block-from-returning-past-it)).
-A handler that returns early is a function: passed by name, as `upload/` does, or
-called from the block, as `api/` and `later/` do.
+A handler written as a block can't `return`: a block's `return` returns from the
+function the block is written in, the worker's `thread_fn`, which would end its loop.
+The compiler refuses it: `handler_must_not_return_out_of_serve (linear i64) is still
+held at this return`
+([decision](decisions.md#a-block-that-returns-out-of-a-loop-doesnt-compile)). A handler
+that returns early is a function: passed by name, as `upload/` does, or called from the
+block, as `api/` and `later/` do.
 
 ### Routes
 
@@ -683,7 +683,7 @@ fn main() {
   `lane_open`.
 - `http::lane(box) { tag, bytes => }` is the thread's loop: it calls the block with
   each job, in the order sent, until the lane is stopped and its box empty, then closes
-  the box.
+  the box. A `return` in the block doesn't compile, as in a [handler](#handler).
 - `http::lane_send(lane, tag, bytes)` and `http::lane_send_value(lane, tag, v)` send a
   job from any thread to the least busy of the lane's threads, and to the others in turn
   while each is full. Each returns at once: `SENT`, `FULL` when every box is full,

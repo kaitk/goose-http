@@ -77,11 +77,13 @@ fn lane_of(box: Box) -> Lane {
 // A lane thread's loop: F with each job's tag and bytes, in the order they
 // came, until the box is stopped and empty; then closes the box.
 fn lane<F>(box: Box) {
+    let job_must_not_return_out_of_lane = hold_loop();
     while !mail_stopped(box) {
         // No time limit: a stop wakes this wait too.
         mail_wait(box, -1);
         mail_take(box) { key, tag, bytes => F(tag, bytes); };
     }
+    let_go(job_must_not_return_out_of_lane);
     mail_close(box);
 }
 

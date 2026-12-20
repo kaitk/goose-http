@@ -335,43 +335,6 @@ Workaround: the sentinel the loops kept: `Event` with a `u8` kind and `NO_EVENT`
 passed as `const Event&`. An enum `Event` would be free if Goose specialized a function
 once for an optional argument, whatever its call sites pass.
 
-### A function can't keep its block from returning past it
-
-Found on `46356c2`, task 027. Status: open; narrowed on `052dc6f` (`v2026.6`)
-
-A `return` in a block returns from the function the block is written in, through the
-function that calls the block, whose frames unwind (spec §7.6). Since `v2026.4`, a
-`defer` in the function that calls the block runs on such a return (spec §6.6), so a
-loop can close its sockets, answer the request, and tell that the block left early.
-What is left: nothing a function can declare refuses such a block, as Kotlin's
-`crossinline` does, and the compiler says nothing. In `examples/`, three handlers
-written as blocks returned early; each ended its worker's loop with the request
-unanswered and the client waiting. Expected: a way for a function to refuse a block
-that returns past it.
-
-    fn serve<H>(n: i64) {
-        print("open");
-        for i in n { H(i); }
-        print("closed");
-    }
-
-    fn worker() {
-        serve(3) { i =>
-            if i == 1 { return; }
-            print("answered ", i);
-        };
-        print("serve returned");
-    }
-
-    fn main() { worker(); }
-
-    $ goose blockret.goose
-    open
-    answered 0
-
-Workaround: a handler that returns early is a function, passed by name or called from
-the block (`docs/api.md`, "Handler").
-
 ### Data built at run time can't be shared read-only between threads
 
 Found on `46356c2`, task 025. Status: open (not asked; contact waits on the maintainer

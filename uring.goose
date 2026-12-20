@@ -1012,7 +1012,9 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         }
     }
 
+    let handler_must_not_return_out_of_serve = hold_loop();
     let failed = spin();
+    let_go(handler_must_not_return_out_of_serve);
     for i in conns.len {
         let c .= conns[i];
         if c.fd >= 0 {

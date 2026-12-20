@@ -142,7 +142,7 @@ flowchart LR
   read buffer and remain valid until the handler returns. Reading a request allocates
   nothing.
 - **For early returns, use a handler function**, passed by name or called from the
-  block. A `return` in the block exits the worker's loop
+  block. A `return` in the block doesn't compile
   ([why](docs/api.md#handler)).
 - **`http::Config`** holds the address, limits, timeouts, and buffer sizes, all with
   defaults. `http::stop_on_signals()` stops the loops gracefully on Ctrl+C or `SIGTERM`.

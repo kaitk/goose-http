@@ -338,6 +338,26 @@ one was killed. Two findings stay for whoever picks restarts up:
 - Lanes would still need a thread that can name their `thread_fn`: the Goose change on
   the fork's `thread-fn-values`, or a wrapper each program writes.
 
+## A block that returns out of a loop doesn't compile
+
+Decided 2026-12-20.
+
+A `return` in a handler block returns from the worker's `thread_fn` through the loop. It
+left the client waiting, and the worker's listener open: on Linux, with two workers, 92
+of 200 new connections then hung on epoll and 96 on io_uring. The last worker's return
+ended the process with status 0. A `return` in a lane's block ended its thread the same
+way. `serve`, `serve_epoll`, and `lane` now hold a linear value (spec §5.5) while they
+call the block, and the checker refuses a `return`, or a `return ... from`, that would
+leave with it held. It is erased from the generated program.
+
+The trade-off: linear values are experimental in Goose, and the error's advice, to
+release the value, is meant for the loop, not the block; the value's name says what's
+wrong. If a Goose release drops them, the fallback is a `defer` around each loop that
+reports the return and ends the process with status 1.
+
+Rejected: that `defer` now, since it lets a program ship in which one request ends every
+worker.
+
 ## A stop is a flag in the box, not a message
 
 Decided 2026-10-17, task 044; `mail_stopped`'s wait, 2026-10-18.

@@ -780,6 +780,7 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
 
     var hot = false;
     var failed = Error { call: "", code: 0 };
+    let handler_must_not_return_out_of_serve = hold_loop();
     loop {
         // A wait ends within a second, for the sweep and a paused accept's
         // retry, or at the next timer, rounded up to the millisecond that
@@ -855,6 +856,7 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         if !stopping && stops() != started { begin_stop(); }
         if stopping && (open == 0 && h3_count(tls) == 0 || now >= stop_by) { break; }
     }
+    let_go(handler_must_not_return_out_of_serve);
     for i in conns.len {
         if conns[i].fd >= 0 { close_conn(i); }
     }

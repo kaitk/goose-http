@@ -55,8 +55,8 @@ fn primes_below(n: i64) -> i64 {
 
 // The handler needs state for WAKE and TIMEOUT, though it keeps none.
 thread_fn worker(cfg: http::Config, primes: http::Lane) {
-    // A function of its own, not the block: a block's return would return from
-    // worker, ending its loop with the request unanswered.
+    // A function of its own, since it returns early: a block's return would
+    // return from worker, so it doesn't compile.
     let e = http::serve(cfg, false) { ev, st, out => handle(ev, out, primes); };
     guard e.code != 0 else { return; }
     http::report(e);

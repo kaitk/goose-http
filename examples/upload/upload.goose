@@ -31,8 +31,8 @@ let FORM:  u8 = 2;
 let WORDS: u8 = 3;
 
 thread_fn worker(cfg: http::Config) {
-    // A function by name, not a block: a block's return would return from
-    // worker, ending its loop with the request unanswered.
+    // A function by name, since it returns early: a block's return would
+    // return from worker, so it doesn't compile.
     let e = http::serve(cfg, Upload { .. }, handle);
     guard e.code != 0 else { return; }
     http::report(e);

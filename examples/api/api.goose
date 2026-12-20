@@ -31,8 +31,8 @@ thread_fn worker(cfg: http::Config) {
         let n, ok = http::network(text);
         if ok { trusted.push(n); }
     }
-    // A function of its own, not the block: a block's return would return from
-    // worker, ending its loop with the request unanswered.
+    // A function of its own, since it returns early: a block's return would
+    // return from worker, so it doesn't compile.
     let e = http::serve(cfg) { req, body, out => answer(req, body, out, notes, trusted); };
     guard e.code != 0 else { return; }
     http::report(e);
