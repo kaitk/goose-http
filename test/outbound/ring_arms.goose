@@ -153,9 +153,9 @@ fn run(l: i32, port: i32, flags: i32) {
     http::ring_disarm(r, key(24, 1), ~0);
     let fd = e.c;
     close(e);
-    // Unix gives the lowest fds free: e's.
+    // Unix gives the lowest fd free: e.c's, which was made first.
     let f = pair(l, port);
-    assert(f.c == fd || f.s == fd);
+    assert(f.c == fd);
     arm(f, key(25, 1));
     poke(f);
     show("its fd reused", collect(r, 100));
@@ -220,7 +220,9 @@ fn grow(l: i32, port: i32, flags: i32) {
     }
     for i in 5 { poke(ps[i]); }
     let bufs = held(r, 5);
-    for i in 5..10 { http::ring_disarm(r, key(i, 1), ~0); }
+    // Slot 0's reported, and 5 to 9 polling: stale on io_uring till their
+    // cancels come, and slot 0's on both.
+    for i in 10 { if i == 0 || i >= 5 { http::ring_disarm(r, key(i, 1), ~0); } }
     for i in 15..50 {
         ps.push(pair(l, port));
         arm(ps[i], key(i, 1));

@@ -1,5 +1,5 @@
 ring
-grown: the reported: 0/1 1/1 2/1 3/1 4/1
+grown: the reported: 0/0 1/1 2/1 3/1 4/1
 grown: 40 of 40 polling reported, each its own key: true
 many: 150 of 150 readable reported, each its own key: true
 disarmed, then poked:
@@ -16,7 +16,7 @@ then:
 armed again before its completion is read: slot 41
 then: 42/1
 emulated
-grown: the reported: 0/1 1/1 2/1 3/1 4/1
+grown: the reported: 0/0 1/1 2/1 3/1 4/1
 grown: 40 of 40 polling reported, each its own key: true
 many: 150 of 150 readable reported, each its own key: true
 disarmed, then poked:

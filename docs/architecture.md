@@ -563,8 +563,9 @@ hangs it up
 ([decisions](decisions.md#io_uring-cancels-a-sockets-poll-when-its-wait-ends)). The
 exchange and h2 stream code, which every loop shares, cancels through `net_disarm`,
 which does nothing on a thread that `ring_bind` didn't bind. A cancel finds the key's
-records on a chain by the key's slot, in a table that doubles with the records, so a
-wait costs the same however many others wait, also after a spike.
+records on a chain by the key's slot, in a table that doubles with the records. Slots
+are dense, so a chain holds about one record, and a wait costs about the same however
+many others wait, also after a spike.
 
 The emulated ring (`shim/ring_epoll.c`) takes `ring_bind` too, and keeps the same
 records: `net_arm` registers the socket once on the emulation's own epoll instance or

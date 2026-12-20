@@ -1084,9 +1084,6 @@ int64_t ur_waker(int64_t h, uint64_t tag) {
     return w;
 }
 
-/* Queues a one-shot poll of fd for events, POLLIN or POLLOUT, which are
-   EPOLLIN and EPOLLOUT, on the bound ring, for key: net_arm's, while
-   ur_bind binds it. */
 static int32_t *ur_arm_chain(struct ur *u, uint64_t key) {
     return &u->chains[UR_KEY_SLOT(key) & (uint64_t)(u->caparms - 1)];
 }
@@ -1124,6 +1121,9 @@ static int32_t ur_arms_grow(struct ur *u) {
     return 0;
 }
 
+/* Queues a one-shot poll of fd for events, POLLIN or POLLOUT, which are
+   EPOLLIN and EPOLLOUT, on the bound ring, for key: net_arm's, while
+   ur_bind binds it. */
 static int32_t ur_arm(int32_t fd, uint32_t events, uint64_t key) {
     struct ur *u = ur_bound;
     int32_t k;
