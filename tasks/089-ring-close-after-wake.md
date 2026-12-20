@@ -1,7 +1,6 @@
 # 089: The ring closes a connection whose response ends short at a WAKE
 
-Status: in-progress (asked for 2026-12-19, Waddle's change H). Fixed and tested; the
-instruction counts remain.
+Status: done (asked for 2026-12-19, Waddle's change H; done 2026-12-20).
 
 A proxy whose upstream fails mid-response ends the response short at the `WAKE` that
 tells it. `end` writes nothing for a `Length` response with bytes left, and clears
@@ -26,4 +25,22 @@ decided. Only a connection that closes takes that path.
       ring and the emulation keep the connection open.
 - [x] `test/run_tests.py` passes on macOS and in an arm64 Linux container, native
       io_uring included (2026-12-20)
-- [ ] Instructions per request unchanged on io_uring and epoll
+- [x] Instructions per request unchanged on io_uring and epoll, v0.8.9 against
+      `6b97902b`, on x86-64 (2026-12-20). `bench/gate.sh` couldn't count: its server,
+      at either commit, stopped at startup with "cannot reserve data stack address
+      space" under valgrind 3.26 in Docker Desktop's VM, with `--tool=none` too, as on
+      the M1 (task 086). Counted instead with `ONLY=goose bench/build.sh` at each commit
+      and `bench/instructions.sh` as root (`RUNS=3`, the servers interleaved): Ryzen 7
+      5800X3D, WSL2 Ubuntu 26.04.1, kernel 6.18.58.1-microsoft-standard-WSL2, gcc
+      15.2.0, Goose v2026.6, perf 7.0.14, one worker on CPU 0, wrk pipelined 16 deep
+      at 256 connections. Medians of three runs, per request:
+
+      | Loop | Count | v0.8.9 | `6b97902b` | Change |
+      |---|---|---|---|---|
+      | io_uring | instructions | 1,843 | 1,845 | +0.1% |
+      | io_uring | user instructions | 859 | 861 | +0.2% |
+      | epoll | instructions | 1,778 | 1,775 | -0.2% |
+      | epoll | user instructions | 822 | 821 | -0.1% |
+
+      `bench/count.sh` (user instructions of the server's process, 10 M requests, one
+      run) agreed: io_uring 881.2 and 882.3, epoll 838.8 and 838.3.
