@@ -57,9 +57,12 @@ builds alternating each round. Medians and ranges of 3 runs, req/s:
 | C | template | 153.8K (152.2-153.9K) | 153.7K (153.4-153.9K) | -0.1% |
 
 CPU a request and peak RSS were the same in every cell but B template's, 10.4 and 10.2
-µs. Tiers A to C send no chunked body; their changes in both directions come from gcc
-inlining the rest of the program differently around the change: the JSON reader's
-element and member loops shrank by 58 KB. Tier D, whose uploads are chunked: 1.1K uploads/s alone for
+µs. Tiers A to C send no chunked body; their changes in both directions come from Goose's
+inliner: with two fewer `ascii::hex_value` call sites, it inlines `hex_value` into
+`json_valid_escapes` and `json_decode_string` and drops an inlined copy of the latter,
+and the REST binary's text shrinks from 1,156,257 to 1,110,209 bytes. With line numbers
+and temporary names normalized, the generated C of `http_parse` and `http_answer` is
+unchanged, so the Content-Length path is too. Tier D, whose uploads are chunked: 1.1K uploads/s alone for
 both, at a peak RSS of 36.0 MB for both; beside the forms role, 7.1-7.2K and 6.9-7.3K
 forms req/s, and peak RSS medians of 81.2 and 80.9 MB (76.4-88.6 MB with the cap).
 

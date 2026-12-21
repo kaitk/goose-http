@@ -62,4 +62,4 @@ a chunk line of 128 bytes: head 200 [Transfer-Encoding=chunked;] length -1, body
 a chunk line of 129 bytes: head 200 [Transfer-Encoding=chunked;] length -1, error: chunk
 64 chunks of a byte: head 200 [Transfer-Encoding=chunked;] length -1, body [xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx], end, reuse, used 436
 trailers of 8,192 bytes: head 200 [Transfer-Encoding=chunked;] length -1, body [], end, reuse, trailers [8190 bytes], used 8242
-trailers of 8,193 bytes: head 200 [Transfer-Encoding=chunked;] length -1, error: chunk line too long
+trailers of 8,193 bytes: head 200 [Transfer-Encoding=chunked;] length -1, error: trailers too long
