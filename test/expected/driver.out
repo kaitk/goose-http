@@ -661,3 +661,86 @@ trailers that don't decode, for a reset stream:
   DATA 1 18 'hello example.test' END_STREAM
   RST_STREAM 1 NO_ERROR
   GOAWAY 0 COMPRESSION_ERROR last 1
+held at a window of 0: a response begun, and one written whole, reset at write_ms:
+  SETTINGS 0 4 values
+  WINDOW_UPDATE 0 +983041
+  SETTINGS 0 ACK 0 values
+  HEADERS 1 :status=200 server=goose
+  HEADERS 3 :status=200 server=goose content-type=text/plain content-length=100
+  sweep at 0
+  sweep at 999
+  sweep at 1000
+  (handler: CLOSED)
+  RST_STREAM 1 CANCEL
+  RST_STREAM 3 CANCEL
+DATA that a WINDOW_UPDATE lets go starts the time again:
+  SETTINGS 0 4 values
+  WINDOW_UPDATE 0 +983041
+  SETTINGS 0 ACK 0 values
+  HEADERS 1 :status=200 server=goose content-type=text/plain content-length=100
+  sweep at 0
+  DATA 1 10 'abcdefghij'
+  sweep at 1000
+  sweep at 1999
+  sweep at 2000
+  RST_STREAM 1 CANCEL
+the connection's window spent, the stream's open:
+  SETTINGS 0 4 values
+  WINDOW_UPDATE 0 +983041
+  SETTINGS 0 ACK 0 values
+  HEADERS 1 :status=200 server=goose content-type=text/plain content-length=70000
+  DATA 1 16384 'hhhhhhhhhhhhhhhhhhhhhhhh'
+  DATA 1 16384 'hhhhhhhhhhhhhhhhhhhhhhhh'
+  DATA 1 16384 'hhhhhhhhhhhhhhhhhhhhhhhh'
+  DATA 1 16383 'hhhhhhhhhhhhhhhhhhhhhhhh'
+  sweep at 0
+  sweep at 1000
+  RST_STREAM 1 CANCEL
+a stream window SETTINGS made negative:
+  SETTINGS 0 4 values
+  WINDOW_UPDATE 0 +983041
+  SETTINGS 0 ACK 0 values
+  HEADERS 1 :status=200 server=goose
+  DATA 1 3 'fir'
+  SETTINGS 0 ACK 0 values
+  stream window: -3
+  sweep at 0
+  sweep at 1000
+  (handler: CLOSED)
+  RST_STREAM 1 CANCEL
+not reset: a stream that waits with nothing unsent:
+  SETTINGS 0 4 values
+  WINDOW_UPDATE 0 +983041
+  SETTINGS 0 ACK 0 values
+  sweep at 0
+  sweep at 5000
+  streams: 1
+a WAKE in the pass that resets the stream:
+  (handler: CLOSED)
+  SETTINGS 0 4 values
+  WINDOW_UPDATE 0 +983041
+  SETTINGS 0 ACK 0 values
+  HEADERS 1 :status=200 server=goose
+  sweep at 0
+  (handler: WAKE)
+  RST_STREAM 1 CANCEL
+  streams: 0, a send to its address: STALE
+one in a later_reply wait: CLOSED, where later waits not, and its addresses stale:
+  SETTINGS 0 4 values
+  WINDOW_UPDATE 0 +983041
+  SETTINGS 0 ACK 0 values
+  HEADERS 1 :status=200 server=goose
+  sweep at 0
+  sweep at 1000
+  (handler: CLOSED, and a later there waits: false)
+  RST_STREAM 1 CANCEL
+  timers: 0, sends to its reply and own addresses: STALE, STALE
+17 due at once, the first with its body open: 8 reset a pass, and late DATA for the first ignored:
+  sweep at 0
+  sweep at 1000
+  resets: 8
+  sweep at 2000
+  resets: 16
+  sweep at 3000
+  resets: 17, CLOSED: 0, streams: 0
+  HEADERS 35 :status=200 server=goose content-type=text/plain content-length=18

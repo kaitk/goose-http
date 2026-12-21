@@ -608,15 +608,23 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     // Closes the connections past their deadline. One still waiting for the
     // rest of a request is sent a 408 first, if its socket takes it, and then
     // shut down and drained as any refusal is. An exchange that waits with
-    // nothing unsent has its own time limit instead.
+    // nothing unsent has its own time limit instead. An h2 connection kept
+    // open has its stalled streams reset (stalls).
     fn sweep() {
         for i in conns.len {
             let c .= conns[i];
-            if c.fd < 0 || c.deadline > now || (c.x.stream.waiting && c.out.len == 0) { continue; }
+            if c.fd < 0 { continue; }
+            if c.deadline > now || (c.x.stream.waiting && c.out.len == 0) {
+                if c.h2 >= 0 { stalls(i); }
+                continue;
+            }
             if c.h2 >= 0 {
                 let h .= h2conns[c.h2];
                 if c.state == OPEN && c.out.len == 0 {
-                    if h2_waits(h, h2streams) { continue; }
+                    if h2_waits(h, h2streams) {
+                        stalls(i);
+                        continue;
+                    }
                     // An idle one is sent GOAWAY (RFC 9113 §9.1).
                     if h.streams.len == 0 {
                         wbuf.clear();
@@ -635,6 +643,22 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
                 if bye(c) { continue; }
             }
             close_conn(i);
+        }
+    }
+
+    // Resets the streams of h2 connection i, which its deadline keeps, that
+    // flow control has stalled for write_ms (h2_stalled): its next turn
+    // reaches h2_answer, which resets them. A turn, rather than a drive
+    // here: a call of go from the sweep cost an HTTP/1.1 request about 250
+    // instructions, in how gcc then compiled the loop.
+    fn stalls(i: i64) {
+        let c .= conns[i];
+        guard c.state == OPEN && h2_stalled(h2conns[c.h2], h2streams, now, cfg.write_ms) else { return; }
+        h2conns[c.h2].expire = true;
+        c.ready = true;
+        if !c.listed {
+            c.listed = true;
+            turns.push(i as u64);
         }
     }
 

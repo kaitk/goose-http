@@ -284,6 +284,7 @@ loop answers or closes rather than grow:
 | A body | `max_body`, 1 MB | 413 |
 | Time for a head to arrive, and between a body's pieces | `request_ms`, `body_ms`, 10 s each | 408, or the connection closes |
 | A client that stops taking its response, one paused with `later` included | `write_ms`, 10 s; on h2, `idle_ms` from when its socket last took some | the connection closes |
+| An h2 client whose flow-control window holds a stream's response | `write_ms`, 10 s, sampled at each sweep | the stream is reset with `CANCEL` |
 | Responses queued and not yet sent | `max_queued`, 64 KB | the loop stops reading from the connection until the client takes them |
 | Connections | `max_conns`, 16,384 per worker | new ones are refused |
 | Routes waiting at once | `max_waiting` | `later` finds no room in the call, and the handler answers, such as 503 |

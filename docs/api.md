@@ -1428,14 +1428,26 @@ DATA payload taken, a HEADERS or DATA frame sent, or DATA that begins to wait fo
 client's window. PING, SETTINGS, WINDOW_UPDATE, and
 other control frames don't extend it, nor do CONTINUATIONs, so a stream that stops
 moving, a response that a window of 0 holds, or a header block sent a byte at a time
-ends there. While part of a response waits for the socket, only the socket taking some of
+ends there at the latest. While part of a response waits for the socket, only the socket taking some of
 it extends the time: a client that reads slowly stays, and one that stops reading is
-closed, whatever the handler writes or the client sends meanwhile. `Config.write_ms`
-doesn't apply. While a stream waits (`later`) and the connection has nothing unsent, its
-own limit applies instead
+closed, whatever the handler writes or the client sends meanwhile. While a stream waits
+(`later`) and the connection has nothing unsent, its own limit applies instead
 ([why](decisions.md#an-h2-response-has-idle_ms-for-the-socket-to-take-some-of-it)).
 This limits inactivity, not memory: a handler that writes faster than its client reads
 grows the connection's output.
+
+A stream whose response the client's flow control holds, with DATA waiting for its
+window or the connection's, or a response begun with `begin` that `MORE` would be
+offered for, is reset with `CANCEL` once the sweep, about once a second, has found it
+held for `Config.write_ms` with no DATA of its own sent meanwhile, as an HTTP/1.1 client
+that stops reading is closed. Its handler gets `CLOSED` if it was owed a call; a
+response written whole is dropped with no call. The other streams and the connection
+go on. A WINDOW_UPDATE that lets no DATA go doesn't count, and a stream that waits with
+nothing unsent isn't held. The limit is sampled: a reset comes `write_ms` and up to a
+few seconds after the window shut. A sweep resets at most 8 streams of a connection, so
+past 8 held at once the rest wait for the next sweeps, up to 32 at 256 streams; on
+`http::serve`, a connection whose sends hold its input waits until they drain
+([why](decisions.md#an-h2-stream-that-flow-control-holds-for-write_ms-is-reset)).
 
 The benchmark server serves h2c on its port + 2, 8082 beside 8080, on every loop but
 IOCP. `H2C_PORT` names another port, and `H2C_PORT=0` turns it off.

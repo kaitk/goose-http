@@ -18,6 +18,11 @@ Changed:
   `READ_MALFORMED`, and a `Session` the error "response". A valid line over 128
   bytes, served or read before, is now refused, in both directions. Trailer fields
   keep their limits.
+- An h2 stream whose response the client's flow control holds, with DATA waiting for
+  window or `MORE` to offer, is reset with `CANCEL` once the per-second sweep has found
+  it held for `write_ms`, as an HTTP/1.1 client that stops reading is closed. Its
+  handler gets `CLOSED` if owed a call; the other streams go on. At most 8 a connection
+  are reset each sweep.
 
 Fixed:
 

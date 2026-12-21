@@ -19,7 +19,10 @@ import http.h2frame;
 import check from "../";
 
 struct St { n: i64 = 0, open: bool = false, gathering: bool = false, trailing: bool = false, stalled: bool = false,
-            cutting: bool = false, body: http::Gather = http::Gather { .. } }
+            cutting: bool = false, replying: bool = false, body: http::Gather = http::Gather { .. } }
+
+// The address of the last /spill-reply's reply wait.
+var reply_to = http::MailAddress { .. };
 
 // The grpc-status the next /trailers response ends with, so that each one's
 // trailers change the server's HPACK table.
@@ -53,6 +56,8 @@ var moved = false;
 var quiet = false;
 var rsts = 0;
 var closes = 0;
+// The loop's clock, in milliseconds, which feed passes as now.
+var clock = 0;
 
 fn handle(ev: http::Event, st: St&, out: http::Reply) {
     if st.gathering || ev.kind == http::REQUEST && ev.req.target == "/gather" {
@@ -62,6 +67,11 @@ fn handle(ev: http::Event, st: St&, out: http::Reply) {
             for i in body.len { if body[i] != ('a' + i % 26) as u8 { same = false; } }
             http::respond(o, 200, "text/plain", str("gathered ", body.len, ", ", if same { "same" } else { "differs" }));
         };
+        return;
+    }
+    if ev.kind == http::CLOSED && st.replying {
+        http::later(out, 1000);
+        print("  (handler: CLOSED, and a later there waits: ", out.stream.waiting, ")");
         return;
     }
     if ev.kind == http::CLOSED {
@@ -123,6 +133,20 @@ fn handle(ev: http::Event, st: St&, out: http::Reply) {
         st.open = true;
         http::begin(out, 200, -1);
         http::later(out, 1000);
+    } else if path == "/spill-wait" || path == "/spill-reply" {
+        // Its DATA waits for a window while it waits.
+        st.open = true;
+        http::begin(out, 200, -1);
+        http::send(out, "first ");
+        if path == "/spill-wait" { http::later(out, 60000); }
+        else {
+            st.replying = true;
+            reply_to = http::later_reply(out, 60000);
+        }
+    } else if path == "/huge" {
+        var body: u8[>..] = [];
+        body.resize(70000, 'h');
+        http::respond(out, 200, "text/plain", body);
     } else if path == "/close" {
         out.keep_alive = false;
         http::respond(out, 200, "text/plain", "bye");
@@ -201,6 +225,7 @@ fn handle(ev: http::Event, st: St&, out: http::Reply) {
 
 fn session(c: http::Config) {
     cfg = c;
+    clock = 0;
     if conns.len > 0 { http::h2_release(conns[h], streams, spill, -1, handle); }
     h = conns.alloc_index(http::h2_conn(cfg, 0));
     conn = Conn { fd: 5, state: http::OPEN, x: http::Exchange<St> { state: St { .. }, .. } };
@@ -236,7 +261,7 @@ fn feed(bytes: const u8[:], ev_kind: u8 = http::NO_EVENT, at: i64 = -1) {
         guard conn.state == http::OPEN else { break; }
         conns[h].wrote = false;
         let rest, full, m = http::h2_answer(conn, 0, conns[h], streams, spill, rbuf, rlen, wbuf, cfg.write_buffer, false,
-                                            o, f, p, ck, hf, fbuf, check::COMMON, cfg, blank, false, 0, ev, at, handle);
+                                            o, f, p, ck, hf, fbuf, check::COMMON, cfg, blank, false, clock, ev, at, handle);
         if m { moved = true; }
         assert(conns[h].wrote == has_response(wbuf));
         ev.kind = http::NO_EVENT;
@@ -276,6 +301,11 @@ fn show(out: const u8[:]) {
         }
         if quiet && fr.kind != http::H2_GOAWAY {
             if fr.kind == http::H2_RST_STREAM { rsts++; }
+            // Decoded, so that the table follows the server's.
+            if fr.kind == http::H2_HEADERS {
+                var scratch: u8[>..] = [];
+                assert(http::hpack_decode(cdec, fr.data, scratch) { n, v => });
+            }
             continue;
         }
         var line: u8[>..] = [];
@@ -315,7 +345,7 @@ fn kind_name(k: u8) -> const u8[:] {
 fn code_name(c: u32) -> const u8[:] {
     match c {
         0 => "NO_ERROR", 1 => "PROTOCOL_ERROR", 2 => "INTERNAL_ERROR", 3 => "FLOW_CONTROL_ERROR", 5 => "STREAM_CLOSED",
-        6 => "FRAME_SIZE_ERROR", 7 => "REFUSED_STREAM", 9 => "COMPRESSION_ERROR",
+        6 => "FRAME_SIZE_ERROR", 7 => "REFUSED_STREAM", 8 => "CANCEL", 9 => "COMPRESSION_ERROR",
         11 => "ENHANCE_YOUR_CALM", _ => "other",
     }
 }
@@ -1214,6 +1244,147 @@ fn late_trailers() {
     feed(input);
 }
 
+// As a loop's sweep at ms: marks the streams flow control holds, and drives
+// the connection if one has been held for write_ms.
+fn sweep_at(ms: i64) {
+    clock = ms;
+    print("  sweep at ", ms);
+    guard http::h2_stalled(conns[h], streams, clock, cfg.write_ms) else { return; }
+    conns[h].expire = true;
+    feed("");
+}
+
+// A stream that flow control holds, with DATA waiting or MORE to offer, is
+// reset write_ms after a sweep first finds it so, if no DATA of its own went
+// meanwhile, as HTTP/1.1's write_ms closes a connection.
+fn stalls() {
+    print("held at a window of 0: a response begun, and one written whole, reset at write_ms:");
+    session(http::Config { write_ms: 1000, .. });
+    var input: u8[>..] = [];
+    opening(input, http::H2Settings { initial_window_size: 0, .. });
+    request(input, 1, "GET", "/stream", "", true);
+    request(input, 3, "GET", "/big", "", true);
+    feed(input);
+    sweep_at(0);
+    sweep_at(999);
+    sweep_at(1000);
+
+    print("DATA that a WINDOW_UPDATE lets go starts the time again:");
+    session(http::Config { write_ms: 1000, .. });
+    input.clear();
+    opening(input, http::H2Settings { initial_window_size: 0, .. });
+    request(input, 1, "GET", "/big", "", true);
+    feed(input);
+    sweep_at(0);
+    clock = 900;
+    input.clear();
+    http::h2_write_window_update(input, 1, 10);
+    feed(input);
+    sweep_at(1000);
+    sweep_at(1999);
+    sweep_at(2000);
+
+    print("the connection's window spent, the stream's open:");
+    session(http::Config { write_ms: 1000, .. });
+    input.clear();
+    opening(input, http::H2Settings { initial_window_size: http::H2_MAX_WINDOW, .. });
+    request(input, 1, "GET", "/huge", "", true);
+    feed(input);
+    sweep_at(0);
+    sweep_at(1000);
+
+    print("a stream window SETTINGS made negative:");
+    session(http::Config { write_ms: 1000, .. });
+    input.clear();
+    opening(input, http::H2Settings { initial_window_size: 3, .. });
+    request(input, 1, "GET", "/stream", "", true);
+    feed(input);
+    input.clear();
+    http::h2_write_settings(input, http::H2Settings { initial_window_size: 0, .. });
+    feed(input);
+    print("  stream window: ", streams[stream_at(1)].send_window);
+    sweep_at(0);
+    sweep_at(1000);
+
+    print("not reset: a stream that waits with nothing unsent:");
+    var box = waits_session(http::Config { write_ms: 1000, mail_slots: 2, max_waiting: 2, .. });
+    input.clear();
+    opening(input, http::H2Settings { initial_window_size: 0, .. });
+    request(input, 1, "GET", "/wait-open", "", true);
+    feed(input);
+    sweep_at(0);
+    sweep_at(5000);
+    print("  streams: ", conns[h].streams.len);
+    http::mail_close(box);
+    http::timer_reset(http::wait_timers, 0);
+
+    // The WAKE goes first, and its DATA waits too, so the stream is reset
+    // after it, and owes no CLOSED.
+    print("a WAKE in the pass that resets the stream:");
+    box = waits_session(http::Config { write_ms: 1000, mail_slots: 2, max_waiting: 2, .. });
+    input.clear();
+    opening(input, http::H2Settings { initial_window_size: 0, .. });
+    request(input, 1, "GET", "/spill-wait", "", true);
+    feed(input);
+    sweep_at(0);
+    clock = 1000;
+    assert(http::h2_stalled(conns[h], streams, clock, cfg.write_ms));
+    conns[h].expire = true;
+    var at = stream_at(1);
+    let a = streams[at].x.stream.later;
+    streams[at].x.stream.waiting = false;
+    feed("", http::WAKE, at);
+    print("  streams: ", conns[h].streams.len, ", a send to its address: ", sent(http::mail_send(a, 0, "")));
+    http::mail_close(box);
+    http::timer_reset(http::wait_timers, 0);
+
+    print("one in a later_reply wait: CLOSED, where later waits not, and its addresses stale:");
+    box = waits_session(http::Config { write_ms: 1000, mail_slots: 2, max_waiting: 2, .. });
+    input.clear();
+    opening(input, http::H2Settings { initial_window_size: 0, .. });
+    request(input, 1, "GET", "/spill-reply", "", true);
+    feed(input);
+    at = stream_at(1);
+    let own = streams[at].x.stream.later;
+    sweep_at(0);
+    sweep_at(1000);
+    print("  timers: ", http::wait_timers.count, ", sends to its reply and own addresses: ",
+          sent(http::mail_send(reply_to, 0, "")), ", ", sent(http::mail_send(own, 0, "")));
+    http::mail_close(box);
+    http::timer_reset(http::wait_timers, 0);
+
+    // 8 a pass, so that the reset streams the connection remembers, 16,
+    // hold those of the last two passes: late DATA for the first is ignored
+    // after the second.
+    print("17 due at once, the first with its body open: 8 reset a pass, and late DATA for the first ignored:");
+    session(http::Config { write_ms: 1000, .. });
+    input.clear();
+    opening(input, http::H2Settings { initial_window_size: 0, .. });
+    var big: u8[>..] = [];
+    big.resize(9000, 'x');
+    request(input, 1, "POST", "/big", "", false);
+    http::h2_write_data(input, 1, big, false);
+    for i in 16 { request(input, 3 + 2 * i, "GET", "/big", "", true); }
+    quiet = true;
+    rsts = 0;
+    closes = 0;
+    feed(input);
+    sweep_at(0);
+    for ms in [1000, 2000] {
+        sweep_at(ms);
+        print("  resets: ", rsts);
+    }
+    input.clear();
+    http::h2_write_data(input, 1, "late", true);
+    feed(input);
+    sweep_at(3000);
+    print("  resets: ", rsts, ", CLOSED: ", closes, ", streams: ", conns[h].streams.len);
+    quiet = false;
+    input.clear();
+    request(input, 35, "GET", "/", "", true);
+    feed(input);
+}
+
 fn main() {
     trailers();
     closed_in_call();
@@ -1238,4 +1409,5 @@ fn main() {
     repeats();
     moves();
     late_trailers();
+    stalls();
 }

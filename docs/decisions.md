@@ -1888,7 +1888,10 @@ of `write_ms` set while output waited would stay that short once the output drai
 and an idle connection would close at `write_ms` after a long response rather than at
 `idle_ms`, unless the time of the move were kept. For a client that
 stops reading, see [a later
-decision](#an-h2-response-has-idle_ms-for-the-socket-to-take-some-of-it).
+decision](#an-h2-response-has-idle_ms-for-the-socket-to-take-some-of-it). Since
+2026-12-21 `write_ms` applies again to a stream that flow control holds, as a limit of
+the stream's that doesn't touch the connection's deadline
+([decision](#an-h2-stream-that-flow-control-holds-for-write_ms-is-reset)).
 
 Rejected: a time limit of its own for each stream, which needs a field in each stream
 and a timer, where a stalled stream of a connection whose other streams move is real
@@ -2712,7 +2715,10 @@ never closed, and its unsent bytes grew for as long as the handler wrote.
   0.8%). HTTP/1.1 costs no more.
 
 Rejected: counting response bytes, as above; a deadline for each stream, which needs a
-timer in each; and holding back the handler, which is a separate decision.
+timer in each; and holding back the handler, which is a separate decision. A stream that
+flow control holds while other streams move is reset at `write_ms` since 2026-12-21,
+sampled by the sweep with no timer
+([decision](#an-h2-stream-that-flow-control-holds-for-write_ms-is-reset)).
 
 A TLS client that sends close_notify and keeps its TCP connection open ended its
 connection at once on `serve_epoll`, but on `serve` an exchange that waited kept the
@@ -2899,3 +2905,40 @@ Still open: 1-byte chunks still make one `BODY` call each, and a whole body's
 read buffer. h2 budgets empty DATA frames but not padding-only ones. An upgrade
 answered at `REQUEST` takes the rest of a body still arriving as the upgraded
 protocol's bytes, outside this cap and `max_body`, as it did before.
+
+## An h2 stream that flow control holds for write_ms is reset
+
+Decided 2026-12-21. Adds to [an h2 response has idle_ms for the socket to take some of
+it](#an-h2-response-has-idle_ms-for-the-socket-to-take-some-of-it).
+
+A client could open a stream, keep its window at 0, and keep the connection alive with
+other streams that move. The held stream kept its spilled DATA, its exchange, and a
+handler that `begin` left writing, for as long as the connection lasted. HTTP/1.1
+closes such a client at `write_ms`.
+
+1. A stream is held when its window or the connection's is at most 0 and it has DATA
+   waiting for window, or a response begun with `begin` that `MORE` would be offered
+   for. A stream that waits (`later`) with nothing unsent isn't held.
+2. Each loop's sweep, about once a second, marks when it first found a stream held, in
+   one field of the stream. DATA the stream sends clears the mark; a WINDOW_UPDATE that
+   lets none go doesn't.
+3. Once a sweep finds a stream held for `write_ms`, the connection's next pass resets it
+   with `CANCEL`, as a reset of the server's: `CLOSED` if its handler is owed a call, and
+   the other streams and the connection go on. A pass resets at most 8, so a connection
+   can't make one pass do 256 resets' work.
+4. `serve_epoll` lists the connection for its next round rather than running it from
+   the sweep, and `serve` resumes it from the sweep only while its sends don't hold its
+   input, since a resume would answer the requests held behind them.
+
+The earlier entries rejected a time limit for each stream because it needed a timer in
+each. This one has no timer: the sweep already visits each connection, and the cost is
+one field a stream and a check of its streams a second. The limit is sampled, so a reset
+comes between `write_ms` and a few seconds past it, and later for streams past the 8 a
+pass resets. Measured in [the results](../bench/results/2026-12-21-h2-stall-reset.md):
+up to 0.5% more instructions an h2 request, and within 0.1% for HTTP/1.1, which runs
+none of it. As with any reset of the server's, a connection remembers the last 16:
+once more are reset, a client's late DATA or trailers for an older one end the
+connection with `STREAM_CLOSED`, as RFC 9113 §5.1 allows.
+
+Rejected: closing the connection, which ends the streams that move; and a timer for each
+held stream, which the sampled limit makes unneeded.
