@@ -451,6 +451,14 @@ fn wait_on(out: Reply) -> MailAddress {
     let t = s.timer;
     guard s.later.box.slot >= 0 && armed(wait_timers, t) && wait_timers.cells[t.slot].at > timer_clock() else {
         s.waiting = false;
+        // The wait's timer, sockets, and reply go back now, not as the call
+        // returns (retire): a wait the handler starts next in the call would
+        // keep them. The exchange's address stays live until then, as at WAKE.
+        if s.live {
+            drop_timer(s);
+            net_disarm(s.later.key);
+            forget_reply(s);
+        }
         return MailAddress { .. };
     }
     // A fresh wait holds the input as a wait does by default.

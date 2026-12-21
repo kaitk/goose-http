@@ -19,7 +19,7 @@ Added:
   a handler checks `out.stream.waiting` after it and answers as at `TIMEOUT`:
   `if !out.stream.waiting { out.respond(504, ...); }`. One that doesn't gets 500. The
   wait ends there as any does: on `http::serve`'s ring, a socket that `wait_socket`
-  armed for it is disarmed.
+  armed for it is disarmed in the call, before a wait the handler starts next.
 
 Changed:
 

@@ -350,9 +350,10 @@ fn grow(l: i32, port: i32, flags: i32) {
 struct WaitingConn { fd: i32, state: u8, tls: i32 = -1, x: http::Exchange<bool> }
 
 // An upgraded exchange that waits on a socket, and at BODY, past its limit
-// and before its TIMEOUT, finds no room in wait_on: the socket is disarmed as
-// the call ends, so its readiness wakes nothing.
-fn overdue(l: i32, port: i32, flags: i32) {
+// and before its TIMEOUT, finds no room in wait_on: the socket is disarmed
+// there, so its readiness wakes nothing, even when the handler then starts
+// another wait in the same call (again).
+fn overdue(l: i32, port: i32, flags: i32, again: bool) {
     let r = http::ring_create(256, 16, 4096, flags);
     assert(r > 0);
     http::ring_bind(r, TAG);
@@ -369,6 +370,10 @@ fn overdue(l: i32, port: i32, flags: i32) {
         } else if ev.kind == http::BODY {
             http::wait_on(out);
             assert(!out.stream.waiting);
+            if again {
+                http::later(out, 1000);
+                assert(out.stream.waiting);
+            }
         }
     }
     let nothing = http::Request { .. };
@@ -385,7 +390,7 @@ fn overdue(l: i32, port: i32, flags: i32) {
     input.append("ping");
     http::answer(c, input, input.len, out, "", cfg, fresh, false, 0, none, proxy) { false };
     poke(p);
-    show("an overdue wait_on's socket", collect(r, 100));
+    show(if again { "then another wait in the call" } else { "an overdue wait_on's socket" }, collect(r, 100));
     http::abandon(c) { ev, st, out => };
     close(p);
     http::mail_close(box);
@@ -401,10 +406,12 @@ fn main() {
     print("ring");
     grow(l, port, 0);
     run(l, port, 0);
-    overdue(l, port, 0);
+    overdue(l, port, 0, false);
+    overdue(l, port, 0, true);
     print("emulated");
     grow(l, port, http::RING_EMULATE);
     run(l, port, http::RING_EMULATE);
-    overdue(l, port, http::RING_EMULATE);
+    overdue(l, port, http::RING_EMULATE, false);
+    overdue(l, port, http::RING_EMULATE, true);
     http::net_close(l);
 }
