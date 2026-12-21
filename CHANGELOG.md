@@ -26,6 +26,12 @@ Changed:
 
 Fixed:
 
+- h2 streams whose DATA waits for the connection's window take it in turn, the next
+  pass starting after the last stream that sent. Each pass moved the turn on by one,
+  the one that sent nothing too, and one stopped at the output's limit didn't move it,
+  so the same stream could keep going first: with two streams one
+  could take every WINDOW_UPDATE the client sent while the other got nothing, and with
+  the reset at `write_ms` above the starved one was reset.
 - A request's trailers that arrive after the server reset their h2 stream, as after an
   answer before the body's end, a `cut`, or a body past `max_body`, are decoded, for
   the HPACK table, and dropped (RFC 9113 §5.1), as far as the 16 resets the connection

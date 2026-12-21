@@ -4,7 +4,9 @@
 // the upload is answered, and responses written whole that their stream's
 // window or the connection's holds, reset with no call. A response whose
 // window opens a byte every 500 ms, with DATA waiting or through MORE, and one
-// that waits with nothing unsent, aren't reset. Every connection runs at once.
+// that waits with nothing unsent, aren't reset; nor are two responses that
+// share a connection window the client opens 16 KiB at a time, which both
+// move. Every connection runs at once.
 // Windows lacks serve_epoll.
 import std;
 import http from "../../";
@@ -21,6 +23,10 @@ let RUN_MS = 7000;
 let TICK_MS = 100;
 let TRICKLE_MS = 500;
 let WHOLE_BYTES = 100000;
+// SHARED's two responses, each more than the connection's window lets go
+// in RUN_MS, and how often the client opens that window by 16 KiB.
+let SHARED_BYTES = 400000;
+let SHARED_MS = 200;
 
 let BESIDE = 0;
 let WHOLE = 1;
@@ -28,9 +34,10 @@ let CONN = 2;
 let TRICKLE = 3;
 let TRICKLE_MORE = 4;
 let WAITING = 5;
-let KINDS = 6;
+let SHARED = 6;
+let KINDS = 7;
 // The upload beside BESIDE's response.
-let COUNT = 6;
+let COUNT = 7;
 let NAMES = [
     "a response begun, beside an upload that keeps coming",
     "a response written whole, held by its stream's window",
@@ -38,6 +45,7 @@ let NAMES = [
     "a response written whole, its window opened a byte every 500 ms",
     "a response through MORE, its window opened a byte every 500 ms",
     "a response begun, waiting with nothing unsent",
+    "two responses written whole, the connection's window opened 16 KiB every 200 ms",
 ];
 
 struct St { kind: i64 = -1, at: i64 = 0 }
@@ -79,9 +87,9 @@ fn handle(ev: http::Event, st: St&, out: http::Reply) {
         body.resize(1000, 'b');
         http::begin(out, 200, -1);
         http::send(out, body);
-    } else if kind == WHOLE || kind == CONN || kind == TRICKLE {
+    } else if kind == WHOLE || kind == CONN || kind == TRICKLE || kind == SHARED {
         var body: u8[>..] = [];
-        body.resize(WHOLE_BYTES, 'w');
+        body.resize(if kind == SHARED { SHARED_BYTES } else { WHOLE_BYTES }, 'w');
         http::respond(out, 200, "text/plain", body);
     } else if kind == TRICKLE_MORE {
         http::begin(out, 200, -1);
@@ -123,11 +131,13 @@ struct Client {
     conn:    tls::Conn,
     pend:    u8[32768] = [0; 32768],
     plen:    i64       = 0,
-    // RST_STREAM's code for stream 1, or -1; whether stream 3 was answered;
-    // whether the connection ended; when the client last opened the window,
-    // and whether it ended its upload.
+    // RST_STREAM's code for streams 1 and 3, or -1; whether stream 3 was
+    // answered, and DATA came on stream 3; whether the connection ended; when
+    // the client last opened the window, and whether it ended its upload.
     reset:    i64  = -1,
+    reset3:   i64  = -1,
     answered: bool = false,
+    got3:     bool = false,
     ended:    bool = false,
     last:     i64  = 0,
     uploaded: bool = false,
@@ -177,6 +187,8 @@ fn frames(c: Client&) {
         guard size > 0 else { break; }
         used += size;
         if f.kind == http::H2_RST_STREAM && f.stream == 1 { c.reset = f.error; }
+        if f.kind == http::H2_RST_STREAM && f.stream == 3 { c.reset3 = f.error; }
+        if f.kind == http::H2_DATA && f.stream == 3 && f.data.len > 0 { c.got3 = true; }
         if f.kind == http::H2_DATA && f.stream == 3 && f.flags & http::H2_END_STREAM != 0 { c.answered = true; }
         if f.kind == http::H2_GOAWAY { c.ended = true; }
     }
@@ -238,11 +250,12 @@ fn open(port: i32, kind: i64, variant: i64, ctx: tls::Context) -> Client {
     }
     var out: u8[>..] = [];
     out.append(http::H2_PREFACE);
-    let window = if kind == BESIDE { 100 } else if kind == CONN { http::H2_MAX_WINDOW } else { 0 };
+    let window = if kind == BESIDE { 100 } else if kind == CONN || kind == SHARED { http::H2_MAX_WINDOW } else { 0 };
     http::h2_write_settings(out, http::H2Settings { initial_window_size: window, .. });
     var enc = http::hpack_table();
     request(out, enc, 1, "GET", str("/", 4 * kind + variant), true);
     if kind == BESIDE { request(out, enc, 3, "POST", "/count", false); }
+    if kind == SHARED { request(out, enc, 3, "GET", str("/", 4 * kind + variant), true); }
     write(c, out);
     c.last = http::net_clock_ms();
     return c;
@@ -258,6 +271,10 @@ fn tick(c: Client&, elapsed: i64) {
     let now = http::net_clock_ms();
     if (c.kind == TRICKLE || c.kind == TRICKLE_MORE) && now - c.last >= TRICKLE_MS {
         http::h2_write_window_update(out, 1, 1);
+        c.last = now;
+    }
+    if c.kind == SHARED && now - c.last >= SHARED_MS {
+        http::h2_write_window_update(out, 0, 16384);
         c.last = now;
     }
     if out.len > 0 { write(c, out); }
@@ -281,6 +298,11 @@ fn describe(c: const Client&, closes: u8) -> u8[>..] {
     else { format(line, "reset ", c.reset); }
     if closes == 'c' { line.append(", CLOSED"); }
     if c.kind == BESIDE { line.append(if c.answered { ", upload answered" } else { ", upload not answered" }); }
+    if c.kind == SHARED {
+        if c.reset3 < 0 { line.append(", stream 3 not reset"); }
+        else { format(line, ", stream 3 reset ", c.reset3); }
+        line.append(if c.got3 { ", stream 3 moved" } else { ", stream 3 got nothing" });
+    }
     if c.ended { line.append(", connection ended"); }
     return line;
 }

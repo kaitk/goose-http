@@ -1555,11 +1555,16 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
     // stopped there with more to write.
     fn schedule() -> bool {
         loop {
-            var moved = false;
+            // The last of the pass's turns that wrote or called, or -1.
+            var moved = -1;
             let order = h.streams;
             let n = order.len;
             for j in n {
-                if wbuf.len >= limit { return true; }
+                // The next call starts at the stream this one didn't reach.
+                if wbuf.len >= limit {
+                    h.turn = (h.turn + j) % n;
+                    return true;
+                }
                 let k: i64 = order[(h.turn + j) % n];
                 let st .= streams[k];
                 if st.slot != slot || st.id == 0 { continue; }
@@ -1574,7 +1579,7 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
                         st.out_at += room;
                         st.send_window -= room;
                         h.send_window -= room;
-                        moved = true;
+                        moved = j;
                         if st.out_at == st.out.len {
                             spill.free_slice(st.out);
                             st.out = st.out[..0];
@@ -1590,18 +1595,21 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
                     let id = st.id;
                     let wrote = call(k, Event { kind: MORE, req: gone, data: "", whole: false, trailers: "" });
                     guard streams[k].id == id else {
-                        moved = true;
+                        moved = j;
                         continue;
                     }
                     let s .= streams[k];
                     if !wrote && !s.x.stream.moved && s.x.stream.open && !s.x.stream.waiting {
                         reset(k, H2_INTERNAL_ERROR);
                     }
-                    moved = true;
+                    moved = j;
                 }
             }
-            if n > 0 { h.turn = (h.turn + 1) % n; }
-            guard moved && !dead else { return false; }
+            // The next pass starts after the last stream that moved, and a
+            // pass that moved none leaves the turn, so that the connection's
+            // window goes round the streams that can use it.
+            guard moved >= 0 && !dead else { return false; }
+            h.turn = (h.turn + moved + 1) % n;
         }
     }
 
