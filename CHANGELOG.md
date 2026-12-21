@@ -2,7 +2,12 @@
 
 What each tag adds. Each release names the Goose compiler it was built and tested with.
 
-## Unreleased
+## v0.8.15 (2026-12-21)
+
+`http::drop_input` lets a handler drop the rest of a request's body and answer before it
+ends, an h2 stream that flow control holds is reset at `write_ms`, and a chunk's size
+line holds at most 128 bytes. Goose `v2026.6`, goose-hash `v0.0.8`, goose-tls
+`v0.0.10`, and goose-compress `v0.1.7`, as in v0.8.14.
 
 Added:
 
