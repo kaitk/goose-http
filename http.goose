@@ -490,19 +490,29 @@ fn take_input(out: Reply) {
     if s.waiting && s.wait_ms >= 0 && !raw(s) { s.wait_ms = -1 - s.wait_ms; }
 }
 
-// Makes s's addresses stale, and gives back its timer, once its exchange no
-// longer waits. The keys stay live through WAKE and REPLY until the handler
+// Makes s's addresses stale, and gives back its timer and its sockets, once
+// its exchange no longer waits, however the wait ended, as at a wait_on past
+// the limit: io_uring's poll of a socket wait_socket armed would hold the
+// socket open after the handler hangs it up, and wake the exchange's next
+// wait. The keys stay live through WAKE and REPLY until the handler
 // returns, so a sender of a reply in pieces doesn't find them stale between
 // one piece and the handler's next later; after an upgrade, the exchange's
-// through TIMEOUT too. The handle goes with the timer: one kept would match
-// the cell again once its generation came round, as another exchange's.
+// through TIMEOUT too.
 fn retire(s: Stream&) {
     guard s.live && !s.waiting else { return; }
     s.live = false;
     mail_mark(Box { handle: s.later.box }, s.later.key, false);
+    drop_timer(s);
+    net_disarm(s.later.key);
+    forget_reply(s);
+}
+
+// Cancels s's timer, if it's booked, and forgets its handle: one kept would
+// match the cell again once its generation came round, 2^32 - 1 reuses on,
+// as another exchange's timer.
+fn drop_timer(s: Stream&) {
     cancel(wait_timers, s.timer);
     s.timer = Handle { .. };
-    forget_reply(s);
 }
 
 // Stream.timer's slot for a call at CLOSED or DONE, after which nothing
@@ -823,13 +833,11 @@ fn answer<S, H, ROOM, C>(c: C&, rbuf: u8[:], rlen: i64, wbuf: u8[>..]&, common: 
     }
 
     // A call that both waited and wrote a whole response, or ended one,
-    // doesn't wait. io_uring's poll of a socket wait_socket armed would hold
-    // the socket open after the handler hangs it up. Its timer goes back
-    // now, so that another exchange's wait in this pass can have it.
+    // doesn't wait. Its timer and sockets go back now (retire), so that
+    // another exchange's wait in this pass can have the timer.
     fn unwait() {
         x.stream.waiting = false;
         retire(x.stream);
-        net_disarm(x.stream.later.key);
     }
 
     // Calls H for ev on the request in x. Returns whether it wrote anything.

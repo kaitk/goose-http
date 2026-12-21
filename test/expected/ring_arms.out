@@ -29,6 +29,7 @@ read after its slot's disarm: 0
 then:
 armed again before its completion is read: slot 41
 then: 42/1
+an overdue wait_on's socket:
 emulated
 grown: the reported: 0/0 1/1 2/1 3/1 4/1
 grown: 40 of 40 polling reported, each its own key: true
@@ -60,3 +61,4 @@ read after its slot's disarm: 0
 then:
 armed again before its completion is read: slot 41
 then: 42/1
+an overdue wait_on's socket:

@@ -518,7 +518,7 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
                     flush(c);
                 }
                 drain(c);
-                cancel(wait_timers, c.x.stream.timer);
+                drop_timer(c.x.stream);
                 return;
             }
             if blocked(c) || holds_input(&c.x) {
@@ -692,15 +692,17 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     }
 
     // The exchange of key, which waited, is owed TIMEOUT, unless a WAKE
-    // ended its wait first.
+    // ended its wait first. Its timer has fired, whether or not it's owed:
+    // the handle goes (drop_timer).
     fn timed_out(key: u64) {
         let k = h2_key_index(cfg.max_conns, key);
         if k >= 0 {
             guard k < h2streams.len else { return; }
             let st .= h2streams[k];
-            guard st.id > 0 && st.x.stream.later.key == key && st.x.stream.waiting else { return; }
+            guard st.id > 0 && st.x.stream.later.key == key else { return; }
+            st.x.stream.timer = Handle { .. };
             let s .= conns[st.slot];
-            guard s.fd >= 0 && s.state == OPEN else { return; }
+            guard st.x.stream.waiting && s.fd >= 0 && s.state == OPEN else { return; }
             st.x.stream.waiting = false;
             retire(st.x.stream);
             wake_at = k;
@@ -712,7 +714,9 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         let i = later_slot(key);
         guard i < conns.len else { return; }
         let c .= conns[i];
-        guard c.fd >= 0 && c.state == OPEN && c.h2 < 0 && c.x.stream.later.key == key && c.x.stream.waiting else { return; }
+        guard c.fd >= 0 && c.x.stream.later.key == key else { return; }
+        c.x.stream.timer = Handle { .. };
+        guard c.state == OPEN && c.h2 < 0 && c.x.stream.waiting else { return; }
         c.x.stream.waiting = false;
         // An upgraded exchange's TIMEOUT is a tick that ends nothing: its key stays live through the
         // handler, as through WAKE, so a publisher's mail_live finds it; answer retires it after. A

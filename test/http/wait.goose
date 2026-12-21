@@ -120,6 +120,7 @@ fn test_upgraded_wait(box: http::Box) {
         } else if ev.kind == http::BODY || ev.kind == http::WAKE {
             http::send(out, ev.data);
             if ev.data == "bye" { http::end(out); }
+            if ev.kind == http::WAKE { http::later(out, 1000); }
         }
     }
     let r1, d1, f1 = http::answer(c, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, echo) { false };
@@ -134,9 +135,12 @@ fn test_upgraded_wait(box: http::Box) {
     let reply = http::Event { kind: http::WAKE, req: nothing, data: "reply", .. };
     out.clear();
     http::answer(c, input, 0, out, check::COMMON, cfg, fresh, false, 0, reply, echo) { false };
-    assert(!c.x.stream.waiting && out == "reply" && c.state == http::OPEN);
-    // Waiting again, the client says goodbye: end closes, and stops the wait.
-    c.x.stream.waiting = true;
+    // Waiting again from WAKE, the client says goodbye: end closes, and stops
+    // the wait, its timer and address with it.
+    let t = c.x.stream.timer;
+    let to = c.x.stream.later;
+    assert(c.x.stream.waiting && out == "reply" && c.state == http::OPEN && http::armed(http::wait_timers, t) &&
+           http::mail_live(to));
     input.clear();
     input.append("bye");
     out.clear();
@@ -495,7 +499,7 @@ fn test_ended_timer(box: http::Box) {
     // As the loop does at WAKE, and then after a handler that answered.
     a.x.stream.waiting = false;
     http::retire(a.x.stream);
-    // 2^32 generations on, b's wait books the same cell.
+    // 2^32 - 1 reuses on, b's wait books the same cell at the same generation.
     http::wait_timers.cells[t.slot].gen = t.gen;
     http::later(rb, 1000);
     assert(b.x.stream.timer.slot == t.slot && b.x.stream.timer.gen == t.gen);

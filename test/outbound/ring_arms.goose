@@ -338,6 +338,51 @@ fn grow(l: i32, port: i32, flags: i32) {
     for p in ps { close(p); }
 }
 
+struct WaitingConn { fd: i32, state: u8, tls: i32 = -1, x: http::Exchange<bool> }
+
+// An upgraded exchange that waits on a socket, and at BODY, past its limit
+// and before its TIMEOUT, finds no room in wait_on: the socket is disarmed as
+// the call ends, so its readiness wakes nothing.
+fn overdue(l: i32, port: i32, flags: i32) {
+    let r = http::ring_create(256, 16, 4096, flags);
+    assert(r > 0);
+    http::ring_bind(r, TAG);
+    let box, err = http::mail_open(2, 8, 0, 2 * 2, http::KEY_SHIFT);
+    assert(err.code == 0);
+    http::timer_reset(http::wait_timers, 1);
+    let p = pair(l, port);
+    var c = WaitingConn { fd: 1, state: http::OPEN, .. };
+    c.x.stream.later = http::address(box, http::later_base(1));
+    fn proxy(ev: http::Event, st: bool&, out: http::Reply) {
+        if ev.kind == http::REQUEST {
+            http::upgrade(out, "echo");
+            assert(http::wait_socket(out, http::Socket { fd: p.c }, http::READABLE, 0).code == 0);
+        } else if ev.kind == http::BODY {
+            http::wait_on(out);
+            assert(!out.stream.waiting);
+        }
+    }
+    let nothing = http::Request { .. };
+    let none = http::Event { kind: http::NO_EVENT, req: nothing, .. };
+    let cfg = http::Config { .. };
+    let fresh = false;
+    var out:   u8[>..] = [];
+    var input: u8[>..] = [];
+    input.append("GET /up HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: echo\r\n\r\n");
+    http::answer(c, input, input.len, out, "", cfg, fresh, false, 0, none, proxy) { false };
+    assert(c.x.stream.waiting);
+    sleep_ms(2);
+    input.clear();
+    input.append("ping");
+    http::answer(c, input, input.len, out, "", cfg, fresh, false, 0, none, proxy) { false };
+    poke(p);
+    show("an overdue wait_on's socket", collect(r, 100));
+    http::abandon(c) { ev, st, out => };
+    close(p);
+    http::mail_close(box);
+    http::ring_destroy(r);
+}
+
 fn main() {
     let a, ok = http::address("127.0.0.1");
     assert(ok);
@@ -347,8 +392,10 @@ fn main() {
     print("ring");
     grow(l, port, 0);
     run(l, port, 0);
+    overdue(l, port, 0);
     print("emulated");
     grow(l, port, http::RING_EMULATE);
     run(l, port, http::RING_EMULATE);
+    overdue(l, port, http::RING_EMULATE);
     http::net_close(l);
 }

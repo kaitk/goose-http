@@ -17,7 +17,9 @@ Added:
   publisher's wake during a reply wait, waits on without moving its limit. Past the
   limit, before its `TIMEOUT` comes, it finds no room and the exchange doesn't wait, so
   a handler checks `out.stream.waiting` after it and answers as at `TIMEOUT`:
-  `if !out.stream.waiting { out.respond(504, ...); }`. One that doesn't gets 500.
+  `if !out.stream.waiting { out.respond(504, ...); }`. One that doesn't gets 500. The
+  wait ends there as any does: on `http::serve`'s ring, a socket that `wait_socket`
+  armed for it is disarmed.
 
 Changed:
 
@@ -69,6 +71,10 @@ Fixed:
 - On `http::serve_epoll`, an event left in a batch for a connection that closed in the
   same batch no longer reaches the connection accepted into its slot, which could take
   the old one's shutdown for its own.
+- A wait keeps no handle to its timer once the timer has fired or gone back, as at
+  `TIMEOUT`, on a connection that closes while it waits, or once the exchange ends. A
+  handle kept could, after 2^32 − 1 more uses of its timer's cell, cancel another
+  exchange's timer, which then never got `TIMEOUT`.
 
 ## v0.8.12 (2026-12-20)
 

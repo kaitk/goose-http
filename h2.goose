@@ -308,13 +308,8 @@ fn h2_slot(spill: u8[>..]&, run: u8[:]&, k: i64, size: i64, cap: i64) {
 }
 
 // Ends a wait that no WAKE or TIMEOUT ends, as its stream closes or its
-// handler answers: io_uring's poll of a socket wait_socket armed for it would
-// hold the socket open after the handler hangs it up.
-fn h2_unwait(s: Stream&) {
-    guard s.waiting else { return; }
-    s.waiting = false;
-    net_disarm(s.later.key);
-}
+// handler answers; the retire after it gives back its timer and sockets.
+fn h2_unwait(s: Stream&) { s.waiting = false; }
 
 // Calls H with CLOSED for stream st, if it was owed another call.
 fn h2_abandon<S, H>(st: H2Stream<S>&, fd: i32) {
@@ -335,7 +330,7 @@ fn h2_abandon<S, H>(st: H2Stream<S>&, fd: i32) {
 
 // Gives back a stream's runs and timer; the caller frees its pool element.
 fn h2_free<S>(st: H2Stream<S>&, spill: u8[>..]&) {
-    cancel(wait_timers, st.x.stream.timer);
+    drop_timer(st.x.stream);
     h2_unwait(st.x.stream);
     retire(st.x.stream);
     if st.rq.len > 0 { spill.free_slice(st.rq); }
