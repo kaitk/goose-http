@@ -737,7 +737,10 @@ for to in st.readers { to.wake(ev.tag); }
   thread, it's `mail_send`, and returns what that does.
 - The box has one slot of keys more than `Config.max_conns`, for the worker's
   address. A key's slot has 20 bits, so a loop stops with `EINVAL` for a `max_conns`
-  of 2^20 or more, with a box or without. Where a listener may speak h2, it has one
+  of 2^20 or more with a box, or past 2^20 without one; and for one below 1, which
+  would accept nothing. That bound is HTTP/1.x's: h2 streams take the slots past the
+  connections' and the worker's, so near it h2 has few or none, and a stream past
+  them is refused with `REFUSED_STREAM`. Where a listener may speak h2, the box has one
   for each stream the connections may open at once too, up to 2^20 slots in all
   ([decision](decisions.md#an-h2-stream-is-an-exchange)). Each slot has two keys, the
   exchange's and `later_reply`'s, 16 bytes of address space that the box commits as

@@ -6,8 +6,9 @@
 // run to REPLY_BIT - 1 and start again at SOCKET_KEYS, so an address held
 // through a whole lap of its slot reaches the exchange that then waits.
 // later_reply draws from its exchange's slot, an h2 stream from h2_numbers
-// past h2_first, and without a box nothing draws. A loop refuses a max_conns
-// past a key's 20 bits of slot, with a box or without.
+// past h2_first, which open_waiting sets, and without a box nothing draws. A
+// loop refuses a max_conns past a key's 20 bits of slot, the worker's
+// included with a box, and one below 1.
 import std;
 import http from "../../";
 import check from "../";
@@ -154,10 +155,13 @@ fn main() {
           && http::h1_numbers[1] == n + 1);
     http::abandon(a) { ev, st, out => };
 
-    // At max_conns 2, as open_waiting sets h2_first: slot 2 is the worker's,
+    // At max_conns 2, open_waiting sets h2_first: slot 2 is the worker's,
     // the last that h1_numbers counts, and slot 3 the h2 stream's at pool
     // index 0, the first that h2_numbers counts.
-    http::h2_first = 3;
+    let small = http::Config { max_conns: 2, mail_slots: 2, max_waiting: 1, .. };
+    let two, e0 = http::open_waiting(small, 0);
+    assert(e0.code == 0 && http::h2_first == 3);
+    http::mail_close(two);
     let h1 = http::h1_numbers[2];
     let k2 = http::later_draw(2);
     let k3 = http::h2_key(2, 0, true);
@@ -178,13 +182,21 @@ fn main() {
     http::abandon(bare) { ev, st, out => };
     http::h2_first = 1 << 20;
 
-    // A max_conns that a key's 20 bits of slot can't hold stops a loop, with
-    // a box or without.
-    let too_many = http::Config { max_conns: 1 << 20, .. };
-    let most_conns = http::Config { max_conns: (1 << 20) - 1, .. };
-    let big, e1 = http::open_waiting(too_many, 0);
-    let most, e2 = http::open_waiting(most_conns, 0);
-    print("max_conns 2^20 without a box: ", if e1.code == http::EINVAL && big.handle.slot < 0 { "EINVAL" } else { "accepted" },
-          "; 2^20 - 1: ", if e2.code == 0 && most.handle.slot < 0 { "no box" } else { "other" });
+    // A max_conns that a key's 20 bits of slot can't hold stops a loop: past
+    // 2^20 without a box, and past 2^20 - 1 with one, whose worker address
+    // takes a slot too. So does one that would accept nothing.
+    print("max_conns without a box: 2^20 ", opened(1 << 20, false), ", 2^20 + 1 ", opened((1 << 20) + 1, false),
+          "; with one: 2^20 - 1 ", opened((1 << 20) - 1, true), ", 2^20 ", opened(1 << 20, true));
+    print("max_conns 0: ", opened(0, false), ", -1: ", opened(-1, false), ", with a box: ", opened(0, true));
     http::mail_close(box);
+}
+
+// What open_waiting makes of max_conns, with a box or without: EINVAL, or
+// the loop goes on.
+fn opened(max_conns: i64, boxed: bool) -> const u8[:] {
+    let cfg = http::Config { max_conns: max_conns, mail_slots: if boxed { 2 } else { 0 }, max_waiting: 1, .. };
+    let b, e = http::open_waiting(cfg, 0);
+    guard e.code == 0 else { return if e.code == http::EINVAL && e.call == "max_conns" { "EINVAL" } else { "other" }; }
+    if b.handle.slot >= 0 { http::mail_close(b); }
+    return "accepted";
 }

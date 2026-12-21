@@ -2795,7 +2795,9 @@ connections close. Bit 43 still tells a reply's key from an exchange's. The work
 own address has number 0. An HTTP/3 exchange, which can't wait and has no box entry,
 takes the worker's slot with its stream's index plus one, which no other exchange of
 the worker has while it lasts. Without a box nothing is drawn, and a key is its slot
-alone, so a loop refuses a `max_conns` of 2^20 or more without a box too.
+alone, so a loop refuses a `max_conns` past 2^20 without a box too, where two
+connections' slots would share a key; with a box, whose worker address takes the slot
+past them, of 2^20 or more.
 
 The worker's counter let a connection opened just before the counter ran round move it
 back up at its close, so a new exchange could get a key used seconds before, and a

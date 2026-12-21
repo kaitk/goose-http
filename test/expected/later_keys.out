@@ -6,4 +6,5 @@ held a whole lap: SENT, the same key true
 later_reply draws from its own slot: true
 h2: the stream at index 0 draws from h2_numbers true, the slot below from h1_numbers true
 without a box: the key is the slot true, an h2 stream's too true
-max_conns 2^20 without a box: EINVAL; 2^20 - 1: no box
+max_conns without a box: 2^20 accepted, 2^20 + 1 EINVAL; with one: 2^20 - 1 accepted, 2^20 EINVAL
+max_conns 0: EINVAL, -1: EINVAL, with a box: EINVAL

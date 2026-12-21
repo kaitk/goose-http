@@ -85,9 +85,12 @@ struct Config {
     workers: i64 = 0,
     backlog: i32 = 4096,
     // The most connections one worker holds. The default lets one worker take
-    // TechEmpower's largest run, 16,384 connections, alone. Below 2^20, the
-    // slots a later key has room for; a larger value stops the loop with
-    // EINVAL.
+    // TechEmpower's largest run, 16,384 connections, alone. From 1 to 2^20,
+    // the slots a later key has room for, or 2^20 - 1 with a box
+    // (mail_slots and max_waiting), whose worker address takes one more;
+    // another value stops the loop with EINVAL. h2 streams take the slots
+    // past the connections', so near the bound h2 has few or none, and a
+    // stream past them is refused (REFUSED_STREAM).
     max_conns: i64 = 16384,
     // The longest request head. A worker's read buffer holds 16 KiB, or
     // max_head if that's longer (read_buffer). A body that fits in it with its
@@ -598,10 +601,14 @@ inline fn holds_input(x) -> bool {
 // the waker itself. An error for a box that can't open. The loop's timer
 // table has cfg.max_waiting cells with a box, and none without.
 fn open_waiting(cfg: const Config&, waker: i64) -> Box, Error {
-    // A key's slot has 20 bits, with or without a box, so that live
-    // exchanges' keys differ.
-    guard cfg.max_conns < 1 << 20 else { return Box { .. }, Error { call: "max_conns", code: EINVAL }; }
-    guard cfg.mail_slots > 0 && cfg.max_waiting > 0 else { return Box { .. }, Error { call: "", code: 0 }; }
+    // A key's slot has 20 bits, so that live exchanges' keys differ: the
+    // connections' slots, and with a box the worker's past them. None would
+    // accept no connection.
+    let boxed = cfg.mail_slots > 0 && cfg.max_waiting > 0;
+    guard cfg.max_conns > 0 && cfg.max_conns <= (1 << 20) - (if boxed { 1 } else { 0 }) else {
+        return Box { .. }, Error { call: "max_conns", code: EINVAL };
+    }
+    guard boxed else { return Box { .. }, Error { call: "", code: 0 }; }
     // Two keys for each connection's slot (later_base), the worker's own past
     // them, and each h2 stream's past that.
     let keys = 2 * (cfg.max_conns + 1 + h2_live_keys(cfg));
