@@ -381,15 +381,16 @@ thread_fn worker(cfg: http::Config) {
   `out.upgrade(protocol)` answers 101. After that, bytes come as `BODY`,
   `http::send` writes them raw, and `http::end` closes. `BODY` keeps coming while the
   exchange waits with `later` ([answers that wait](#answers-that-wait)), unless the
-  call that began the wait also called `out.hold_input()`: that wait then holds
-  the client's bytes back, as any other exchange's wait does, and they come as `BODY`
-  after its `WAKE` or `TIMEOUT`. A proxy whose upstream can't take more holds them
-  until `wait_socket` says it can, and past about a read buffer's worth, the client's
-  sends wait in the socket instead of in the proxy's memory. The next wait takes them
+  wait holds them: `out.hold_input()`, in the call that began the wait or in any call
+  while it stands, as at `BODY`, makes it hold the client's bytes back, as any other
+  exchange's wait does, and they come as `BODY` after its `WAKE` or `TIMEOUT`. A proxy
+  whose upstream can't take more holds them until `wait_socket` says it can, and past
+  about a read buffer's worth, the client's sends wait in the socket instead of in the
+  proxy's memory. The next wait takes them
   again unless it holds them too; a `later` while the exchange waits, a second in the
-  call or one at `BODY`, keeps the hold, as it keeps `take_input`'s. `hold_input` at a
-  `BODY` holds the rest from the wait that stands, and pauses a request's body that a
-  wait takes the same way ([answers that wait](#answers-that-wait)). `upgrade` answers at `REQUEST`, or at the `WAKE` or
+  call or one at `BODY`, keeps the hold, as it keeps `take_input`'s. `hold_input` pauses
+  a request's body that a wait takes the same way
+  ([answers that wait](#answers-that-wait)). `upgrade` answers at `REQUEST`, or at the `WAKE` or
   `TIMEOUT` of a wait that began there, once the request's body has ended, as a proxy
   answers after its upstream's 101: the bytes the client sent meanwhile then come as
   `BODY` too.
@@ -650,10 +651,12 @@ if !out.stream.waiting { out.respond(504, "text/plain", "timeout"); return; }
   response. The next wait holds the body again unless it takes it too.
   `out.hold_input()` in any call while the wait stands, as at a `BODY` whose piece the
   upstream can't take yet, holds the rest until the wait's `WAKE`, `REPLY`, or
-  `TIMEOUT`, without booking the wait again: past about a read buffer's worth, the
-  client's sends wait in the socket instead of in the proxy's memory. In one call the
-  last of `take_input` and `hold_input` counts. After the wait, the rest comes in order
-  as `BODY` to a handler that waits again with `take_input`, or doesn't wait. Two
+  `TIMEOUT`, without booking the wait again: on HTTP/1.1, past about a read buffer's
+  worth, the client's sends wait in the socket instead of in the proxy's memory, and
+  on h2 the stream's window bounds what's held. In one call the last of `take_input`
+  and `hold_input` counts. After the wait, the rest comes in order as `BODY` to a
+  handler that waits again with `take_input`, or goes on without waiting or answering
+  in full; a whole response then drops it, as an early answer does. Two
   edges: on HTTP/1.1, the piece that ends a Content-Length body is followed by `END`
   in the same pass, held or not, and on h2 the DATA held comes as one `BODY`, which
   the stream's window bounds, since held DATA gets the client no stream credit. The
@@ -663,11 +666,12 @@ if !out.stream.waiting { out.respond(504, "text/plain", "timeout"); return; }
   stream's window, is gathered before `REQUEST` as ever, so `take_input` matters for a
   longer one
   ([decision](decisions.md#a-wait-may-take-a-requests-body)). HTTP/3 can't wait yet.
-- An upgraded connection is read while it waits: the client's bytes still come as
-  `BODY`, and the handler can answer them with `http::send`, then `WAKE` or `TIMEOUT`
-  comes when the reply or the limit does. A `later` at `BODY` starts the limit again,
-  and `http::end` stops the wait and closes. A client that closes meanwhile gets the
-  handler `CLOSED`, and the reply then finds the address `STALE`.
+- An upgraded connection is read while it waits, unless the wait holds its bytes
+  (`hold_input`): the client's bytes still come as `BODY`, and the handler can answer
+  them with `http::send`, then `WAKE` or `TIMEOUT` comes when the reply or the limit
+  does. A `later` at `BODY` starts the limit again, and `http::end` stops the wait and
+  closes. A client that closes meanwhile gets the handler `CLOSED`, and the reply then
+  finds the address `STALE`.
 - A plain HTTP/1.x client that shuts its sending side while its exchange waits gets no
   answer once the loop sees the shutdown before the answer is ready: it takes the
   client as gone, the handler gets `CLOSED`, and the reply finds the address `STALE`,

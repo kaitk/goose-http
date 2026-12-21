@@ -911,6 +911,8 @@ let H2_MAX_BODY = 16384;
 
 fn main() {
     let lfd, port = listener(16);
+    // Before gone closes, so that it can't take gone's port.
+    let tell, tell_port = listener(1);
     let gone, gone_port = listener(1);
     http::net_close(gone);
     let full, full_port = listener(1);
@@ -921,7 +923,6 @@ fn main() {
         fillers.push(f);
     }
     let ports = Ports { backend: port, refused: gone_port, full: full_port };
-    let tell, tell_port = listener(1);
     let b = thread_spawn(backend, lfd, tell);
     let epoll = unix_address("epoll.sock");
     let cfg = http::Config { address: epoll, workers: 1, mail_slots: 16, max_waiting: 16, .. };

@@ -1480,7 +1480,7 @@ fn held_upload() {
     big.resize(15000, 'x');
     http::h2_write_data(input, 1, big[..9000], false);
     feed(input);
-    print("  then 30000 bytes held, past half the stream's window:");
+    print("  then 30000 bytes held, 39000 in all, past half the stream's window:");
     input.clear();
     http::h2_write_data(input, 1, big, false);
     http::h2_write_data(input, 1, big, false);

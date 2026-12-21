@@ -769,7 +769,7 @@ a taken body held at its first piece:
   SETTINGS 0 4 values
   SETTINGS 0 ACK 0 values
   (handler: BODY 9000, holds)
-  then 30000 bytes held, past half the stream's window:
+  then 30000 bytes held, 39000 in all, past half the stream's window:
   WINDOW_UPDATE 0 +33558
   held: 30000
   another stream's body:

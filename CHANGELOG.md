@@ -9,10 +9,11 @@ Fixed:
 - `http::hold_input` after `http::take_input` did nothing; it now pauses the body. A
   handler whose wait takes a request's body can hold it again, at any `BODY`, until
   the wait's `WAKE`, `REPLY`, or `TIMEOUT`: a proxy whose upstream is blocked stops
-  reading its client, rather than take the rest of the upload into memory up to
-  `Config.max_body`. The next wait that takes the body gets the rest in order. On
-  HTTP/1.1 the piece that ends a Content-Length body is still followed by `END` in
-  the same pass; on h2 the DATA held comes as one `BODY`, up to the stream's window.
+  reading its client on HTTP/1.1, and on h2 holds at most the stream's window, rather
+  than take the rest of the upload into memory up to `Config.max_body`. The next wait
+  that takes the body gets the rest in order. On HTTP/1.1 the piece that ends a
+  Content-Length body is still followed by `END` in the same pass; on h2 the DATA held
+  comes as one `BODY`.
   Upgraded exchanges hold as before.
 
 ## v0.8.15 (2026-12-21)

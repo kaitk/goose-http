@@ -482,9 +482,10 @@ var wait_timers = timer_table(0);
 // Holds the client's bytes back while the exchange waits, until the wait
 // ends: an upgraded exchange's, which a wait otherwise takes, and a request
 // body that a wait takes (take_input), which it pauses. A proxy whose
-// upstream can't take more stops reading its client, and the client's sends
-// then wait on the socket. Call after later or wait_socket in the same call,
-// or in any call while the wait stands, as at BODY; in one call the last of
+// upstream can't take more stops reading its client on HTTP/1.1, and the
+// client's sends then wait on the socket; on h2 the stream's window bounds
+// what's held. Call after later or wait_socket in the same call, or in any
+// call while the wait stands, as at BODY; in one call the last of
 // hold_input and take_input counts. The next wait takes an upgraded
 // exchange's bytes again, and holds a body, unless asked otherwise. On
 // HTTP/1.1 the piece that ends a Content-Length body is still followed by
