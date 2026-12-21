@@ -58,7 +58,8 @@ a head of 8,192 bytes: head 200 [ 1 fields, 8168 bytes of values] length -1, mor
 a head of 8,193 bytes: error: head too long
 100 fields: head 200 [X=y;X=y;X=y;X=y; 100 fields, 100 bytes of values] length 0, body [], end, reuse, used 632
 101 fields: error: too many fields
-a chunk line of 8,192 bytes: head 200 [Transfer-Encoding=chunked;] length -1, body [x], end, reuse, used 8247
-a chunk line of 8,193 bytes: head 200 [Transfer-Encoding=chunked;] length -1, error: chunk line too long
+a chunk line of 128 bytes: head 200 [Transfer-Encoding=chunked;] length -1, body [x], end, reuse, used 185
+a chunk line of 129 bytes: head 200 [Transfer-Encoding=chunked;] length -1, error: chunk
+64 chunks of a byte: head 200 [Transfer-Encoding=chunked;] length -1, body [xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx], end, reuse, used 436
 trailers of 8,192 bytes: head 200 [Transfer-Encoding=chunked;] length -1, body [], end, reuse, trailers [8190 bytes], used 8242
 trailers of 8,193 bytes: head 200 [Transfer-Encoding=chunked;] length -1, error: chunk line too long

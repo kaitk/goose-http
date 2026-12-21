@@ -2,6 +2,23 @@
 
 What each tag adds. Each release names the Goose compiler it was built and tested with.
 
+## Unreleased
+
+Changed:
+
+- A chunk's size line, from its first hex digit to its CR, extensions included, may
+  hold at most `http::MAX_CHUNK_LINE`, 128 bytes, in a request and in a response that
+  `ResponseReader` or the buffered client reads. `max_body` counts decoded bytes, so a
+  client could send 1-byte chunks with extensions as long as the read buffer, about
+  16,000 bytes on the wire for each byte of body. A longer line is refused at its
+  129th byte, however it arrives: a request gets 400 and the connection closes, or,
+  once a response has begun or after an early answer, the connection closes after
+  what was sent, unless a limit met earlier in the body has refused it;
+  `ResponseReader` gives `RESPONSE_ERROR` "chunk", `http::read_response`
+  `READ_MALFORMED`, and a `Session` the error "response". A valid line over 128
+  bytes, served or read before, is now refused, in both directions. Trailer fields
+  keep their limits.
+
 ## v0.8.13 (2026-12-21)
 
 A wait's reply gets an address of its own with `later_reply`, and `wait_on` waits again
