@@ -1,5 +1,6 @@
 // Chunked bodies: dechunk on a whole body, and read_body on one arriving in
-// pieces of every size, with extensions, trailers, and the bodies refused.
+// pieces of every size, with extensions, trailers, and the bodies refused,
+// and max_body on a whole chunked body.
 import std;
 import http from "../../";
 import check from "../";
@@ -147,7 +148,59 @@ fn test_read_body() {
     print("Content-Length body: ", left, " left after 3 of 5");
 }
 
+struct Conn { fd: i32 = 1, state: u8 = http::OPEN, tls: i32 = -1, x: http::Exchange<bool> }
+
+// The status line of the answer to a POST of the chunked body, with a
+// max_body of 1024, and the body's length if the handler got it.
+fn limited(body: const u8[:]) -> u8[>..] {
+    let cfg = http::Config { max_body: 1024, .. };
+    let nothing = http::Request { .. };
+    let none = http::Event { kind: http::NO_EVENT, req: nothing, .. };
+    let fresh = false;
+    var c = Conn { .. };
+    var input: u8[>..] = [];
+    var out:   u8[>..] = [];
+    var got = -1;
+    fn handle(ev: http::Event, st: bool&, o: http::Reply) {
+        if ev.kind == http::REQUEST && ev.whole { got = ev.data.len; }
+        http::respond(o, 200, "text/plain", "ok");
+    }
+    input.append("POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n");
+    input.append(body);
+    http::answer(c, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, handle) { false };
+    var line: u8[>..] = [];
+    line.append(out[..find(out, "\r\n")]);
+    if got >= 0 { format(line, ", ", got, " bytes"); }
+    if c.state == http::CLOSING { line.append(", closing"); }
+    return line;
+}
+
+// A chunked body that fits the read buffer whole is held to max_body, as one
+// that comes in pieces is.
+fn test_max_body() {
+    var at: u8[>..] = [];
+    at.append("400\r\n");
+    for i in 1024 { at.push('a'); }
+    at.append("\r\n0\r\n\r\n");
+    var over: u8[>..] = [];
+    over.append("2800\r\n");
+    for i in 10240 { over.push('a'); }
+    over.append("\r\n0\r\n\r\n");
+    // Three chunks of 400 bytes: each within the limit, 1200 in all.
+    var split: u8[>..] = [];
+    for k in 3 {
+        split.append("190\r\n");
+        for i in 400 { split.push('a'); }
+        split.append("\r\n");
+    }
+    split.append("0\r\n\r\n");
+    print("chunked, at max_body: ", limited(at));
+    print("chunked, past it: ", limited(over));
+    print("chunked, past it in 3 chunks: ", limited(split));
+}
+
 fn main() {
     test_chunked();
     test_read_body();
+    test_max_body();
 }

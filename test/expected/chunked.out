@@ -2,3 +2,6 @@ dechunk: whole bodies, prefixes, extensions, and 400s
 read_body: 4 bodies and 8 refused, in pieces of every size
 trailers: U is w
 Content-Length body: 2 left after 3 of 5
+chunked, at max_body: HTTP/1.1 200 OK, 1024 bytes
+chunked, past it: HTTP/1.1 413 Content Too Large, closing
+chunked, past it in 3 chunks: HTTP/1.1 413 Content Too Large, closing

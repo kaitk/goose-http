@@ -1033,6 +1033,12 @@ fn answer<S, H, ROOM, C>(c: C&, rbuf: u8[:], rlen: i64, wbuf: u8[>..]&, common: 
         var trailers = data[..0];
         if req.chunked && whole {
             let n, t = dechunk(rbuf[b0..b0 + wire]);
+            // frame_body measured it against rbuf's room, not max_body.
+            if n > max_body {
+                refuse(wbuf, 413, common);
+                close();
+                break;
+            }
             trailers = data[t..wire - 2];
             data = data[..n];
         }

@@ -85,6 +85,9 @@ Fixed:
   `TIMEOUT`, on a connection that closes while it waits, or once the exchange ends. A
   handle kept could, after 2^32 − 1 more uses of its timer's cell, cancel another
   exchange's timer, which then never got `TIMEOUT`.
+- On HTTP/1.1, a chunked body past `Config.max_body` gets 413 when it fits the read
+  buffer, as a longer one and a `Content-Length` past it do. It reached the handler
+  whole when `max_body` was below the read buffer, at least 16 KB.
 
 ## v0.8.12 (2026-12-20)
 
