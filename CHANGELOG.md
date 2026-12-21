@@ -2,6 +2,35 @@
 
 What each tag adds. Each release names the Goose compiler it was built and tested with.
 
+## v0.8.17 (2026-12-21)
+
+Three pre-authentication denial-of-service fixes from the task 094 security audit: an
+h2 response no longer aborts the process when a stream's window goes negative, a header
+block takes at most 64 CONTINUATION frames, and an HTTP/3 connection whose first packet
+fails authentication releases its slot. Goose `v2026.6`, goose-hash `v0.0.8`, goose-tls
+`v0.0.10`, and goose-compress `v0.1.7`, as in v0.8.16.
+
+Fixed:
+
+- h2: a SETTINGS reduction can leave a stream's send window negative (RFC 9113 §6.9.2),
+  and the response's empty final DATA then sliced with a negative length, aborting every
+  worker — one pre-authentication connection killed the process. The send length is
+  clamped at zero, and the empty final DATA with END_STREAM goes out as §6.9.1 permits,
+  debiting no flow-control credit.
+- h2: a header block split into many tiny CONTINUATION frames cost the same work per
+  frame whatever its payload, and only empty fragments were charged against the control
+  budget, so about 2 MB/s of one-byte fragments pinned a worker core. A block now takes
+  at most 64 CONTINUATION frames past its HEADERS; past that the connection ends with
+  ENHANCE_YOUR_CALM.
+- h3: a datagram that failed packet authentication after its connection was accepted
+  left a live slot with no idle timer and no sweep — 5,000 crafted datagrams retained
+  about 80 MB, unchanged past the idle constant. A connection the datagram loop accepted
+  itself is now released when its first packet never enters the managed lifecycle;
+  established connections keep their semantics.
+- Docs: `docs/api.md` now states that the static-file `file_path` check is lexical and
+  that opening the path follows symlinks, as nginx and Go's `http.FileServer` do by
+  default.
+
 ## v0.8.16 (2026-12-21)
 
 `http::hold_input` pauses a request body that a wait takes. Goose `v2026.6`, goose-hash
