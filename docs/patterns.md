@@ -138,6 +138,11 @@ A send says at once whether the message went in, `SENT`, or why not:
   with larger slots.
 - `STALE`: nobody waits at that address any more, so the work can be dropped.
 
+`SENT` means the box took the message, not that a handler got it: the loop drops it if
+the exchange no longer waits when the loop takes it, as after a `TIMEOUT` or a return
+that doesn't wait again. Treat a wake as a doorbell, and read the latest state at
+`WAKE`.
+
 A worker waits for mail with `http::later`, which takes a time limit and returns the
 address to reply to. How to shape that thread as a lane, and the work it takes:
 [slow work](#slow-work). With Plod, a route asks a lane with

@@ -250,6 +250,10 @@ that answers in its own shape
   the connection closes.
 - `http::Stream` and `http::Framing`: a response's state in `out.stream`, which a test
   harness builds to call a handler without a loop.
+- `http::OVER`: the slot of `out.stream.timer` at the loops' own `CLOSED` and `DONE`
+  calls, where nothing would end a wait, so a `later` there finds no room. A framework
+  that calls a handler with `CLOSED` or `DONE` itself gives the copy of the stream it
+  passes `timer = http::Handle { slot: http::OVER, gen: 0 }`, as Plod does.
 - The gather pool's parts, which `gather` composes, for a framework's own runs under the
   worker's budget. An `http::Gather` is a run and its promise: its bytes are
   `http::gathered[g.at..g.at + g.len]`, in `g.cap` bytes that never pass `g.most`.
@@ -484,12 +488,13 @@ so does `/static/NAME`, as HttpArena's static profiles ask.
   editions of Windows run two `TransmitFile` calls at a time across the system, so many
   downloads at once may queue there. A smaller file, which one read and a send serve
   faster, and a chunked response read up to 64 KB with `pread` per call. On
-  `serve_epoll`, a `WAKE`, `REPLY`, or `TIMEOUT` that comes while a file the loop holds,
-  or the bytes before it, waits for the socket can be lost, and its wait's timer and
-  `later_reply` address go back as at a return; the exchange's own address is `STALE`
-  until the next `later`, so the handler starts a fresh `later` or `later_reply` at
-  the next `MORE` rather than `wait_on`. `send_file` hands the file over
-  and returns false at once, so a response that waits after a file waits from the
+  `serve_epoll`, a `WAKE`, `REPLY`, or `TIMEOUT` can be lost only while a file handed
+  to the loop hasn't gone: while the socket hasn't taken the file, or the bytes queued
+  before it. Buffered output without such a file keeps the event. A lost event's wait
+  gives back its timer and `later_reply` address as at a return; the exchange's own
+  address is `STALE` until the next `later`, so the handler starts a fresh `later` or
+  `later_reply` at the next `MORE` rather than `wait_on`. `send_file` hands the file
+  over and returns false at once, so a response that waits after a file waits from the
   `MORE` that comes once the file has gone, not in the call that handed it over
   ([known issues](known-issues.md#serve_epoll-loses-a-waits-event-while-a-file-waits-for-the-socket)).
 - `http::close_body(st.file)` at `CLOSED`.

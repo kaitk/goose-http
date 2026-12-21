@@ -2,6 +2,17 @@
 
 What each tag adds. Each release names the Goose compiler it was built and tested with.
 
+## Unreleased
+
+Changed:
+
+- Two of v0.8.13's notes, narrowed. On `http::serve_epoll`, a `WAKE`, `REPLY`, or
+  `TIMEOUT` is lost only while the socket hasn't taken a file handed to the loop with
+  `send_file`, or the bytes queued before it; buffered output alone keeps the event. A
+  chunked body past `Config.max_body` that fits the read buffer gets 413 only once it
+  has all arrived, up to the buffer's 16 KiB less the head, or `Config.max_head` less
+  the head if that's larger; a `Content-Length` past it gets 413 from the head alone.
+
 ## v0.8.13 (2026-12-21)
 
 A wait's reply gets an address of its own with `later_reply`, and `wait_on` waits again
