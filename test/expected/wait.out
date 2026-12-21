@@ -21,3 +21,4 @@ a wait_socket that fails leaves the wait, its limit, and its reply's address as 
   and a first one, an address that takes no mail: true
 a wait that ended: wait_on finds no room
   later leaves another's timer booked: true
+closed_reply: later finds no room, and the exchange's reply stays as it was

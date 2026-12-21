@@ -4,6 +4,14 @@ What each tag adds. Each release names the Goose compiler it was built and teste
 
 ## Unreleased
 
+Added:
+
+- `http::closed_reply(out, sink, keep, st)` builds the reply for a framework's own
+  `CLOSED` or `DONE` call, on which `later` and `wait_on` find no room, in place of a
+  copy of the stream with its timer set to `http::OVER` by hand. On such a copy of a
+  live exchange's stream, a `wait_on` gave back the exchange's own timer, sockets, and
+  reply address.
+
 Changed:
 
 - Two of v0.8.13's notes, narrowed. On `http::serve_epoll`, a `WAKE`, `REPLY`, or

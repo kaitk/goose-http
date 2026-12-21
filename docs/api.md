@@ -250,10 +250,11 @@ that answers in its own shape
   the connection closes.
 - `http::Stream` and `http::Framing`: a response's state in `out.stream`, which a test
   harness builds to call a handler without a loop.
-- `http::OVER`: the slot of `out.stream.timer` at the loops' own `CLOSED` and `DONE`
-  calls, where nothing would end a wait, so a `later` there finds no room. A framework
-  that calls a handler with `CLOSED` or `DONE` itself gives the copy of the stream it
-  passes `timer = http::Handle { slot: http::OVER, gen: 0 }`, as Plod does.
+- `out.closed_reply(sink, keep, st)`: the reply for a framework's own call to a handler
+  with `CLOSED` or `DONE`, from the `out` it holds, as the loops build theirs. Nothing
+  would end a wait there, so a `later` or `wait_on` finds no room. The call's writes go
+  to `sink` and `keep`, and its stream is `st`, a copy of `out.stream`, so `out` stays
+  as it was.
 - The gather pool's parts, which `gather` composes, for a framework's own runs under the
   worker's budget. An `http::Gather` is a run and its promise: its bytes are
   `http::gathered[g.at..g.at + g.len]`, in `g.cap` bytes that never pass `g.most`.

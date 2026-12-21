@@ -531,6 +531,21 @@ fn drop_timer(s: Stream&) {
 // exchange's address stays as it was, for a handler's table of exchanges.
 let OVER: i32 = -2;
 
+// The reply for a framework's own call to a handler with CLOSED or DONE,
+// from out, the reply it holds: what the call writes goes to sink and keep,
+// and its stream is st, a copy of out's with the timer OVER, so out's
+// exchange stays as it was. The copy isn't live, or a wait_on there would
+// give back the exchange's timer, sockets, and reply, and isn't direct, or a
+// send_file there would hand it a file that no loop closes.
+fn closed_reply(out: const Reply&, sink: u8[>..]&, keep: bool&, st: Stream&) -> Reply {
+    keep = out.keep_alive;
+    st = out.stream;
+    st.timer = Handle { slot: OVER, gen: 0 };
+    st.live = false;
+    st.direct = false;
+    return Reply { buf: sink, common: "", keep_alive: keep, minor: out.minor, head: out.head, stream: st, fd: out.fd };
+}
+
 // Makes later_reply's address stale: at TIMEOUT, which ends what it waited
 // for, and once the exchange no longer waits.
 fn forget_reply(s: Stream&) {

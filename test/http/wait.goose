@@ -520,6 +520,32 @@ fn test_ended_timer(box: http::Box) {
     http::abandon(b) { ev, st, out => };
 }
 
+// closed_reply, for a framework's own CLOSED or DONE call: later and wait_on
+// there find no room, and its writes, its keep_alive, and its stream leave the
+// exchange's as they were.
+fn test_closed_reply(box: http::Box) {
+    var c = asked(box, 8);
+    var out: u8[>..] = [];
+    var keep = true;
+    let reply = http::Reply { buf: out, common: check::COMMON, keep_alive: keep, minor: 1, head: false, stream: c.x.stream };
+    http::later(reply, 1000);
+    let t = c.x.stream.timer;
+    var sink: u8[>..] = [];
+    var keep_closed = false;
+    var st = http::Stream { .. };
+    let closed = http::closed_reply(reply, sink, keep_closed, st);
+    let to = http::later(closed, 1000);
+    assert(!closed.stream.waiting && to.box.slot < 0 && closed.stream.later.key == c.x.stream.later.key);
+    assert(http::wait_on(closed).box.slot < 0 && http::later(closed, 1000).box.slot < 0 && !closed.stream.waiting);
+    assert(c.x.stream.live && http::mail_live(c.x.stream.later) && http::armed(http::wait_timers, t));
+    http::respond(closed, 200, "text/plain", "nowhere");
+    closed.keep_alive = false;
+    assert(out.len == 0 && sink.len > 0 && keep && c.x.stream.waiting && c.x.stream.timer.slot == t.slot &&
+           c.x.stream.timer.gen == t.gen && http::wait_timers.count == 1);
+    print("closed_reply: later finds no room, and the exchange's reply stays as it was");
+    http::abandon(c) { ev, st, out => };
+}
+
 fn main() {
     let box, err = http::mail_open(2, 8, 0, 2 * 10, http::KEY_SHIFT);
     assert(err.code == 0);
@@ -536,5 +562,6 @@ fn main() {
     test_wait_on(box);
     test_wait_socket_fails(box);
     test_ended_timer(box);
+    test_closed_reply(box);
     http::mail_close(box);
 }

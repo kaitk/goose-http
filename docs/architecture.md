@@ -510,8 +510,9 @@ limit finds no room, so a wait started next in the call can have it. On
 `serve_epoll`, an event lost behind a file gives it back too.
 At `CLOSED` and `DONE` the handler's stream has a timer slot of `OVER`, so a `later`
 there books nothing that the loop would have to give back, and its address stays the
-one the exchange had. HTTP/3's `CLOSED` has no `OVER`: with no box, `later` finds no
-room there already.
+one the exchange had. A framework's own such call gets its reply from `closed_reply`,
+which marks a copy of the stream the same way. HTTP/3's `CLOSED` has no `OVER`: with
+no box, `later` finds no room there already.
 `later_reply`'s key is fresh for each wait and is checked at delivery (`mail_kind`),
 so a reply queued for an earlier wait is dropped rather than reach this one.
 
