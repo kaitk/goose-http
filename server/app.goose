@@ -33,8 +33,8 @@ fn run<TLS, WORKERS>(default_loop: const u8[:]) {
     }
     let mode = argv[1];
     if mode == "http" {
-        // A body may be as long as /upload's tests send. The timeouts and
-        // the cap on a connection's requests are the package's unless the
+        // A body may be as long as /upload's tests send. The timeouts, the
+        // cap on a connection's requests, and max_drain are the package's unless the
         // environment names others, for the tests, and ACCESS_LOG turns the
         // access log on.
         // TechEmpower's verifier, which scripts/http_client.py's tfb check
@@ -47,6 +47,7 @@ fn run<TLS, WORKERS>(default_loop: const u8[:]) {
         cfg.idle_ms = positive("IDLE_MS", cfg.idle_ms);
         cfg.max_requests = positive("MAX_REQUESTS", cfg.max_requests);
         cfg.max_conns = positive("MAX_CONNS", cfg.max_conns);
+        cfg.max_drain = positive("MAX_DRAIN", cfg.max_drain);
         var logging: u8[>..] = [];
         cfg.log = env("ACCESS_LOG", logging);
         // MAIL_SLOTS turns on answers that wait, for /later and /events,

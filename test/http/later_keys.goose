@@ -39,7 +39,7 @@ fn ask(c: WaitingConn&, target: const u8[:], cfg: const http::Config&) {
     input.append(" HTTP/1.1\r\nHost: x\r\n\r\n");
     var out: u8[>..] = [];
     let fresh = false;
-    http::answer(c, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, handle) { false };
+    http::answer(c, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, handle, check::go_on) { false };
 }
 
 // The number of key, below its slot.
@@ -60,12 +60,12 @@ fn main() {
     var c = conn(box, 0);
 
     input.append("GET /wait HTTP/1.1\r\nHost: x\r\n\r\n");
-    http::answer(c, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, handle) { false };
+    http::answer(c, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, handle, check::go_on) { false };
     let held = c.x.stream.later;
     assert(c.x.stream.waiting && http::mail_live(held));
     // As the loop's delivered does.
     c.x.stream.waiting = false;
-    http::answer(c, input, 0, out, check::COMMON, cfg, fresh, false, 0, woken, handle) { false };
+    http::answer(c, input, 0, out, check::COMMON, cfg, fresh, false, 0, woken, handle, check::go_on) { false };
     assert(!http::mail_live(held));
 
     // The request 2^20 after the held one waits, last in the last batch.
@@ -79,7 +79,7 @@ fn main() {
         out.clear();
         let final = i == (1 << 20) / batch - 1;
         let rest, done, full = http::answer(c, if final { last } else { input }, if final { last.len } else { input.len },
-                                            out, check::COMMON, cfg, fresh, false, 0, none, handle) { false };
+                                            out, check::COMMON, cfg, fresh, false, 0, none, handle, check::go_on) { false };
         assert(rest == 0 && done == batch);
     }
     let next = c.x.stream.later;

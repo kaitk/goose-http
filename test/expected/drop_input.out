@@ -1,0 +1,14 @@
+at REQUEST: RMMM, 1000 bytes thrown away, then the connection closes
+output held back: input thrown away with no call, max_drain used up; then MORE with no input
+a wait: RWMM, the input thrown away meanwhile, nothing held
+no answer: 500, then RD
+answered whole: 1000 bytes counted, then the close
+max_drain 1000, 999 bytes: not yet
+max_drain 1000, 1000 bytes: used up
+max_drain 1000, 1001 bytes: used up
+max_drain 0, 0 bytes: used up
+  an open response abandoned: CLOSED once
+chunked, dropped at BODY: RBB, 303 bytes thrown away unparsed, past max_body
+dropped at the last BODY: RBBMM, the pipelined request unanswered
+Expect: no 100 Continue for a dropped body
+a whole request: answered, then the close

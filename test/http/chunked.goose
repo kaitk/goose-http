@@ -170,7 +170,7 @@ fn limited(body: const u8[:], fields: const u8[:] = "") -> u8[>..] {
     input.append(fields);
     input.append("\r\n");
     input.append(body);
-    http::answer(c, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, handle) { false };
+    http::answer(c, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, handle, check::go_on) { false };
     var line: u8[>..] = [];
     line.append(out[..find(out, "\r\n")]);
     if got >= 0 { format(line, ", ", got, " bytes"); }

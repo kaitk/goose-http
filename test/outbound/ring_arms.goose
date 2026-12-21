@@ -382,6 +382,7 @@ fn overdue(l: i32, port: i32, flags: i32, again: bool) {
             }
         }
     }
+    fn go_on(used: bool) -> bool { true }
     let nothing = http::Request { .. };
     let none = http::Event { kind: http::NO_EVENT, req: nothing, .. };
     let cfg = http::Config { .. };
@@ -389,12 +390,12 @@ fn overdue(l: i32, port: i32, flags: i32, again: bool) {
     var out:   u8[>..] = [];
     var input: u8[>..] = [];
     input.append("GET /up HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: echo\r\n\r\n");
-    http::answer(c, input, input.len, out, "", cfg, fresh, false, 0, none, proxy) { false };
+    http::answer(c, input, input.len, out, "", cfg, fresh, false, 0, none, proxy, go_on) { false };
     assert(c.x.stream.waiting);
     sleep_ms(2);
     input.clear();
     input.append("ping");
-    http::answer(c, input, input.len, out, "", cfg, fresh, false, 0, none, proxy) { false };
+    http::answer(c, input, input.len, out, "", cfg, fresh, false, 0, none, proxy, go_on) { false };
     poke(p);
     if again { poke(q); }
     show(if again { "then another wait in the call, on another socket" } else { "an overdue wait_on's socket" },

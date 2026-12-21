@@ -2,8 +2,9 @@
 // file, or the file, wait for a client that doesn't read
 // (docs/known-issues.md). The lost event's wait is given back as at a
 // return: with max_waiting = 1, another exchange's later then finds the
-// timer free, and the lost wait's later_reply address is stale.
-// Windows lacks serve_epoll.
+// timer free, and the lost wait's later_reply address is stale. An exchange
+// that dropped its upload (drop_input) gets MORE once the file has gone,
+// with no BODY or END. Windows lacks serve_epoll.
 import std;
 import http from "../../";
 
@@ -12,6 +13,8 @@ let NAME = "test_file_wait_lost.tmp";
 
 // later_reply's address of the exchange whose wake was lost.
 var old_reply = http::MailAddress { .. };
+// Whether /a/drop's handler was called with BODY or END.
+var body_came = false;
 
 // An exchange's st: 1 for /a, which hands over a file and waits; 2 for /b,
 // which waits too, and 3 for a /b that found /a's reply address live.
@@ -20,6 +23,7 @@ fn said(st: i64) -> const u8[:] { if st == 3 { ", and the old reply address is l
 fn handle(ev: http::Event, st: i64&, out: http::Reply) {
     if ev.kind == http::REQUEST && starts_with(ev.req.target, "/a") {
         st = 1;
+        if ev.req.target == "/a/drop" { http::drop_input(out); }
         let f, status = http::open_file(NAME);
         assert(status == 200);
         let prefix = ev.req.target == "/a/prefix";
@@ -48,6 +52,8 @@ fn handle(ev: http::Event, st: i64&, out: http::Reply) {
         if !out.stream.waiting { http::respond(out, 200, "text/plain", str("no room", said(st))); }
     } else if st >= 2 && ev.kind == http::TIMEOUT {
         http::respond(out, 200, "text/plain", str("room", said(st)));
+    } else if st == 1 && (ev.kind == http::BODY || ev.kind == http::END) {
+        body_came = true;
     } else if st == 1 {
         http::end(out);
     }
@@ -93,15 +99,24 @@ fn run(target: const u8[:], size: i64) {
     let cfg = http::Config { address: "127.0.0.1", port: port, workers: 1, mail_slots: 8, max_waiting: 1, .. };
     let w = thread_spawn(on_epoll, cfg);
     old_reply = http::MailAddress { .. };
+    body_came = false;
     var a = dial(port);
-    assert(http::send_all(a, str("GET ", target, " HTTP/1.1\r\nHost: x\r\n\r\n"), 1000).code == 0);
+    if target == "/a/drop" {
+        // An upload of 1 MiB, of which the first 64 KiB come.
+        var upload: u8[>..] = [];
+        upload.append(str("POST ", target, " HTTP/1.1\r\nHost: x\r\nContent-Length: ", MIB, "\r\n\r\n"));
+        upload.resize(upload.len + 65536, 'u');
+        assert(http::send_all(a, upload, 1000).code == 0);
+    } else {
+        assert(http::send_all(a, str("GET ", target, " HTTP/1.1\r\nHost: x\r\n\r\n"), 1000).code == 0);
+    }
     // The file waits, and the wake comes and is lost.
     sleep_ms(300);
     var b = dial(port);
     assert(http::send_all(b, "GET /b HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n", 1000).code == 0);
     let other = read(b, -1);
     let whole = read(a, size);
-    print(target, ": another wait: ", other, "; the file: ", whole);
+    print(target, ": another wait: ", other, "; the file: ", whole, if body_came { "; BODY or END came" } else { "" });
     http::hangup(a);
     http::hangup(b);
     http::stop();
@@ -116,4 +131,5 @@ fn main() {
     run("/a/prefix", 32 * MIB);
     run("/a/file", 16 * MIB);
     run("/a/reply", 16 * MIB);
+    run("/a/drop", 16 * MIB);
 }

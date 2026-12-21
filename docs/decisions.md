@@ -2831,6 +2831,39 @@ h2 stream opened; a generation and a serial packed into 43 bits, the short field
 2026-10-30 entry left; and keeping the worker's counter with its close rule and saying
 how long its numbers last, which after it ran round had no bound to say.
 
+## A handler may drop a request's body
+
+Decided 2026-12-21.
+
+`out.drop_input()` gives up the rest of a request's body, so a response can go out
+while an upload still comes: a proxy whose upstream answers early, as with a 413 or a
+redirect, passes the answer on without reading the rest. Before, `MORE` waited for the
+body's end, so such a response stalled until the upload ended. The handler gets no
+more `BODY` or `END`. On HTTP/1.x the rest isn't parsed: the connection will close
+after the response, so its bytes are read and thrown away raw, which bounds chunk
+parsing and lets `MORE` go on with no input. `Config.max_drain` is where reading stops,
+not a reason to close: the response goes on, and the client's sends wait in its socket.
+That is the cheapest bound, and a client that reads as it sends, as browsers and proxies
+do, gets the whole response. On h2 the stream's DATA is thrown away as the connection's
+window lets it come, the stream's window isn't opened again, and the stream ends with
+`RST_STREAM(NO_ERROR)` after the response, as RFC 9113 section 8.1 asks. The call is
+explicit, rather than implied by beginning a response while a body comes, so a handler
+that echoes a body while it answers keeps working. HTTP/3 ignores it for now.
+
+The trade-off: a client that writes its whole upload before it reads stalls past the
+allowance until `Config.write_ms`, and a close while the client still sends can reset
+the connection before it reads the end of the response, which the linger makes rare
+but can't rule out. A new `answer` parameter, `DISCARDED`, lets each loop pause its
+reads where the allowance runs out; a program that doesn't call `drop_input` runs a
+few tests more, behind conditions the common requests rarely reach, measured in
+`bench/results/2026-12-21-drop-input.md`.
+
+Rejected: closing at `max_drain`, which cut the response the drop was for; parsing the
+dropped body to keep the connection, which costs the chunk parser and a request's
+worth of reads for one more request; a separate limit for the discard, which
+`max_drain` already is; and a time limit of its own, where the response's deadlines
+already bound it.
+
 ## Not yet decided
 
 ### Compression in an optional module

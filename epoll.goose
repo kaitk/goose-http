@@ -31,7 +31,7 @@ struct EpollConn<S> {
     watch_out: bool,    // OUT is registered for buffered bytes or a file
     ready:     bool,    // another turn is owed for reads or an upgraded drain credit
     listed:    bool,    // in turns
-    empty:     bool = false, // a recv found the socket empty, and no edge came since
+    quiet:     u8   = 0,     // EMPTY and PAUSED: why no recv comes before the next edge
     shut:      bool = false, // the client shut its side (RDHUP)
     pass:      i64  = 0,     // the loop's pass that accepted it
     h2:        i32  = -1, // an h2 connection's H2Conn, in the worker's pool; -1 for HTTP/1.1,
@@ -42,6 +42,12 @@ struct EpollConn<S> {
     held:     u8[:],       // received and not yet answered
     out:      u8[:],       // still to send
 }
+
+// EpollConn.quiet: a recv found the socket empty, and no edge came since; and
+// a dropped body (drop_input) used up Config.max_drain, so the connection
+// reads no more until it drains, whatever edges come.
+let EMPTY:  u8 = 1;
+let PAUSED: u8 = 2;
 
 // What a turn of answering did, for advance: whether it moved the exchange
 // on, and whether it has more to write before it reads.
@@ -316,6 +322,14 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         open--;
     }
 
+    // answer's DISCARDED, for the connection go drives: once a dropped body
+    // has used up max_drain, it reads no more. Output goes on, held back by
+    // write_buffer as any response's is.
+    fn discarded(used: bool) -> bool {
+        if used { conns[driving].quiet |= PAUSED; }
+        return true;
+    }
+
     // Moves a connection on as far as its socket allows, in the worker's
     // buffers, and keeps what's left over in spill. hup is whether the event
     // reported the client's side closed, and wake goes to answer first
@@ -366,7 +380,7 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             going
         } else {
             advance(c, hup, wake) { c, ev =>
-                let rest, done, full = answer(c, rbuf, rlen, wbuf, common, cfg, fresh, stopping, now, ev, H) { false };
+                let rest, done, full = answer(c, rbuf, rlen, wbuf, common, cfg, fresh, stopping, now, ev, H, discarded) { false };
                 rlen = rest;
                 EpollTurn { moved: done > 0, full: full }
             }
@@ -446,8 +460,11 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         var ev = wake;
         loop {
             var full = false;
+            // A response whose body has ended or was dropped goes on with
+            // MORE without input.
             if c.state == OPEN && (c.h2 >= 0 || c.x.stream.file < 0 &&
-                                   (rlen > 0 || c.x.stream.open && c.x.body == BodyReader.None || ev.kind != NO_EVENT)) {
+                                   (rlen > 0 || c.x.stream.open && (c.x.body == BodyReader.None || c.x.body == BodyReader.Discard) ||
+                                    ev.kind != NO_EVENT)) {
                 let turn = A(c, ev);
                 ev.kind = NO_EVENT;
                 if turn.moved { progress = true; }
@@ -459,7 +476,13 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             }
             while woff < wbuf.len + shared_pending() {
                 let w = if shared_pending() > 0 { shared_send(c.fd, wbuf, woff) } else { net_send(c.fd, wbuf[woff..]) };
-                if w == -EAGAIN { return wait(c, progress); }
+                if w == -EAGAIN {
+                    if c.x.body == BodyReader.Discard {
+                        got = throw_away(c, got);
+                        guard got >= 0 else { return false; }
+                    }
+                    return wait(c, progress);
+                }
                 if w == -EINTR { continue; }
                 guard w > 0 else { return false; }   // EPIPE, ECONNRESET: the client left
                 woff += w;
@@ -486,7 +509,13 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             while c.x.stream.file >= 0 {
                 let s .= c.x.stream;
                 let w = net_sendfile(c.fd, s.file, s.file_off, s.file_left);
-                if w == -EAGAIN { return wait(c, progress); }
+                if w == -EAGAIN {
+                    if c.x.body == BodyReader.Discard {
+                        got = throw_away(c, got);
+                        guard got >= 0 else { return false; }
+                    }
+                    return wait(c, progress);
+                }
                 if w == -EINTR { continue; }
                 // The client left, or the file ended short of what the head
                 // promised.
@@ -511,6 +540,12 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
                     c.state = DRAINING;
                     c.deadline = now + cfg.linger_ms;
                     c.x.taken = 0;
+                    // A dropped body's pause ends: the linger reads what
+                    // waits now, with no edge to come for it.
+                    if c.x.body == BodyReader.Discard {
+                        c.quiet = 0;
+                        drained = false;
+                    }
                 }
             }
             if full { continue; }
@@ -525,6 +560,7 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             let room = if c.state == DRAINING { rbuf.len } else { rbuf.len - rlen };
             if room == 0 && c.x.stream.waiting { return wait(c, progress); }
             if c.tls >= 0 && c.state == OPEN {
+                if c.quiet & PAUSED != 0 { return wait(c, progress); }
                 // 0: the handshake has bytes to send before it reads more.
                 let r, empty = tls_recv(tls, c.tls, c.fd, rbuf[rlen..]);
                 if r == -EAGAIN { return wait(c, progress); }
@@ -549,16 +585,25 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
                 continue;
             }
             // A WAKE that finds the socket as the last recv left it reads nothing: the
-            // next byte or close raises an edge, which clears empty.
-            if c.empty { return wait(c, progress); }
+            // next byte or close raises an edge, which clears EMPTY. A pause
+            // lasts until the linger.
+            if c.quiet != 0 { return wait(c, progress); }
             let r = if c.state == DRAINING { net_recv(c.fd, rbuf) }
                     else { net_recv(c.fd, rbuf[rlen..]) };
             if r == -EAGAIN {
-                c.empty = true;
+                c.quiet = EMPTY;
                 return wait(c, progress);
             }
             if r == -EINTR { continue; }
-            guard r > 0 else { return false; }   // the client closed or reset
+            guard r > 0 else {
+                // A client that shuts its side after a dropped body still
+                // gets the response.
+                if r == 0 && c.x.body == BodyReader.Discard && c.state == OPEN {
+                    c.quiet = EMPTY;
+                    return wait(c, progress);
+                }
+                return false;   // the client closed or reset
+            }
             if c.state == DRAINING {
                 c.x.taken += r;
                 guard c.x.taken <= LINGER_BYTES else { return false; }
@@ -566,7 +611,7 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             got += r;
             if c.state == OPEN { rlen += r; }
             drained = r < room && !hup && !c.shut;
-            c.empty = drained;
+            c.quiet = if drained { EMPTY } else { 0 };
         }
     }
 
@@ -576,6 +621,45 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     // stream. While a response's frames wait for the socket, it's from when
     // the socket last took some (h2_moves). A stream that waits with nothing
     // unsent has later's limit instead (sweep).
+    // While c's send would block, open or closing, a dropped body
+    // (drop_input) that comes is thrown away, up to max_drain, so a client
+    // that sends it whole before it reads gets its response; the next OUT
+    // edge goes on. got is advance's read budget used: this returns it, or
+    // -1 to close.
+    fn throw_away(c: EpollConn<S>&, got: i64) -> i64 {
+        var n = got;
+        while (c.state == OPEN || c.state == CLOSING) && c.quiet == 0 && rlen < rbuf.len {
+            if cfg.max_read > 0 && n >= cfg.max_read {
+                c.ready = true;
+                break;
+            }
+            var r: i64 = 0;
+            if c.tls >= 0 {
+                let t, _ = tls_recv(tls, c.tls, c.fd, rbuf[rlen..]);
+                // TLS has bytes to send first: they go with the output.
+                if t == 0 { break; }
+                r = t;
+            } else {
+                r = net_recv(c.fd, rbuf[rlen..]);
+                // The client shut its side: the response goes on.
+                if r == 0 {
+                    c.quiet = EMPTY;
+                    break;
+                }
+            }
+            if r == -EINTR { continue; }
+            if r == -EAGAIN {
+                c.quiet = EMPTY;
+                break;
+            }
+            guard r > 0 else { return -1; }
+            n += r;
+            c.x.taken += r;
+            if c.x.taken >= cfg.max_drain { c.quiet = PAUSED; }
+        }
+        return n;
+    }
+
     fn time_h2(c: EpollConn<S>&, owed: i64, streamed: bool) {
         let h .= h2conns[c.h2];
         let left = wbuf.len - woff;
@@ -863,7 +947,7 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             // A WAKE earlier in the batch may have closed it, and an accept
             // given its slot to another.
             if conns[i].fd < 0 || conns[i].pass == pass { continue; }
-            conns[i].empty = false;
+            conns[i].quiet &= PAUSED;
             // The turns below pass hup without an event, so the shutdown is kept here.
             if ev.events & EPOLLRDHUP != 0 { conns[i].shut = true; }
             go(i, ev.events & (EPOLLRDHUP | EPOLLHUP | EPOLLERR) != 0, none);

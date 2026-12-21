@@ -42,3 +42,7 @@ fn request(method: const u8[:], fields: const u8[:], buf: u8[>..]&) -> http::Req
     assert(s == 200);
     return r;
 }
+
+// http::answer's DISCARDED for tests that drop no body, or don't script it:
+// output goes on.
+fn go_on(used: bool) -> bool { true }

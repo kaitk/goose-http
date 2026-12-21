@@ -26,6 +26,9 @@
                                     server started with MAIL_SLOTS
     http_client.py PORT later-off   /later's 503 and /delay's answer at once, for a
                                     server without them
+    http_client.py PORT drop        uploads answered before they end, and dropped, for a
+                                    server started with MAX_DRAIN and MAIL_SLOTS
+    http_client.py PORT tls-drop    drop over TLS, PORT being the server's TLS port
     http_client.py PORT listen ADDRESS [v6only]
                                     a server started with ADDRESS (and IPV6_ONLY):
                                     "::" over IPv6 and IPv4, or a Unix socket
@@ -1488,6 +1491,87 @@ def max_conns(port, n):
     print("max-conns: ok")
 
 
+def drop(port):
+    """Against a server started with MAX_DRAIN=65536 and MAIL_SLOTS:
+    /upload?drop=N answers an upload of 100 MB with N bytes before it ends,
+    at once or after a wait, to a client that reads only after sending what
+    fits the allowance, past the socket buffers, and to one that shuts its
+    side after sending it, then closes; and a client that sends without
+    reading finds the server stopped reading near the allowance, while the
+    response goes on."""
+    upload = b"Content-Length: %d\r\n" % (100 << 20)
+
+    def check(r, n, what):
+        if r.status != 200 or r.header("connection") != "close":
+            fail(f"drop {what}: {r.status} {r.headers}")
+        if r.body != digits(n):
+            fail(f"drop {what}: {len(r.body)} bytes, not the ones sent")
+
+    # Answered with 2 MB while the client has sent 50 KiB of the body and
+    # reads nothing for a while.
+    for wait in (b"", b"&wait=300"):
+        for shut in (False, True) if not TLS else (False,):
+            c = Conn(port, rcvbuf=4096)
+            c.send(request(b"/upload?drop=2000000" + wait, b"POST", upload) + b"u" * 51200)
+            # Not over TLS, where Python's shutdown drops the TLS layer.
+            if shut:
+                c.sock.shutdown(socket.SHUT_WR)
+            time.sleep(0.5)
+            what = f"wait {wait != b''}, shut {shut}"
+            check(c.response(), 2000000, what)
+            if not c.closed():
+                fail(f"drop {what}: open after the response")
+            c.close()
+    # A client that writes 60 KB, past both sides' socket buffers but within
+    # the allowance, before it reads: the server reads it while its own sends
+    # block, and the whole response comes.
+    for wait in (b"", b"&wait=300"):
+        c = Conn(port, rcvbuf=4096)
+        c.sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4096)
+        c.send(request(b"/upload?drop=2000000" + wait, b"POST", upload) + b"u" * 60000)
+        what = f"60 KB sent before reading, wait {wait != b''}"
+        check(c.response(), 2000000, what)
+        if not c.closed():
+            fail(f"drop {what}: open after the response")
+        c.close()
+    # A client that sends without reading: the server stops at the
+    # allowance, and the socket buffers fill, where without the stop it
+    # would take a gigabyte a second. The response goes on.
+    n = 64000000
+    c = Conn(port)
+    c.send(request(b"/upload?drop=%d&wait=1000" % n, b"POST", upload))
+    c.sock.setblocking(False)
+    sent = 0
+    piece = b"u" * 65536
+    until = time.monotonic() + 1.5
+    while time.monotonic() < until:
+        try:
+            sent += c.sock.send(piece)
+        except (BlockingIOError, ssl.SSLWantReadError, ssl.SSLWantWriteError):
+            time.sleep(0.01)
+    if sent > 48 << 20:
+        fail(f"drop: the server took {sent} bytes, past its allowance")
+    # Its first MiB alone, well before the server's last send: the close,
+    # with megabytes the server never read in its socket, resets the
+    # connection, which can discard the end of the response (known-issues).
+    c.sock.settimeout(5)
+    r = c.head()
+    if r.status != 200:
+        fail(f"drop: a paused upload's response: {r.status}")
+    if c.take(1 << 20) != digits(1 << 20):
+        fail("drop: a paused upload's response isn't the bytes sent")
+    c.close()
+    print(f"drop: ok, a paused upload stopped after {sent >> 10} KiB")
+
+
+def tls_drop(port):
+    """drop, over TLS, PORT being the server's TLS port."""
+    global TLS
+    TLS = True
+    drop(port)
+    TLS = False
+
+
 def later(port):
     """Against a server started with MAIL_SLOTS: /later's answer comes from
     the backend thread after its delay, and 504 when the time limit passes
@@ -1998,7 +2082,8 @@ def main():
         {"tfb": tfb, "pipeline": pipeline, "large": large, "chunked": chunked, "keepalive": keepalive,
          "hostile": hostile, "slow": slow, "stream": stream, "requests": requests,
          "client": client, "later": later, "later-off": later_off, "forms": forms,
-         "tls": tls_checks, "tls-slow": tls_slow, "tls-h2": tls_h2, "websocket": websocket}[mode](port)
+         "tls": tls_checks, "tls-slow": tls_slow, "tls-h2": tls_h2, "websocket": websocket,
+         "drop": drop, "tls-drop": tls_drop}[mode](port)
 
 
 if __name__ == "__main__":

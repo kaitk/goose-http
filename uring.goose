@@ -422,6 +422,15 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         c.state = DRAINING;
         c.deadline = now + cfg.linger_ms;
         c.x.taken = 0;
+        // A dropped body's pause ends: the linger reads. With a cancel still
+        // in flight, its last completion parks the receive, and rearm posts it.
+        if c.x.body == BodyReader.Discard && c.stalled {
+            c.stalled = false;
+            if !c.reading {
+                ring_recv(r, c.fd, c.tag);
+                c.reading = true;
+            }
+        }
     }
 
     // Closes an OPEN connection as a refusal does, after what wbuf holds:
@@ -469,6 +478,14 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     // rest, and stops reading once it holds rbuf's worth. wake goes to answer
     // first (answer).
     fn pump(c: RingConn<S>&, buf: i32, src: const u8[:], n: i64, wake: const Event&) {
+        // answer's DISCARDED: once a dropped body has used up max_drain, c
+        // reads no more; while c is blocked, what arrives is thrown away
+        // without MORE, which comes once the queue falls below max_queued
+        // (sent).
+        fn discarded(used: bool) -> bool {
+            if used { thrown(c, 0); }
+            return !blocked(c);
+        }
         // At least once, with no bytes, to go on with a response.
         var off: i64 = 0;
         var ev = wake;
@@ -478,7 +495,7 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             else { copy_from(rbuf[rlen..rlen + k], src[off..off + k]); }
             rlen += k;
             off += k;
-            let rest, done, full = answer(c, rbuf, rlen, wbuf, common, cfg, fresh, stopping, now, ev, H) {
+            let rest, done, full = answer(c, rbuf, rlen, wbuf, common, cfg, fresh, stopping, now, ev, H, discarded) {
                 flush(c);
                 !blocked(c)
             };
@@ -497,6 +514,7 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
                     return;
                 }
                 rlen = 0;
+                if c.x.body == BodyReader.Discard { thrown(c, n - off); }
                 // A close with nothing more to send, as at a WAKE that ends a
                 // response cut short, or with a send the socket took at once,
                 // has no send left to complete and drain it (sent). It may
@@ -521,7 +539,8 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
                 drop_timer(c.x.stream);
                 return;
             }
-            if blocked(c) || holds_input(&c.x) {
+            // A dropped body's bytes go on to answer, which throws them away.
+            if (blocked(c) || holds_input(&c.x)) && c.x.body != BodyReader.Discard {
                 hold(c, buf, src, off, n);
                 if blocked(c) || c.held.len >= rbuf.len {
                     c.stalled = true;
@@ -641,7 +660,7 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             ring_disarm(r, if wake_at >= 0 { h2streams[wake_at].x.stream.later.key } else { c.x.stream.later.key }, ~0);
         }
         progress = false;
-        c.stalled = false;
+        if c.x.body != BodyReader.Discard { c.stalled = false; }
         let src = c.held;
         c.held = c.held[..0];
         rlen = 0;
@@ -726,12 +745,29 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         resume(c, ev);
     }
 
+    // Counts n bytes of c's dropped body that came after answer could take
+    // them, the receive's completions already made as it was cancelled, or
+    // as the connection closes, and stops reading at max_drain.
+    fn thrown(c: RingConn<S>&, n: i64) {
+        c.x.taken += n;
+        if c.x.taken >= cfg.max_drain && !c.stalled {
+            c.stalled = true;
+            if c.reading { ring_cancel(r, c.tag); }
+        }
+    }
+
     // Takes n received bytes, those of provided buffer buf or of src when
     // buf is -1: answers them, or holds them while the connection can't.
     fn take(c: RingConn<S>&, buf: i32, src: const u8[:], n: i64) {
         // A connection that isn't OPEN drops what arrives.
         if c.state != OPEN {
+            if c.x.body == BodyReader.Discard { thrown(c, n); }
         } else if c.stalled || holds_input(&c.x) {
+            // Only a pause stalls a dropped body (pump), which arrives late.
+            if c.x.body == BodyReader.Discard {
+                thrown(c, n);
+                return;
+            }
             let m = c.held.len;
             if m == 0 { c.x.since = now; }
             c.held = if m == 0 { spill.alloc_slice(n) } else { spill.realloc_slice(c.held, m + n) };
@@ -796,6 +832,11 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             // (later, wait_socket), an upgraded connection (body Raw), a body
             // still to come, TLS, and h2 take EOF as the client gone, below.
             return true;
+        } else if cq.res == 0 && c.x.body == BodyReader.Discard && c.tls < 0 && c.state != DRAINING {
+            // So does one that shuts its side after a dropped body
+            // (drop_input), the response waiting or not: the next receive
+            // comes from a send's completion or a wake, and ends at once.
+            return true;
         } else if cq.res == 0 || (cq.res != -ENOBUFS && cq.res != -ECANCELED) {
             return false;   // the client closed or reset
         }
@@ -828,14 +869,25 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     fn sent(c: RingConn<S>&, res: i32, file: bool) -> bool {
         guard res >= 0 else { return false; }   // EPIPE, ECONNRESET: the client left
         let i = (c.tag & 0xFFFFFFFF) as i64;
-        if file { file_bytes[i] -= res as i64; }
-        else if blocked(c) {
+        // Whether the queue was at max_queued, which held back a dropped
+        // body's MORE (pump).
+        var was = false;
+        if file {
+            file_bytes[i] -= res as i64;
+            was = blocked(c);
+        } else if blocked(c) {
+            was = true;
             let bytes = dynamic_bytes(c, i);
             if bytes >= cfg.max_queued && bytes - res as i64 < cfg.max_queued { release_blocked(charges, i); }
         }
         c.queued -= res as i64;
         progress = true;
         drain(c);
+        if was && !blocked(c) && c.x.body == BodyReader.Discard && c.state == OPEN && c.x.stream.open &&
+           !c.x.stream.waiting {
+            rlen = 0;
+            feed(c, -1, "", 0, none);
+        }
         // open first: it's false once a response is whole, which spares most
         // completions the enum comparison, a call where gcc doesn't inline it.
         if c.x.stream.open && c.x.stream.framing == Framing.RawDrain && c.queued == 0 && c.state == OPEN {
@@ -843,7 +895,8 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             let ev = Event { kind: DRAINED, req: nothing, data: "", whole: false, trailers: "" };
             resume(c, ev);
         }
-        if c.stalled && !blocked(c) {
+        // A dropped body's stall is its pause, which lasts until the linger.
+        if c.stalled && !blocked(c) && c.x.body != BodyReader.Discard {
             c.stalled = false;
             let src = c.held;
             c.held = c.held[..0];

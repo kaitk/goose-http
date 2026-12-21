@@ -284,10 +284,11 @@ fn h2_waits<S>(h: const H2Conn&, streams: H2Stream<S>[>..]&) -> bool {
 }
 
 // Whether stream st would be offered MORE with window to send: a response
-// begun with begin, once the request's body has ended (schedule).
+// begun with begin, once the request's body has ended or was dropped
+// (schedule).
 inline fn h2_offers_more(st) -> bool {
-    return st.called && st.x.stream.open && !st.x.stream.waiting && st.remote_closed && st.held.len == 0 &&
-           !st.local_closed;
+    return st.called && st.x.stream.open && !st.x.stream.waiting && (st.remote_closed || st.x.skip) &&
+           st.held.len == 0 && !st.local_closed;
 }
 
 // Whether flow control holds stream st of h's connection: DATA waits, or
@@ -866,6 +867,12 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
         let ending = !st.x.keep_alive;
         if wrote || (was_open && !st.x.stream.open) { emit(k, bout); }
         bout.clear();
+        // The handler dropped the rest of the body (drop_input): it's thrown
+        // away from here, and no END is owed (pump).
+        if st.x.stream.dropped && st.id > 0 && !st.local_closed {
+            st.x.skip = true;
+            st.end_owed = false;
+        }
         // As HTTP/1.1's Connection: close, a handler that clears keep_alive
         // ends the connection, once the streams the client opened are done.
         if ending && !h.goaway {
@@ -929,6 +936,19 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
     fn pump(k: i64) {
         loop {
             let st .= streams[k];
+            // A dropped body's held pieces go unread, and an exchange that
+            // neither answers nor waits gets 500, as at the body's end
+            // (owe_answer).
+            if st.x.skip {
+                if st.held.len > 0 {
+                    spill.free_slice(st.held);
+                    st.held = st.held[..0];
+                }
+                if st.id > 0 && !st.local_closed && !st.x.answered && !st.x.stream.open && !st.x.stream.waiting {
+                    refuse_stream(k, 500);
+                }
+                return;
+            }
             guard st.id > 0 && st.called && !st.local_closed && !h2_holds(st) else { return; }
             if st.held.len > 0 {
                 let id = st.id;
@@ -962,6 +982,8 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
             fault(k, H2_PROTOCOL_ERROR);
             return;
         }
+        // Dropped (drop_input): thrown away, whatever its length.
+        if st.x.skip { return; }
         if st.local_closed { return; }
         if st.received > cfg.max_body {
             // Once its response has begun, 413 can't go out: the stream is
@@ -986,6 +1008,12 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
             let req = kept_request(st);
             call(k, Event { kind: REQUEST, req: req, data: "", whole: false, trailers: "" });
             guard streams[k].id == id else { return; }
+            // Dropped at once: the pieces gathered go too, so MORE needn't
+            // wait for another frame.
+            if streams[k].x.skip {
+                pump(k);
+                return;
+            }
         }
         let s .= streams[k];
         if h2_holds(s) || s.held.len > 0 {
@@ -997,6 +1025,7 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
         }
         s.taken += piece.len;
         call(k, Event { kind: BODY, req: gone, data: piece, whole: false, trailers: "" });
+        if streams[k].x.skip { pump(k); }
     }
 
     // The client's END_STREAM on stream k: REQUEST with the body gathered,
@@ -1029,6 +1058,8 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
             owe_answer(k);
             return;
         }
+        // A dropped body owes no END: MORE goes on (schedule).
+        if st.x.skip { return; }
         st.end_owed = true;
         pump(k);
     }
@@ -1156,9 +1187,12 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
                 return;
             }
             let st .= streams[k];
-            if st.trailers.len > 0 { spill.free_slice(st.trailers); }
-            st.trailers = spill.alloc_slice(bfields.len);
-            st.trailers.move_from(bfields[..]);
+            // A dropped body's trailers go unread.
+            if !st.x.skip {
+                if st.trailers.len > 0 { spill.free_slice(st.trailers); }
+                st.trailers = spill.alloc_slice(bfields.len);
+                st.trailers.move_from(bfields[..]);
+            }
             remote_end(k);
             return;
         }
@@ -1516,7 +1550,8 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
             if k >= 0 {
                 if n > payload { streams[k].taken += n - payload; }
                 if payload > 0 {
-                    streamed = true;
+                    // A dropped body's DATA isn't the stream's progress.
+                    if !streams[k].x.skip { streamed = true; }
                     body(k, piece);
                 }
             }
@@ -1542,7 +1577,9 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
         }
         for k in h.streams {
             let st .= streams[k];
-            if !st.remote_closed && st.taken > 0 && st.taken >= h.ours.initial_window_size / 2 {
+            // A dropped body gets no more than its window: the stream ends
+            // after its response.
+            if !st.remote_closed && st.taken > 0 && st.taken >= h.ours.initial_window_size / 2 && !st.x.skip {
                 h2_write_window_update(wbuf, st.id, st.taken);
                 st.recv_window += st.taken;
                 st.taken = 0;
@@ -1589,8 +1626,8 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
                     }
                     continue;
                 }
-                // MORE, as HTTP/1.1 offers it: once the body has ended, while
-                // the stream's window is open.
+                // MORE, as HTTP/1.1 offers it: once the body has ended or was
+                // dropped, while the stream's window is open.
                 if h2_offers_more(st) && st.send_window > 0 && h.send_window > 0 {
                     let id = st.id;
                     let wrote = call(k, Event { kind: MORE, req: gone, data: "", whole: false, trailers: "" });

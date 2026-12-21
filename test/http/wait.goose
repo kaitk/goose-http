@@ -67,7 +67,7 @@ fn test_wait_liveness(box: http::Box) {
     let cfg = http::Config { .. };
     let ev = http::Event { req: nothing, .. };
     let fresh = false;
-    let rest, done, full = http::answer(c, input, input.len, out, check::COMMON, cfg, fresh, false, 0, ev, answer_now) { false };
+    let rest, done, full = http::answer(c, input, input.len, out, check::COMMON, cfg, fresh, false, 0, ev, answer_now, check::go_on) { false };
     assert(done == 1 && !c.x.stream.waiting && !http::mail_live(c.x.stream.later));
     print("an answer at once: the key goes stale");
     // A reply in pieces: the key stays live through WAKE while the handler
@@ -80,14 +80,14 @@ fn test_wait_liveness(box: http::Box) {
         if ev.kind == http::REQUEST || ev.data == "more" { http::later(out, 1000); }
         else { http::respond(out, 200, "text/plain", "done"); }
     }
-    http::answer(c, input, input.len, out, check::COMMON, cfg, fresh, false, 0, ev, piece_by_piece) { false };
+    http::answer(c, input, input.len, out, check::COMMON, cfg, fresh, false, 0, ev, piece_by_piece, check::go_on) { false };
     let pieces = c.x.stream.later;
     assert(c.x.stream.waiting && http::mail_live(pieces));
     let more = http::Event { kind: http::WAKE, req: nothing, data: "more", .. };
-    http::answer(c, input, 0, out, check::COMMON, cfg, fresh, false, 0, more, piece_by_piece) { false };
+    http::answer(c, input, 0, out, check::COMMON, cfg, fresh, false, 0, more, piece_by_piece, check::go_on) { false };
     assert(c.x.stream.waiting && http::mail_live(pieces));
     let last = http::Event { kind: http::WAKE, req: nothing, data: "last", .. };
-    http::answer(c, input, 0, out, check::COMMON, cfg, fresh, false, 0, last, piece_by_piece) { false };
+    http::answer(c, input, 0, out, check::COMMON, cfg, fresh, false, 0, last, piece_by_piece, check::go_on) { false };
     assert(!c.x.stream.waiting && !http::mail_live(pieces) && http::wait_timers.count == 0);
     print("a reply in pieces: live through WAKE, stale once answered");
 }
@@ -106,7 +106,7 @@ fn test_upgraded_wait(box: http::Box) {
     input.append(GET);
     input.append(GET);
     fn wait_now(ev: http::Event, st: bool&, out: http::Reply) { http::later(out, 1000); }
-    let rest, done, full = http::answer(held, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, wait_now) { false };
+    let rest, done, full = http::answer(held, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, wait_now, check::go_on) { false };
     assert(done == 1 && rest == GET.len && held.x.stream.waiting && out.len == 0);
     print("waiting: the pipelined request is held back");
 
@@ -123,18 +123,18 @@ fn test_upgraded_wait(box: http::Box) {
             if ev.kind == http::WAKE { http::later(out, 1000); }
         }
     }
-    let r1, d1, f1 = http::answer(c, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, echo) { false };
+    let r1, d1, f1 = http::answer(c, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, echo, check::go_on) { false };
     assert(r1 == 0 && d1 == 2 && c.x.stream.waiting && ends_with(out, "\r\n\r\nping"));
     input.clear();
     input.append("pong");
     out.clear();
-    let r2, d2, f2 = http::answer(c, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, echo) { false };
+    let r2, d2, f2 = http::answer(c, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, echo, check::go_on) { false };
     assert(r2 == 0 && d2 == 1 && c.x.stream.waiting && out == "pong");
     // As the loop does, before WAKE.
     c.x.stream.waiting = false;
     let reply = http::Event { kind: http::WAKE, req: nothing, data: "reply", .. };
     out.clear();
-    http::answer(c, input, 0, out, check::COMMON, cfg, fresh, false, 0, reply, echo) { false };
+    http::answer(c, input, 0, out, check::COMMON, cfg, fresh, false, 0, reply, echo, check::go_on) { false };
     // Waiting again from WAKE, the client says goodbye: end closes, and stops
     // the wait, its timer and address with it.
     let t = c.x.stream.timer;
@@ -144,7 +144,7 @@ fn test_upgraded_wait(box: http::Box) {
     input.clear();
     input.append("bye");
     out.clear();
-    http::answer(c, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, echo) { false };
+    http::answer(c, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, echo, check::go_on) { false };
     assert(!c.x.stream.waiting && out == "bye" && c.state == http::CLOSING);
     assert(!http::armed(http::wait_timers, t) && !http::mail_live(to));
     print("upgraded: ping, pong, reply, bye");
@@ -167,19 +167,19 @@ fn test_upgrade_at_wake(box: http::Box) {
         else if ev.kind == http::WAKE { http::upgrade(out, "echo"); }
         else if ev.kind == http::BODY { http::send(out, ev.data); }
     }
-    let r1, d1, f1 = http::answer(c, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, late) { false };
+    let r1, d1, f1 = http::answer(c, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, late, check::go_on) { false };
     assert(r1 == 4 && d1 == 1 && c.x.stream.waiting && out.len == 0);
     // As the loop does: the held bytes at rbuf's front, then WAKE.
     input.clear();
     input.append("ping");
     c.x.stream.waiting = false;
     let wake = http::Event { kind: http::WAKE, req: nothing, data: "101", .. };
-    let r2, d2, f2 = http::answer(c, input, input.len, out, check::COMMON, cfg, fresh, false, 0, wake, late) { false };
+    let r2, d2, f2 = http::answer(c, input, input.len, out, check::COMMON, cfg, fresh, false, 0, wake, late, check::go_on) { false };
     assert(r2 == 0 && starts_with(out, "HTTP/1.1 101 ") && ends_with(out, "\r\n\r\nping"));
     input.clear();
     input.append("pong");
     out.clear();
-    let r3, d3, f3 = http::answer(c, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, late) { false };
+    let r3, d3, f3 = http::answer(c, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, late, check::go_on) { false };
     assert(r3 == 0 && d3 == 1 && out == "pong" && c.state == http::OPEN);
     print("upgraded at WAKE: held ping, then pong, as BODY");
 }
@@ -206,12 +206,12 @@ fn test_hold_input(box: http::Box) {
             if ev.data == "twice" { http::later(out, 250); }
         }
     }
-    http::answer(c, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, relay) { false };
+    http::answer(c, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, relay, check::go_on) { false };
     input.clear();
     input.append("hold");
     out.clear();
     let before = http::timer_clock();
-    let r1, d1, f1 = http::answer(c, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, relay) { false };
+    let r1, d1, f1 = http::answer(c, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, relay, check::go_on) { false };
     let after = http::timer_clock();
     assert(r1 == 0 && d1 == 1 && out == "hold" && c.x.stream.waiting && c.x.stream.wait_ms == -251);
     // The held wait's timer falls due 250 ms on, as an unheld one's would.
@@ -222,27 +222,27 @@ fn test_hold_input(box: http::Box) {
     input.clear();
     input.append("more");
     out.clear();
-    let r2, d2, f2 = http::answer(c, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, relay) { false };
+    let r2, d2, f2 = http::answer(c, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, relay, check::go_on) { false };
     assert(r2 == 4 && d2 == 0 && out.len == 0);
     c.x.stream.waiting = false;
     let tick = http::Event { kind: http::TIMEOUT, req: nothing, .. };
-    let r3, d3, f3 = http::answer(c, input, input.len, out, check::COMMON, cfg, fresh, false, 0, tick, relay) { false };
+    let r3, d3, f3 = http::answer(c, input, input.len, out, check::COMMON, cfg, fresh, false, 0, tick, relay, check::go_on) { false };
     assert(r3 == 0 && d3 == 2 && out == "more" && c.x.stream.waiting && c.x.stream.wait_ms == 250);
     input.clear();
     input.append("free");
     out.clear();
-    let r4, d4, f4 = http::answer(c, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, relay) { false };
+    let r4, d4, f4 = http::answer(c, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, relay, check::go_on) { false };
     assert(r4 == 0 && d4 == 1 && out == "free");
     print("hold_input: held while waiting, then BODY at the wait's end");
     input.clear();
     input.append("twice");
     out.clear();
-    let r5, d5, f5 = http::answer(c, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, relay) { false };
+    let r5, d5, f5 = http::answer(c, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, relay, check::go_on) { false };
     assert(r5 == 0 && d5 == 1 && out == "twice" && c.x.stream.waiting && c.x.stream.wait_ms == -251);
     input.clear();
     input.append("held");
     out.clear();
-    let r6, d6, f6 = http::answer(c, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, relay) { false };
+    let r6, d6, f6 = http::answer(c, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, relay, check::go_on) { false };
     assert(r6 == 4 && d6 == 0 && out.len == 0 && http::armed(http::wait_timers, c.x.stream.timer));
     http::abandon(c) { ev, st, out => };
     print("  a later asked again keeps the hold");
@@ -276,17 +276,17 @@ fn test_take_input(box: http::Box) {
         }
     }
     input.append("POST /up HTTP/1.1\r\nHost: x\r\nContent-Length: 10\r\n\r\nabc");
-    let r1, d1, f1 = http::answer(c, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, proxy) { false };
+    let r1, d1, f1 = http::answer(c, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, proxy, check::go_on) { false };
     assert(r1 == 0 && d1 == 2 && c.x.stream.waiting && out.len == 0);
     input.clear();
     input.append("defghij");
     input.append(GET);
-    let r2, d2, f2 = http::answer(c, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, proxy) { false };
+    let r2, d2, f2 = http::answer(c, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, proxy, check::go_on) { false };
     assert(r2 == GET.len && d2 == 2 && c.x.stream.waiting && out.len == 0);
     print("take_input: ", log);
     c.x.stream.waiting = false;
     let wake = http::Event { kind: http::WAKE, req: nothing, .. };
-    let r3, d3, f3 = http::answer(c, input, r2, out, check::COMMON, cfg, fresh, false, 0, wake, proxy) { false };
+    let r3, d3, f3 = http::answer(c, input, r2, out, check::COMMON, cfg, fresh, false, 0, wake, proxy, check::go_on) { false };
     let first = find(out, "early");
     assert(r3 == 0 && d3 == 2 && first > 0 && first < find(out, "next") && ends_with(out, "next") &&
            c.state == http::OPEN);
@@ -296,7 +296,7 @@ fn test_take_input(box: http::Box) {
     input.clear();
     input.append("POST /up HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\nffff\r\nab");
     out.clear();
-    let r4, d4, f4 = http::answer(d, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, proxy) { false };
+    let r4, d4, f4 = http::answer(d, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, proxy, check::go_on) { false };
     assert(d4 == 1 && d.state == http::CLOSING && !d.x.stream.waiting && starts_with(out, "HTTP/1.1 413 "));
     print("  a refused piece ends the wait: 413, closing");
 }
@@ -322,11 +322,11 @@ fn test_early_answer_frees_timer(box: http::Box) {
         }
     }
     input.append("POST /up HTTP/1.1\r\nHost: x\r\nContent-Length: 6\r\n\r\nabc");
-    let r1, d1, f1 = http::answer(c, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, early) { false };
+    let r1, d1, f1 = http::answer(c, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, early, check::go_on) { false };
     assert(c.x.stream.waiting && http::wait_timers.count == 1);
     input.clear();
     input.append("def");
-    let r2, d2, f2 = http::answer(c, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, early) { false };
+    let r2, d2, f2 = http::answer(c, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, early, check::go_on) { false };
     assert(ends_with(out, "early") && c.state == http::OPEN && !c.x.stream.waiting);
     print("an early answer: timers armed: ", http::wait_timers.count);
 }
@@ -352,7 +352,7 @@ fn test_no_room(box: http::Box) {
         assert(!out.stream.waiting && to.box.slot < 0 && !http::mail_live(to) && http::wait_on(out).box.slot < 0);
     }
     input.append(GET);
-    let r1, d1, f1 = http::answer(c, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, ignores) { false };
+    let r1, d1, f1 = http::answer(c, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, ignores, check::go_on) { false };
     assert(d1 == 1 && calls == 1 && starts_with(out, "HTTP/1.1 500 ") && c.state == http::CLOSING);
     print("no room: later doesn't wait, and a handler that answers nothing gets 500");
     var d = conn(box, 9);
@@ -360,7 +360,7 @@ fn test_no_room(box: http::Box) {
     input.append("GET /open HTTP/1.1\r\nHost: x\r\n\r\n");
     out.clear();
     calls = 0;
-    let r2, d2, f2 = http::answer(d, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, ignores) { false };
+    let r2, d2, f2 = http::answer(d, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, ignores, check::go_on) { false };
     assert(d2 == 2 && calls == 2 && starts_with(out, "HTTP/1.1 200 ") && d.state == http::CLOSING);
     print("  an open response that waits again at MORE without room closes after one MORE");
 }
@@ -388,7 +388,7 @@ fn test_later_at_done(box: http::Box) {
         }
     }
     input.append(GET);
-    let r, d, f = http::answer(c, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, logs) { false };
+    let r, d, f = http::answer(c, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, logs, check::go_on) { false };
     assert(done == 1 && http::wait_timers.count == 0 && !http::mail_live(c.x.stream.later));
     print("later at DONE doesn't wait, and books no timer");
 }
@@ -418,11 +418,11 @@ fn test_wait_on(box: http::Box) {
         }
     }
     input.append(GET);
-    let r, d, f = http::answer(c, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, waits) { false };
+    let r, d, f = http::answer(c, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, waits, check::go_on) { false };
     for i in 1000 {
         // As the loop's delivered does.
         c.x.stream.waiting = false;
-        http::answer(c, input, 0, out, check::COMMON, cfg, fresh, false, 0, woken, waits) { false };
+        http::answer(c, input, 0, out, check::COMMON, cfg, fresh, false, 0, woken, waits, check::go_on) { false };
     }
     assert(c.x.stream.waiting && http::wait_timers.count == 1);
     print("wait_on: 1000 wakes kept the limit ", kept, " times");
@@ -456,11 +456,11 @@ fn test_wait_on(box: http::Box) {
     }
     input.clear();
     input.append("GET /chat HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: echo\r\n\r\n");
-    http::answer(u, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, upgraded) { false };
+    http::answer(u, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, upgraded, check::go_on) { false };
     sleep_ms(2);
     input.clear();
     input.append("ping");
-    http::answer(u, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, upgraded) { false };
+    http::answer(u, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, upgraded, check::go_on) { false };
     assert(!at_body && !u.x.stream.waiting);
     print("wait_on at BODY after the limit: the exchange no longer waits");
     http::abandon(u) { ev, st, out => };

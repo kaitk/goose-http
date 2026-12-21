@@ -9,8 +9,9 @@
 // that depend on themselves, a body without a content-length gathered, a gathered body refused partway by the
 // worker's budget, bodies short of their content-length, Expect, a handler that ends
 // keep-alive, the flood guards, a request repeated, which frames move a
-// stream, and so the connection's deadline, responses with trailers, and a
-// request's trailers that come after the server reset its stream.
+// stream, and so the connection's deadline, responses with trailers, a
+// request's trailers that come after the server reset its stream, and bodies
+// dropped (drop_input).
 // Each frame the server writes is printed, its Date left out.
 import std;
 import http from "../../";
@@ -19,7 +20,8 @@ import http.h2frame;
 import check from "../";
 
 struct St { n: i64 = 0, open: bool = false, gathering: bool = false, trailing: bool = false, stalled: bool = false,
-            cutting: bool = false, replying: bool = false, body: http::Gather = http::Gather { .. } }
+            cutting: bool = false, replying: bool = false, dropped: bool = false,
+            body: http::Gather = http::Gather { .. } }
 
 // The address of the last /spill-reply's reply wait.
 var reply_to = http::MailAddress { .. };
@@ -86,6 +88,10 @@ fn handle(ev: http::Event, st: St&, out: http::Reply) {
         } else {
             http::respond(out, 200, "text/plain", "waited");
         }
+        return;
+    }
+    if st.dropped && (ev.kind == http::BODY || ev.kind == http::END) {
+        print("  (handler: ", if ev.kind == http::BODY { "BODY" } else { "END" }, " after drop_input)");
         return;
     }
     if ev.kind == http::BODY {
@@ -211,6 +217,15 @@ fn handle(ev: http::Event, st: St&, out: http::Reply) {
         http::begin(out, 200, -1);
         http::send(out, "x");
         http::end(out, "no colon\r\n: no name\r\n");
+    } else if starts_with(path, "/drop") {
+        st.dropped = true;
+        http::drop_input(out);
+        if path == "/drop" {
+            http::begin(out, 200, -1);
+            http::send(out, "first ");
+        } else if path == "/drop-wait" {
+            http::later(out, 1000);
+        }
     } else if path == "/stall" {
         st.stalled = true;
         http::begin(out, 200, -1);
@@ -1385,6 +1400,52 @@ fn stalls() {
     feed(input);
 }
 
+// drop_input: a body dropped at the REQUEST that ends its gathering, with a
+// response begun, gets MORE in the same pass, with no BODY for the pieces
+// gathered, and a reset with NO_ERROR after the response. One dropped while
+// it waits takes DATA past max_body with no reset, nor a WINDOW_UPDATE for
+// the stream, and gets no END at its trailers; its WAKE answers. One that
+// answers nothing gets 500.
+fn dropped() {
+    print("a body dropped at REQUEST, the response begun:");
+    let box = waits_session(http::Config { mail_slots: 2, max_waiting: 4, max_body: 30000, .. });
+    var input: u8[>..] = [];
+    opening(input, http::H2Settings { .. });
+    request(input, 1, "POST", "/drop", "", false);
+    var big: u8[>..] = [];
+    big.resize(6000, 'x');
+    http::h2_write_data(input, 1, big, false);
+    http::h2_write_data(input, 1, big, false);
+    feed(input);
+    print("  streams: ", conns[h].streams.len);
+
+    print("a body dropped while the stream waits, past max_body, with trailers:");
+    input.clear();
+    request(input, 3, "POST", "/drop-wait", "", false);
+    big.resize(10000, 'x');
+    for i in 4 { http::h2_write_data(input, 3, big, false); }
+    padded(input, 3, 1000);
+    var fb: u8[>..] = [];
+    http::hpack_encode(cenc, fb, "grpc-status", "0");
+    http::h2_write_headers(input, 3, fb, true);
+    feed(input);
+    let at = stream_at(3);
+    assert(at >= 0 && streams[at].x.stream.waiting && streams[at].held.len == 0 && streams[at].trailers.len == 0);
+    // As the loop's delivered does.
+    streams[at].x.stream.waiting = false;
+    feed("", http::WAKE, at);
+    print("  streams: ", conns[h].streams.len, ", timers: ", http::wait_timers.count);
+
+    print("a body dropped with no answer:");
+    input.clear();
+    request(input, 5, "POST", "/drop-none", "", false);
+    http::h2_write_data(input, 5, big, false);
+    feed(input);
+    print("  streams: ", conns[h].streams.len);
+    http::mail_close(box);
+    http::timer_reset(http::wait_timers, 0);
+}
+
 fn main() {
     trailers();
     closed_in_call();
@@ -1410,4 +1471,5 @@ fn main() {
     moves();
     late_trailers();
     stalls();
+    dropped();
 }

@@ -239,17 +239,22 @@ $client log "$log_path"
 kill -0 "$pid" || fail "the server died"
 stop
 unset ACCESS_LOG
-# Answers that wait, with a box and a timer table in each worker.
+# Answers that wait, with a box and a timer table in each worker, and uploads
+# answered before they end (drop_input), with a small allowance.
 export MAIL_SLOTS=64
 export MAIL_CHECK_STALE=1
+export MAX_DRAIN=65536
 start
 $client later
 grep -q '^mail stale: gone' "$log_path" || fail "a reply after disconnect wasn't STALE"
 grep -q '^mail stale: expired' "$log_path" || fail "a reply after timeout wasn't STALE"
+$client drop
+[ -z "$tls" ] || python3 "$root/scripts/http_client.py" "$tls" tls-drop
 kill -0 "$pid" || fail "the server died"
 stop
 unset MAIL_SLOTS
 unset MAIL_CHECK_STALE
+unset MAX_DRAIN
 # Where it listens: "::", dual-stack, then IPv6 only, and on Linux and macOS a
 # Unix socket, whose file the server removes when it stops. The socket's path
 # must fit sun_path, 104 bytes on macOS, which mktemp's directory does.
@@ -344,6 +349,10 @@ else
     cmp -s "$files/h2c.bin" "$files/h2c.file" || fail "h2c /files/ didn't send the file"
     size=$(h2get "$h2url/bytes?n=1000000" | wc -c | tr -d ' ')
     [ "$size" = 1000000 ] || fail "h2c /bytes sent $size bytes"
+    # An upload answered before it ends: its stream reset with NO_ERROR
+    # after the whole response.
+    size=$(h2get --data-binary "@$files/h2c.bin" "$h2url/upload?drop=1000000" | wc -c | tr -d ' ')
+    [ "$size" = 1000000 ] || fail "h2c /upload?drop sent $size bytes"
     rm -f "$files/h2c.bin" "$files/h2c.echo" "$files/h2c.file"
     h2load -c 64 -m 100 -n 200000 "$h2url/plaintext" >"$out"
     grep -q 'succeeded, 0 failed, 0 errored, 0 timeout' "$out" || { cat "$out"; fail "h2load h2c"; }

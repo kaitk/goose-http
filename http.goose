@@ -104,7 +104,8 @@ struct Config {
     max_line:   i64 = MAX_LINE,
     max_fields: i64 = MAX_FIELDS,
     // The most bytes of a body the handler answered without reading that
-    // the connection drops to stay open; past them, it closes.
+    // the connection drops to stay open; past them, it closes. After
+    // drop_input, the most it reads and throws away before it stops reading.
     max_drain: i64 = MAX_BODY,
     // The most requests one connection may make, the last of which is
     // answered with Connection: close; 0 for no limit.
@@ -502,6 +503,22 @@ fn take_input(out: Reply) {
     if s.waiting && s.wait_ms >= 0 && !raw(s) { s.wait_ms = -1 - s.wait_ms; }
 }
 
+// Gives up the rest of the request's body, at once, whatever the response's
+// state, so that a response can go out before an upload ends: no BODY or END
+// comes after this call, what arrives of the body is thrown away unread, and
+// MORE comes as the connection has room, waiting or not on the body. On
+// HTTP/1.x the connection closes after this response, whenever the call
+// comes; call it before start or begin, so that the head says Connection:
+// close. Past Config.max_drain bytes thrown away, the loop stops reading
+// the client, and the response goes on. On HTTP/2 the client's DATA is
+// thrown away as flow control lets it come, and the stream is reset with
+// NO_ERROR after the response. HTTP/3 ignores it: MORE waits for the body's
+// end there.
+fn drop_input(out: Reply) {
+    out.stream.dropped = true;
+    if out.minor != H2_MINOR { out.keep_alive = false; }
+}
+
 // Makes s's addresses stale, and gives back its timer and its sockets, once
 // its exchange no longer waits, however the wait ended, as at a wait_on past
 // the limit: io_uring's poll of a socket wait_socket armed would hold the
@@ -614,10 +631,12 @@ fn mail_kind(s: const Stream&, key: u64) -> u8 {
 // one's go on to the handler as BODY while it waits, unless its wait holds
 // them (hold_input); a request body still to come waits, unless the wait
 // takes it (take_input), which the sign of wait_ms says. Once the body has
-// ended, what follows is the next request's, which waits.
+// ended, what follows is the next request's, which waits. A dropped body's
+// bytes (drop_input) are thrown away, waiting or not.
 // Inline: as a call it cost io_uring 10 instructions a request sent alone.
 inline fn holds_input(x) -> bool {
-    return x.stream.waiting && (x.body == BodyReader.None || (x.body == BodyReader.Raw) == (x.stream.wait_ms < 0));
+    return x.stream.waiting && (x.body == BodyReader.None ||
+                                x.body != BodyReader.Discard && (x.body == BodyReader.Raw) == (x.stream.wait_ms < 0));
 }
 
 // The box of a loop with cfg, on a waker that ends the loop's wait, which the
@@ -742,7 +761,7 @@ fn wait_for(timers: const Timers&) -> i64 {
 struct Exchange<S> {
     body:       BodyReader = BodyReader.None,
     skip:       bool,  // drop the rest of the body: the response is done without it
-    taken:      i64,    // body bytes so far, or dropped since skip, if chunked, or since DRAINING
+    taken:      i64,    // body bytes so far, or dropped since skip, if chunked, or since DRAINING; Discard's thrown away
     answered:   bool,   // the handler's response is whole
     continued:  bool,   // 100 Continue went out for the request in the read buffer
     expect:     bool,   // the client asked for 100 Continue
@@ -809,8 +828,11 @@ let INTERIM = "HTTP/1.1 100 Continue\r\n\r\n";
 // was. wake, unless its kind is NO_EVENT, is a WAKE or
 // TIMEOUT for c's exchange, which stopped waiting, for H before the rest. It
 // does nothing while c's exchange waits, and stops when it starts to, unless
-// the exchange is upgraded (holds_input).
-fn answer<S, H, ROOM, C>(c: C&, rbuf: u8[:], rlen: i64, wbuf: u8[>..]&, common: const u8[:],
+// the exchange is upgraded (holds_input). A dropped body's bytes
+// (drop_input) are thrown away, and counted in c.x.taken: then
+// DISCARDED(used), used once they reach cfg.max_drain, which a loop takes to
+// stop reading c, returns whether output may go on now.
+fn answer<S, H, DISCARDED, ROOM, C>(c: C&, rbuf: u8[:], rlen: i64, wbuf: u8[>..]&, common: const u8[:],
                          cfg: const Config&, fresh: const S&, stopping: bool, now: i64,
                          wake: const Event&) -> i64, i64, bool {
     var off = 0;
@@ -897,6 +919,15 @@ fn answer<S, H, ROOM, C>(c: C&, rbuf: u8[:], rlen: i64, wbuf: u8[>..]&, common: 
     // Moves the request in x on after a call to H. False when the connection
     // closes, or the exchange waits with its input held back.
     fn settle() -> bool {
+        // A body still coming that the handler dropped (drop_input): what
+        // rbuf holds of it is thrown away now, counted, and the rest as it
+        // comes, until the connection closes after the response.
+        if x.body != BodyReader.None && x.stream.dropped && x.body != BodyReader.Raw && x.body != BodyReader.Discard {
+            x.body = BodyReader.Discard;
+            x.skip = true;
+            x.taken = rlen - off;
+            off = rlen;
+        }
         if holds_input(x) { return false; }
         if x.body == BodyReader.None {
             if x.stream.open { return true; }
@@ -910,6 +941,15 @@ fn answer<S, H, ROOM, C>(c: C&, rbuf: u8[:], rlen: i64, wbuf: u8[>..]&, common: 
                 return false;
             }
             return true;
+        }
+        if x.body == BodyReader.Discard {
+            if x.stream.waiting || x.stream.open { return true; }
+            if !x.answered {
+                fail(500);
+                return false;
+            }
+            close();
+            return false;
         }
         if x.answered && !x.skip {
             // Answered before the body ended: the rest is dropped, unless the
@@ -942,6 +982,24 @@ fn answer<S, H, ROOM, C>(c: C&, rbuf: u8[:], rlen: i64, wbuf: u8[>..]&, common: 
             break;
         }
         if x.body != BodyReader.None {
+            if x.body == BodyReader.Discard {
+                x.taken += rlen - off;
+                off = rlen;
+                guard DISCARDED(x.taken >= cfg.max_drain) && x.stream.open && !x.stream.waiting else { break; }
+                // The response goes on as one whose body has ended does, below.
+                if wbuf.len + shared_pending() >= write_buffer && !ROOM() {
+                    full = true;
+                    break;
+                }
+                x.stream.moved = false;
+                if !call(Event { kind: MORE, req: gone, data: "", whole: false, trailers: "" }) && !x.stream.moved &&
+                   x.stream.open && !x.stream.waiting {
+                    close();
+                    break;
+                }
+                guard settle() else { break; }
+                continue;
+            }
             guard off < rlen else { break; }
             // Ranges send_shared deferred count as written: only an upgraded exchange,
             // which takes BODY and MORE but no new request, defers them.
@@ -984,7 +1042,9 @@ fn answer<S, H, ROOM, C>(c: C&, rbuf: u8[:], rlen: i64, wbuf: u8[>..]&, common: 
                 break;
             }
             if piece.len > 0 { call(Event { kind: BODY, req: gone, data: piece, whole: false, trailers: "" }); }
-            if x.body == BodyReader.None && !x.answered { call(Event { kind: END, req: gone, data: "", whole: false, trailers: trailers }); }
+            if x.body == BodyReader.None && !x.answered && !x.stream.dropped {
+                call(Event { kind: END, req: gone, data: "", whole: false, trailers: trailers });
+            }
             guard settle() else { break; }
             continue;
         }
@@ -1112,7 +1172,8 @@ fn answer<S, H, ROOM, C>(c: C&, rbuf: u8[:], rlen: i64, wbuf: u8[>..]&, common: 
         x.expect = req.expect;
         x.head = req.method == "HEAD";
         x.minor = req.minor;
-        if x.expect && !x.answered && !x.stream.open && !x.continued {
+        // A body dropped (drop_input) isn't asked for.
+        if x.expect && !x.answered && !x.stream.open && !x.continued && !x.stream.dropped {
             wbuf.append(INTERIM);
             x.continued = true;
         }

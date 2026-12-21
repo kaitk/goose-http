@@ -558,6 +558,9 @@ enum BodyReader {
     // After an upgrade (http::upgrade): every byte, to the end of the
     // connection.
     Raw,
+    // After drop_input: every byte, thrown away unread, to the end of the
+    // connection.
+    Discard,
 }
 
 fn raw(s: const Stream&) -> bool {
@@ -623,7 +626,7 @@ fn read_body(buf: const u8[:], r: BodyReader&) -> i64, i64, i32 {
                 r = BodyReader.None;
                 return pos, e, 200;
             },
-            None, Length, Raw => { return 0, 0, 200; },
+            None, Length, Raw, Discard => { return 0, 0, 200; },
         }
     }
     // Out of bytes before any data: what was used, if anything.
@@ -867,8 +870,10 @@ struct Stream {
     // direct: the loop sends files itself (serve_epoll on Linux, with
     // sendfile). send_file then gives it file, open, and file_left bytes of
     // it from file_off, which follow buf; the loop answers nothing more
-    // until they're sent, and closes file.
+    // until they're sent, and closes file. dropped: the handler gave up the
+    // rest of the request's body (drop_input).
     direct:    bool = false,
+    dropped:   bool = false,
     file:      i64  = -1,
     file_off:  i64  = 0,
     file_left: i64  = 0,
