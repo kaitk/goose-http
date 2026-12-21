@@ -282,14 +282,14 @@ fn read_body_part(r: ResponseReader&, input: const u8[:]) -> ResponsePart {
             if at < input.len { r.keep_alive = false; }
             return ResponsePart { kind: RESPONSE_END, used: at };
         }
-        // A chunk's line and the trailers must end within MAX_RESPONSE_HEAD
-        // bytes, which a longer input mustn't let past.
+        // The trailers must end within MAX_RESPONSE_HEAD bytes, which a longer
+        // input mustn't let past; read_body caps a chunk's line far shorter.
         let framing = match r.body { ChunkSize, ChunkEnd, ChunkTrailer => true, _ => false };
         let rest = if framing && input.len - at > MAX_RESPONSE_HEAD { input[at..at + MAX_RESPONSE_HEAD] } else { input[at..] };
         let d0, d1, s = read_body(rest, r.body);
         guard s != 400 else { return fail_response(r, "chunk"); }
         if s == INCOMPLETE {
-            guard rest.len < MAX_RESPONSE_HEAD else { return fail_response(r, "chunk line too long"); }
+            guard rest.len < MAX_RESPONSE_HEAD else { return fail_response(r, "trailers too long"); }
             return ResponsePart { kind: RESPONSE_MORE, used: at };
         }
         let done = match r.body { None => true, _ => false };
