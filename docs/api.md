@@ -553,10 +553,15 @@ so does `/static/NAME`, as HttpArena's static profiles ask.
   between requests so the next one sees a file changed before it.
 - `http::file_path(dir, name, path)`: appends to `path` the file in `dir` that `name`
   names, such as a route's `*name` parameter, decoded. False for a bad escape or a
-  path that would leave `dir`, which `http::is_safe_path` checks: it rejects `.` and
-  `..` segments, an empty segment other than the last, NUL, backslashes, and colons,
-  escaped or not. False for an escaped `/` too, so that a name's directories are the
-  segments a route's pattern sees. An empty `dir` is the working directory.
+  path that would leave `dir` lexically, which `http::is_safe_path` checks: it
+  rejects `.` and `..` segments, an empty segment other than the last, NUL,
+  backslashes, and colons, escaped or not. The check is lexical only: opening the
+  path follows symlinks, so a link inside `dir` that points outside it is served,
+  as nginx and Go's `http.FileServer` do by default
+  ([decision](decisions.md#a-program-can-keep-small-files-in-a-workers-cache-that-follows-the-disk),
+  which rejected opening relative to a root descriptor). False for an escaped `/`
+  too, so that a name's directories are the segments a route's pattern sees. An
+  empty `dir` is the working directory.
 
 ## Answers that wait
 
