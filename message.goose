@@ -22,6 +22,11 @@ let MAX_FIELDS = 100;
 // buffer with the head once it's whole, and drops a longer one as it arrives.
 // A chunked body must fit, or it's refused with 413 too.
 let MAX_BODY = 1048576;
+// A chunk's size line, from its first hex digit to its CR, extensions
+// included, is refused with 400 past this many bytes. max_body counts decoded
+// bytes, so the cap is what bounds a chunked body's wire bytes per decoded
+// byte. An implementation limit: RFC 9112 sets none.
+let MAX_CHUNK_LINE = 128;
 
 // parse's status for a buffer that holds only the start of a request.
 let INCOMPLETE = 0;
@@ -446,18 +451,8 @@ fn frame_body(rest: const u8[:], req: const Request&, room: i64) -> i64, i32 {
 fn chunked_len(buf: const u8[:], room: i64 = 1 << 62) -> i64, i32 {
     var pos = 0;
     loop {
-        let s0 = pos;
-        while pos < buf.len && ascii::hex_value(buf[pos]) >= 0 { pos++; }
-        guard pos - s0 <= 15 else { return 0, 400; }
-        guard pos < buf.len else { return 0, INCOMPLETE; }
-        // Whitespace may come before an extension's ';' (BWS, RFC 9112 §7.1.1),
-        // which is_chunk_ext checks.
-        guard pos > s0 && (buf[pos] == ';' || buf[pos] == '\r' || buf[pos] == ' ' || buf[pos] == '\t')
-        else { return 0, 400; }
-        let size, ok = parse_int(buf[s0..pos], 16);
-        let e = line_end(buf, pos);
-        guard e > 0 else { return 0, if e == 0 { INCOMPLETE } else { 400 }; }
-        guard is_chunk_ext(buf[pos..e - 2]) else { return 0, 400; }
+        let size, e, status = size_line(buf, pos);
+        guard status == 200 else { return 0, status; }
         pos = e;
         guard size < room - pos else { return 0, 413; }
         if size == 0 {
@@ -470,6 +465,34 @@ fn chunked_len(buf: const u8[:], room: i64 = 1 << 62) -> i64, i32 {
         guard buf[pos] == '\r' && buf[pos + 1] == '\n' else { return 0, 400; }
         pos += 2;
     }
+}
+
+// Reads the chunk size line at pos: the chunk's size, the index after the
+// line's CRLF, and 200; or INCOMPLETE, or 400.
+fn size_line(buf: const u8[:], pos: i64) -> i64, i64, i32 {
+    let size, n, status = size_line_in(buf[pos..min(buf.len, pos + MAX_CHUNK_LINE + 2)]);
+    return size, pos + n, status;
+}
+
+// size_line on a view of at most MAX_CHUNK_LINE bytes and a CRLF, so a
+// longer line is refused at its first byte too many, however much of it has
+// arrived, and isn't scanned to its end.
+inline fn size_line_in(line: const u8[:]) -> i64, i64, i32 {
+    var p = 0;
+    while p < line.len && ascii::hex_value(line[p]) >= 0 { p++; }
+    guard p <= 15 else { return 0, 0, 400; }
+    guard p < line.len else { return 0, 0, INCOMPLETE; }
+    // Whitespace may come before an extension's ';' (BWS, RFC 9112 §7.1.1),
+    // which is_chunk_ext checks.
+    guard p > 0 && (line[p] == ';' || line[p] == '\r' || line[p] == ' ' || line[p] == '\t') else { return 0, 0, 400; }
+    var i = p;
+    while i < line.len && ((line[i] >= ' ' && line[i] != 0x7f) || line[i] == '\t') { i++; }
+    guard i <= MAX_CHUNK_LINE && i < line.len else { return 0, 0, if i > MAX_CHUNK_LINE { 400 } else { INCOMPLETE }; }
+    guard line[i] == '\r' else { return 0, 0, 400; }
+    guard i + 1 < line.len else { return 0, 0, INCOMPLETE; }
+    guard line[i + 1] == '\n' && is_chunk_ext(line[p..i]) else { return 0, 0, 400; }
+    let size, ok = parse_int(line[..p], 16);
+    return size, i + 2, 200;
 }
 
 // The index after the CRLF that ends the line at pos, 0 if it hasn't arrived,
@@ -585,18 +608,9 @@ fn read_body(buf: const u8[:], r: BodyReader&) -> i64, i64, i32 {
                 r = BodyReader.ChunkSize;
             },
             ChunkSize => {
-                let s0 = pos;
-                var p = pos;
-                while p < buf.len && ascii::hex_value(buf[p]) >= 0 { p++; }
-                guard p - s0 <= 15 else { return 0, 0, 400; }
-                guard p < buf.len else { break; }
-                guard p > s0 && (buf[p] == ';' || buf[p] == '\r' || buf[p] == ' ' || buf[p] == '\t')
-                else { return 0, 0, 400; }
-                let e = line_end(buf, p);
-                guard e >= 0 else { return 0, 0, 400; }
-                guard e > 0 else { break; }
-                guard is_chunk_ext(buf[p..e - 2]) else { return 0, 0, 400; }
-                let size, ok = parse_int(buf[s0..p], 16);
+                let size, e, s = size_line(buf, pos);
+                guard s != 400 else { return 0, 0, 400; }
+                guard s == 200 else { break; }
                 pos = e;
                 r = if size == 0 { BodyReader.ChunkTrailer } else { BodyReader.ChunkData { left: size } };
             },

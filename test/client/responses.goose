@@ -44,7 +44,7 @@ fn response(label: const u8[:], raw: const u8[:], closed: bool, head: bool = fal
 }
 
 // A response that repeats unit after start and never ends, with a limit of
-// 1,000 bytes on its body: incomplete at 4,000 bytes, refused at 20,000.
+// 1,000 bytes on its body, read at 4,000 bytes and at 20,000.
 fn unfinished(label: const u8[:], start: const u8[:], unit: const u8[:]) {
     var raw: u8[>..] = [];
     raw.append(start);
@@ -119,6 +119,12 @@ fn main() {
     response("to the close", "HTTP/1.1 200 OK\r\n\r\nuntil the end", true);
     response("a 100 first", "HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 201 Created\r\nContent-Length: 2\r\n\r\nok", false);
     response("a 103 first", "HTTP/1.1 103 Early Hints\r\nLink: </a.css>\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok", false);
+    var line: u8[>..] = [];
+    line.append("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n1;a=");
+    for i in 124 { line.push('b'); }
+    let tail = "\r\nx\r\n0\r\n\r\n";
+    response("chunked, a line of 128 bytes", str(line, tail), false);
+    response("chunked, a line of 129 bytes", str(line, "b", tail), false);
     unfinished("a chunk line without an end", "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n1;a=", "x");
     unfinished("trailers without an end", "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n", "X-A: y\r\n");
     unfinished("chunks of a byte, framing past the limit", "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n",

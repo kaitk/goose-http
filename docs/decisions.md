@@ -2859,3 +2859,43 @@ path would misread it. The request is valid (RFC 9113 section 8.5, RFC 9114 sect
 `:authority`, is malformed and resets its stream as before. HTTP/1.1 keeps its 400,
 which its parser gives any target in authority form. The trade-off: a handler can't
 serve as a CONNECT proxy over h2 or HTTP/3, as it already couldn't over HTTP/1.1.
+
+## A chunk's size line holds at most 128 bytes
+
+Decided 2026-12-21.
+
+A chunk's size line, from its first hex digit to its CR, extensions included, holds at
+most `MAX_CHUNK_LINE`, 128 bytes, in requests and in the responses `ResponseReader`
+reads. A longer line is malformed framing, refused as a bad size line is: 400 and
+close before a response, a close once one has begun. `max_body` and `max_drain` count
+decoded bytes, and the extensions' syntax was checked but not their length, so 1-byte
+chunks with extensions as long as the read buffer let a client send about 16,000 wire
+bytes for each decoded byte: about 16 GiB within the default 1 MiB `max_body`, and the
+same through the drain. Every chunk but the last carries a decoded byte, so with the
+cap a body of `D` decoded bytes takes at most `133·D + 130 + T` bytes on the wire, `T`
+the trailer section, which the read buffer bounds. Plain 1-byte chunks run at 6 to 1.
+One helper, `size_line`, reads the line for both `chunked_len` and `read_body`, and
+looks at no more than 128 bytes and the CRLF, so a long line that comes in one read is
+refused at its 129th byte, not scanned to its end. No state is kept, and no struct
+grows. Measured against v0.8.13: no change for a Content-Length body or `/plaintext`,
+about 3 instructions more for each 1-byte chunk, fewer for long lines, and
+chunk-extension-flood's connections refused at once rather than held
+([results](../bench/results/2026-12-21-chunk-line-cap.md)).
+
+128 is an implementation limit: RFC 9112 sets none, and no client data says how long
+real clients' extensions are. A valid line over 128 bytes, taken before, is now
+refused in both directions. 64 would tighten the ratio to about 70 to 1. No setting:
+one value serves every client, as `MAX_LINE` does.
+
+Considered: a running excess count for each body, with an allowance per chunk, as Go
+has. It keeps long extensions on large chunks, but still allows about 33 to 1 sustained,
+and widens `BodyReader`, which is in every exchange, connection, and h2 and HTTP/3
+stream. Worth revisiting only if long extensions must be taken. A ratio of wire to
+decoded bytes over the whole body lets early data bank credit and needs a counter, and
+a wire count for handlers needs a public API and leaves other servers open.
+
+Still open: 1-byte chunks still make one `BODY` call each, and a whole body's
+`chunked_len` still measures again from the body's start at each read, bounded by the
+read buffer. h2 budgets empty DATA frames but not padding-only ones. An upgrade
+answered at `REQUEST` takes the rest of a body still arriving as the upgraded
+protocol's bytes, outside this cap and `max_body`, as it did before.

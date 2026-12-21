@@ -155,8 +155,9 @@ fn main() {
     response("100 fields", repeat("HTTP/1.1 200 OK\r\n", "X: y\r\n", 99, "Content-Length: 0\r\n\r\n"));
     response("101 fields", repeat("HTTP/1.1 200 OK\r\n", "X: y\r\n", 101, "\r\n"));
     let chunked = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n";
-    response("a chunk line of 8,192 bytes", repeat(str(chunked, "1;a="), "b", 8186, "\r\nx\r\n0\r\n\r\n"));
-    response("a chunk line of 8,193 bytes", repeat(str(chunked, "1;a="), "b", 8187, "\r\nx\r\n0\r\n\r\n"));
+    response("a chunk line of 128 bytes", repeat(str(chunked, "1;a="), "b", 124, "\r\nx\r\n0\r\n\r\n"));
+    response("a chunk line of 129 bytes", repeat(str(chunked, "1;a="), "b", 125, "\r\nx\r\n0\r\n\r\n"));
+    response("64 chunks of a byte", repeat(chunked, "1\r\nx\r\n", 64, "0\r\n\r\n"));
     response("trailers of 8,192 bytes", repeat(str(chunked, "0\r\n"), "X: y\r\n", 1365, "\r\n"));
     response("trailers of 8,193 bytes", repeat(str(chunked, "0\r\n"), "X: y\r\n", 1364, "X:  y\r\n\r\n"));
 }

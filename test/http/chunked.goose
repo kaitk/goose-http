@@ -1,6 +1,6 @@
 // Chunked bodies: dechunk on a whole body, and read_body on one arriving in
 // pieces of every size, with extensions, trailers, and the bodies refused,
-// and max_body on a whole chunked body.
+// max_body on a whole chunked body, and the cap on a chunk's size line.
 import std;
 import http from "../../";
 import check from "../";
@@ -151,8 +151,9 @@ fn test_read_body() {
 struct Conn { fd: i32 = 1, state: u8 = http::OPEN, tls: i32 = -1, x: http::Exchange<bool> }
 
 // The status line of the answer to a POST of the chunked body, with a
-// max_body of 1024, and the body's length if the handler got it.
-fn limited(body: const u8[:]) -> u8[>..] {
+// max_body of 1024, and the body's length if the handler got it. fields go
+// in the head.
+fn limited(body: const u8[:], fields: const u8[:] = "") -> u8[>..] {
     let cfg = http::Config { max_body: 1024, .. };
     let nothing = http::Request { .. };
     let none = http::Event { kind: http::NO_EVENT, req: nothing, .. };
@@ -165,7 +166,9 @@ fn limited(body: const u8[:]) -> u8[>..] {
         if ev.kind == http::REQUEST && ev.whole { got = ev.data.len; }
         http::respond(o, 200, "text/plain", "ok");
     }
-    input.append("POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n");
+    input.append("POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n");
+    input.append(fields);
+    input.append("\r\n");
     input.append(body);
     http::answer(c, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, handle) { false };
     var line: u8[>..] = [];
@@ -199,8 +202,124 @@ fn test_max_body() {
     print("chunked, past it in 3 chunks: ", limited(split));
 }
 
+// A size line of n bytes before its CRLF: hex, then sep, then 'a's.
+fn line_of(hex: const u8[:], sep: const u8[:], n: i64) -> u8[>..] {
+    var s: u8[>..] = [];
+    s.append(hex);
+    s.append(sep);
+    while s.len < n { s.push('a'); }
+    return s;
+}
+
+// The status chunked_len gives text, and the one read_body gives it in
+// pieces of every size, which must agree, as must the data and the bytes
+// used of a body they take.
+fn line_status(text: const u8[:]) -> i32 {
+    let n, s = http::chunked_len(text);
+    var want: u8[>..] = [];
+    assert(dechunked(text, want) == s);
+    for k in 1..text.len + 1 {
+        var got: u8[>..] = [];
+        let t, m = read_in_pieces(text, k, got);
+        assert(t == s);
+        if s == 200 { assert(m == n && got == want); }
+    }
+    return s;
+}
+
+// A chunk's size line is at most MAX_CHUNK_LINE bytes before its CR,
+// wherever it comes in the body.
+fn test_line_cap() {
+    let max = http::MAX_CHUNK_LINE;
+    let ok = line_of("1", ";", max);
+    let long = line_of("1", ";", max + 1);
+    var body: u8[>..] = [];
+    body.append(ok);
+    // 128 bytes and a CR, then the LF, then the rest, are incomplete until
+    // the body ends.
+    body.push('\r');
+    let n1, s1 = http::chunked_len(body);
+    body.push('\n');
+    let n2, s2 = http::chunked_len(body);
+    body.append("x\r\n0\r\n\r\n");
+    assert(s1 == http::INCOMPLETE && s2 == http::INCOMPLETE && line_status(body) == 200);
+    // The 129th byte is refused whether or not more follows, and so is a
+    // 129-byte line with its CRLF.
+    let n3, s3 = http::chunked_len(long);
+    var rt: http::BodyReader = http::BodyReader.ChunkSize;
+    let r0, r1, s4 = http::read_body(long, rt);
+    assert(s3 == 400 && s4 == 400);
+    var crlf: u8[>..] = [];
+    crlf.append(long);
+    crlf.append("\r\nx\r\n0\r\n\r\n");
+    assert(line_status(crlf) == 400);
+    var cr: u8[>..] = [];
+    cr.append(long);
+    cr.push('\r');
+    let n4, s5 = http::chunked_len(cr);
+    assert(s5 == 400);
+    // At the boundary, a CR must be followed by LF, and a bare LF or DEL is
+    // refused as anywhere in the line.
+    for end in ["\rx", "\n", "\x7f"] {
+        var b: u8[>..] = [];
+        b.append(ok);
+        b.append(end);
+        b.append("\r\nx\r\n0\r\n\r\n");
+        assert(line_status(b) == 400);
+    }
+
+    // In a later chunk, the last chunk, after a multi-digit size or
+    // whitespace, at 128 bytes and at 129.
+    var accepted = 0;
+    var refused = 0;
+    for n in [max, max + 1] {
+        var later: u8[>..] = [];
+        later.append("1\r\nx\r\n");
+        later.append(line_of("1", ";", n));
+        later.append("\r\ny\r\n0\r\n\r\n");
+        var last: u8[>..] = [];
+        last.append("1\r\nx\r\n");
+        last.append(line_of("0", ";", n));
+        last.append("\r\n\r\n");
+        var digits: u8[>..] = [];
+        digits.append(line_of("10", ";", n));
+        digits.append("\r\n0123456789abcdef\r\n0\r\n\r\n");
+        var ws: u8[>..] = [];
+        ws.append(line_of("1", " \t;", n));
+        ws.append("\r\nx\r\n0\r\n\r\n");
+        for s in [line_status(later), line_status(last), line_status(digits), line_status(ws)] {
+            assert(s == (if n == max { 200 } else { 400 }));
+            if s == 200 { accepted++; } else { refused++; }
+        }
+    }
+    // Trailer fields aren't size lines: a longer one is taken.
+    var trailer: u8[>..] = [];
+    trailer.append("1\r\nx\r\n0\r\nT: ");
+    for i in 4 * max { trailer.push('v'); }
+    trailer.append("\r\n\r\n");
+    assert(line_status(trailer) == 200);
+    print("chunk lines: ", accepted, " of ", max, " bytes taken and ", refused, " of ", max + 1,
+          " refused, in pieces of every size; a longer trailer taken");
+
+    // Through the server, with max_body 1024: 400 and closed, before the
+    // whole body's 413.
+    var one: u8[>..] = [];
+    one.append(long);
+    one.append("\r\nx\r\n0\r\n\r\n");
+    var past: u8[>..] = [];
+    past.append("800\r\n");
+    for i in 2048 { past.push('a'); }
+    past.append("\r\n");
+    past.append(one);
+    print("chunk line of ", max + 1, ": ", limited(one));
+    print("chunk line of ", max + 1, " past max_body: ", limited(past));
+    // With the head, under Expect: refused without 100 Continue.
+    print("chunk line of ", max + 1, " with Expect: ", limited(one, "Expect: 100-continue\r\n"));
+}
+
 fn main() {
     test_chunked();
     test_read_body();
     test_max_body();
+    test_line_cap();
 }

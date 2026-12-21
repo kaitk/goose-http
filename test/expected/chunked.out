@@ -5,3 +5,7 @@ Content-Length body: 2 left after 3 of 5
 chunked, at max_body: HTTP/1.1 200 OK, 1024 bytes
 chunked, past it: HTTP/1.1 413 Content Too Large, closing
 chunked, past it in 3 chunks: HTTP/1.1 413 Content Too Large, closing
+chunk lines: 4 of 128 bytes taken and 4 of 129 refused, in pieces of every size; a longer trailer taken
+chunk line of 129: HTTP/1.1 400 Bad Request, closing
+chunk line of 129 past max_body: HTTP/1.1 400 Bad Request, closing
+chunk line of 129 with Expect: HTTP/1.1 400 Bad Request, closing

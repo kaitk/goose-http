@@ -98,7 +98,7 @@ export fn fuzz_request(data: const u8[:]) -> i64 {
     }
     let ended = match reader { None => true, _ => false };
     if framed == 200 {
-        assert(ended);
+        assert(ended && used == wire);
         var copy: u8[>..] = [];
         copy.append(rest[..wire]);
         let n, t = http::dechunk(copy);
@@ -107,7 +107,7 @@ export fn fuzz_request(data: const u8[:]) -> i64 {
     } else if framed == 400 {
         assert(read == 400);
     } else {
-        assert(!ended);
+        assert(!ended && read != 400);
     }
     return count;
 }

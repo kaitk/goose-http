@@ -509,7 +509,109 @@ def chunked(port):
         if r.status != 200 or r.body != want:
             fail(f"{req!r}: {r.status} {r.body!r}, want {want!r}")
     c.close()
+    chunk_lines(port)
     print("chunked: ok")
+
+
+def chunk_lines(port):
+    """A chunk's size line of up to 128 bytes before its CR is taken; a
+    longer one is refused with 400, or closes the connection once a response
+    has begun."""
+    def line(n):
+        return b"1;" + b"a" * (n - 2)
+
+    def upload(body, expect=b""):
+        return request(b"/upload", b"POST", b"Transfer-Encoding: chunked\r\n" + expect) + body
+
+    def refused(c, what, after_100=False):
+        r = c.response()
+        if after_100 and r.status == 100:
+            r = c.response()
+        if r.status != 400:
+            fail(f"{what}: {r.status}, want 400")
+        if not c.closed():
+            fail(f"{what}: open after the 400")
+
+    def until_closed(c, what):
+        data = bytes(c.buf)
+        try:
+            while chunk := c.sock.recv(65536):
+                data += chunk
+        except ConnectionResetError:
+            pass
+        except (socket.timeout, TimeoutError):
+            fail(f"{what}: still open")
+        return data
+
+    # A first chunk longer than the read buffer streams the body to the
+    # handler, which takes the rest in pieces.
+    big = b"5000\r\n" + b"x" * 0x5000 + b"\r\n"
+    c = Conn(port)
+    for body, want in ((b"1\r\nx\r\n" * 65536 + b"0\r\n\r\n", b"65536 7864320"),
+                       (line(128) + b"\r\nx\r\n0\r\n\r\n", b"1 120"),
+                       (big + line(128) + b"\r\nx\r\n0\r\n\r\n", b"20481 2457720")):
+        c.send(upload(body))
+        r = c.response()
+        if r.status != 200 or r.body != want:
+            fail(f"a chunk line of up to 128 bytes: {r.status} {r.body!r}, want {want!r}")
+    c.send(request(b"/plaintext"))
+    if c.response().status != 200:
+        fail("a request after chunk lines of 128 bytes")
+    c.close()
+    for what, first in (("whole", b""), ("streamed", big)):
+        c = Conn(port)
+        c.send(upload(first + line(129) + b"\r\nx\r\n0\r\n\r\n") + request(b"/plaintext"))
+        refused(c, f"a chunk line of 129 bytes, {what}")
+        # In pieces, and without its CRLF: waited for through 128 bytes, and
+        # refused at the 129th.
+        c = Conn(port)
+        c.send(upload(first + line(64)))
+        time.sleep(0.05)
+        c.send(b"a" * 64)
+        c.sock.settimeout(0.3)
+        try:
+            c.sock.recv(1)
+            fail(f"a chunk line of 128 bytes in pieces, {what}: answered or closed before its end")
+        except (socket.timeout, TimeoutError):
+            c.sock.settimeout(c.timeout)
+        c.send(b"a")
+        refused(c, f"a chunk line of 129 bytes in pieces, {what}")
+
+    # Expect: 100-continue: a long line is refused with 400, after 100
+    # Continue if the head was read first; test/http/chunked.goose checks
+    # that one read with the head gets no 100.
+    expect = b"Expect: 100-continue\r\n"
+    c = Conn(port)
+    c.send(upload(line(129) + b"\r\nx\r\n0\r\n\r\n", expect))
+    refused(c, "a chunk line of 129 bytes with the head, Expect", after_100=True)
+    c = Conn(port)
+    c.send(upload(b"", expect))
+    if c.response().status != 100:
+        fail("Expect with a chunked body: no 100 Continue")
+    c.send(line(129) + b"\r\nx\r\n0\r\n\r\n")
+    refused(c, "a chunk line of 129 bytes after 100 Continue")
+
+    # Once /echo has begun its response, a long line ends the connection
+    # without a second status line, and the request behind it goes unserved.
+    c = Conn(port)
+    c.send(request(b"/echo", b"POST", b"Transfer-Encoding: chunked\r\n") + big)
+    r = c.head()
+    if r.status != 200:
+        fail(f"/echo, before a long chunk line: {r.status}")
+    c.send(line(129) + b"\r\nx\r\n0\r\n\r\n" + request(b"/plaintext"))
+    data = until_closed(c, "/echo, after a long chunk line")
+    if b"HTTP/1.1" in data or data.endswith(b"0\r\n\r\n") or data.count(b"x") > 0x5000:
+        fail(f"/echo, after a long chunk line: {data[-60:]!r}")
+
+    # A body the route answered without reading: dropped until the long
+    # line, which closes the connection after the answer.
+    c = Conn(port)
+    c.send(request(b"/json", b"POST", b"Transfer-Encoding: chunked\r\n") + big[:0x1000])
+    if c.response().status != 405:
+        fail("an early answer before a long chunk line")
+    c.send(big[0x1000:] + line(129) + b"\r\nx\r\n0\r\n\r\n" + request(b"/plaintext"))
+    if not c.closed():
+        fail("a long chunk line in a dropped body: open, or answered")
 
 
 def digits(n, at=0):

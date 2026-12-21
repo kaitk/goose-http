@@ -37,7 +37,12 @@ Shown in `hello/` and `routes/`.
   decoded. A longer body is dropped and `body` is empty, and a longer chunked body gets
   413, since the handler couldn't tell it from an empty one. To read one, gather it whole
   with `http::gather` ([Helpers for APIs](#helpers-for-apis)) or take it in pieces
-  ([Streaming](#streaming)).
+  ([Streaming](#streaming)). A chunk's size line, extensions included, holds at most
+  `http::MAX_CHUNK_LINE` (128) bytes before its CRLF, whole or in pieces: a longer one
+  gets 400, or closes the connection once a response has begun, unless a limit met
+  earlier in the body, such as `max_body`'s 413, has refused it. `max_body` counts
+  decoded bytes, so this cap is what bounds a chunked body's framing. It is an
+  implementation limit; RFC 9112 sets none.
 - **`out`**: an `http::Reply`. One whole response, any size.
   - `out.respond(status, content_type, body)`, with no `Content-Type` for an
     empty `content_type`, as for a 204, or
@@ -309,7 +314,7 @@ thread_fn worker(cfg: http::Config) {
 | Event | When |
 |---|---|
 | `REQUEST` | Head parsed, in `ev.req`. With `ev.whole`, the body is in `ev.data`, as it always is when it fits in the read buffer with the head. |
-| `BODY` | A piece of a longer body, decoded if chunked, up to `Config.max_body`. |
+| `BODY` | A piece of a longer body, decoded if chunked, up to `Config.max_body`, with chunk size lines of up to `http::MAX_CHUNK_LINE` bytes, as for `body`. |
 | `END` | The body is complete. Request trailers are in `ev.trailers`, here or at a whole body's `REQUEST`; `http::field_in` finds one. |
 | `MORE` | A response is open, the body has ended, and the connection has room to send. |
 | `CLOSED` | The connection closed while the handler was owed a call. Release what `st` holds. |
@@ -1007,9 +1012,10 @@ head apart.
   lines, read them: an interim head's until the next `read_part`, the final head's as
   long as the reader. `p.data`, a body piece or the trailers, is a view of the input,
   which lasts as long as the program keeps those bytes. Up to `MAX_INTERIM` (16) 1xx
-  heads may come before the final one. A chunk's line and the trailers must end within
-  8 KB, and wait whole in the program's bytes, so its buffer has room for 8 KB past
-  what was used.
+  heads may come before the final one. A chunk's size line must hold at most
+  `MAX_CHUNK_LINE` (128) bytes before its CRLF, as a request's must, or the response
+  is malformed ("chunk"). It and the trailers wait whole in the program's bytes, the
+  trailers up to 8 KB, so its buffer has room for 8 KB past what was used.
 - `rr.length` is the body's `Content-Length`, 0 for a response without a body, or -1
   for a chunked body or one that ends with the connection, as `http::begin` takes it.
   `rr.wire` counts the body's bytes as sent, chunk framing and trailers included, for
