@@ -62,6 +62,19 @@ Pick by how large a route's bodies get:
   };
   ```
 
+- **Answered before it ends**, as a proxy passes on its upstream's early answer to an
+  upload: call `out.drop_input()` before `out.begin`. The rest of the body is thrown
+  away, `MORE` comes as the client takes the response, and the connection closes, or
+  on h2 the stream resets, after it. Shown in the server's `/upload?drop=N`
+  (`server/routes.goose`).
+
+  ```rust
+  if ev.kind == http::WAKE {   // the upstream answered while the upload goes on
+      out.drop_input();
+      out.begin(st.status, st.length);
+  }
+  ```
+
 A body over 1 MB gets 413 on every route until you raise `Config.max_body`, the
 server's limit, as the first snippet needs for its 4 MB. `http::gather`'s limit and `http::body_within` set lower ones per route.
 

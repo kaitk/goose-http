@@ -1,7 +1,8 @@
 // The benchmark server's handler: TechEmpower's plaintext and JSON tests,
 // HttpArena's endpoints (bench/httparena), and for the tests, /bytes and
 // /stream, which send a response of any size in pieces, /upload and /echo,
-// which take a body of any size in pieces, /upgrade, which switches to a
+// which take a body of any size in pieces, /upload?drop=N, which answers
+// one before it ends (drop_upload), /upgrade, which switches to a
 // protocol that echoes bytes, and with delay, waits for the backend
 // meanwhile, /files/NAME and /static/NAME, the files of the directory that
 // FILES names, /client, the peer's address and port and the client's,
@@ -205,9 +206,7 @@ inline fn route_rest(req: http::Request, path: const u8[:], get: bool, body: con
         st.left = n;
         if n == 0 || out.head { http::end_compressed(out, st.coded); }
     } else if upload {
-        st.route = UPLOAD;
-        take(st, body);
-        if whole { uploaded(st, out); }
+        upload_start(req, body, whole, st, out);
     } else if echo {
         http::begin(out, 200, if req.chunked { -1 } else { req.body });
         http::field(out, "Content-Type", "application/octet-stream");
@@ -265,6 +264,47 @@ fn serve_static(req: http::Request, name: const u8[:], st: Transfer&, out: http:
     }
     http::start(out, status);
     http::finish(out, http::NO_TYPE, "");
+}
+
+// /upload, at REQUEST. Not inline: a branch here in route_rest, which every
+// request's path inlines, cost plaintext 36 user instructions a request on
+// serve's ring, in what gcc inlined around it.
+fn upload_start(req: http::Request, body: const u8[:], whole: bool, st: Transfer&, out: http::Reply) {
+    if starts_with(req.target, "/upload?drop=") {
+        drop_upload(req, st, out);
+        return;
+    }
+    st.route = UPLOAD;
+    take(st, body);
+    if whole { uploaded(st, out); }
+}
+
+// /upload?drop=N&wait=MS: the body dropped unread (drop_input), and N bytes
+// of /bytes's digits sent as the client takes them, at once, or after MS
+// milliseconds' wait, at most an hour, which needs waiting on (MAIL_SLOTS).
+// The wait is /delay's, with a count of -1, so that the handler, inlined into
+// every request's path, has no branch of its own for it.
+fn drop_upload(req: http::Request, st: Transfer&, out: http::Reply) {
+    http::drop_input(out);
+    let n, _ = http::query_int(req.target, "drop");
+    st.left = min(max(n, 0), MAX_BYTES);
+    let ms, waits = http::query_int(req.target, "wait");
+    if waits {
+        st.route = DELAY;
+        st.count = -1;
+        http::later(out, min(max(ms, 0), 3600000));
+        if out.stream.waiting { return; }
+    }
+    send_dropped(st, out);
+}
+
+// /upload?drop's response, begun.
+fn send_dropped(st: Transfer&, out: http::Reply) {
+    http::begin(out, 200, st.left);
+    http::field(out, "Content-Type", "application/octet-stream");
+    st.route = SEND;
+    st.count = 0;
+    if st.left == 0 || out.head { http::end(out); }
 }
 
 // /later?id=ID&delay=D&ms=M: "ID 1" from the backend after D milliseconds,
@@ -329,8 +369,12 @@ fn delay(req: http::Request, ms: const u8[:], st: Transfer&, out: http::Reply) {
     if !out.stream.waiting { delayed(st, out); }
 }
 
-// /delay's answer, once its time has passed.
+// /delay's answer, once its time has passed, or /upload?drop's.
 fn delayed(st: Transfer&, out: http::Reply) {
+    if st.count < 0 {
+        send_dropped(st, out);
+        return;
+    }
     var text: u8[..24] = [];
     format(text, st.count);
     if st.left == 1 {

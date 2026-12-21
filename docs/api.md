@@ -306,7 +306,7 @@ thread_fn worker(cfg: http::Config) {
 | `REQUEST` | Head parsed, in `ev.req`. With `ev.whole`, the body is in `ev.data`, as it always is when it fits in the read buffer with the head. |
 | `BODY` | A piece of a longer body, decoded if chunked, up to `Config.max_body`. |
 | `END` | The body is complete. Request trailers are in `ev.trailers`, here or at a whole body's `REQUEST`; `http::field_in` finds one. |
-| `MORE` | A response is open, the body has ended, and the connection has room to send. |
+| `MORE` | A response is open, the body has ended or was dropped (`drop_input`), and the connection has room to send. |
 | `CLOSED` | The connection closed while the handler was owed a call. Release what `st` holds. |
 | `WAKE` | A message came to the address `later` returned: its bytes in `ev.data`, its tag in `ev.tag`. ([Answers that wait](#answers-that-wait)) |
 | `REPLY` | A message came to the address `later_reply` returned, rather than to the exchange's own: as `WAKE` otherwise. |
@@ -335,10 +335,28 @@ thread_fn worker(cfg: http::Config) {
   it passes the write buffer, on `serve_epoll`, or `Config.max_queued`, on `serve`.
 - A response before the body has arrived drops the rest, up to `Config.max_drain`,
   then closes.
+- `out.drop_input()` gives up the rest of the request's body, so that a response can
+  go out while an upload still comes, as a proxy's does when its upstream answers
+  early. The handler gets no more `BODY` or `END`, and `MORE` comes as the connection
+  has room, from the call on, as for a body that has ended. On HTTP/1.x the connection
+  closes after the response, and what the client sends meanwhile is read and thrown
+  away until `Config.max_drain` bytes of it have gone: reading then pauses, and a
+  client that writes its whole upload before it reads stalls once the socket buffers
+  fill, until `Config.write_ms` ends it. On h2 the stream's DATA is counted against
+  the connection's window and thrown away, the stream's window isn't opened again,
+  and, if the client hasn't ended it, the stream is reset with `NO_ERROR` after the
+  response. A handler that drops the body and answers nothing gets 500. Call it
+  before `begin`, so that the head says `Connection: close`; a 100 Continue not yet
+  sent then isn't, though one sent before a body gathered for `REQUEST` has gone. A
+  body dropped while `send_file`'s file goes gets `MORE` after the file, with no `BODY`
+  or `END`. It applies to a request's body, not to an upgraded connection's bytes:
+  don't call it with `upgrade`. On HTTP/3 it does nothing yet
+  ([decision](decisions.md#a-handler-may-drop-a-requests-body)).
 - A plain HTTP/1.x client that shuts its sending side after its requests, as OpenBSD's
   `nc -N` does, gets the responses its handler writes at once, whole or at `MORE`, and
   the connection closes after the last; one that doesn't read is closed after
-  `Config.write_ms`. Anything else takes the shutdown as the client gone once the loop
+  `Config.write_ms`. So does one that shuts its side partway through a body its
+  handler dropped (`drop_input`). Anything else takes the shutdown as the client gone once the loop
   sees it, and the handler gets `CLOSED`: a response that waits (`later`,
   `wait_socket`), whose deferred answer is lost when the loop sees the shutdown before
   the answer is ready, an upgraded connection, a body still to come, TLS, and h2. Node and

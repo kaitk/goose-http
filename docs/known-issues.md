@@ -43,8 +43,8 @@ On `http::serve_epoll`, a `WAKE`, `REPLY`, or `TIMEOUT` that comes while the soc
 hasn't taken a file handed to the loop with `send_file`, or the bytes queued before
 it, can be lost: when the socket can't take the rest of them in that turn, the loop
 answers nothing until the file has gone, and the wait is over by then. `MORE` comes once
-the file has gone and any request body has ended; a large upload can deliver `BODY`
-and `END` first. The lost event's wait goes back as at a return: its timer, for
+the file has gone and any request body has ended or was dropped (`drop_input`); a large
+upload not dropped can deliver `BODY` and `END` first. The lost event's wait goes back as at a return: its timer, for
 another exchange to wait with, and `later_reply`'s address, which a late reply then
 finds `STALE`. The exchange's own address goes `STALE` too, until the next `later`,
 and a `wait_on` at the following `MORE` finds no wait to renew: a handler starts a
@@ -56,6 +56,20 @@ bytes queued before the file, and a held `WAKE` let the loop drop a `REPLY` that
 after it. Until a fix, a handler that waits after a file waits from the `MORE` that
 comes once the file has gone, not in the call that handed it over
 ([API](api.md#files)).
+
+### A dropped upload's client must read
+
+After `drop_input`, an HTTP/1.x connection reads and throws away up to
+`Config.max_drain` bytes, then stops reading. A client that writes its whole upload
+before it reads its response, as curl and Python's `http.client` do, stalls once the
+socket buffers fill, and `Config.write_ms` closes it; one whose upload fits the
+allowance gets the response. When the connection closes after the response while the
+client still sends, the kernel can answer its next bytes with a reset, which may
+discard the end of the response in the client's receive buffer: the linger
+(`Config.linger_ms`) reads on for a while to make that rare. On h2, a dropped
+stream's DATA is thrown away as the connection's window lets it come, and a client
+that keeps the stream's response window shut keeps the stream as long as it keeps any
+stalled stream.
 
 ### A direct file outlives write_ms while its exchange waits
 

@@ -2,6 +2,25 @@
 
 What each tag adds. Each release names the Goose compiler it was built and tested with.
 
+## Unreleased
+
+Added:
+
+- `http::drop_input(out)` gives up the rest of the request's body, so a response can go
+  out while an upload still comes: no more `BODY` or `END`, and `MORE` as the client has
+  room. HTTP/1.x reads the rest raw and throws it away, stops reading once
+  `Config.max_drain` bytes have gone, and closes after the response; h2 throws the
+  stream's DATA away and, unless the client has ended it, resets it with `NO_ERROR`
+  after the response; HTTP/3 ignores it.
+  A send_file wait behind it gets `MORE` after the file. A plain HTTP/1.x client that
+  shuts its side partway through a dropped body still gets the response.
+
+Changed:
+
+- `http::answer` takes a `DISCARDED` function after the handler, called with whether a
+  dropped body's allowance is used up and returning whether output may go on. A test
+  that drives `answer` passes a named function that returns true.
+
 ## v0.8.13 (2026-12-21)
 
 A wait's reply gets an address of its own with `later_reply`, and `wait_on` waits again

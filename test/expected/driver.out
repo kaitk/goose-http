@@ -633,3 +633,25 @@ what moves a stream: the preface, HEADERS, DATA in and out; not PING, SETTINGS, 
   a WINDOW_UPDATE that releases DATA: moved
   a HEADERS without END_HEADERS: moved
   a CONTINUATION: not moved
+a body dropped at REQUEST, the response begun:
+  (handler: CLOSED)
+  SETTINGS 0 4 values
+  WINDOW_UPDATE 0 +983041
+  SETTINGS 0 ACK 0 values
+  HEADERS 1 :status=200 server=goose
+  DATA 1 6 'first '
+  DATA 1 5 'more '
+  DATA 1 5 'more '
+  DATA 1 0 '' END_STREAM
+  RST_STREAM 1 NO_ERROR
+  streams: 0
+a body dropped while the stream waits, past max_body, with trailers:
+  (handler: WAKE)
+  HEADERS 3 :status=200 server=goose content-type=text/plain content-length=6
+  DATA 3 6 'waited' END_STREAM
+  streams: 0, timers: 0
+a body dropped with no answer:
+  (handler: CLOSED)
+  HEADERS 5 :status=500 server=goose content-length=0 END_STREAM
+  RST_STREAM 5 NO_ERROR
+  streams: 0
