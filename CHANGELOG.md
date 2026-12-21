@@ -2,7 +2,14 @@
 
 What each tag adds. Each release names the Goose compiler it was built and tested with.
 
-## Unreleased
+## v0.8.13 (2026-12-21)
+
+A wait's reply gets an address of its own with `later_reply`, and `wait_on` waits again
+without moving its limit; `later` says in the call whether the exchange waits. Removing
+`http::NO_ROOM` and `Stream.rearm` is a breaking API change despite the patch number: a
+handler that checked `NO_ROOM` checks `out.stream.waiting` after `later` instead.
+Goose `v2026.6`, goose-hash `v0.0.8`, goose-tls `v0.0.10`, and goose-compress `v0.1.7`,
+as in v0.8.12.
 
 Added:
 
@@ -70,6 +77,9 @@ Changed:
   for the socket can be lost, and that such a file outlives `Config.write_ms` while its
   exchange waits. Both predate this release; `http::serve` keeps the event. The lost
   event's wait now goes back as at a return: its timer, and `later_reply`'s address.
+  The exchange's own address is then `STALE` until the next `later`, and a `wait_on` at
+  the following `MORE` finds no wait to renew: a handler starts a fresh `later` or
+  `later_reply` there.
 
 Fixed:
 

@@ -486,7 +486,9 @@ so does `/static/NAME`, as HttpArena's static profiles ask.
   faster, and a chunked response read up to 64 KB with `pread` per call. On
   `serve_epoll`, a `WAKE`, `REPLY`, or `TIMEOUT` that comes while a file the loop holds,
   or the bytes before it, waits for the socket can be lost, and its wait's timer and
-  `later_reply` address go back as at a return. `send_file` hands the file over
+  `later_reply` address go back as at a return; the exchange's own address is `STALE`
+  until the next `later`, so the handler starts a fresh `later` or `later_reply` at
+  the next `MORE` rather than `wait_on`. `send_file` hands the file over
   and returns false at once, so a response that waits after a file waits from the
   `MORE` that comes once the file has gone, not in the call that handed it over
   ([known issues](known-issues.md#serve_epoll-loses-a-waits-event-while-a-file-waits-for-the-socket)).
