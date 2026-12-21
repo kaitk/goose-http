@@ -700,8 +700,11 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
         let fin = end && st.head.len == 0;
         var at = 0;
         loop {
-            let n = min(min(data.len - at, h.peer.max_frame_size), min(st.send_window, h.send_window));
-            let last = end && at + max(n, 0) == data.len;
+            // A SETTINGS reduction can leave a window negative (RFC 9113
+            // §6.9.2); clamp the length so the slice never sees it, and an
+            // empty final DATA with END_STREAM still goes (§6.9.1).
+            let n = max(0, min(min(data.len - at, h.peer.max_frame_size), min(st.send_window, h.send_window)));
+            let last = end && at + n == data.len;
             guard n > 0 || (fin && data.len == at) else { return at; }
             h2_write_data(wbuf, st.id, data[at..at + n], last && fin);
             h.wrote = true;

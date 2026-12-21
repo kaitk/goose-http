@@ -1,8 +1,9 @@
 # 01: h2 negative stream window + final DATA aborts the process (P0)
 
-Status: fix design agreed (2026-12-21: candidate B, clamp the computed `n`,
-endorsed by Codex Astra in [plan-review-results.md](plan-review-results.md)
-after the maintainer asked for a joint decision); implementation next
+Status: fixed (2026-12-21: candidate B implemented in `data_frames`, regression
+test `test/h2/h2_negative_window.goose` reproduces the abort pre-fix and passes
+post-fix; h2 area 13/13 and h2spec 145/145 pass; local before/after shows no
+hot-path cost)
 
 One pre-authentication HTTP/2 connection kills the whole server process. Goose
 aborts on a bounds failure and the abort ends every worker, so a single
@@ -109,15 +110,27 @@ still answer 200 with END_STREAM.
 
 ## Acceptance criteria
 
-- [ ] Fix implemented per the agreed design (candidate B), in `h2.goose` only
-- [ ] Regression test under `test/h2/` with a golden file in `test/expected/`
-      feeding the exact attack sequence (and the 1-byte-final-DATA variant):
-      server survives, control sequence still answers 200 with END_STREAM —
-      plus the agreed matrix: non-empty final response deferred until credit
-      then completed exactly once, counters unchanged on the empty final,
-      trailers END_STREAM without a preceding empty DATA
-- [ ] Existing h2 tests and `scripts/test-h2spec.sh` pass
-- [ ] No hot-path cost on the normal send path (benchmark check)
+- [x] Fix implemented per the agreed design (candidate B), in `h2.goose` only
+- [x] Regression test under `test/h2/` with a golden file in `test/expected/`
+      (`h2_negative_window.goose`): the exact attack sequence and the 1-byte
+      final request DATA variant end on a zero-length DATA with END_STREAM,
+      exactly once, and the process keeps serving; the non-empty final response
+      is held (`end=none`) until WINDOW_UPDATE credit comes, then completes
+      exactly once (`body=xyz end=data:2 ends=1`); the empty final debits no
+      credit (payload length 0); trailers carry END_STREAM on their HEADERS
+      with no preceding empty DATA; the window-0 and positive-window controls
+      answer as before. Verified to fail pre-fix with the original abort
+      (`slice bounds out of range (h2.goose:706)`, exit 1, both -O0 and -O2)
+- [x] Existing h2 tests and `scripts/test-h2spec.sh` pass (13/13 h2 area at
+      -O0 and -O2; h2spec 145/145)
+- [x] No hot-path cost on the normal send path: local before/after on this Mac
+      (Apple Silicon, macOS loopback, `LOOP=epoll WORKERS=4 H2C_PORT=29382
+      build/server http 29380`, `h2load -p h2c -t 4 -c 256 -m 100
+      --warm-up-time=2 -D 5 http://127.0.0.1:29382/baseline2?a=1&b=1`, 3 runs
+      each): with the fix 3,646,920 / 3,668,440 / 3,638,220 req/s, without
+      3,661,940 / 3,658,700 / 3,649,600 req/s — medians within 0.4%, inside
+      the runs' own spread. Not the benchmark desktop's numbers; those stay in
+      `docs/benchmarks.md`
 - [x] External vetting (second opinion, performance, resilience) recorded
       (2026-12-21, [vetting-results.md](vetting-results.md)); fix design choice
-      (A vs B) pending the maintainer
+      (A vs B) settled with Codex Astra ([plan-review-results.md](plan-review-results.md))

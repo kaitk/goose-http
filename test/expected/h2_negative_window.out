@@ -1,0 +1,16 @@
+serve:
+  negative window, empty final request DATA: 200 body=x end=data:0 ends=1
+  negative window, 1-byte final request DATA: 200 body=x end=data:0 ends=1
+  still serving after the attacks: 200 body=x end=data:1 ends=1
+  window held at 0 (control): 200 body=x end=data:0 ends=1
+  window positive (control): 200 body=x end=data:0 ends=1
+  non-empty final response, credit later: 200 body=x end=none ends=0 then body=xyz end=data:2 ends=1
+  trailers at a negative window: 200 body=x end=headers ends=1
+serve_epoll:
+  negative window, empty final request DATA: 200 body=x end=data:0 ends=1
+  negative window, 1-byte final request DATA: 200 body=x end=data:0 ends=1
+  still serving after the attacks: 200 body=x end=data:1 ends=1
+  window held at 0 (control): 200 body=x end=data:0 ends=1
+  window positive (control): 200 body=x end=data:0 ends=1
+  non-empty final response, credit later: 200 body=x end=none ends=0 then body=xyz end=data:2 ends=1
+  trailers at a negative window: 200 body=x end=headers ends=1
