@@ -342,7 +342,12 @@ thread_fn worker(cfg: http::Config) {
   closes after the response, and what the client sends meanwhile is read and thrown
   away until `Config.max_drain` bytes of it have gone: reading then pauses, and a
   client that writes its whole upload before it reads stalls once the socket buffers
-  fill, until `Config.write_ms` ends it. On h2 the stream's DATA is counted against
+  fill, until `Config.write_ms` ends it. After the response, the linger reads another
+  64 KiB and what's left of `max_drain`, on the wire. The whole response reaches only a
+  client that stops sending within those: one still sending when the response ends, or
+  past them, can lose its tail to the close's TCP reset
+  ([known issue](known-issues.md#a-dropped-uploads-client-must-stop-sending)). On h2
+  the stream's DATA is counted against
   the connection's window and thrown away, the stream's window isn't opened again,
   and, if the client hasn't ended it, the stream is reset with `NO_ERROR` after the
   response. A handler that drops the body and answers nothing gets 500. Call it

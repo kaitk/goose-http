@@ -421,10 +421,15 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         net_shutdown(c.fd, SHUT_WR);
         c.state = DRAINING;
         c.deadline = now + cfg.linger_ms;
+        let thrown_before = c.x.taken;
         c.x.taken = 0;
-        // A dropped body's pause ends: the linger reads. With a cancel still
-        // in flight, its last completion parks the receive, and rearm posts it.
-        if c.x.body == BodyReader.Discard && c.stalled {
+        // A dropped body's pause ends: the linger reads, as it does after a
+        // plain client's FIN, which left no receive posted, and what's left of
+        // max_drain besides, which a response sent at once left unread. With a
+        // cancel still in flight, its last completion parks the receive, and
+        // rearm posts it.
+        if c.x.body == BodyReader.Discard {
+            c.x.taken = min(thrown_before - cfg.max_drain, 0);
             c.stalled = false;
             if !c.reading {
                 ring_recv(r, c.fd, c.tag);

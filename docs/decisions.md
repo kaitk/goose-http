@@ -2837,17 +2837,22 @@ more `BODY` or `END`. On HTTP/1.x the rest isn't parsed: the connection will clo
 after the response, so its bytes are read and thrown away raw, which bounds chunk
 parsing and lets `MORE` go on with no input. `Config.max_drain` is where reading stops,
 not a reason to close: the response goes on, and the client's sends wait in its socket.
-That is the cheapest bound, and a client that reads as it sends, as browsers and proxies
-do, gets the whole response. On h2 the stream's DATA is thrown away as the connection's
+That is the cheapest bound. After the response, the linger reads its usual 64 KiB and
+what's left of `max_drain`, so the bound is the same whether the socket took the
+response at once or not; both counts are thresholds checked after a read. The whole
+response is promised only to a client that stops sending within them: one still sending
+when the response ends can lose its tail, however it reads, since the close then resets
+the connection and TCP discards what the client hasn't read yet. A proxy in front, which reads the response
+before it forwards the rest of the upload, isn't affected. On h2 the stream's DATA is thrown away as the connection's
 window lets it come, the stream's window isn't opened again, and the stream ends with
 `RST_STREAM(NO_ERROR)` after the response, as RFC 9113 section 8.1 asks. The call is
 explicit, rather than implied by beginning a response while a body comes, so a handler
 that echoes a body while it answers keeps working. HTTP/3 ignores it for now.
 
 The trade-off: a client that writes its whole upload before it reads stalls past the
-allowance until `Config.write_ms`, and a close while the client still sends can reset
-the connection before it reads the end of the response, which the linger makes rare
-but can't rule out. A new `answer` parameter, `DISCARDED`, lets each loop pause its
+allowance until `Config.write_ms`, and a client that keeps sending can lose the tail of
+the response to the close's reset. Engineering around TCP for it, as by reading the
+rest of the upload, would give up the bound. A new `answer` parameter, `DISCARDED`, lets each loop pause its
 reads where the allowance runs out; a program that doesn't call `drop_input` runs a
 few tests more, behind conditions the common requests rarely reach, measured in
 `bench/results/2026-12-21-drop-input.md`.
