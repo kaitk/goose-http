@@ -47,3 +47,9 @@ checks are in [08](08-parked-needs-validation-refuted.md).
 Every fix below is **proposed, not implemented**. They are pending maintainer
 review and external vetting (second opinion, performance and resilience) before
 implementation. The audit branch is local only; nothing has been pushed.
+
+Maintainer decisions so far (2026-12-21): finding 07 (symlinks) is a **docs-only
+change** — no containment and no nginx-style config option (cross-platform work
+and hot-path perf risk; `docs/decisions.md` rejected root-descriptor opening on
+2026-12-11 for the file cache). The `docs/api.md` wording is fixed. All other
+fixes remain proposed, pending vetting.

@@ -1,12 +1,9 @@
-# 07: Static-root escape via symlinks (P1 candidate — maintainer judgment needed)
+# 07: Static-root escape via symlinks (decided 2026-12-21: docs-only)
 
-Status: proposed (2026-12-21: confirmed by observed PoC; severity and response are the maintainer's call, pending vetting)
-
-`http::file_path` checks a request path lexically, but the open follows
-symlinks, so a link inside the served root that points outside it is served.
-Creating the link needs filesystem write access inside the root — it is not
-attacker-created remotely — so severity depends on the deployment trust model
-and on what the docs promise.
+Status: decision recorded (2026-12-21: docs-only change, maintainer decision). The
+`docs/api.md` wording is fixed; containment and an nginx-style config option are
+rejected (cross-platform work and hot-path perf risk). The Windows variant is
+still untested; external vetting of the decision is pending.
 
 ## Finding
 
@@ -25,36 +22,39 @@ and `linkdir -> ..`, secret outside the root):
   and `/files/%2e%2e%2fsecret.txt` → 404 (the lexical guards hold; the v0.8.9
   escaped-slash and empty-segment fixes are complete).
 
-Threat models where it matters (for the vetting reviewer): a root writable by
+Creating the link needs filesystem write access inside the root — it is not
+attacker-created remotely. Threat models where it matters: a root writable by
 a less-trusted principal than the server — upload directories served statically,
 shared or multi-user hosting, CI artifact directories, archives or git
 checkouts extracted into the root (tar/zip/git can carry symlinks). Where only
 the file owner can write the root, following symlinks adds nothing.
 
-Commonality (for the vetting reviewer): following symlinks is the industry
-default — nginx (`disable_symlinks` off), Apache (`FollowSymLinks` on), Go
-`http.FileServer`, Python `http.server`, Node `serve-static` all follow;
-containment (`openat2` `RESOLVE_BENEATH`) is the exception. goose-http matches
-the common default. The mismatch is `docs/api.md:554-556`, which says
-`file_path` "refuses a path that would leave `dir`" — true lexically, not at
-open time. The plod side took a docs stance on symlinks (plod commit
-`cd3e0c47`, 2026-12-19).
+Commonality: following symlinks is the industry default — nginx
+(`disable_symlinks` off), Apache (`FollowSymLinks` on), Go `http.FileServer`,
+Python `http.server`, Node `serve-static` all follow; containment (`openat2`
+`RESOLVE_BENEATH`) is the exception. goose-http matches the common default. The
+mismatch was `docs/api.md:554-556`, which read as a containment promise; the
+plod side took a docs stance on symlinks (plod commit `cd3e0c47`, 2026-12-19).
 
 Not tested: the Windows trailing-space/dot variant (`..%20`, `file.goose:533`,
-`shim/net_win.c:615-623`) and reparse points — needs a Windows run.
+`shim/net_win.c:615-623`) and reparse points — needs a Windows run (recorded in
+task 08 as needs-validation).
 
-## Proposed response (maintainer's call)
+## Decision (2026-12-21)
 
-- Docs clarification: state explicitly that symlinks inside the root are
-  followed (matching the plod stance and industry default), or
-- Containment at open time: `openat2` `RESOLVE_BENEATH` on Linux plus macOS /
-  Windows equivalents — cross-platform work with a per-request cost that the
-  performance vetting should weigh.
+Docs-only. `docs/api.md` now states that the `file_path` check is lexical and
+that opening the path follows symlinks, so a link inside `dir` that points
+outside it is served, as nginx and Go's `http.FileServer` do by default.
+Rejected: containment at open time (`openat2` `RESOLVE_BENEATH` and macOS /
+Windows equivalents) and an nginx-style `disable_symlinks` config — cross-platform
+work with a per-request cost, against the no-hot-path-cost rule. `docs/decisions.md`
+already rejected opening relative to a root descriptor on 2026-12-11 for the file
+cache (it keeps serving the old tree once the root or a symlink above it is
+swapped, with no check cheaper than the walk it saves).
 
 ## Acceptance criteria
 
-- [ ] Maintainer decision recorded (docs vs containment vs accepted behavior)
-- [ ] If docs: `docs/api.md` wording fixed to match behavior
-- [ ] If containment: implementation + tests on each platform + benchmark check
-- [ ] Windows variant tested or recorded as needs-validation
-- [ ] External vetting recorded (second opinion on severity and commonality)
+- [x] Maintainer decision recorded (docs-only, 2026-12-21)
+- [x] `docs/api.md` wording fixed to match behavior (lexical check, links followed)
+- [x] Windows variant recorded as needs-validation (task 08)
+- [ ] External vetting recorded (second opinion on the docs-only decision and the severity label)

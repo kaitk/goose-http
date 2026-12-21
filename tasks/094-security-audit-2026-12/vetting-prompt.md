@@ -33,6 +33,16 @@ findings with evidence, impact, and file/line references.
   PoC. Minors are parked; P2s are reported only if there were zero P0/P1
   (there is a P0, so they are not).
 
+## Maintainer decisions (2026-12-21)
+
+- Finding 2 (symlinks): **docs-only change decided** — no containment at open
+  time, no nginx-style `disable_symlinks` config (cross-platform work and
+  hot-path perf risk; `docs/decisions.md` already rejected root-descriptor
+  opening on 2026-12-11 for the file cache). `docs/api.md` now states the check
+  is lexical and that opening follows symlinks. In question 1, sanity-check this
+  decision and the severity label rather than re-litigating containment.
+- Everything else remains open for vetting.
+
 ## Confirmed findings (all with observed PoCs; details in the task files)
 
 | # | Severity | Finding | Key evidence |
