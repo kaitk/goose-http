@@ -494,7 +494,8 @@ Each worker's box tracks the keys of exchanges that wait, in an atomic table of 
 entries a slot, the exchange's key and its reply's (`key_shift` 43, bit 43 marking the
 reply's): a slot for each connection, the worker's, and one for each h2 stream the
 connections may open at once, up to 2^20 slots. At 8 bytes an entry that is 16 MiB of
-address space at the defaults, of which a worker commits only the pages its keys reach.
+address space at the default `max_conns` and `h2_max_streams`, for a loop that opens a
+box, of which a worker commits only the pages its keys reach.
 Its timer table adds a cell as a wait needs one, up to `Config.max_waiting`, and keeps
 it, so a worker's waits cost what its busiest moment held. `later` books the timer and
 marks the exchange's key live before it returns, so the handler knows in the call

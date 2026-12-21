@@ -731,7 +731,8 @@ for to in st.readers { to.wake(ev.tag); }
   `fresh` for that call, and a reply that sends nothing: keep the worker's own state
   in the worker thread's locals or globals.
 - `to.wake(tag)` is `http::mail_send(to, tag, "")`, but from the worker that
-  owns `to` it takes no slot: the exchange gets `WAKE` once the call that asked
+  owns `to` it takes no slot: the exchange gets `WAKE`, or `REPLY` where `to` is a
+  `later_reply` address, once the call that asked
   returns, right after the worker's mail or at the end of the loop's pass. `STALE`
   for an exchange that doesn't wait. Past 512 wakes waiting, and from another
   thread, it's `mail_send`, and returns what that does.
@@ -866,13 +867,17 @@ asked owns it, and the exchange waits for it as it waits for mail
 let s, e = http::connect_start("127.0.0.1", 5432);
 guard e.code == 0 else { /* refused at once, or a host it can't take */ }
 st.s = s;
-out.wait_socket(st.s, http::WRITABLE, 1000);
+guard out.wait_socket(st.s, http::WRITABLE, 1000).code == 0 else {
+    st.s.hangup();                  // EAGAIN: no room to wait, and no WAKE comes
+    out.respond(503, "text/plain", "");
+    return;
+}
 
 // At WAKE, with ev.tag == http::SOCKET_READY:
 let c = st.s.connected();           // once, after the connect's WAKE
 let n = st.s.send(query);           // what the socket took, or -EAGAIN
 let n = st.s.recv(buf);             // what it held, 0, or -EAGAIN
-out.wait_socket(st.s, http::READABLE, 1000);
+guard out.wait_socket(st.s, http::READABLE, 1000).code == 0 else { /* as above */ }
 
 // At TIMEOUT: the limit passed first. At CLOSED: st.s.hangup().
 ```

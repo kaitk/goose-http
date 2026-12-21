@@ -31,9 +31,8 @@ Changed:
   checks `out.stream.waiting` after `later` instead. A handler that waited again at
   that `TIMEOUT` was called again on every pass; one that ignores the refusal now
   answers nothing and gets 500, or, at `MORE`, closes.
-- `later` at `CLOSED` or `DONE` finds no room: it booked a timer that nothing gave
-  back, so a handler that waited at every event leaked one per closed connection until
-  `Config.max_waiting` refused every wait.
+- `later` at `CLOSED` or `DONE` finds no room, since nothing would end that wait:
+  `out.stream.waiting` is false after it.
 - `wait_socket` returns `EAGAIN` when there's no room to wait, and one that fails
   leaves a wait the exchange already has as it was, its limit included, and an
   exchange that didn't wait with an address that takes no mail.
@@ -43,10 +42,13 @@ Changed:
   table takes twice the address space, committed as keys reach its pages.
   `Stream.rearm` is gone; `Stream` has `timer` and `reply`.
 - Each connection slot and h2 stream slot counts its own exchange and reply keys, where
-  the worker had one counter, so an ended exchange's address stays `STALE` until its
+  the worker had one counter, so in a loop with a box an ended HTTP/1.x or h2
+  exchange's address stays `STALE` until its
   slot has drawn 2^43 − 2^20 numbers counted from the address's own, the exchange's
   `later_reply` calls included, about 102 days at a million requests, streams, and
-  replies a second in that one slot, whatever other slots do. With the
+  replies a second in that one slot, whatever other slots do. Without a box, and on
+  HTTP/3, the key is the slot alone, so the next exchange in the slot gets it at once;
+  sends to those addresses return `STALE`. With the
   worker's counter, a connection opened just before the counter ran round could bring
   a key used seconds before back at its close. A worker keeps 8 bytes for each slot it
   has reached ([decision](docs/decisions.md#each-slot-counts-its-own-exchange-and-reply-keys)).
