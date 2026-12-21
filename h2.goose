@@ -32,6 +32,12 @@ let H2_CONTROL_BURST = 100;
 let H2_CONTROL_RATE = 10;
 let H2_RESET_BURST = 2 * H2_STREAM_CAP;
 let H2_RESET_RATE = 32;
+// CONTINUATION frames one header block may take past its HEADERS. The byte
+// cap bounds gathered bytes, not frame count, and each fragment costs the
+// same work whatever its payload (task 094.03); past the cap, ENHANCE_YOUR_CALM.
+// 64 leaves room for blocks split near the frame size; an application that
+// raises max_head far past the default can meet this cap first.
+let H2_CONTINUATION_CAP = 64;
 // Streams this side reset lately, whose frames in flight are ignored
 // rather than taken for a closed stream's (§5.1).
 let H2_RECENT_RESETS = 16;
@@ -82,11 +88,13 @@ struct H2Conn {
     big_got: i64 = 0,
     // A field block gathered from a HEADERS frame and its CONTINUATIONs: its
     // stream, whether the HEADERS ended the stream, whether it opened it,
-    // whether it was a stream error, and the bytes, a run of the spill pool.
+    // whether it was a stream error, how many CONTINUATIONs it has taken, and
+    // the bytes, a run of the spill pool.
     fb_stream: i64  = 0,
     fb_end:    bool = false,
     fb_fresh:  bool = false,
     fb_broken: bool = false,
+    fb_fragments: i64 = 0,
     fb:        u8[:],
     // The flood budgets, and when they last grew, and the streams this side
     // reset lately.
@@ -1400,6 +1408,7 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
                     field_block(id, f.data, end, err.code != 0, fresh);
                 } else {
                     h.fb_stream = id;
+                    h.fb_fragments = 0;
                     h.fb_end = end;
                     h.fb_fresh = fresh;
                     h.fb_broken = err.code != 0;
@@ -1409,6 +1418,10 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
             },
             H2_CONTINUATION => {
                 guard h.fb_stream != 0 else { conn_error(H2_PROTOCOL_ERROR); return; }
+                h.fb_fragments += 1;
+                guard h.fb_fragments <= H2_CONTINUATION_CAP else {
+                    conn_error(H2_ENHANCE_YOUR_CALM); return;
+                }
                 if f.data.len == 0 && f.flags & H2_END_HEADERS == 0 { spend_control(); }
                 guard !dead else { return; }
                 let had = h.fb.len;

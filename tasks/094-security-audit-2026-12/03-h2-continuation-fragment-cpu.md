@@ -1,10 +1,12 @@
 # 03: h2 CONTINUATION fragment CPU amplification (P1)
 
-Status: vetted P1 provisional, fix design preferred by vetting, pending
-maintainer confirmation (2026-12-21: vetting retains P1 provisionally —
-ordinary-traffic latency under load would settle it — and prefers a
-per-header-block fragment limit (64 proposed) over charging the shared
-control budget)
+Status: fixed (2026-12-21: per-header-block CONTINUATION cap of 64 implemented
+in `h2.goose`, design approved by Codex Astra in
+[review-2-results.md](review-2-results.md); regression test
+`test/h2/h2_continuation_cap.goose` covers the full boundary matrix Codex
+required and fails pre-fix exactly on the past-cap scenarios; h2 area 14/14,
+h2spec 145/145; generated-C diff shows zero added instructions on the
+single-frame HEADERS path)
 
 A client sends header-block fragments as many tiny CONTINUATION frames; each
 frame costs the server ~4.4 µs regardless of payload size, and only *empty*
@@ -54,13 +56,57 @@ unaffected. Existing coverage named: `test/h2/frames.goose:162-183`,
 `test/h2/driver.goose:820-840`, `test/h2/h2_stream_idle.goose`,
 `scripts/test-h2spec.sh:73-88`.
 
+## Implementation (2026-12-21, design approved by Codex Astra)
+
+- `H2_CONTINUATION_CAP = 64` beside the other budget constants (`h2.goose:31-40`),
+  with a comment noting that an application raising `max_head` far past the
+  default can meet this fixed cap first (Codex's compatibility caveat).
+- `H2Conn.fb_fragments` beside the `fb_*` fields: reset to 0 when a
+  fragmented HEADERS starts a block, incremented per CONTINUATION, and past
+  64 the connection ends with ENHANCE_YOUR_CALM — before the fragment's
+  payload is gathered or decoded, and before the empty-fragment control
+  charge. 65 total frames per block including the HEADERS.
+- Single-frame HEADERS never touch the counter. Fragmented trailer blocks
+  share the gathering path and are capped identically.
+- Codex approved the field against the repo's no-fields rule: intrinsic
+  parser accounting, covered by the flood-budget precedent in the same
+  struct; the general-purpose connection struct, `Reply` and `Config` are
+  untouched.
+
+Regression test `test/h2/h2_continuation_cap.goose` (raw-crafted frames for
+exact fragment counts), covering Codex's required matrix: 63 and 64
+CONTINUATIONs accepted, 65 refused with GOAWAY ENHANCE_YOUR_CALM (also when
+the 65th is final), two capped blocks in a row on one connection, fragmented
+trailers at and past the cap, a single-frame HEADERS after a fragmented
+block, the empty-fragment control budget still tripping across two blocks,
+and a one-large-CONTINUATION control. Verified pre-fix: the past-cap
+scenarios are accepted (`s1=200`) where the cap refuses them (`goaway=11`);
+everything else unchanged.
+
+Hot-path cost, from the generated C (-O2) diffed before/after:
+- Single-frame HEADERS (every normal request): **zero added instructions** —
+  the branch is byte-identical; the counter reset sits only in the
+  fragmented-block else-branch.
+- Per CONTINUATION frame: one checked add plus one compare and one
+  not-taken branch (~6-8 instructions), against the ~4.4 µs per frame it
+  bounds.
+- `H2Conn` grows 2777 → 2785 bytes (+8, one i64) per h2 connection.
+- Empirical h2load before/after (Mac loopback, same method as file 01):
+  runs overlap within the machine's noise; no systematic difference.
+
 ## Acceptance criteria
 
-- [ ] Fragment count bounded or charged, per the vetted design
-- [ ] Regression test: the tiny-fragment flood is cut off (connection error)
-      where it previously ran unbounded; equal-wire large-fragment control
-      still accepted
-- [ ] h2 tests and h2spec pass
-- [ ] No hot-path cost on normal requests (benchmark check)
-- [x] External vetting recorded (2026-12-21: P1 provisional, per-header-block
-      fragment limit preferred; pending maintainer confirmation)
+- [x] Fragment count bounded per the vetted design: 64 CONTINUATIONs per
+      header block, ENHANCE_YOUR_CALM past it, counter reset per block
+- [x] Regression test: the tiny-fragment flood is cut off (GOAWAY
+      ENHANCE_YOUR_CALM at the 65th fragment, also when final) where it
+      previously ran unbounded; 63/64 accepted; equal-wire large-fragment
+      control accepted; trailers capped identically; single-frame HEADERS
+      unaffected; control budget still enforced
+- [x] h2 tests and h2spec pass (14/14 area at -O0 and -O2; h2spec 145/145)
+- [x] No hot-path cost on normal requests (generated-C diff: zero added
+      instructions on the single-frame path; +8 bytes per h2 connection;
+      h2load before/after within noise)
+- [x] External vetting recorded (2026-12-21: P1 provisional, per-block cap
+      preferred; design approved by Codex Astra in
+      [review-2-results.md](review-2-results.md))
