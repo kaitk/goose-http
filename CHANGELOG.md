@@ -4,6 +4,14 @@ What each tag adds. Each release names the Goose compiler it was built and teste
 
 ## Unreleased
 
+Changed:
+
+- An h2 stream whose response the client's flow control holds, with DATA waiting for
+  window or `MORE` to offer, is reset with `CANCEL` once the per-second sweep has found
+  it held for `write_ms`, as an HTTP/1.1 client that stops reading is closed. Its
+  handler gets `CLOSED` if owed a call; the other streams go on. At most 8 a connection
+  are reset each sweep.
+
 Fixed:
 
 - A request's trailers that arrive after the server reset their h2 stream, as after an

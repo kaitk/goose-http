@@ -142,14 +142,20 @@ struct H2Conn {
     // be more than is left.
     wrote: bool = false,
     owes:  bool = false,
-    after: i64  = 0,
+    // The sweep found a stream stalled for write_ms (h2_stalled): h2_answer
+    // resets each still due.
+    expire: bool = false,
+    after:  i64  = 0,
 }
 
 // A stream, in the stream pool: its exchange, and what its frames left.
 struct H2Stream<S> {
     id: i64 = 0,
-    // The connection's slot in the loop's pool.
+    // The connection's slot in the loop's pool; and when a sweep first found
+    // the stream blocked (h2_blocked) since it last wrote DATA, or -1, beside
+    // the window that DATA spends.
     slot:        i64 = -1,
+    stalled_at:  i64 = -1,
     send_window: i64 = 0,
     recv_window: i64 = 0,
     taken:       i64 = 0,
@@ -275,6 +281,36 @@ fn h2_waits<S>(h: const H2Conn&, streams: H2Stream<S>[>..]&) -> bool {
         waits = waits || streams[k].x.stream.waiting;
     }
     return waits;
+}
+
+// Whether stream st would be offered MORE with window to send: a response
+// begun with begin, once the request's body has ended (schedule).
+inline fn h2_offers_more(st) -> bool {
+    return st.called && st.x.stream.open && !st.x.stream.waiting && st.remote_closed && st.held.len == 0 &&
+           !st.local_closed;
+}
+
+// Whether flow control holds stream st of h's connection: DATA waits, or
+// MORE would be offered, and the stream's window or the connection's is
+// spent. One that waits with nothing unsent has its own limit.
+inline fn h2_blocked(h: const H2Conn&, st) -> bool {
+    return min(st.send_window, h.send_window) <= 0 && (st.out.len > 0 || h2_offers_more(st));
+}
+
+// Marks when the sweep finds each of h's streams blocked, and clears it for
+// one that isn't. Returns whether one has been blocked since write_ms ago, at
+// each sweep, with no DATA of its own written: a stalled response, which
+// h2_answer resets, as HTTP/1.1's write_ms closes the connection of a client
+// that doesn't read.
+fn h2_stalled<S>(h: const H2Conn&, streams: H2Stream<S>[>..]&, now: i64, write_ms: i64) -> bool {
+    var due = false;
+    for k in h.streams {
+        let st .= streams[k];
+        if !h2_blocked(h, st) { st.stalled_at = -1; }
+        else if st.stalled_at < 0 { st.stalled_at = now; }
+        else if now - st.stalled_at >= write_ms { due = true; }
+    }
+    return due;
 }
 
 // Counts output queued behind the had bytes that wait for connection c's
@@ -668,6 +704,7 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
             guard n > 0 || (fin && data.len == at) else { return at; }
             h2_write_data(wbuf, st.id, data[at..at + n], last && fin);
             h.wrote = true;
+            st.stalled_at = -1;
             at += n;
             st.send_window -= n;
             h.send_window -= n;
@@ -1533,6 +1570,7 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
                         let last = st.out_end && room == left && st.head.len == 0;
                         h2_write_data(wbuf, st.id, st.out[st.out_at..st.out_at + room], last);
                         h.wrote = true;
+                        st.stalled_at = -1;
                         st.out_at += room;
                         st.send_window -= room;
                         h.send_window -= room;
@@ -1548,8 +1586,7 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
                 }
                 // MORE, as HTTP/1.1 offers it: once the body has ended, while
                 // the stream's window is open.
-                if st.called && st.x.stream.open && !st.x.stream.waiting && st.remote_closed && st.held.len == 0 &&
-                   !st.local_closed && st.send_window > 0 && h.send_window > 0 {
+                if h2_offers_more(st) && st.send_window > 0 && h.send_window > 0 {
                     let id = st.id;
                     let wrote = call(k, Event { kind: MORE, req: gone, data: "", whole: false, trailers: "" });
                     guard streams[k].id == id else {
@@ -1645,6 +1682,24 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
         if !dead { off += size; }
     }
     var full = false;
+    // After the WAKE and the frames read, which may have moved a stream: the
+    // streams still due, at most 8 a pass, so that a pass writes a bounded
+    // run of RST_STREAMs whatever the send queue holds, and keeps most of
+    // the resets the connection remembers (H2_RECENT_RESETS).
+    if h.expire && !dead {
+        h.expire = false;
+        var left = 8;
+        let order = h.streams;
+        for k in order {
+            guard left > 0 else { break; }
+            let st .= streams[k];
+            if st.slot != slot || st.id == 0 { continue; }
+            if st.stalled_at >= 0 && now - st.stalled_at >= cfg.write_ms && h2_blocked(h, st) {
+                reset(k, H2_CANCEL);
+                left--;
+            }
+        }
+    }
     if !dead {
         give_back();
         full = schedule() || held_back;

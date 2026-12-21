@@ -1,0 +1,7 @@
+serve_epoll h2c, TLS; serve h2c, TLS:
+  a response begun, beside an upload that keeps coming: reset CANCEL, CLOSED, upload answered; reset CANCEL, CLOSED, upload answered; reset CANCEL, CLOSED, upload answered; reset CANCEL, CLOSED, upload answered
+  a response written whole, held by its stream's window: reset CANCEL; reset CANCEL; reset CANCEL; reset CANCEL
+  a response written whole, held by the connection's window: reset CANCEL; reset CANCEL; reset CANCEL; reset CANCEL
+  a response written whole, its window opened a byte every 500 ms: not reset; not reset; not reset; not reset
+  a response through MORE, its window opened a byte every 500 ms: not reset; not reset; not reset; not reset
+  a response begun, waiting with nothing unsent: not reset; not reset; not reset; not reset

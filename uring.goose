@@ -888,15 +888,23 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     // any refusal does; cfg.linger_ms bounds the send. A close aborts a send in
     // flight on Windows, and io_uring's cancels one that hasn't gone out.
     // An exchange that waits with nothing unsent has its own time limit
-    // instead.
+    // instead. An h2 connection kept open has its stalled streams reset
+    // (stalls).
     fn sweep() {
         for i in conns.len {
             let c .= conns[i];
-            if c.fd < 0 || c.deadline > now || (c.x.stream.waiting && c.queued == 0 && c.state == OPEN) { continue; }
+            if c.fd < 0 { continue; }
+            if c.deadline > now || (c.x.stream.waiting && c.queued == 0 && c.state == OPEN) {
+                if c.h2 >= 0 { stalls(c); }
+                continue;
+            }
             if c.h2 >= 0 {
                 let h .= h2conns[c.h2];
                 if c.state == OPEN && c.queued == 0 {
-                    if h2_waits(h, h2streams) { continue; }
+                    if h2_waits(h, h2streams) {
+                        stalls(c);
+                        continue;
+                    }
                     // An idle one is sent GOAWAY (RFC 9113 §9.1).
                     if h.streams.len == 0 {
                         wbuf.clear();
@@ -928,6 +936,17 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             }
             close_conn(i);
         }
+    }
+
+    // Resets the streams of h2 connection c, which its deadline keeps, that
+    // flow control has stalled for write_ms (h2_stalled): a resume, as
+    // begin_stop's, reaches h2_answer, which resets them. Not while c's
+    // sends hold its input (stalled): the resume would answer a held request
+    // behind them. The next sweep once they drain does.
+    fn stalls(c: RingConn<S>&) {
+        guard c.state == OPEN && h2_stalled(h2conns[c.h2], h2streams, now, cfg.write_ms) && !c.stalled else { return; }
+        h2conns[c.h2].expire = true;
+        resume(c, none);
     }
 
     // Closes the listeners and the connections between requests, and gives
