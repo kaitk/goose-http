@@ -1,8 +1,9 @@
 # 06: H3 pre-auth connection-slot leak, no expiry (P1)
 
-Status: fix design agreed (2026-12-21: datagram-loop admission ownership,
-endorsed by Codex Astra in [plan-review-results.md](plan-review-results.md)
-after the maintainer asked for a joint decision); implementation next
+Status: fixed (2026-12-21: datagram-loop admission ownership implemented in
+`h3_datagram`; regression test `test/h3/h3_failed_admission.goose` shows the
+leak pre-fix (open count pins at the cap, capacity exhausted) and passes
+post-fix; h3 area 29/29 and the aioquic end-to-end run 13/13 pass)
 
 On an H3 listener, a datagram that fails packet authentication after
 `h3_accept` has already admitted it leaves a live connection slot with no idle
@@ -89,10 +90,28 @@ criteria, not RSS (allocator retention).
 
 ## Acceptance criteria
 
-- [ ] Failure paths free or arm the slot per the agreed design (datagram-loop
-      admission ownership)
-- [ ] Regression test under `test/h3/`: crafted failing datagrams leave no
-      unexpiring slots (slot count and memory return after the idle constant)
-- [ ] h3 tests pass (`scripts/test-h3.sh` where runnable)
+- [x] Failure paths free or arm the slot per the agreed design
+      (datagram-loop admission ownership): `h3_datagram` holds a `fresh` flag
+      for a connection it accepted itself and, after the first `h3_packet`,
+      frees it with `h3_free` when it is still live but untouched; the flag is
+      consumed on the first packet, so coalesced packets and later datagrams
+      keep established-connection semantics
+- [x] Regression test under `test/h3/` (`h3_failed_admission.goose`, in-process
+      like `short_initial.goose`): five failing datagrams against a cap of 2
+      keep the open count at baseline and lookups at -1 (slot and lookup
+      entries released), a direct accept succeeds after the flood (capacity
+      reusable), and a failing packet against an established connection leaves
+      it live. Verified pre-fix as a clean golden mismatch: open pins at 1
+      then 2, lookups return the leaked indices, the accept fails, open ends
+      at 2 — the leak, not a crash. Live ownership and capacity reuse are the
+      criteria, not RSS
+- [x] h3 tests pass: area 29/29 at -O0 and -O2; `scripts/test-h3.sh` (Docker +
+      aioquic against `examples/h3`) 13/13 — full QUIC handshakes, every route,
+      identity/br/gzip, so normal admission still reaches service
 - [x] External vetting recorded (2026-12-21: P1 confirmed, prompt-release
-      design preferred)
+      design preferred; design settled with Codex Astra in
+      [plan-review-results.md](plan-review-results.md))
+- Hot-path note: the change adds one predictable branch per received QUIC
+  datagram, on the h3 receive path only; none of the recorded benchmark
+  workloads (`docs/benchmarks.md`: plaintext and compressed JSON, both h1)
+  exercises it, and no h3 benchmark exists in the repo

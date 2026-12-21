@@ -1810,6 +1810,12 @@ fn h3_version_negotiation(h3tx: u8[>..]&, k: i64, h: const QHeader&, peer: const
 fn h3_datagram<S>(h3tx: u8[>..]&, srv: H3ServerOf<S>&, k: i64, d: u8[:], peer: const UdpPeer&, now: i64) {
     var at = 0;
     var ci: i64 = -1;
+    // Whether this datagram accepted ci. A new connection must enter the
+    // managed lifecycle (a touch, which arms its timer) or be released before
+    // admission finishes: a packet that fails authentication leaves it
+    // untouched, and untouched connections are never armed, so the slot would
+    // otherwise leak with no expiry.
+    var fresh = false;
     while at < d.len {
         let h, ok = quic_header(d, at, H3_CID_LEN);
         guard ok else { break; }
@@ -1827,6 +1833,7 @@ fn h3_datagram<S>(h3tx: u8[>..]&, srv: H3ServerOf<S>&, k: i64, d: u8[:], peer: c
                 guard h.long && h.kind == QP_INITIAL else { break; }
                 ci = h3_accept(srv.ctx, k, h, peer, now);
                 guard ci >= 0 else { break; }
+                fresh = true;
             }
             let c .= h3conns[ci];
             // The client may not move: this side disabled migration.
@@ -1838,6 +1845,15 @@ fn h3_datagram<S>(h3tx: u8[>..]&, srv: H3ServerOf<S>&, k: i64, d: u8[:], peer: c
         }
         let end = h.end;
         h3_packet(ci, h, d[at..end], h.pn_at - at, now);
+        if fresh {
+            // Consumed on the first packet: coalesced packets after it and
+            // later datagrams get established-connection semantics.
+            fresh = false;
+            if h3conns[ci].live && !h3conns[ci].touched {
+                h3_free(ci);
+                break;
+            }
+        }
         at = end;
         guard h3conns[ci].live else { break; }
     }

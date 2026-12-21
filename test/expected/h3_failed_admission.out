@@ -1,0 +1,9 @@
+open at start: 0
+failing datagram 0: open 0, lookup -1
+failing datagram 1: open 0, lookup -1
+failing datagram 2: open 0, lookup -1
+failing datagram 3: open 0, lookup -1
+failing datagram 4: open 0, lookup -1
+accept after the flood: true, open 1
+established after a failing packet: live true, open 1
+open at end: 0
