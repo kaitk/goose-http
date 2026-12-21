@@ -146,6 +146,7 @@ fn test_upgraded_wait(box: http::Box) {
     out.clear();
     http::answer(c, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, echo) { false };
     assert(!c.x.stream.waiting && out == "bye" && c.state == http::CLOSING);
+    assert(!http::armed(http::wait_timers, t) && !http::mail_live(to));
     print("upgraded: ping, pong, reply, bye");
 }
 
@@ -482,6 +483,14 @@ fn test_wait_socket_fails(box: http::Box) {
     assert(http::mail_live(to) && http::wait_timers.count == 1);
     print("a wait_socket that fails leaves the wait, its limit, and its reply's address as they were");
     http::abandon(c) { ev, st, out => };
+    // The exchange's first wait: it doesn't wait, and its address takes no
+    // mail.
+    var d = asked(box, 3);
+    let first = http::Reply { buf: out, common: check::COMMON, keep_alive: keep, minor: 1, head: false, stream: d.x.stream };
+    assert(http::wait_socket(first, http::Socket { fd: 0 }, http::READABLE, 10).code == http::ENOSYS);
+    assert(!d.x.stream.waiting && http::wait_timers.count == 0);
+    print("  and a first one, an address that takes no mail: ", !d.x.stream.live && !http::mail_live(d.x.stream.later));
+    http::abandon(d) { ev, st, out => };
 }
 
 // A wait that has ended keeps no handle to its timer: once the timer's cell

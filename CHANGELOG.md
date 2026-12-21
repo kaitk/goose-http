@@ -35,7 +35,8 @@ Changed:
   back, so a handler that waited at every event leaked one per closed connection until
   `Config.max_waiting` refused every wait.
 - `wait_socket` returns `EAGAIN` when there's no room to wait, and one that fails
-  leaves a wait the exchange already has as it was, its limit included.
+  leaves a wait the exchange already has as it was, its limit included, and an
+  exchange that didn't wait with an address that takes no mail.
 - A `later` while the exchange already waits, a second in one call or one at `BODY`,
   keeps what `hold_input` or `take_input` asked.
 - A worker's box keeps two keys a slot, the exchange's and its reply's, so its live-key

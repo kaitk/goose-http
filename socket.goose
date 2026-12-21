@@ -129,11 +129,12 @@ fn wait_socket(out: Reply, s: Socket, events: u32, ms: i64) -> Error {
     guard out.stream.later.box.slot < 0 || (key >= SOCKET_KEYS && key < EPOLL_WAKE - MAX_LISTENERS) else {
         return Error { call: "wait_socket", code: EINVAL };
     }
-    // A failed call leaves the wait as it was: its state, and its timer's due
-    // time, which later replaces.
+    // A failed call leaves the wait as it was: its state, its timer's due
+    // time, which later replaces, and whether its address takes mail.
     let st .= out.stream;
     let was = st.waiting;
     let was_ms = st.wait_ms;
+    let was_live = st.live;
     let at = if armed(wait_timers, st.timer) { wait_timers.cells[st.timer.slot].at } else { -1 };
     later(out, ms);
     guard st.waiting else { return Error { call: "wait_socket", code: EAGAIN }; }
@@ -143,6 +144,10 @@ fn wait_socket(out: Reply, s: Socket, events: u32, ms: i64) -> Error {
         st.timer = if at >= 0 { arm(wait_timers, key, at) } else { Handle { .. } };
         st.waiting = was;
         st.wait_ms = was_ms;
+        if !was_live {
+            st.live = false;
+            mail_mark(Box { handle: out.stream.later.box }, key, false);
+        }
         return Error { call: "wait_socket", code: -r };
     }
     return no_error();
