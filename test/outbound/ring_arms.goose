@@ -26,6 +26,8 @@ struct Pair { c: i32, s: i32 }
 fn pair(l: i32, port: i32) -> Pair {
     let c, e = http::connect("127.0.0.1", port, 1000);
     assert(e.code == 0);
+    // Under load the connection can reach the queue after connect returns.
+    http::net_poll(l, http::EPOLLIN, 1000);
     let s = http::net_accept(l, 0);
     assert(s >= 0);
     return Pair { c: c.fd, s: s };
@@ -38,17 +40,24 @@ fn close(p: Pair) {
     http::net_close(p.s);
 }
 
-// The keys of the completions that come until none has for ms.
+// The keys of the socket completions that come until none has for ms, by the
+// clock: a wait can return 0 early, once the events it took made no
+// completion, as for a disarmed record's.
 fn collect(r: i64, ms: i32) -> u64[>..] {
     var keys: u64[>..]              = [];
     var out:  http::Completion[>..] = [];
     out.resize(64, http::Completion { tag: 0, res: 0, buf: 0, more: false, send: false });
+    var quiet = clock_ns() + ms as i64 * 1000000;
     loop {
-        let n = http::ring_wait(r, out, ms * 1000, 0);
+        let left = (quiet - clock_ns()) / 1000;
+        if left <= 0 { break; }
+        let n = http::ring_wait(r, out, left as i32, 0);
         assert(n >= 0);
-        if n == 0 { break; }
         for c in out[..n] {
-            if c.tag == TAG { keys.push(http::ring_socket(r, c.buf)); }
+            if c.tag == TAG {
+                keys.push(http::ring_socket(r, c.buf));
+                quiet = clock_ns() + ms as i64 * 1000000;
+            }
         }
     }
     return keys;
