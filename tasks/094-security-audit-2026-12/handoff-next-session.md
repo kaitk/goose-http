@@ -36,23 +36,27 @@ folder is the durable record — the previous session's scratchpad may not carry
 
 ## Where things stand (2026-12-21)
 
-Update (2026-12-21, later still): **fixes 01 and 06 are implemented and
-committed locally** — 01 as its fix commit (candidate B clamp in `data_frames`,
-regression `test/h2/h2_negative_window.goose`), 06 as its fix commit
-(datagram-loop admission ownership in `h3_datagram`, regression
-`test/h3/h3_failed_admission.goose`). Both regression tests were verified to
-fail on the pre-fix code. h2 area 13/13 + h2spec 145/145, h3 area 29/29 +
-`scripts/test-h3.sh` 13/13, full suite green except two pre-existing
-`outbound` ring tests (`ring_arms`, `waits_closed`) that fail identically
-without the fixes — reported to the maintainer, not diagnosed. A local
-before/after h2c benchmark (Mac loopback, h2load) showed no hot-path cost for
-01; 06 touches only the h3 datagram receive path, which no recorded benchmark
-exercises. Open with the maintainer: confirmation of the vetting's P2
-downgrades of 02/04/05 and 03's provisional rating (both parked meanwhile),
-and whether to merge this branch. The vetting outcomes are recorded in
-`vetting-results.md` plus each finding file's Status line and Vetting section;
-the agreed designs in `plan-review-results.md` and files 01/06. The steps
-below remain the workflow for any further fixes.
+Update (2026-12-21, final): **fixes 01, 06 and 03 are implemented and
+committed locally** — 01 as its fix commit (candidate B clamp in `data_frames`),
+06 as its fix commit (datagram-loop admission ownership in `h3_datagram`), 03 as
+the CONTINUATION cap commit (per-header-block limit of 64, `fb_fragments` in
+`H2Conn`, ENHANCE_YOUR_CALM past it). Codex Astra approved the implemented
+01/06 and the 03 design in a second review (`review-2-results.md`); its
+boundary test matrix for 03 is implemented in full in
+`test/h2/h2_continuation_cap.goose`, and its two nonblocking suggestions are
+done (bare empty DATA counting in the 01 test; the per-packet correction in
+file 06). Every regression test was verified to fail on the pre-fix code.
+Tests: h2 14/14 + h2spec 145/145, h3 29/29 + `scripts/test-h3.sh` 13/13,
+full suite green except two pre-existing `outbound` ring tests
+(`ring_arms`, `waits_closed`) that fail identically without the fixes.
+Hot-path evidence from generated-C diffs before/after: 01 instruction-neutral,
+03 zero added instructions on single-frame HEADERS (~6-8 per CONTINUATION
+frame, H2Conn +8 bytes), 06 one branch per h3 packet; h2load before/after
+within the Mac's noise. Open with the maintainer: confirmation of the
+vetting's P2 parking of 02/04/05, and the merge itself (the maintainer
+reviews and merges; nothing has been pushed). The vetting outcomes are in
+`vetting-results.md`, the plan review in `plan-review-results.md`, the second
+review in `review-2-results.md`, each finding file's Status line current.
 
 - Worktree: `the audit worktree`, branch `secaudit`,
   clean tree, commits on top of tag `v0.8.16` (4fa11fda):

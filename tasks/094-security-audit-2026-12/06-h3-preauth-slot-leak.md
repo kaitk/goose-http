@@ -111,7 +111,10 @@ criteria, not RSS (allocator retention).
 - [x] External vetting recorded (2026-12-21: P1 confirmed, prompt-release
       design preferred; design settled with Codex Astra in
       [plan-review-results.md](plan-review-results.md))
-- Hot-path note: the change adds one predictable branch per received QUIC
-  datagram, on the h3 receive path only; none of the recorded benchmark
+- Hot-path note: the change adds one local init per received datagram and one
+  load plus one not-taken branch per packet (the `fresh` check sits inside
+  the packet loop, so coalesced packets pay it too — corrected per Codex's
+  review 2); on the new-connection path only, two bounds-checked field loads
+  and, on release, the `h3_free` call. None of the recorded benchmark
   workloads (`docs/benchmarks.md`: plaintext and compressed JSON, both h1)
-  exercises it, and no h3 benchmark exists in the repo
+  exercises the h3 receive path, and no h3 benchmark exists in the repo.

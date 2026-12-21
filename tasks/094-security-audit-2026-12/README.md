@@ -2,15 +2,19 @@
 
 Status: in-progress (2026-12-21: audit and PoC validation done; external
 vetting received and recorded in [vetting-results.md](vetting-results.md);
-fix designs for 01 (candidate B) and 06 (datagram-loop admission ownership)
-agreed with Codex Astra per the maintainer's instruction and recorded in
-[plan-review-results.md](plan-review-results.md). **Both fixes implemented and
-committed locally** — 01 as its fix commit, 06 as its fix commit, each with a
-regression test verified to fail pre-fix; h2 13/13 + h2spec 145/145, h3 29/29
-+ aioquic e2e 13/13, full suite otherwise green except two pre-existing
-outbound ring tests that fail identically without the fixes. 03 vetted P1
-provisional and held, 02/04/05 downgraded to P2 by the vetting and parked
-pending maintainer confirmation, 07 docs-only endorsed)
+fix designs agreed with Codex Astra per the maintainer's instruction
+([plan-review-results.md](plan-review-results.md), and
+[review-2-results.md](review-2-results.md) approving the implemented fixes
+and the 03 design). **All three approved fixes implemented and committed
+locally** — 01, 06 and 03 (CONTINUATION cap of 64)
+each as their fix commit, with a regression test verified to fail pre-fix.
+Tests: h2 14/14 + h2spec 145/145, h3 29/29 + aioquic e2e 13/13, full suite
+green except two pre-existing outbound ring tests that fail identically
+without the fixes. Hot-path evidence from generated-C diffs: 01 is
+instruction-neutral (the clamp replaced a pre-existing max), 03 adds zero
+instructions on single-frame HEADERS and ~6-8 per CONTINUATION frame, 06 adds
+one branch per h3 packet; H2Conn +8 bytes. 02/04/05 remain parked at the
+vetting's P2 pending maintainer confirmation, 07 docs-only endorsed)
 
 An audit of goose-http v0.8.16 (commit `4fa11fda`) for P0/P1 vulnerabilities:
 remote, pre-authentication, exploitable with an observed proof of concept.
@@ -75,7 +79,7 @@ adversarially re-checked against the code and confirmed. Outcome per finding:
 |---|---|---|---|
 | [01](01-h2-window-abort.md) | P0 | P0 confirmed; prefers candidate A (defer) | **fixed** — candidate B (clamp `n`), endorsed by Codex Astra ([plan-review-results.md](plan-review-results.md)); regression test fails pre-fix with the original abort |
 | [02](02-h2-refusal-reset-budget.md) | P1 | P2 | parked pending maintainer confirmation |
-| [03](03-h2-continuation-fragment-cpu.md) | P1 | P1 provisional; per-header-block fragment limit (64) preferred | pending maintainer confirmation |
+| [03](03-h2-continuation-fragment-cpu.md) | P1 | P1 provisional; per-header-block fragment limit (64) preferred | **fixed** — cap of 64 per header block, design approved by Codex Astra ([review-2-results.md](review-2-results.md)); boundary matrix test fails pre-fix exactly on the past-cap scenarios |
 | [04](04-compression-encoder-pool.md) | P1 | P2 | parked pending maintainer confirmation; no silent identity fallback if ever bounded |
 | [05](05-h1-slow-drip-reparse.md) | P1 | P2 | parked pending maintainer confirmation |
 | [06](06-h3-preauth-slot-leak.md) | P1 | P1 confirmed; prompt release on admission failure preferred | **fixed** — datagram-loop admission ownership, endorsed by Codex Astra; regression test shows the leak pre-fix |
