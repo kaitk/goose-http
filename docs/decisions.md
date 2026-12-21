@@ -2885,7 +2885,10 @@ closes such a client at `write_ms`.
 3. Once a sweep finds a stream held for `write_ms`, the connection's next pass resets it
    with `CANCEL`, as a reset of the server's: `CLOSED` if its handler is owed a call, and
    the other streams and the connection go on. A pass resets at most 8, so a connection
-   can't make one pass do 256 resets' work.
+   can't make one pass do 256 resets' work. The cost: N streams held at once are all
+   reset only by about `write_ms` plus N/8 seconds (100 of them, with a `write_ms` of
+   1 s, from 2 s to 14 s after the window shut), and each keeps its unsent response
+   until then.
 4. `serve_epoll` lists the connection for its next round rather than running it from
    the sweep, and `serve` resumes it from the sweep only while its sends don't hold its
    input, since a resume would answer the requests held behind them.

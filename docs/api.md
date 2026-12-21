@@ -1433,7 +1433,9 @@ response written whole is dropped with no call. The other streams and the connec
 go on. A WINDOW_UPDATE that lets no DATA go doesn't count, and a stream that waits with
 nothing unsent isn't held. The limit is sampled: a reset comes `write_ms` and up to a
 few seconds after the window shut. A sweep resets at most 8 streams of a connection, so
-past 8 held at once the rest wait for the next sweeps, up to 32 at 256 streams; on
+past 8 held at once the rest wait for the next sweeps: N held streams are all reset by
+about `write_ms` plus N/8 seconds, 100 of them by 23 s at the default, and each keeps its
+unsent response until its reset; on
 `http::serve`, a connection whose sends hold its input waits until they drain
 ([why](decisions.md#an-h2-stream-that-flow-control-holds-for-write_ms-is-reset)).
 
