@@ -43,12 +43,6 @@ struct EpollConn<S> {
     out:      u8[:],       // still to send
 }
 
-// A WAKE, REPLY, or TIMEOUT that came for connection conn's exchange while
-// the socket hadn't taken its file (Stream.direct) yet: its handler gets it
-// once the file has gone, since what the handler writes follows the file.
-// The exchange no longer waits, so no other comes meanwhile. data is in spill.
-struct LateEvent { conn: i64, kind: u8, tag: i32, data: u8[:] }
-
 // What a turn of answering did, for advance: whether it moved the exchange
 // on, and whether it has more to write before it reads.
 struct EpollTurn {
@@ -214,9 +208,6 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     var wake_at:  i64     = -1;
     // The slot go drives.
     var driving: i64 = -1;
-    // Events for exchanges whose file the socket hadn't taken yet
-    // (LateEvent), one at most for each.
-    var lates: LateEvent[>..] = [];
     // Whether the socket took output of the h2 connection drive drives.
     var took = false;
     // Whether files go out with sendfile: on Linux and macOS, whose shims
@@ -300,10 +291,6 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
 
     fn close_conn(i: i64) {
         let c .= conns[i];
-        if lates.len > 0 {
-            var dropped: u8[>..] = [];
-            take_late(i, dropped);
-        }
         abandon(c, H);
         if c.h2 >= 0 {
             h2_release(h2conns[c.h2], h2streams, spill, c.fd, H);
@@ -499,11 +486,7 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             while c.x.stream.file >= 0 {
                 let s .= c.x.stream;
                 let w = net_sendfile(c.fd, s.file, s.file_off, s.file_left);
-                if w == -EAGAIN {
-                    // A wait that ended while the file held A back.
-                    if ev.kind != NO_EVENT { put_late(ev); }
-                    return wait(c, progress);
-                }
+                if w == -EAGAIN { return wait(c, progress); }
                 if w == -EINTR { continue; }
                 // The client left, or the file ended short of what the head
                 // promised.
@@ -515,17 +498,6 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
                     net_file_close(s.file);
                     s.file = -1;
                     full = true;    // to answer what arrived meanwhile
-                    // An event the file held back (put_late), before what
-                    // its handler writes, which goes out before another file.
-                    if lates.len > 0 && c.state == OPEN {
-                        var data: u8[>..] = [];
-                        let kind, tag = take_late(driving, data);
-                        if kind != NO_EVENT {
-                            let turn = A(c, Event { kind: kind, req: nothing, data: data, whole: false, trailers: "", tag: tag });
-                            if turn.moved { progress = true; }
-                            break;
-                        }
-                    }
                 }
             }
             if c.state != OPEN {
@@ -720,31 +692,6 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         let due = conns[i].deadline;
         go(i, false, ev);
         if stuck && woff == 0 && conns[i].fd >= 0 && conns[i].out.len > 0 { conns[i].deadline = min(due, conns[i].deadline); }
-    }
-
-    // Keeps ev, which the file of the connection go drives held back, for
-    // when the file has gone.
-    fn put_late(ev: const Event&) {
-        var l = LateEvent { conn: driving, kind: ev.kind, tag: ev.tag, .. };
-        if ev.data.len > 0 {
-            l.data = spill.alloc_slice(ev.data.len);
-            copy_from(l.data, ev.data);
-        }
-        lates.push(l);
-    }
-
-    // Takes connection i's late event, if it has one: its kind and tag, or
-    // NO_EVENT, and its bytes appended to data.
-    fn take_late(i: i64, data: u8[>..]&) -> u8, i32 {
-        var k = 0;
-        while k < lates.len && lates[k].conn != i { k++; }
-        guard k < lates.len else { return NO_EVENT, 0; }
-        let l = lates[k];
-        data.append(l.data);
-        if l.data.len > 0 { spill.free_slice(l.data); }
-        lates[k] = lates[lates.len - 1];
-        lates.resize(lates.len - 1, l);
-        return l.kind, l.tag;
     }
 
     // Drives connection i, and lists it for another turn after cfg.max_read

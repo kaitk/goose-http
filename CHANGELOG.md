@@ -77,10 +77,6 @@ Fixed:
 - On `http::serve_epoll`, an event left in a batch for a connection that closed in the
   same batch no longer reaches the connection accepted into its slot, which could take
   the old one's shutdown for its own.
-- On `http::serve_epoll`, a `WAKE`, `REPLY`, or `TIMEOUT` that comes while the socket
-  hasn't taken a file the response handed to the loop (`send_file`) reaches the handler
-  once the file has gone, before what follows it. It was lost: the handler got `MORE`
-  instead, and a response waiting for the rest of its body closed short.
 - A wait keeps no handle to its timer once the timer has fired or gone back, as at
   `TIMEOUT`, on a connection that closes while it waits, or once the exchange ends. A
   handle kept could, after 2^32 − 1 more uses of its timer's cell, cancel another
