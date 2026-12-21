@@ -1,0 +1,49 @@
+# 094: Security audit 2026-12 — findings and proposed fixes
+
+Status: in-progress (2026-12-21: audit and PoC validation done; fixes proposed, pending maintainer review and external vetting before implementation)
+
+An audit of goose-http v0.8.16 (commit `4fa11fda`) for P0/P1 vulnerabilities:
+remote, pre-authentication, exploitable with an observed proof of concept.
+Minors are parked, not reported. The bar and method follow the maintainer's
+2026-12-21 decisions.
+
+## Findings
+
+All confirmed with observed PoCs on loopback, dummy data, the pinned Goose
+v2026.6 compiler, macOS arm64, worktree at `v0.8.16`. PoC programs and
+triggers live in the auditing session's scratch (`the audit scratch/poc/`),
+not in this repository.
+
+| Severity | Finding | Subtask | Observed evidence (short) |
+|---|---|---|---|
+| P0 | h2 negative stream window + final DATA aborts the process | [01](01-h2-window-abort.md) | 8,280 pre-auth bytes → exit 1, `slice bounds out of range (h2.goose:706)`; control serves 200 |
+| P1 | Static-root escape via symlinks | [07](07-static-root-symlinks.md) | `GET /files/leak` → 200 + file outside root; lexical `..%2f` → 404 |
+| P1 | h2 refusal RSTs bypass the reset budget | [02](02-h2-refusal-reset-budget.md) | 20,000 refusal RSTs, no GOAWAY vs 512-burst cap, connection alive |
+| P1 | h2 CONTINUATION fragment CPU amplification | [03](03-h2-continuation-fragment-cpu.md) | 10.2 MB as 1M tiny fragments = 4.69 s CPU vs 0.07 s equal-wire control (67×) |
+| P1 | Compression encoder pool grows, never shrinks | [04](04-compression-encoder-pool.md) | 200 held zstd streams: RSS 2 MB → 207 MB, unchanged after close |
+| P1 | h1 slow-drip quadratic reparsing | [05](05-h1-slow-drip-reparse.md) | 800 KB dripped = 4.49 s CPU vs 0.01 s bulk (~450×) |
+| P1 | H3 pre-auth connection-slot leak, no expiry | [06](06-h3-preauth-slot-leak.md) | 5,000 datagrams (6 MB) → +80 MB RSS, unchanged after 35 s |
+
+Parked minors, needs-validation candidates with plans, and the refuted
+checks are in [08](08-parked-needs-validation-refuted.md).
+
+## Method
+
+- Ten read-only unit reviews over the attack surface (parsers, h2/HPACK,
+  h3/QUIC/QPACK, C shim, files/routing, bodies/forms, response/WebSocket,
+  concurrency/limits, TLS + dependencies, outbound client), adapted from the
+  unit-review model of Cloudflare's `security-audit-skill`.
+- A CVE crawl of 2024-12-21..2026-12-21 across ntex, actix, axum, hyper,
+  tokio, rustls, Go `net/http`, Node, nginx, Envoy, Apache, mapped pattern by
+  pattern onto this codebase.
+- Runtime validation of every candidate by the auditing agent: loopback
+  servers built from this worktree, crafted byte sequences, CPU/RSS
+  measurements, controls for each attack.
+- An independent verifier subagent rebuilt the P0 from scratch and reproduced
+  it (2/2 runs), refining the trigger conditions (see [01](01-h2-window-abort.md)).
+
+## Status of fixes
+
+Every fix below is **proposed, not implemented**. They are pending maintainer
+review and external vetting (second opinion, performance and resilience) before
+implementation. The audit branch is local only; nothing has been pushed.
