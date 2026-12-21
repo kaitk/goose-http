@@ -55,9 +55,10 @@ fn dial(port: i32) -> http::Socket {
 
 // Reads stream 1's frames until a recv times out, with a short grace once its
 // END_STREAM came so a duplicate end would show. Appends to status and body,
-// and returns how the stream ended ("data:<len>", "headers", "rst", or "")
-// and how many END_STREAMs were seen.
-fn read1(s: http::Socket, ms: i64, status: u8[>..]&, body: u8[>..]&) -> u8[>..], i64 {
+// and returns how the stream ended ("data:<len>", "headers", "rst", or ""),
+// how many END_STREAMs were seen, and how many bare empty DATA frames (no
+// END_STREAM) came — which the trailers scenario must show as none.
+fn read1(s: http::Socket, ms: i64, status: u8[>..]&, body: u8[>..]&) -> u8[>..], i64, i64 {
     var got: u8[>..] = [];
     var buf: u8[16384] = [0; 16384];
     var dec = http::hpack_table();
@@ -65,6 +66,7 @@ fn read1(s: http::Socket, ms: i64, status: u8[>..]&, body: u8[>..]&) -> u8[>..],
     var wait = ms;
     var end: u8[>..] = [];
     var ends = 0;
+    var bare = 0;
     loop {
         let n = http::recv(s, buf, wait);
         guard n > 0 else { break; }
@@ -80,6 +82,7 @@ fn read1(s: http::Socket, ms: i64, status: u8[>..]&, body: u8[>..]&) -> u8[>..],
                 if f.flags & http::H2_END_STREAM != 0 { end.append("headers"); ends += 1; }
             } else if f.kind == http::H2_DATA {
                 body.append(f.data);
+                if f.data.len == 0 && f.flags & http::H2_END_STREAM == 0 { bare += 1; }
                 if f.flags & http::H2_END_STREAM != 0 {
                     var e: u8[>..] = [];
                     format(e, "data:", f.data.len);
@@ -92,7 +95,7 @@ fn read1(s: http::Socket, ms: i64, status: u8[>..]&, body: u8[>..]&) -> u8[>..],
         }
         if ends > 0 { wait = 200; }
     }
-    return end, ends;
+    return end, ends, bare;
 }
 
 // One scenario on a fresh connection: POST path with an 8,193-byte body (past
@@ -122,16 +125,16 @@ fn scenario(port: i32, path: const u8[:], final_win: i64, final_len: i64, update
     assert(http::send_all(s, out, 2000).code == 0);
     var status: u8[>..] = [];
     var body: u8[>..] = [];
-    let end1, ends1 = read1(s, 400, status, body);
+    let end1, ends1, bare1 = read1(s, 400, status, body);
     var r: u8[>..] = [];
-    format(r, status, " body=", body, " end=", if end1.len > 0 { end1 } else { "none" }, " ends=", ends1);
+    format(r, status, " body=", body, " end=", if end1.len > 0 { end1 } else { "none" }, " ends=", ends1, " bare=", bare1);
     if update {
         var wu: u8[>..] = [];
         http::h2_write_window_update(wu, 1, 5);
         assert(http::send_all(s, wu, 2000).code == 0);
-        let end2, ends2 = read1(s, 2000, status, body);
+        let end2, ends2, bare2 = read1(s, 2000, status, body);
         var r2: u8[>..] = [];
-        format(r2, " then body=", body, " end=", if end2.len > 0 { end2 } else { "none" }, " ends=", ends1 + ends2);
+        format(r2, " then body=", body, " end=", if end2.len > 0 { end2 } else { "none" }, " ends=", ends1 + ends2, " bare=", bare1 + bare2);
         r.append(r2);
     }
     http::hangup(s);
@@ -155,10 +158,10 @@ fn health(port: i32) -> u8[>..] {
     assert(http::send_all(s, out, 2000).code == 0);
     var status: u8[>..] = [];
     var body: u8[>..] = [];
-    let end, ends = read1(s, 2000, status, body);
+    let end, ends, bare = read1(s, 2000, status, body);
     http::hangup(s);
     var r: u8[>..] = [];
-    format(r, status, " body=", body, " end=", if end.len > 0 { end } else { "none" }, " ends=", ends);
+    format(r, status, " body=", body, " end=", if end.len > 0 { end } else { "none" }, " ends=", ends, " bare=", bare);
     return r;
 }
 

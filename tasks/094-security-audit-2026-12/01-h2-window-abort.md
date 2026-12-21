@@ -118,11 +118,13 @@ still answer 200 with END_STREAM.
       is held (`end=none`) until WINDOW_UPDATE credit comes, then completes
       exactly once (`body=xyz end=data:2 ends=1`); the empty final debits no
       credit (payload length 0); trailers carry END_STREAM on their HEADERS
-      with no preceding empty DATA; the window-0 and positive-window controls
+      with no preceding empty DATA (the test counts bare empty DATA frames —
+      `bare=0` — per Codex's review-2 suggestion, so the absence is proven);
+      the window-0 and positive-window controls
       answer as before. Verified to fail pre-fix with the original abort
       (`slice bounds out of range (h2.goose:706)`, exit 1, both -O0 and -O2)
-- [x] Existing h2 tests and `scripts/test-h2spec.sh` pass (13/13 h2 area at
-      -O0 and -O2; h2spec 145/145)
+- [x] Existing h2 tests and `scripts/test-h2spec.sh` pass (14/14 h2 area at
+      -O0 and -O2, including the task-03 cap test; h2spec 145/145)
 - [x] No hot-path cost on the normal send path: local before/after on this Mac
       (Apple Silicon, macOS loopback, `LOOP=epoll WORKERS=4 H2C_PORT=29382
       build/server http 29380`, `h2load -p h2c -t 4 -c 256 -m 100
