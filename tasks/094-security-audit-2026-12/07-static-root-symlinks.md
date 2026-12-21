@@ -1,9 +1,8 @@
 # 07: Static-root escape via symlinks (decided 2026-12-21: docs-only)
 
-Status: decision recorded (2026-12-21: docs-only change, maintainer decision). The
-`docs/api.md` wording is fixed; containment and an nginx-style config option are
-rejected (cross-platform work and hot-path perf risk). The Windows variant is
-still untested; external vetting of the decision is pending.
+Status: decision recorded and vetted (2026-12-21: docs-only change, maintainer
+decision; external vetting endorses it — "close as documented behavior"). The
+Windows variant is still untested.
 
 ## Finding
 
@@ -52,9 +51,20 @@ already rejected opening relative to a root descriptor on 2026-12-11 for the fil
 cache (it keeps serving the old tree once the root or a symlink above it is
 swapped, with no check cheaper than the walk it saves).
 
+## Vetting (2026-12-21)
+
+[vetting-results.md](vetting-results.md) endorses the docs-only decision:
+close as documented behavior. It confirms the lexical check does not guarantee
+filesystem containment and that the revised `docs/api.md:554-560` wording says
+opening follows links, and notes the exposure is real where a remote reader
+need not have created the link (existing links, extracted archives, repository
+checkouts, shared upload directories). It cites the same industry defaults as
+this file (nginx, Apache, Go, Python, Node `send` all follow links).
+
 ## Acceptance criteria
 
 - [x] Maintainer decision recorded (docs-only, 2026-12-21)
 - [x] `docs/api.md` wording fixed to match behavior (lexical check, links followed)
 - [x] Windows variant recorded as needs-validation (task 08)
-- [ ] External vetting recorded (second opinion on the docs-only decision and the severity label)
+- [x] External vetting recorded (2026-12-21: docs-only decision endorsed,
+      closed as documented behavior)

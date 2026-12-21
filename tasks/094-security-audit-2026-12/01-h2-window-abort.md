@@ -1,6 +1,8 @@
 # 01: h2 negative stream window + final DATA aborts the process (P0)
 
-Status: proposed (2026-12-21: confirmed by observed PoC and independent verifier; fix design open, pending vetting)
+Status: vetted P0, fix design to be chosen by the maintainer (2026-12-21:
+external vetting confirms P0 and prefers candidate A; adversarial re-check
+found RFC 9113 §6.9.1 textually permits candidate B — see Vetting below)
 
 One pre-authentication HTTP/2 connection kills the whole server process. Goose
 aborts on a bounds failure and the abort ends every worker, so a single
@@ -56,6 +58,32 @@ Config.
 - Ask the vetting reviewer which candidate matches nghttp2 / the Rust `h2`
   crate, and which is smallest and safest here.
 
+## Vetting (2026-12-21)
+
+External vetting ([vetting-results.md](vetting-results.md)) confirms P0 and
+prefers **candidate A** (defer the final DATA when the window is negative),
+citing RFC 9113 §6.9.2 and nghttp2's deferral; it flags the design risks:
+`queue` equates bytes consumed with completion, the drain only emits buffered
+output with `room > 0`, and the stall detector (`h2_blocked`) recognizes only
+buffered bytes or an eligible MORE callback — so an empty pending end alone has
+no `write_ms` backstop. All these code claims were re-checked and confirmed.
+
+Adversarial re-check found the compliance question is genuinely two-sided.
+Verbatim RFC 9113 §6.9.1: "Frames with zero length with the END_STREAM flag
+set (that is, an empty DATA frame) MAY be sent if there is no available space
+in either flow-control window" — which textually permits candidate B for the
+empty final. §6.9.2 then says a sender with a negative window "MUST NOT send
+new flow-controlled frames until it receives WINDOW_UPDATE frames that cause
+the flow-control window to become positive". Implementations split: nghttp2
+defers (A), Rust `h2` sends zero-length DATA (B). Note also that the current
+code already sends the empty final DATA at window exactly 0; candidate B
+extends that existing behavior to negative windows, and clamping `n` itself
+(not only the slice) keeps the window accounting at `at += n` correct — the
+vetting's warning about negative progress applies only to a slice-only clamp.
+Candidate B is a one-line change in `data_frames`; candidate A needs
+coordinated changes in `data_frames`, `queue`, the drain, `h2_blocked`, and
+`h2_waits`. Put to the maintainer before implementing.
+
 ## Acceptance criteria
 
 - [ ] Fix implemented per the vetted design, in `h2.goose` only
@@ -64,4 +92,6 @@ Config.
       server survives, control sequence still answers 200 with END_STREAM
 - [ ] Existing h2 tests and `scripts/test-h2spec.sh` pass
 - [ ] No hot-path cost on the normal send path (benchmark check)
-- [ ] External vetting (second opinion, performance, resilience) recorded
+- [x] External vetting (second opinion, performance, resilience) recorded
+      (2026-12-21, [vetting-results.md](vetting-results.md)); fix design choice
+      (A vs B) pending the maintainer

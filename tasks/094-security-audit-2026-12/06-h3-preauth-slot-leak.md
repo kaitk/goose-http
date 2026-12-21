@@ -1,6 +1,9 @@
 # 06: H3 pre-auth connection-slot leak, no expiry (P1)
 
-Status: proposed (2026-12-21: confirmed by observed PoC; fix pending vetting)
+Status: vetted P1, fix design preferred by vetting, ready to implement on
+maintainer go-ahead (2026-12-21: external vetting confirms P1 and prefers
+prompt release of newly allocated state on definitive admission failure over
+touch-before-auth)
 
 On an H3 listener, a datagram that fails packet authentication after
 `h3_accept` has already admitted it leaves a live connection slot with no idle
@@ -38,10 +41,31 @@ failure); optionally authenticate before `h3_accept`. Open for vetting: which
 is smallest and safest for handshake state, and whether zero-Length should
 also be rejected (it would not fix the leak alone).
 
+## Vetting (2026-12-21)
+
+[vetting-results.md](vetting-results.md) confirms P1. Its strongest evidence
+is the code disconnect, re-checked and confirmed: `h3_accept` admits
+(`h3.goose:1826-1844`, accept at :1828 before `h3_packet` authenticates at
+:1840), the failure paths return without touch or free (:1719-1742), the
+success-path touch is only at :1788, and only touched connections get
+`h3_arm`'d into the timer heap (:1267-1273, :3454-3474) — so an accepted
+connection whose first packet fails authentication keeps `live = true` with
+its `idle_at` never enforced. It prefers **prompt release of newly allocated
+state after definitive admission failure** (a timer alone still occupies
+capacity until expiry; a scheduling flag alone does not establish
+authentication), and warns that `h3_touch` has side effects — touched
+connections also enter service and flush processing (:3454-3465) — so
+touch-before-auth would run service/flush on an unauthenticated connection.
+It notes RSS can stay high after logical release, so the regression test
+should verify live slot counts return to baseline and capacity is reusable,
+not RSS alone. The audit's claim that recovery requires restart remains
+unverified. Zero-Length rejection alone would not fix the leak.
+
 ## Acceptance criteria
 
 - [ ] Failure paths free or arm the slot per the vetted design
 - [ ] Regression test under `test/h3/`: crafted failing datagrams leave no
       unexpiring slots (slot count and memory return after the idle constant)
 - [ ] h3 tests pass (`scripts/test-h3.sh` where runnable)
-- [ ] External vetting recorded
+- [x] External vetting recorded (2026-12-21: P1 confirmed, prompt-release
+      design preferred)

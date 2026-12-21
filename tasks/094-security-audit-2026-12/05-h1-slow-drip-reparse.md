@@ -1,6 +1,9 @@
 # 05: h1 slow-drip quadratic reparsing (P1)
 
-Status: proposed (2026-12-21: confirmed by observed PoC with control; fix design open, pending vetting)
+Status: parked as P2 by external vetting, pending maintainer confirmation
+(2026-12-21: vetting downgrades P1→P2 — the drip/bulk ratio also changed read
+frequency and scheduling, so it cannot isolate parser cost or establish
+sustained loss of service; measure ordinary latency before choosing a bound)
 
 An incomplete request head or chunked trailer is re-parsed from its first byte
 on every read, so dripping one byte per read costs quadratic CPU in the bytes
@@ -36,10 +39,23 @@ Observed PoC (H1 server, workers=1): 100 connections each sending
 The vetting reviewer should weigh CPU-bound effectiveness vs parser hot-path
 cost for both.
 
+## Vetting (2026-12-21)
+
+[vetting-results.md](vetting-results.md) recommends P2: the 450× drip/bulk
+ratio changed read frequency and scheduling along with parser work, so it
+cannot isolate parser cost or establish sustained loss of service; neither
+experiment measured ordinary request latency. If a work budget is ever used,
+it must be scoped to the incomplete operation and reset between requests, and
+legitimate fragmented requests must still complete; parser CPU must be
+distinguished from I/O cost before choosing a threshold or undertaking an
+incremental-parser rewrite. Disagrees with this file's P1 label; the
+maintainer confirms the final severity.
+
 ## Acceptance criteria
 
 - [ ] CPU per connection bounded per the vetted design
 - [ ] Regression test: a slow-drip connection is closed at the work bound;
       normal and pipelined requests unaffected
 - [ ] Parser tests pass; plaintext benchmark re-run, no regression
-- [ ] External vetting recorded
+- [x] External vetting recorded (2026-12-21: downgraded to P2, parked pending
+      maintainer confirmation)

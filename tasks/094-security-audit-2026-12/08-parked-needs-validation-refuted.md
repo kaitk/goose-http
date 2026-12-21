@@ -3,6 +3,12 @@
 Status: recorded (2026-12-21) — parked items stay out of reports unless they
 chain into a P0/P1 or are fixable with a small clear change with no hot-path
 cost; needs-validation items name the exact missing fact and a safe plan.
+Vetted 2026-12-21 ([vetting-results.md](vetting-results.md)): the vetting
+keeps the TLS session-reuse and H3 sparse-STREAM candidates unconfirmed (no
+observed cross-request failure; the unit fixture does not establish production
+memory pressure) and asks that negative experiments be described as "not
+reproduced under the tested conditions"; it agrees the closed-stream
+WINDOW_UPDATE item stays parked.
 
 ## Parked (below the bar; candidates for trivial no-hot-path-cost fixes)
 

@@ -1,6 +1,9 @@
 # 02: h2 refusal RSTs bypass the reset budget (P1)
 
-Status: proposed (2026-12-21: confirmed by observed PoC; fix pending vetting)
+Status: parked as P2 by external vetting, pending maintainer confirmation
+(2026-12-21: vetting downgrades P1→P2 — measured per-frame cost low, TLS
+sealing and larger refusal heads unmeasured; says decide which refusal cases
+count before adding charges)
 
 The v0.8.9 reset-flood fix charges client `RST_STREAM` frames against
 `H2_RESET_BURST` (512, refilled 32/s, `h2.goose:25-34`), but server-generated
@@ -37,10 +40,24 @@ client resets. Open for vetting: interop risk — legitimate clients that probe
 with many refused streams (CONNECT, over-limit headers) could trip the budget;
 check against `scripts/test-h2spec.sh` and the h2 tests.
 
+## Vetting (2026-12-21)
+
+[vetting-results.md](vetting-results.md) recommends P2 (internal backlog), not
+P1: the observed impact is an unbounded work/output rate against an intended
+cap with low measured per-frame CPU (0.01 s for 20,000 frames, +384 KB RSS);
+what raises the cost (TLS-h2 sealing, larger refusal heads) is unmeasured. It
+also distinguishes `refuse_new` (sends HEADERS before its conditional reset,
+:h2.goose:901-912 — re-checked, confirmed) from unanswered refusals
+(:1202-1205, :1284-1289), and says which cases count must be decided before
+adding charges, keeping any charge on refusal paths only. Agrees the
+closed-stream WINDOW_UPDATE item stays parked (task 08). Disagrees with this
+file's P1 label; the maintainer confirms the final severity.
+
 ## Acceptance criteria
 
 - [ ] Refusal paths charge `spend_reset`
 - [ ] Regression test: a refusal flood trips the budget (GOAWAY
       ENHANCE_YOUR_CALM) where it previously did not
 - [ ] h2 tests and h2spec pass (no false positives on legitimate clients)
-- [ ] External vetting recorded
+- [x] External vetting recorded (2026-12-21: downgraded to P2, parked pending
+      maintainer confirmation)

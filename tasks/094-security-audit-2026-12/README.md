@@ -1,6 +1,10 @@
 # 094: Security audit 2026-12 — findings and proposed fixes
 
-Status: in-progress (2026-12-21: audit and PoC validation done; fixes proposed, pending maintainer review and external vetting before implementation)
+Status: in-progress (2026-12-21: audit and PoC validation done; external
+vetting received and recorded in [vetting-results.md](vetting-results.md) —
+01 vetted P0 (fix design A vs B put to the maintainer), 06 vetted P1 (fix
+design preferred), 03 vetted P1 provisional, 02/04/05 downgraded to P2 by the
+vetting and parked pending maintainer confirmation, 07 docs-only endorsed)
 
 An audit of goose-http v0.8.16 (commit `4fa11fda`) for P0/P1 vulnerabilities:
 remote, pre-authentication, exploitable with an observed proof of concept.
@@ -53,3 +57,24 @@ change** — no containment and no nginx-style config option (cross-platform wor
 and hot-path perf risk; `docs/decisions.md` rejected root-descriptor opening on
 2026-12-11 for the file cache). The `docs/api.md` wording is fixed. All other
 fixes remain proposed, pending vetting.
+
+## Vetting outcome (2026-12-21)
+
+External vetting ([vetting-results.md](vetting-results.md), main review plus a
+second review of Gemini Neon's scoring) answered
+[vetting-prompt.md](vetting-prompt.md). Its file:line claims were
+adversarially re-checked against the code and confirmed. Outcome per finding:
+
+| File | Audit | Vetting | State |
+|---|---|---|---|
+| [01](01-h2-window-abort.md) | P0 | P0 confirmed; prefers candidate A (defer) | design choice A vs B put to the maintainer — RFC 9113 §6.9.1's empty-END_STREAM carve-out textually permits B, §6.9.2 reads against it; implementations split |
+| [02](02-h2-refusal-reset-budget.md) | P1 | P2 | parked pending maintainer confirmation |
+| [03](03-h2-continuation-fragment-cpu.md) | P1 | P1 provisional; per-header-block fragment limit (64) preferred | pending maintainer confirmation |
+| [04](04-compression-encoder-pool.md) | P1 | P2 | parked pending maintainer confirmation; no silent identity fallback if ever bounded |
+| [05](05-h1-slow-drip-reparse.md) | P1 | P2 | parked pending maintainer confirmation |
+| [06](06-h3-preauth-slot-leak.md) | P1 | P1 confirmed; prompt release on admission failure preferred | ready to implement on maintainer go-ahead |
+| [07](07-static-root-symlinks.md) | docs-only | endorsed, closed as documented behavior | done |
+
+The vetting disagrees with the audit's severity labels on 02, 04, 05
+(P1→P2) and 03 (P1→provisional); per the handoff rule these were put to the
+maintainer before choosing what to implement.

@@ -1,6 +1,10 @@
 # 03: h2 CONTINUATION fragment CPU amplification (P1)
 
-Status: proposed (2026-12-21: confirmed by observed PoC with controls; fix pending vetting)
+Status: vetted P1 provisional, fix design preferred by vetting, pending
+maintainer confirmation (2026-12-21: vetting retains P1 provisionally —
+ordinary-traffic latency under load would settle it — and prefers a
+per-header-block fragment limit (64 proposed) over charging the shared
+control budget)
 
 A client sends header-block fragments as many tiny CONTINUATION frames; each
 frame costs the server ~4.4 µs regardless of payload size, and only *empty*
@@ -35,6 +39,21 @@ Observed PoC (workers=1, h2c, interleaved connections, round-robin fragments):
   blocks (h2spec interop — `scripts/test-h2spec.sh` exists), and hot-path cost
   of the charge on the normal single-HEADERS path.
 
+## Vetting (2026-12-21)
+
+[vetting-results.md](vetting-results.md) retains P1 **provisionally**: the
+67× CPU difference at equal wire volume with frame-count-linear scaling is
+real, but the measurements do not isolate copying costs and no ordinary
+request latency under load was measured — that evidence would settle the
+rating. It prefers a **per-header-block fragment limit** (64 proposed,
+pending compatibility evidence) over charging every fragment to the shared
+control budget, which could penalize unrelated requests on a multiplexed
+connection (`h2.goose:23-34,1407-1417` — re-checked, confirmed: only empty
+non-final CONTINUATIONs are charged today). Single-frame headers must stay
+unaffected. Existing coverage named: `test/h2/frames.goose:162-183`,
+`test/h2/driver.goose:820-840`, `test/h2/h2_stream_idle.goose`,
+`scripts/test-h2spec.sh:73-88`.
+
 ## Acceptance criteria
 
 - [ ] Fragment count bounded or charged, per the vetted design
@@ -43,4 +62,5 @@ Observed PoC (workers=1, h2c, interleaved connections, round-robin fragments):
       still accepted
 - [ ] h2 tests and h2spec pass
 - [ ] No hot-path cost on normal requests (benchmark check)
-- [ ] External vetting recorded
+- [x] External vetting recorded (2026-12-21: P1 provisional, per-header-block
+      fragment limit preferred; pending maintainer confirmation)

@@ -1,6 +1,9 @@
 # 04: Compression encoder pool grows with concurrency and never shrinks (P1)
 
-Status: proposed (2026-12-21: confirmed by observed PoC with control; fix design open, pending vetting)
+Status: parked as P2 by external vetting, pending maintainer confirmation
+(2026-12-21: vetting downgrades P1→P2 — the 16 GB figure is an extrapolation,
+exposure needs a streaming compressed route; if revisited, prefers bounded
+reuse and warns against silent identity fallback)
 
 Applications that import `http.compression` and expose a streaming compressed
 route (`begin_compressed`) let an unauthenticated client grow a worker-global
@@ -39,10 +42,29 @@ concurrent connections sending `GET /count/1000000` with
 The repo rule is no hot-path cost for a feature; the vetting reviewer should
 weigh which option preserves it.
 
+## Vetting (2026-12-21)
+
+[vetting-results.md](vetting-results.md) recommends P2: the ~16 GB retained
+high-water is an extrapolation, and exposure requires an application with a
+streaming compressed route; it says to revisit P1 only if realistic service
+limits demonstrate exhaustion. If the pool is ever bounded, it prefers bounded
+reuse over freeing every encoder (allocation cost per compressed response) and
+warns that folding codecs into `memory_budget` changes that contract
+(`budget.goose:1-17`). Its second review adds a hard constraint, re-checked
+and confirmed: `begin_compressed` writes the coding header
+(`compression.goose:169-180`) before `take_compressed` acquires an encoder,
+and the public example (`test/compression/compressed.goose:193-201`) does the
+same — so a silent identity fallback inside `take_compressed` would mislabel
+the body; the low-level contract must be preserved, and any past-cap behavior
+must be an explicit temporary failure decided before headers are committed.
+The whole-body JSON path (`compression.goose:117-122`) bypasses the streaming
+pool.
+
 ## Acceptance criteria
 
 - [ ] Pool bounded per the vetted design
 - [ ] Regression test: N concurrent compressed streams then close — retained
       memory bounded by the cap, not by N
 - [ ] Compression tests pass; compressed benchmark re-run, no regression
-- [ ] External vetting recorded
+- [x] External vetting recorded (2026-12-21: downgraded to P2, parked pending
+      maintainer confirmation)

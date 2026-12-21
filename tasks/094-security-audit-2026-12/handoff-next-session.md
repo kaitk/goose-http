@@ -36,6 +36,16 @@ folder is the durable record — the previous session's scratchpad may not carry
 
 ## Where things stand (2026-12-21)
 
+Update (2026-12-21, later): the vetting results arrived and are recorded in
+`vetting-results.md` plus each finding file's Status line and a Vetting
+section; the README's vetting-outcome table is current. Open with the
+maintainer: the fix-01 design choice (candidate A per the vetting vs candidate
+B, which RFC 9113 §6.9.1's empty-END_STREAM carve-out textually permits — see
+file 01's Vetting section) and confirmation of the vetting's P2 downgrades of
+02/04/05 and 03's provisional rating. Fix 06's design is vetted and ready to
+implement on go-ahead. The steps below remain the workflow once those are
+settled.
+
 - Worktree: `the audit worktree`, branch `secaudit`,
   clean tree, commits on top of tag `v0.8.16` (4fa11fda):
   - Add task 094: security audit findings, fixes proposed
