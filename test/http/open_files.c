@@ -19,6 +19,7 @@ int32_t test_limit_open_files(int64_t soft, int64_t hard) {
 }
 int64_t test_hard_open_files(void) {
     struct rlimit l;
-    return getrlimit(RLIMIT_NOFILE, &l) < 0 ? -errno : (int64_t)l.rlim_max;
+    if (getrlimit(RLIMIT_NOFILE, &l) < 0) return -errno;
+    return l.rlim_max == RLIM_INFINITY || l.rlim_max > INT64_MAX ? INT64_MAX : (int64_t)l.rlim_max;
 }
 #endif

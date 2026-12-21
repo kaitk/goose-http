@@ -3009,9 +3009,10 @@ Decided 2026-12-21.
 
 `http::raise_open_files(need)` raises the soft `RLIMIT_NOFILE` only to what the program
 says it needs, bounded by the hard limit (and on macOS `kern.maxfilesperproc`), and
-only when the program calls it. A raise costs nothing in itself, but the limit passes
-to child processes, where code that loops to `sysconf(_SC_OPEN_MAX)` or uses `select()`
-can break, and `Config.ring_direct` sizes each ring's file table from it; a library that
-`serve` links shouldn't make that choice for every program. Rejected: raising the soft
-limit to about the hard limit in `serve`, as Go, Node.js, and Envoy do on their own at
-startup.
+only when the program calls it, as nginx's `worker_rlimit_nofile` is set only when
+configured. The kernel charges for descriptors opened, not for the limit, but the limit
+passes to child processes, where code that loops to `sysconf(_SC_OPEN_MAX)` or uses
+`select()` can break, and `Config.ring_direct` sizes each ring's file table from it,
+each slot about 8 bytes of kernel memory and 24 in the ring; a library that `serve` links
+shouldn't make that choice for every program. Rejected: raising the soft limit to about
+the hard limit in `serve`, as Go and Node.js do on their own at startup.

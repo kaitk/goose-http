@@ -1381,18 +1381,22 @@ fn main() {
 }
 ```
 
-Each connection takes a file descriptor, unless `Config.ring_direct` (below), and a
-proxied one two. At the soft `RLIMIT_NOFILE`, often 1,024 on Linux and 256 on macOS, a
+Each connection takes a file descriptor, and a proxied one two. `Config.ring_direct`
+(below) frees only the client's: the ring has no connect, so an upstream socket is an
+ordinary descriptor. Listeners, the ring's and the wakers' descriptors, and files being
+served count too. At the soft `RLIMIT_NOFILE`, often 1,024 on Linux and 256 on macOS, a
 worker stops accepting (`EMFILE`) and new clients wait in the backlog.
 `http::raise_open_files(need)` raises the soft limit to `need`, or as far as the hard
-limit lets it (on macOS, also `kern.maxfilesperproc`), and never lowers it. It returns
-the soft limit then in force, so a result below `need` is the program's cue to warn, or
-`-code` on failure, `EINVAL` for a negative `need`; 0 only reads the limit. Windows has
-no such limit, and every other `need` gets `i64`'s largest value. `serve` doesn't call
-it: the program does, from one thread, before it starts its loops, with what it needs.
-Child processes inherit the raised limit, and with `Config.ring_direct` each ring's file
-table has a slot for each file the limit allows, up to 2^20 - 1
-([decision](decisions.md#the-program-raises-its-open-file-limit)):
+limit lets it (on macOS, also `kern.maxfilesperproc`), and, called from one thread,
+never lowers it. It returns the soft limit then in force, so a result below `need` is
+the program's cue to warn, or `-code` on failure, `EINVAL` for a negative `need`; 0 only
+reads the limit. Windows has no such limit, and every other `need` gets `i64`'s largest
+value. `serve` doesn't call it: the program does, from one thread, before it starts its
+loops. Pass what the program needs, with headroom for the descriptors above, rather
+than the hard limit: child processes inherit the raised limit, and with
+`Config.ring_direct` each ring's file table has a slot for each file the limit allows,
+up to 2^20 - 1, each slot about 8 bytes of kernel memory and a 24-byte record in the
+ring ([decision](decisions.md#the-program-raises-its-open-file-limit)):
 
 ```rust
 fn main() {
