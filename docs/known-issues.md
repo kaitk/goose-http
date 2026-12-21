@@ -37,6 +37,27 @@ handler `CLOSED`. A publisher that holds its client's bytes while it waits for a
 upstream ends the hold when the upstream takes more, so this lasts as long as that
 wait.
 
+### serve_epoll loses a wait's event while a file waits for the socket
+
+On `http::serve_epoll`, a `WAKE`, `REPLY`, or `TIMEOUT` that comes while the socket
+hasn't taken a file handed to the loop with `send_file`, or the bytes queued before
+it, is lost: the loop answers nothing until the file has gone, and the handler then
+gets `MORE`, with its wait already over. A response that waits for the rest of its
+body after a file can close short, or hang until a deadline closes it. `http::serve`
+keeps the event. A fix that held the event until the file had gone was reverted
+(2026-12-21): it wrote the handler's tail after a closing connection's shutdown, missed
+bytes queued before the file, and a held `WAKE` let the loop drop a `REPLY` that came
+after it. Until a fix, a handler that waits after a file waits from the `MORE` that
+comes once the file has gone, not in the call that handed it over
+([API](api.md#files)).
+
+### A direct file outlives write_ms while its exchange waits
+
+On `http::serve_epoll`, a client that stops taking a file handed to the loop
+(`send_file`) while its exchange waits with `later` keeps the connection and the file
+until the wait's limit, not `Config.write_ms`: the sweep leaves a waiting exchange
+with nothing in its output to its own limit, and the file isn't counted there.
+
 ## WSL2 on Windows
 
 ### wrk's clock in WSL2

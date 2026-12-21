@@ -483,7 +483,12 @@ so does `/static/NAME`, as HttpArena's static profiles ask.
   emulated ring, splice through a pipe on io_uring, and `TransmitFile` on IOCP. Client
   editions of Windows run two `TransmitFile` calls at a time across the system, so many
   downloads at once may queue there. A smaller file, which one read and a send serve
-  faster, and a chunked response read up to 64 KB with `pread` per call.
+  faster, and a chunked response read up to 64 KB with `pread` per call. On
+  `serve_epoll`, a `WAKE`, `REPLY`, or `TIMEOUT` that comes while a file the loop holds,
+  or the bytes before it, waits for the socket is lost. `send_file` hands the file over
+  and returns false at once, so a response that waits after a file waits from the
+  `MORE` that comes once the file has gone, not in the call that handed it over
+  ([known issues](known-issues.md#serve_epoll-loses-a-waits-event-while-a-file-waits-for-the-socket)).
 - `http::close_body(st.file)` at `CLOSED`.
 - `req.serve_cached(out, path, content_type, budget, st.file)`: answers as
   `open_precompressed` and `serve_file` do, from the worker's cache: files of up to

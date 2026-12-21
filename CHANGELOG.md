@@ -46,9 +46,10 @@ Changed:
   exchange's address stays `STALE` until its
   slot has drawn 2^43 − 2^20 numbers counted from the address's own, the exchange's
   `later_reply` calls included, about 102 days at a million requests, streams, and
-  replies a second in that one slot, whatever other slots do. Without a box, and on
-  HTTP/3, the key is the slot alone, so the next exchange in the slot gets it at once;
-  sends to those addresses return `STALE`. With the
+  replies a second in that one slot, whatever other slots do. Without a box, the key is
+  the slot alone, and on HTTP/3 it is the worker's slot with the stream's index plus
+  one, so the next exchange in the slot gets it at once; sends to those addresses
+  return `STALE`. With the
   worker's counter, a connection opened just before the counter ran round could bring
   a key used seconds before back at its close. A worker keeps 8 bytes for each slot it
   has reached ([decision](docs/decisions.md#each-slot-counts-its-own-exchange-and-reply-keys)).
@@ -62,6 +63,10 @@ Changed:
   sending side gets no answer that waits (`later`, `wait_socket`) when the loop sees the
   shutdown before the answer is ready, as with Node and nginx; Go's `net/http` answers.
   The behavior is unchanged.
+- The known issues say that on `http::serve_epoll` a `WAKE`, `REPLY`, or `TIMEOUT` that
+  comes while a file handed to the loop (`send_file`), or the bytes before it, waits
+  for the socket is lost, and that such a file outlives `Config.write_ms` while its
+  exchange waits. Both predate this release; `http::serve` keeps the event.
 
 Fixed:
 
@@ -82,8 +87,11 @@ Fixed:
   handle kept could, after 2^32 − 1 more uses of its timer's cell, cancel another
   exchange's timer, which then never got `TIMEOUT`.
 - On HTTP/1.1, a chunked body past `Config.max_body` gets 413 when it fits the read
-  buffer, as a longer one and a `Content-Length` past it do. It reached the handler
-  whole when `max_body` was below the read buffer, at least 16 KB.
+  buffer, as a `Content-Length` past it does, and as a longer one does while the
+  handler hasn't answered: one whose handler answers before the body ends is drained
+  up to `Config.max_drain` instead, and one whose response has begun closes without
+  413. It reached the handler whole when `max_body` was below the read buffer, at least
+  16 KB.
 
 ## v0.8.12 (2026-12-20)
 
