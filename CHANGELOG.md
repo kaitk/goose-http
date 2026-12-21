@@ -2,6 +2,18 @@
 
 What each tag adds. Each release names the Goose compiler it was built and tested with.
 
+## Unreleased
+
+Fixed:
+
+- A request's trailers that arrive after the server reset their h2 stream, as after an
+  answer before the body's end, a `cut`, or a body past `max_body`, are decoded, for
+  the HPACK table, and dropped (RFC 9113 §5.1), as far as the 16 resets the connection
+  remembers reach. They ended the connection with `STREAM_CLOSED`, and a trailer block
+  whose CONTINUATION came after the reset was taken for a new request and reset with
+  `PROTOCOL_ERROR`. Each block dropped spends what a reset from the client does, so
+  blocks repeated on a reset stream's id end the connection with `ENHANCE_YOUR_CALM`.
+
 ## v0.8.13 (2026-12-21)
 
 A wait's reply gets an address of its own with `later_reply`, and `wait_on` waits again

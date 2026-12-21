@@ -81,10 +81,11 @@ struct H2Conn {
     big:     u8[:],
     big_got: i64 = 0,
     // A field block gathered from a HEADERS frame and its CONTINUATIONs: its
-    // stream, whether the HEADERS ended the stream, whether it was a stream
-    // error, and the bytes, a run of the spill pool.
+    // stream, whether the HEADERS ended the stream, whether it opened it,
+    // whether it was a stream error, and the bytes, a run of the spill pool.
     fb_stream: i64  = 0,
     fb_end:    bool = false,
+    fb_fresh:  bool = false,
     fb_broken: bool = false,
     fb:        u8[:],
     // The flood budgets, and when they last grew, and the streams this side
@@ -995,9 +996,11 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
         pump(k);
     }
 
-    // A whole field block for stream id: a request, or a stream's trailers. A
-    // broken one, whose HEADERS was a stream error, is decoded and refused.
-    fn field_block(id: i64, fb: const u8[:], end_stream: bool, broken: bool) {
+    // A whole field block for stream id: a request, where fresh, or a
+    // stream's trailers. A broken one, whose HEADERS was a stream error, is
+    // decoded and refused, and one for a stream this side reset is decoded
+    // and dropped.
+    fn field_block(id: i64, fb: const u8[:], end_stream: bool, broken: bool, fresh: bool) {
         let k = stream_at(id);
         bfields.clear();
         bpseudo.clear();
@@ -1103,6 +1106,7 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
             conn_error(H2_COMPRESSION_ERROR);
             return;
         }
+        guard trailers || fresh else { return; }
         if bcookie.len > 0 {
             bfields.append("cookie: ");
             bfields.append(bcookie);
@@ -1300,21 +1304,30 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
         match f.kind {
             H2_HEADERS => {
                 guard h2_client_stream(id) else { conn_error(H2_PROTOCOL_ERROR); return; }
-                if f.data.len > 0 { streamed = true; }
                 let k = stream_at(id);
+                var fresh = false;
                 if k >= 0 {
                     if streams[k].remote_closed { conn_error(H2_STREAM_CLOSED); return; }
                 } else if id <= h.last_stream {
-                    conn_error(H2_STREAM_CLOSED); return;
+                    // Trailers in flight when this side reset the stream
+                    // (§5.1): decoded, for the HPACK table, and dropped. Each
+                    // spends what a reset does, so a client can't repeat
+                    // them on the id for free.
+                    guard was_reset(id) else { conn_error(H2_STREAM_CLOSED); return; }
+                    spend_reset();
+                    guard !dead else { return; }
                 } else {
                     h.last_stream = id;
+                    fresh = true;
                 }
+                if f.data.len > 0 && (k >= 0 || fresh) { streamed = true; }
                 let end = f.flags & H2_END_STREAM != 0;
                 if f.flags & H2_END_HEADERS != 0 {
-                    field_block(id, f.data, end, err.code != 0);
+                    field_block(id, f.data, end, err.code != 0, fresh);
                 } else {
                     h.fb_stream = id;
                     h.fb_end = end;
+                    h.fb_fresh = fresh;
                     h.fb_broken = err.code != 0;
                     h.fb = spill.alloc_slice(f.data.len);
                     h.fb.move_from(f.data);
@@ -1333,7 +1346,7 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
                 if f.flags & H2_END_HEADERS != 0 {
                     let sid = h.fb_stream;
                     h.fb_stream = 0;
-                    field_block(sid, h.fb, h.fb_end, h.fb_broken);
+                    field_block(sid, h.fb, h.fb_end, h.fb_broken, h.fb_fresh);
                     if h.fb.len > 0 { spill.free_slice(h.fb); }
                     h.fb = h.fb[..0];
                 }
