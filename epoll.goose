@@ -691,6 +691,10 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         let stuck = conns[i].h2 < 0 && conns[i].out.len > 0;
         let due = conns[i].deadline;
         go(i, false, ev);
+        // Every handler call ends in retire, so a wait still live is one
+        // whose event advance couldn't deliver, behind a blocked file: it's
+        // lost, and its timer and reply address go back, as at a return.
+        if conns[i].fd >= 0 { retire(conns[i].x.stream); }
         if stuck && woff == 0 && conns[i].fd >= 0 && conns[i].out.len > 0 { conns[i].deadline = min(due, conns[i].deadline); }
     }
 
