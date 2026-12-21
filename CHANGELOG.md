@@ -2,7 +2,12 @@
 
 What each tag adds. Each release names the Goose compiler it was built and tested with.
 
-## Unreleased
+## v0.8.14 (2026-12-21)
+
+`http::closed_reply` builds the reply for a framework's own `CLOSED` or `DONE` call, so a
+framework no longer copies the stream with its timer set to `http::OVER` by hand, and
+two of v0.8.13's notes are narrowed. Goose `v2026.6`, goose-hash `v0.0.8`, goose-tls
+`v0.0.10`, and goose-compress `v0.1.7`, as in v0.8.13.
 
 Added:
 
