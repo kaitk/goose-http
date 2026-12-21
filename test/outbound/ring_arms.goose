@@ -352,7 +352,9 @@ struct WaitingConn { fd: i32, state: u8, tls: i32 = -1, x: http::Exchange<bool> 
 // An upgraded exchange that waits on a socket, and at BODY, past its limit
 // and before its TIMEOUT, finds no room in wait_on: the socket is disarmed
 // there, so its readiness wakes nothing, even when the handler then starts
-// another wait in the same call (again).
+// another wait in the same call (again), on another socket with a reply
+// address of its own, which stay armed and live while the old reply's is
+// stale.
 fn overdue(l: i32, port: i32, flags: i32, again: bool) {
     let r = http::ring_create(256, 16, 4096, flags);
     assert(r > 0);
@@ -361,18 +363,22 @@ fn overdue(l: i32, port: i32, flags: i32, again: bool) {
     assert(err.code == 0);
     http::timer_reset(http::wait_timers, 1);
     let p = pair(l, port);
+    let q = pair(l, port);
+    var old_reply = http::MailAddress { .. };
+    var new_reply = http::MailAddress { .. };
     var c = WaitingConn { fd: 1, state: http::OPEN, .. };
     c.x.stream.later = http::address(box, http::later_base(1));
     fn proxy(ev: http::Event, st: bool&, out: http::Reply) {
         if ev.kind == http::REQUEST {
             http::upgrade(out, "echo");
+            old_reply = http::later_reply(out, 0);
             assert(http::wait_socket(out, http::Socket { fd: p.c }, http::READABLE, 0).code == 0);
         } else if ev.kind == http::BODY {
             http::wait_on(out);
             assert(!out.stream.waiting);
             if again {
-                http::later(out, 1000);
-                assert(out.stream.waiting);
+                new_reply = http::later_reply(out, 1000);
+                assert(http::wait_socket(out, http::Socket { fd: q.c }, http::READABLE, 1000).code == 0);
             }
         }
     }
@@ -390,9 +396,14 @@ fn overdue(l: i32, port: i32, flags: i32, again: bool) {
     input.append("ping");
     http::answer(c, input, input.len, out, "", cfg, fresh, false, 0, none, proxy) { false };
     poke(p);
-    show(if again { "then another wait in the call" } else { "an overdue wait_on's socket" }, collect(r, 100));
+    if again { poke(q); }
+    show(if again { "then another wait in the call, on another socket" } else { "an overdue wait_on's socket" },
+         collect(r, 100));
+    print("the old reply address stale: ", !http::mail_live(old_reply));
+    if again { print("the new one live: ", http::mail_live(new_reply)); }
     http::abandon(c) { ev, st, out => };
     close(p);
+    close(q);
     http::mail_close(box);
     http::ring_destroy(r);
 }

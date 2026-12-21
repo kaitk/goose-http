@@ -30,7 +30,10 @@ then:
 armed again before its completion is read: slot 41
 then: 42/1
 an overdue wait_on's socket:
-then another wait in the call:
+the old reply address stale: true
+then another wait in the call, on another socket: 1/1048578
+the old reply address stale: true
+the new one live: true
 emulated
 grown: the reported: 0/0 1/1 2/1 3/1 4/1
 grown: 40 of 40 polling reported, each its own key: true
@@ -63,4 +66,7 @@ then:
 armed again before its completion is read: slot 41
 then: 42/1
 an overdue wait_on's socket:
-then another wait in the call:
+the old reply address stale: true
+then another wait in the call, on another socket: 1/1048583
+the old reply address stale: true
+the new one live: true
