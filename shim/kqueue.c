@@ -25,6 +25,7 @@
 #include <string.h>
 #include <sys/event.h>
 #include <sys/qos.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/sysctl.h>
@@ -932,6 +933,29 @@ int32_t net_default_workers(void) {
     size_t len = sizeof n;
     if (sysctlbyname("hw.perflevel0.logicalcpu", &n, &len, NULL, 0) < 0) return 0;
     return n;
+}
+
+/* Raises the soft RLIMIT_NOFILE to need, or to the hard limit or
+   kern.maxfilesperproc where either is lower, and never lowers it. macOS
+   refuses a soft limit over kern.maxfilesperproc, and its hard limit is often
+   RLIM_INFINITY. */
+int64_t net_raise_open_files(int64_t need) {
+    if (need < 0) return -net_err(EINVAL);
+    struct rlimit l;
+    if (getrlimit(RLIMIT_NOFILE, &l) < 0) return -net_err(errno);
+    rlim_t want = (rlim_t)need;
+    if (l.rlim_max != RLIM_INFINITY && want > l.rlim_max) want = l.rlim_max;
+    int per_proc = 0;
+    size_t len = sizeof per_proc;
+    if (sysctlbyname("kern.maxfilesperproc", &per_proc, &len, NULL, 0) == 0 && per_proc > 0 &&
+        want > (rlim_t)per_proc)
+        want = (rlim_t)per_proc;
+    if (l.rlim_cur != RLIM_INFINITY && want > l.rlim_cur) {
+        l.rlim_cur = want;
+        if (setrlimit(RLIMIT_NOFILE, &l) < 0) return -net_err(errno);
+        if (getrlimit(RLIMIT_NOFILE, &l) < 0) return -net_err(errno);
+    }
+    return l.rlim_cur == RLIM_INFINITY || l.rlim_cur > INT64_MAX ? INT64_MAX : (int64_t)l.rlim_cur;
 }
 
 /* Writes the C library's text for an error code into out, cut to fit, and

@@ -1,0 +1,2 @@
+// The limits open_files.goose starts from.
+c_sources = ["open_files.c"];

@@ -22,6 +22,7 @@
 #include <sys/epoll.h>
 #include <sys/eventfd.h>
 #include <sys/inotify.h>
+#include <sys/resource.h>
 #include <sys/sendfile.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -716,6 +717,21 @@ void net_worker_start(void) {
 
 int32_t net_default_workers(void) {
     return 0;
+}
+
+/* Raises the soft RLIMIT_NOFILE to need, or to the hard limit where that is
+   lower, and never lowers it. */
+int64_t net_raise_open_files(int64_t need) {
+    if (need < 0) return -EINVAL;
+    struct rlimit l;
+    if (getrlimit(RLIMIT_NOFILE, &l) < 0) return -errno;
+    rlim_t want = (rlim_t)need;
+    if (l.rlim_max != RLIM_INFINITY && want > l.rlim_max) want = l.rlim_max;
+    if (l.rlim_cur != RLIM_INFINITY && want > l.rlim_cur) {
+        l.rlim_cur = want;
+        if (setrlimit(RLIMIT_NOFILE, &l) < 0) return -errno;
+    }
+    return l.rlim_cur == RLIM_INFINITY || l.rlim_cur > INT64_MAX ? INT64_MAX : (int64_t)l.rlim_cur;
 }
 
 /* Writes the C library's text for an errno value into out, cut to fit, and

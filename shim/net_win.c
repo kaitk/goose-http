@@ -545,6 +545,12 @@ int32_t net_default_workers(void) {
     return 0;
 }
 
+/* Windows has no limit on a process's open sockets to raise: they are
+   handles, which memory bounds. */
+int64_t net_raise_open_files(int64_t need) {
+    return need < 0 ? -22 : INT64_MAX;
+}
+
 /* Writes the text for an error code into out, cut to fit, and returns its
    length: glibc's text for a Linux code, and Windows' own, in UTF-8, for an
    error with no Linux number. */

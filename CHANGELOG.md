@@ -2,6 +2,17 @@
 
 What each tag adds. Each release names the Goose compiler it was built and tested with.
 
+## Unreleased
+
+Added:
+
+- `http::raise_open_files(need)` raises the process's soft `RLIMIT_NOFILE` to `need`,
+  or as far as the hard limit lets it, and never lowers it: it returns the soft limit
+  then in force, or `-code`. A program that holds more connections than the common
+  soft limit of 1,024 lets, such as a proxy with two descriptors an exchange, calls it
+  before it starts its loops, and can warn when the result is below `need`. `serve`
+  doesn't call it. Windows has no such limit: every `need` gets `i64`'s largest value.
+
 ## v0.8.17 (2026-12-21)
 
 Three pre-authentication denial-of-service fixes from the task 094 security audit: an

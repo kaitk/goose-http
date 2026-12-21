@@ -3002,3 +3002,15 @@ connection with `STREAM_CLOSED`, as RFC 9113 §5.1 allows.
 
 Rejected: closing the connection, which ends the streams that move; and a timer for each
 held stream, which the sampled limit makes unneeded.
+
+## The program raises its open-file limit
+
+Decided 2026-12-21.
+
+`http::raise_open_files(need)` raises the soft `RLIMIT_NOFILE` only to what the program
+says it needs, bounded by the hard limit, and only when the program calls it. A raise
+costs nothing in itself, but the limit passes to child processes, where code that
+loops to `sysconf(_SC_OPEN_MAX)` or uses `select()` can break, and
+`Config.ring_direct` sizes each ring's file table from it; a library that `serve`
+links shouldn't make that choice for every program. Rejected: raising soft to hard in
+`serve`, as Go, Node.js, and Envoy do at startup.
