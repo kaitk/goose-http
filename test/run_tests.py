@@ -244,7 +244,7 @@ def find_tests(names):
     # either. tls_config's golden output is the other loops': IOCP has no TLS
     # and one listener.
     # h3/send_stall's net_udp_open fails on Windows. h2_stream_idle_epoll and
-    # h2/prior_knowledge serve on serve_epoll, and http/budget_shed,
+    # h2/prior_knowledge serve on serve_epoll, and http/budget_shed, http/file_wait,
     # http/paused_readers, http/slow_readers, h2/malformed_heads,
     # h2/h2_paused_output, and tls/notify_waiting on both loops.
     # timers/never_early serves on both loops on Unix sockets, and
@@ -254,7 +254,7 @@ def find_tests(names):
         skip = {"outbound_loop", "proxy_loop", "later_waits_epoll", "client",
                 "ws_client", "choose", "tls_config", "send_stall",
                 "h2_stream_idle_epoll", "prior_knowledge", "never_early",
-                "budget_shed",
+                "budget_shed", "file_wait",
                 "paused_readers", "slow_readers", "malformed_heads",
                 "h2_paused_output", "notify_waiting", "ring_arms", "waits_closed"}
         tests = [t for t in tests if t.stem not in skip]
