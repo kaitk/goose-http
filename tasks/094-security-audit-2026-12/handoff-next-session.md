@@ -36,15 +36,23 @@ folder is the durable record — the previous session's scratchpad may not carry
 
 ## Where things stand (2026-12-21)
 
-Update (2026-12-21, later): the vetting results arrived and are recorded in
-`vetting-results.md` plus each finding file's Status line and a Vetting
-section; the README's vetting-outcome table is current. Open with the
-maintainer: the fix-01 design choice (candidate A per the vetting vs candidate
-B, which RFC 9113 §6.9.1's empty-END_STREAM carve-out textually permits — see
-file 01's Vetting section) and confirmation of the vetting's P2 downgrades of
-02/04/05 and 03's provisional rating. Fix 06's design is vetted and ready to
-implement on go-ahead. The steps below remain the workflow once those are
-settled.
+Update (2026-12-21, later still): **fixes 01 and 06 are implemented and
+committed locally** — 01 as its fix commit (candidate B clamp in `data_frames`,
+regression `test/h2/h2_negative_window.goose`), 06 as its fix commit
+(datagram-loop admission ownership in `h3_datagram`, regression
+`test/h3/h3_failed_admission.goose`). Both regression tests were verified to
+fail on the pre-fix code. h2 area 13/13 + h2spec 145/145, h3 area 29/29 +
+`scripts/test-h3.sh` 13/13, full suite green except two pre-existing
+`outbound` ring tests (`ring_arms`, `waits_closed`) that fail identically
+without the fixes — reported to the maintainer, not diagnosed. A local
+before/after h2c benchmark (Mac loopback, h2load) showed no hot-path cost for
+01; 06 touches only the h3 datagram receive path, which no recorded benchmark
+exercises. Open with the maintainer: confirmation of the vetting's P2
+downgrades of 02/04/05 and 03's provisional rating (both parked meanwhile),
+and whether to merge this branch. The vetting outcomes are recorded in
+`vetting-results.md` plus each finding file's Status line and Vetting section;
+the agreed designs in `plan-review-results.md` and files 01/06. The steps
+below remain the workflow for any further fixes.
 
 - Worktree: `the audit worktree`, branch `secaudit`,
   clean tree, commits on top of tag `v0.8.16` (4fa11fda):
