@@ -938,7 +938,8 @@ int32_t net_default_workers(void) {
 /* Raises the soft RLIMIT_NOFILE to need, or to the hard limit or
    kern.maxfilesperproc where either is lower, and never lowers it. macOS
    refuses a soft limit over kern.maxfilesperproc, and its hard limit is often
-   RLIM_INFINITY. */
+   RLIM_INFINITY. A soft limit already over kern.maxfilesperproc counts as
+   kern.maxfilesperproc, which is what the kernel lets the process open. */
 int64_t net_raise_open_files(int64_t need) {
     if (need < 0) return -net_err(EINVAL);
     struct rlimit l;
@@ -955,6 +956,7 @@ int64_t net_raise_open_files(int64_t need) {
         if (setrlimit(RLIMIT_NOFILE, &l) < 0) return -net_err(errno);
         if (getrlimit(RLIMIT_NOFILE, &l) < 0) return -net_err(errno);
     }
+    if (per_proc > 0 && l.rlim_cur > (rlim_t)per_proc) l.rlim_cur = (rlim_t)per_proc;
     return l.rlim_cur == RLIM_INFINITY || l.rlim_cur > INT64_MAX ? INT64_MAX : (int64_t)l.rlim_cur;
 }
 

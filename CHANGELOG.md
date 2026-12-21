@@ -11,7 +11,8 @@ Added:
   then in force, or `-code`. A program that holds more connections than the common
   soft limit of 1,024 lets, such as a proxy with two descriptors an exchange, calls it
   before it starts its loops, and can warn when the result is below `need`. `serve`
-  doesn't call it. Windows has no such limit: every `need` gets `i64`'s largest value.
+  doesn't call it. Windows has no such limit: every `need` but a negative one, which is
+  `EINVAL`, gets `i64`'s largest value.
 
 ## v0.8.17 (2026-12-21)
 

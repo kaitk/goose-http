@@ -1,4 +1,4 @@
 raised to the need: 100
 never lowered: 100
-capped at the hard limit: 128
+capped at the hard limit, which stays: 128
 a negative need: EINVAL, and the limit as it was

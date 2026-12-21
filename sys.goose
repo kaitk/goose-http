@@ -180,8 +180,9 @@ extern fn net_default_workers() -> i32;
 // as far as the hard limit lets it (on macOS also kern.maxfilesperproc), and
 // never lowers it: returns the soft limit then in force, so 0 reads it, or
 // -code, EINVAL for a negative need. Where no limit applies, as on Windows,
-// i64's largest value. The program calls it, before it starts loops; serve
-// doesn't. Child processes inherit the raised limit, and each ring of
+// i64's largest value. The program calls it, from one thread, before it
+// starts loops; serve doesn't. Two calls at once can leave the lower need.
+// Child processes inherit the raised limit, and each ring of
 // Config.ring_direct sizes its file table from it.
 extern fn raise_open_files(need: i64) -> i64 = "net_raise_open_files";
 
