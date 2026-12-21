@@ -656,7 +656,10 @@ if !out.stream.waiting { out.respond(504, "text/plain", "timeout"); return; }
   on h2 the stream's window bounds what's held. In one call the last of `take_input`
   and `hold_input` counts. After the wait, the rest comes in order as `BODY` to a
   handler that waits again with `take_input`, or goes on without waiting or answering
-  in full; a whole response then drops it, as an early answer does. Two
+  in full; a whole response then drops it, as an early answer does. A `BODY` can't be
+  taken in part: one released after a hold may be as large as the read buffer on
+  HTTP/1.1, or the stream's window (`Config.h2_stream_window`) on h2, so a proxy whose
+  upstream takes only part of it keeps the rest, and that is its memory per stream. Two
   edges: on HTTP/1.1, the piece that ends a Content-Length body is followed by `END`
   in the same pass, held or not, and on h2 the DATA held comes as one `BODY`, which
   the stream's window bounds, since held DATA gets the client no stream credit. The

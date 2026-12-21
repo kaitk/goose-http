@@ -203,7 +203,8 @@ fn test_hold_input(box: http::Box) {
         else if ev.kind == http::BODY {
             http::send(out, ev.data);
             http::later(out, 250);
-            if ev.data == "hold" || ev.data == "twice" { http::hold_input(out); }
+            if ev.data == "hold" || ev.data == "twice" || ev.data == "double" { http::hold_input(out); }
+            if ev.data == "double" { http::hold_input(out); }
             if ev.data == "twice" { http::later(out, 250); }
         }
     }
@@ -235,6 +236,20 @@ fn test_hold_input(box: http::Box) {
     let r4, d4, f4 = http::answer(c, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, relay, check::go_on) { false };
     assert(r4 == 0 && d4 == 1 && out == "free");
     print("hold_input: held while waiting, then BODY at the wait's end");
+    input.clear();
+    input.append("double");
+    out.clear();
+    let r7, d7, f7 = http::answer(c, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, relay, check::go_on) { false };
+    assert(r7 == 0 && d7 == 1 && out == "double" && c.x.stream.waiting && c.x.stream.wait_ms == -251);
+    input.clear();
+    input.append("x");
+    out.clear();
+    let r8, d8, f8 = http::answer(c, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, relay, check::go_on) { false };
+    assert(r8 == 1 && d8 == 0 && out.len == 0);
+    c.x.stream.waiting = false;
+    let r9, d9, f9 = http::answer(c, input, r8, out, check::COMMON, cfg, fresh, false, 0, tick, relay, check::go_on) { false };
+    assert(r9 == 0 && d9 == 2 && out == "x");
+    print("  hold_input twice in one call holds");
     input.clear();
     input.append("twice");
     out.clear();
@@ -303,15 +318,17 @@ fn test_take_input(box: http::Box) {
 }
 
 // How test_hold_taken_body's handler holds the body at its first piece.
-let HOLDS = ["hold", "later, hold", "hold, later", "hold, take", "hold, failed wait_socket"];
+let HOLDS = ["hold", "hold twice", "later, hold", "hold, later", "hold, take", "hold, failed wait_socket"];
 
 // A wait that takes the request's body, then holds it (hold_input) at its
 // first piece, gets no more BODY while it waits, nor END, and the request
 // pipelined behind it waits too. The next wait that takes the body gets the
 // rest in order. The hold stands whether the wait is asked again, before or
-// after hold_input, or not; take_input after it in the same call takes the
-// body again, and a wait_socket that fails keeps the hold. A piece that ends
-// a Content-Length body is followed by END at once, held or not.
+// after hold_input, or not, and hold_input twice holds; take_input after it
+// in the same call takes the body again, and a wait_socket that fails keeps
+// the hold. A piece that ends a Content-Length body is followed by END at
+// once, held or not. hold_input on a wait that holds the body already, as a
+// fresh one does, leaves it held.
 fn test_hold_taken_body(box: http::Box) {
     let nothing = http::Request { .. };
     let cfg = http::Config { .. };
@@ -328,7 +345,7 @@ fn test_hold_taken_body(box: http::Box) {
             http::respond(out, 200, "text/plain", "next");
         } else if ev.kind == http::REQUEST {
             http::later(out, 1000);
-            http::take_input(out);
+            if how == "later at REQUEST, hold" { http::hold_input(out); } else { http::take_input(out); }
             first = true;
             log.append("R");
         } else if ev.kind == http::BODY {
@@ -336,6 +353,9 @@ fn test_hold_taken_body(box: http::Box) {
             guard first else { return; }
             first = false;
             if how == "hold" {
+                http::hold_input(out);
+            } else if how == "hold twice" {
+                http::hold_input(out);
                 http::hold_input(out);
             } else if how == "later, hold" {
                 http::later(out, 1000);
@@ -410,6 +430,18 @@ fn test_hold_taken_body(box: http::Box) {
     assert(ends_with(out, "done") && !e.x.stream.waiting);
     print("  held at the last piece of a Content-Length body: ", log);
     http::abandon(e) { ev, st, out => };
+    // A wait that holds the body, as a fresh one does, still holds it after
+    // hold_input.
+    how = "later at REQUEST, hold";
+    log.clear();
+    out.clear();
+    var f = conn(box, 9);
+    input.clear();
+    input.append("POST /up HTTP/1.1\r\nHost: x\r\nContent-Length: 10\r\n\r\nabc");
+    let r4, d4, f4 = http::answer(f, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, proxy, check::go_on) { false };
+    assert(r4 == 3 && d4 == 1 && out.len == 0 && f.x.stream.waiting && f.x.stream.wait_ms == 1000);
+    print("  hold_input on a wait that holds the body already: ", log);
+    http::abandon(f) { ev, st, out => };
 }
 
 // A body piece answered while the wait takes the body ends the wait, and
