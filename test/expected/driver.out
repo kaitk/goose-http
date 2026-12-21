@@ -745,7 +745,6 @@ one in a later_reply wait: CLOSED, where later waits not, and its addresses stal
   resets: 17, CLOSED: 0, streams: 0
   HEADERS 35 :status=200 server=goose content-type=text/plain content-length=18
 a body dropped at REQUEST, the response begun:
-  (handler: CLOSED)
   SETTINGS 0 4 values
   WINDOW_UPDATE 0 +983041
   SETTINGS 0 ACK 0 values
