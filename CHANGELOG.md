@@ -19,6 +19,16 @@ Changed:
   bytes, served or read before, is now refused, in both directions. Trailer fields
   keep their limits.
 
+Fixed:
+
+- A request's trailers that arrive after the server reset their h2 stream, as after an
+  answer before the body's end, a `cut`, or a body past `max_body`, are decoded, for
+  the HPACK table, and dropped (RFC 9113 §5.1), as far as the 16 resets the connection
+  remembers reach. They ended the connection with `STREAM_CLOSED`, and a trailer block
+  whose CONTINUATION came after the reset was taken for a new request and reset with
+  `PROTOCOL_ERROR`. Each block dropped spends what a reset from the client does, so
+  blocks repeated on a reset stream's id end the connection with `ENHANCE_YOUR_CALM`.
+
 ## v0.8.14 (2026-12-21)
 
 `http::closed_reply` builds the reply for a framework's own `CLOSED` or `DONE` call, so a

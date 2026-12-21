@@ -9,7 +9,8 @@
 // that depend on themselves, a body without a content-length gathered, a gathered body refused partway by the
 // worker's budget, bodies short of their content-length, Expect, a handler that ends
 // keep-alive, the flood guards, a request repeated, which frames move a
-// stream, and so the connection's deadline, and responses with trailers.
+// stream, and so the connection's deadline, responses with trailers, and a
+// request's trailers that come after the server reset its stream.
 // Each frame the server writes is printed, its Date left out.
 import std;
 import http from "../../";
@@ -1151,6 +1152,68 @@ fn trailers() {
     feed(input);
 }
 
+// Trailers in flight when the server reset their stream are decoded, for the
+// HPACK table, and dropped: whole, and with their CONTINUATION after the
+// reset. The request after each has the field they added to the table.
+fn late_trailers() {
+    print("trailers after the server reset their stream, whole and with a CONTINUATION after the reset:");
+    let box = waits_session(http::Config { mail_slots: 2, max_waiting: 2, .. });
+    var input: u8[>..] = [];
+    opening(input, http::H2Settings { .. });
+    // Past what's gathered, so that / answers before the body's end.
+    var big: u8[>..] = [];
+    big.resize(9000, 'x');
+    request(input, 1, "POST", "/", "", false);
+    http::h2_write_data(input, 1, big, false);
+    feed(input);
+    input.clear();
+    var fb: u8[>..] = [];
+    http::hpack_encode(cenc, fb, "x-sum", "one");
+    http::h2_write_headers(input, 1, fb, true);
+    request(input, 3, "GET", "/seen", "x-sum: one", true);
+    feed(input);
+    // Stream 5 waits with its body open, and answers at WAKE, which comes
+    // between its trailers' HEADERS and CONTINUATION.
+    input.clear();
+    request(input, 5, "POST", "/wait-upload", "", false);
+    http::h2_write_data(input, 5, big, false);
+    fb.clear();
+    http::hpack_encode(cenc, fb, "x-sum", "two");
+    http::h2_head(input, 1, http::H2_HEADERS, http::H2_END_STREAM, 5);
+    input.push(fb[0]);
+    feed(input);
+    let at = stream_at(5);
+    streams[at].x.stream.waiting = false;
+    feed("", http::WAKE, at);
+    input.clear();
+    http::h2_head(input, fb.len - 1, http::H2_CONTINUATION, http::H2_END_HEADERS, 5);
+    input.append(fb[1..]);
+    request(input, 7, "GET", "/seen", "x-sum: two", true);
+    feed(input);
+    http::mail_close(box);
+    http::timer_reset(http::wait_timers, 0);
+
+    // Each block dropped spends what a reset does.
+    print("trailers repeated on a reset stream, until the budget for resets is spent:");
+    input.clear();
+    fb.clear();
+    http::hpack_encode(cenc, fb, "x-sum", "one");
+    for i in 600 { http::h2_write_headers(input, 1, fb, true); }
+    quiet = true;
+    feed(input);
+    quiet = false;
+
+    print("trailers that don't decode, for a reset stream:");
+    session(http::Config { .. });
+    input.clear();
+    opening(input, http::H2Settings { .. });
+    request(input, 1, "POST", "/", "", false);
+    http::h2_write_data(input, 1, big, false);
+    // Index 0, which no field has.
+    http::h2_write_headers(input, 1, [0x80 as u8], true);
+    feed(input);
+}
+
 fn main() {
     trailers();
     closed_in_call();
@@ -1174,4 +1237,5 @@ fn main() {
     floods();
     repeats();
     moves();
+    late_trailers();
 }
