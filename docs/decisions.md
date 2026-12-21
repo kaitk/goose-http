@@ -246,6 +246,25 @@ Not changed, each with its reason:
   due, which `answer` can't cancel: the slot in `Config.max_waiting` comes back by the
   wait's own limit, as after an upgraded exchange's `end`.
 
+**A taken body may be held again (2026-12-21).** A proxy whose upstream stops taking
+an upload had to keep taking it, bounded only by `Config.max_body`, which a proxy sets
+high for uploads: `hold_input` acted only on upgraded exchanges, and `drop_input` gives
+the body up for good. `hold_input` now flips the sign whenever it says the wait
+departs from its default, held for an upgraded exchange and taken for a body, so on a
+body a taking wait holds it again; `take_input` is unchanged. It acts in any call while
+the wait stands, as at `BODY`, without booking the wait again. No field, flag, or loop
+code is added: the held wait takes the path a wait at `REQUEST` without `take_input`
+already takes. On HTTP/1.1 unread bytes stay in the read buffer; on h2 further DATA
+goes to the stream's held run, earns no stream credit, so the client stops at the
+stream's window, and comes as one `BODY` once released, while the connection's credit
+goes back so other streams move, and `max_body` is checked on receipt. The hold lasts
+until the wait's `WAKE`, `REPLY`, or `TIMEOUT`; a `later` or `wait_socket` rebooking
+it keeps it, and restarts its timer as any rebooking does. `drop_input` wins over it.
+Accepted rather than flagged: on HTTP/1.1 the piece that held, if it ended a
+Content-Length body, is followed by `END` in the same pass, while a chunked body's
+`END` and h2's wait for the release; and on h2 the stall reset at `Config.write_ms`
+can still reset a held stream whose output flow control also holds.
+
 ## Tests follow Goose's convention
 
 Decided 2026-10-15, task 041, for goose-http, goose-rest, and goose-compress alike.

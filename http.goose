@@ -479,15 +479,20 @@ fn wait_on(out: Reply) -> MailAddress {
 // keep a global from shrinking).
 var wait_timers = timer_table(0);
 
-// Holds an upgraded exchange's client's bytes back while it waits, as any
-// other exchange's are, until the wait ends: a proxy whose upstream can't
-// take more stops reading its client, and the client's sends then wait on
-// the socket. Call after later or wait_socket in the same call; the next
-// wait takes the bytes again, unless asked to hold them too. Does nothing
-// when the exchange doesn't wait.
+// Holds the client's bytes back while the exchange waits, until the wait
+// ends: an upgraded exchange's, which a wait otherwise takes, and a request
+// body that a wait takes (take_input), which it pauses. A proxy whose
+// upstream can't take more stops reading its client, and the client's sends
+// then wait on the socket. Call after later or wait_socket in the same call,
+// or in any call while the wait stands, as at BODY; in one call the last of
+// hold_input and take_input counts. The next wait takes an upgraded
+// exchange's bytes again, and holds a body, unless asked otherwise. On
+// HTTP/1.1 the piece that ends a Content-Length body is still followed by
+// END; on h2 the DATA held comes as one BODY. Does nothing when the exchange
+// doesn't wait.
 fn hold_input(out: Reply) {
     let s .= out.stream;
-    if s.waiting && s.wait_ms >= 0 && raw(s) { s.wait_ms = -1 - s.wait_ms; }
+    if s.waiting && (s.wait_ms >= 0) == raw(s) { s.wait_ms = -1 - s.wait_ms; }
 }
 
 // Keeps a request's body coming while its exchange waits, until the wait
@@ -496,8 +501,9 @@ fn hold_input(out: Reply) {
 // for room to send, and hears an answer that comes before the upload has
 // ended. The wait ends as any does, and on HTTP/1.1 the next request waits
 // for its end. Call after later or wait_socket in the same call; the next
-// wait holds the body again, unless asked to take it too. Does nothing when
-// the exchange doesn't wait, or is upgraded.
+// wait holds the body again, unless asked to take it too, and hold_input
+// holds it again within the wait. Does nothing when the exchange doesn't
+// wait, or is upgraded.
 fn take_input(out: Reply) {
     let s .= out.stream;
     if s.waiting && s.wait_ms >= 0 && !raw(s) { s.wait_ms = -1 - s.wait_ms; }

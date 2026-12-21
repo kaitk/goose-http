@@ -2,6 +2,19 @@
 
 What each tag adds. Each release names the Goose compiler it was built and tested with.
 
+## Unreleased
+
+Fixed:
+
+- `http::hold_input` after `http::take_input` did nothing; it now pauses the body. A
+  handler whose wait takes a request's body can hold it again, at any `BODY`, until
+  the wait's `WAKE`, `REPLY`, or `TIMEOUT`: a proxy whose upstream is blocked stops
+  reading its client, rather than take the rest of the upload into memory up to
+  `Config.max_body`. The next wait that takes the body gets the rest in order. On
+  HTTP/1.1 the piece that ends a Content-Length body is still followed by `END` in
+  the same pass; on h2 the DATA held comes as one `BODY`, up to the stream's window.
+  Upgraded exchanges hold as before.
+
 ## v0.8.15 (2026-12-21)
 
 `http::drop_input` lets a handler drop the rest of a request's body and answer before it

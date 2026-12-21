@@ -10,6 +10,13 @@ hold_input: held while waiting, then BODY at the wait's end
 take_input: R B:abc B:defghij E
   then WAKE answers, and the next request after it
   a refused piece ends the wait: 413, closing
+hold_input at a taken body's BODY, hold: R B:abc W B:defghij E
+hold_input at a taken body's BODY, later, hold: R B:abc W B:defghij E
+hold_input at a taken body's BODY, hold, later: R B:abc W B:defghij E
+hold_input at a taken body's BODY, hold, take: R B:abc B:defghij E
+hold_input at a taken body's BODY, hold, failed wait_socket: R B:abc W B:defghij E
+  chunked, its trailers held too: R B:abc W B:defg E+trailers
+  held at the last piece of a Content-Length body: R B:abc E
 an early answer: timers armed: 0
 no room: later doesn't wait, and a handler that answers nothing gets 500
   an open response that waits again at MORE without room closes after one MORE

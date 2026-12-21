@@ -387,7 +387,9 @@ thread_fn worker(cfg: http::Config) {
   until `wait_socket` says it can, and past about a read buffer's worth, the client's
   sends wait in the socket instead of in the proxy's memory. The next wait takes them
   again unless it holds them too; a `later` while the exchange waits, a second in the
-  call or one at `BODY`, keeps the hold, as it keeps `take_input`'s. `upgrade` answers at `REQUEST`, or at the `WAKE` or
+  call or one at `BODY`, keeps the hold, as it keeps `take_input`'s. `hold_input` at a
+  `BODY` holds the rest from the wait that stands, and pauses a request's body that a
+  wait takes the same way ([answers that wait](#answers-that-wait)). `upgrade` answers at `REQUEST`, or at the `WAKE` or
   `TIMEOUT` of a wait that began there, once the request's body has ended, as a proxy
   answers after its upstream's 101: the bytes the client sent meanwhile then come as
   `BODY` too.
@@ -645,7 +647,18 @@ if !out.stream.waiting { out.respond(504, "text/plain", "timeout"); return; }
   begun, closes the connection, and on h2 resets the stream with `CANCEL`. On h2, the
   pieces that come after a whole response, before its last DATA goes, still come as
   `BODY`. `100 Continue` goes out as for any wait, unless the handler has begun its
-  response. The next wait holds the body again unless it takes it too. A body that
+  response. The next wait holds the body again unless it takes it too.
+  `out.hold_input()` in any call while the wait stands, as at a `BODY` whose piece the
+  upstream can't take yet, holds the rest until the wait's `WAKE`, `REPLY`, or
+  `TIMEOUT`, without booking the wait again: past about a read buffer's worth, the
+  client's sends wait in the socket instead of in the proxy's memory. In one call the
+  last of `take_input` and `hold_input` counts. After the wait, the rest comes in order
+  as `BODY` to a handler that waits again with `take_input`, or doesn't wait. Two
+  edges: on HTTP/1.1, the piece that ends a Content-Length body is followed by `END`
+  in the same pass, held or not, and on h2 the DATA held comes as one `BODY`, which
+  the stream's window bounds, since held DATA gets the client no stream credit. The
+  connection's credit still goes back, so other streams move, and `Config.max_body`
+  is still checked as DATA arrives. A body that
   fits the read buffer with its head, or on h2 `Config.max_head` and half the
   stream's window, is gathered before `REQUEST` as ever, so `take_input` matters for a
   longer one

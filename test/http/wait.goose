@@ -1,6 +1,7 @@
 // Exchanges that wait: a later key's liveness and its timer through later,
-// abandon, and answer, a wait that finds no room, and an upgraded exchange
-// that gets the client's bytes while it waits.
+// abandon, and answer, a wait that finds no room, an upgraded exchange that
+// gets the client's bytes while it waits, and a request's body that a wait
+// takes, then holds.
 import std;
 import http from "../../";
 import check from "../";
@@ -301,6 +302,116 @@ fn test_take_input(box: http::Box) {
     print("  a refused piece ends the wait: 413, closing");
 }
 
+// How test_hold_taken_body's handler holds the body at its first piece.
+let HOLDS = ["hold", "later, hold", "hold, later", "hold, take", "hold, failed wait_socket"];
+
+// A wait that takes the request's body, then holds it (hold_input) at its
+// first piece, gets no more BODY while it waits, nor END, and the request
+// pipelined behind it waits too. The next wait that takes the body gets the
+// rest in order. The hold stands whether the wait is asked again, before or
+// after hold_input, or not; take_input after it in the same call takes the
+// body again, and a wait_socket that fails keeps the hold. A piece that ends
+// a Content-Length body is followed by END at once, held or not.
+fn test_hold_taken_body(box: http::Box) {
+    let nothing = http::Request { .. };
+    let cfg = http::Config { .. };
+    let none = http::Event { kind: http::NO_EVENT, req: nothing, .. };
+    let wake = http::Event { kind: http::WAKE, req: nothing, .. };
+    let fresh = false;
+    var out:   u8[>..]     = [];
+    var input: u8[>..]     = [];
+    var log:   u8[>..]     = [];
+    var how:   const u8[:] = "";
+    var first = true;
+    fn proxy(ev: http::Event, st: bool&, out: http::Reply) {
+        if ev.kind == http::REQUEST && ev.req.method == "GET" {
+            http::respond(out, 200, "text/plain", "next");
+        } else if ev.kind == http::REQUEST {
+            http::later(out, 1000);
+            http::take_input(out);
+            first = true;
+            log.append("R");
+        } else if ev.kind == http::BODY {
+            format(log, " B:", ev.data);
+            guard first else { return; }
+            first = false;
+            if how == "hold" {
+                http::hold_input(out);
+            } else if how == "later, hold" {
+                http::later(out, 1000);
+                http::hold_input(out);
+            } else if how == "hold, later" {
+                http::hold_input(out);
+                http::later(out, 1000);
+            } else if how == "hold, take" {
+                http::hold_input(out);
+                http::take_input(out);
+            } else if how == "hold, failed wait_socket" {
+                http::hold_input(out);
+                assert(http::wait_socket(out, http::Socket { fd: 0 }, http::READABLE, 10).code == http::ENOSYS);
+            }
+        } else if ev.kind == http::END {
+            log.append(if ev.trailers.len > 0 { " E+trailers" } else { " E" });
+            http::respond(out, 200, "text/plain", "done");
+        } else if ev.kind == http::WAKE {
+            log.append(" W");
+            http::later(out, 1000);
+            http::take_input(out);
+        }
+    }
+    for m in HOLDS {
+        how = m;
+        log.clear();
+        out.clear();
+        var c = conn(box, 9);
+        input.clear();
+        input.append("POST /up HTTP/1.1\r\nHost: x\r\nContent-Length: 10\r\n\r\nabc");
+        let r1, d1, f1 = http::answer(c, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, proxy, check::go_on) { false };
+        assert(r1 == 0 && d1 == 2 && c.x.stream.waiting && out.len == 0);
+        input.clear();
+        input.append("defghij");
+        input.append(GET);
+        let r2, d2, f2 = http::answer(c, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, proxy, check::go_on) { false };
+        if c.x.stream.waiting {
+            assert(r2 == input.len && d2 == 0 && out.len == 0);
+            c.x.stream.waiting = false;
+            http::answer(c, input, r2, out, check::COMMON, cfg, fresh, false, 0, wake, proxy, check::go_on) { false };
+        }
+        assert(find(out, "done") > 0 && ends_with(out, "next") && !c.x.stream.waiting && c.state == http::OPEN);
+        print("hold_input at a taken body's BODY, ", m, ": ", log);
+        http::abandon(c) { ev, st, out => };
+    }
+    how = "hold";
+    log.clear();
+    out.clear();
+    var d = conn(box, 9);
+    input.clear();
+    input.append("POST /up HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n");
+    // What the answer leaves of rbuf, the chunk's CRLF, comes before the rest.
+    let r0, d0, f0 = http::answer(d, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, proxy, check::go_on) { false };
+    input.resize(r0, 0);
+    input.append("4\r\ndefg\r\n0\r\nX-T: 1\r\n\r\n");
+    let r3, d3, f3 = http::answer(d, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, proxy, check::go_on) { false };
+    assert(r3 == input.len && d3 == 0 && out.len == 0 && d.x.stream.waiting);
+    d.x.stream.waiting = false;
+    http::answer(d, input, r3, out, check::COMMON, cfg, fresh, false, 0, wake, proxy, check::go_on) { false };
+    assert(ends_with(out, "done") && !d.x.stream.waiting);
+    print("  chunked, its trailers held too: ", log);
+    http::abandon(d) { ev, st, out => };
+    log.clear();
+    out.clear();
+    var e = conn(box, 9);
+    input.clear();
+    input.append("POST /up HTTP/1.1\r\nHost: x\r\nContent-Length: 3\r\n\r\n");
+    http::answer(e, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, proxy, check::go_on) { false };
+    input.clear();
+    input.append("abc");
+    http::answer(e, input, input.len, out, check::COMMON, cfg, fresh, false, 0, none, proxy, check::go_on) { false };
+    assert(ends_with(out, "done") && !e.x.stream.waiting);
+    print("  held at the last piece of a Content-Length body: ", log);
+    http::abandon(e) { ev, st, out => };
+}
+
 // A body piece answered while the wait takes the body ends the wait, and
 // gives its timer back at once: the one place in the table is free for
 // another exchange, on a connection that stays open.
@@ -555,6 +666,7 @@ fn main() {
     test_upgrade_at_wake(box);
     test_hold_input(box);
     test_take_input(box);
+    test_hold_taken_body(box);
     test_early_answer_frees_timer(box);
     test_no_room(box);
     http::timer_reset(http::wait_timers, 8);

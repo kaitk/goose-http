@@ -859,8 +859,10 @@ struct Stream {
     // falls due for. later is the exchange's address, which the loop sets
     // when it has a box (Config.mail_slots), and live says the box accepts
     // sends to it. reply is the key of later_reply's address, in the same
-    // slot with REPLY_BIT, while it's live, and 0 otherwise. A wait that
-    // holds its client's bytes (hold_input) keeps wait_ms as -1 - wait_ms.
+    // slot with REPLY_BIT, while it's live, and 0 otherwise. A wait keeps
+    // wait_ms as -1 - wait_ms when it departs from its default: when it holds
+    // an upgraded exchange's bytes (hold_input), and when it takes a request's
+    // body (take_input).
     waiting: bool        = false,
     live:    bool        = false,
     wait_ms: i64         = 0,

@@ -13,6 +13,7 @@ the backend: closed at once
 /cut: HTTP/1.1 200 OK: part, closed
 /held: HTTP/1.1 101 Switching Protocols: [a]T[b]
 /upload: HTTP/1.1 200 OK: heard during the upload
+/upload-held: HTTP/1.1 200 OK: 20004 bytes in order, 0 pieces while held
 /ping: HTTP/1.1 200 OK: pongpong
 h2 /reset: waiting
 h2 /ping: pongpong
@@ -22,6 +23,7 @@ h2 /big: 413
 h2 /ping: pongpong
 h2 /upload: 200
 h2 /open-big: reset 8
+h2 /upload-held: 200 10000 bytes in order, 0 pieces while held
 serve /ping: HTTP/1.1 200 OK: pongpong
 serve /large: HTTP/1.1 200 OK: closed after "4194304"
 serve /closes: HTTP/1.1 200 OK: closed after ""
@@ -38,6 +40,7 @@ serve /upgrade: HTTP/1.1 101 Switching Protocols: pongpongpong
 serve /cut: HTTP/1.1 200 OK: part, closed
 serve /held: HTTP/1.1 101 Switching Protocols: [a]T[b]
 serve /upload: HTTP/1.1 200 OK: heard during the upload
+serve /upload-held: HTTP/1.1 200 OK: 20004 bytes in order, 0 pieces while held
 serve h2: true
 emulated /ping: HTTP/1.1 200 OK: pongpong
 emulated /large: HTTP/1.1 200 OK: closed after "4194304"
@@ -55,4 +58,5 @@ emulated /upgrade: HTTP/1.1 101 Switching Protocols: pongpongpong
 emulated /cut: HTTP/1.1 200 OK: part, closed
 emulated /held: HTTP/1.1 101 Switching Protocols: [a]T[b]
 emulated /upload: HTTP/1.1 200 OK: heard during the upload
+emulated /upload-held: HTTP/1.1 200 OK: 20004 bytes in order, 0 pieces while held
 emulated h2: true

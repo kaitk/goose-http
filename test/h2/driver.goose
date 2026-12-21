@@ -10,8 +10,8 @@
 // worker's budget, bodies short of their content-length, Expect, a handler that ends
 // keep-alive, the flood guards, a request repeated, which frames move a
 // stream, and so the connection's deadline, responses with trailers, a
-// request's trailers that come after the server reset its stream, and bodies
-// dropped (drop_input).
+// request's trailers that come after the server reset its stream, bodies
+// dropped (drop_input), and a taken body held again (hold_input).
 // Each frame the server writes is printed, its Date left out.
 import std;
 import http from "../../";
@@ -20,7 +20,7 @@ import http.h2frame;
 import check from "../";
 
 struct St { n: i64 = 0, open: bool = false, gathering: bool = false, trailing: bool = false, stalled: bool = false,
-            cutting: bool = false, replying: bool = false, dropped: bool = false,
+            cutting: bool = false, replying: bool = false, dropped: bool = false, holding: bool = false,
             body: http::Gather = http::Gather { .. } }
 
 // The address of the last /spill-reply's reply wait.
@@ -80,6 +80,20 @@ fn handle(ev: http::Event, st: St&, out: http::Reply) {
         if quiet { closes++; } else { print("  (handler: CLOSED)"); }
         return;
     }
+    // /wait-hold takes its body until its first piece, then holds it until
+    // its WAKE, which takes it again.
+    if st.holding && (ev.kind == http::BODY || ev.kind == http::WAKE) {
+        if ev.kind == http::WAKE {
+            print("  (handler: WAKE, takes the body again)");
+            http::later(out, 60000);
+            http::take_input(out);
+            return;
+        }
+        print("  (handler: BODY ", ev.data.len, if st.n == 0 { ", holds" } else { "" }, ")");
+        if st.n == 0 { http::hold_input(out); }
+        st.n += ev.data.len;
+        return;
+    }
     if ev.kind == http::WAKE || ev.kind == http::TIMEOUT {
         print("  (handler: ", if ev.kind == http::WAKE { "WAKE" } else { "TIMEOUT" }, ")");
         if st.open {
@@ -133,6 +147,10 @@ fn handle(ev: http::Event, st: St&, out: http::Reply) {
     } else if path == "/wait" {
         http::later(out, 1000);
     } else if path == "/wait-upload" {
+        http::later(out, 60000);
+        http::take_input(out);
+    } else if path == "/wait-hold" {
+        st.holding = true;
         http::later(out, 60000);
         http::take_input(out);
     } else if path == "/wait-open" {
@@ -1446,6 +1464,56 @@ fn dropped() {
     http::timer_reset(http::wait_timers, 0);
 }
 
+// A wait that takes the body, then holds it (hold_input) at a piece: the DATA
+// after it is held, with no stream WINDOW_UPDATE for it, while the connection
+// gives its credit back and another stream gets its BODY. At the WAKE that
+// takes the body again, the held DATA comes as one BODY, then the END that
+// came while it was held. A held body past max_body is refused with 413.
+fn held_upload() {
+    print("a taken body held at its first piece:");
+    let box = waits_session(http::Config { mail_slots: 2, max_waiting: 4, h2_conn_window: 65535, max_body: 50000, .. });
+    var input: u8[>..] = [];
+    opening(input, http::H2Settings { .. });
+    request(input, 1, "POST", "/wait-hold", "", false);
+    // Past what the stream gathers before its REQUEST.
+    var big: u8[>..] = [];
+    big.resize(15000, 'x');
+    http::h2_write_data(input, 1, big[..9000], false);
+    feed(input);
+    print("  then 30000 bytes held, past half the stream's window:");
+    input.clear();
+    http::h2_write_data(input, 1, big, false);
+    http::h2_write_data(input, 1, big, false);
+    feed(input);
+    let at = stream_at(1);
+    print("  held: ", streams[at].held.len);
+    print("  another stream's body:");
+    input.clear();
+    request(input, 3, "POST", "/echo", "", false);
+    http::h2_write_data(input, 3, big[..9000], true);
+    feed(input);
+    print("  the held stream's END_STREAM, held too:");
+    input.clear();
+    http::h2_write_data(input, 1, "", true);
+    feed(input);
+    // As the loop's delivered does.
+    streams[at].x.stream.waiting = false;
+    feed("", http::WAKE, at);
+    print("  streams: ", conns[h].streams.len, ", timers: ", http::wait_timers.count);
+
+    print("a held body past max_body:");
+    input.clear();
+    request(input, 5, "POST", "/wait-hold", "", false);
+    http::h2_write_data(input, 5, big[..9000], false);
+    feed(input);
+    input.clear();
+    for i in 3 { http::h2_write_data(input, 5, big, false); }
+    feed(input);
+    print("  streams: ", conns[h].streams.len, ", timers: ", http::wait_timers.count);
+    http::mail_close(box);
+    http::timer_reset(http::wait_timers, 0);
+}
+
 fn main() {
     trailers();
     closed_in_call();
@@ -1472,4 +1540,5 @@ fn main() {
     late_trailers();
     stalls();
     dropped();
+    held_upload();
 }

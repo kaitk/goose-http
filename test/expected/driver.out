@@ -765,3 +765,26 @@ a body dropped with no answer:
   HEADERS 5 :status=500 server=goose content-length=0 END_STREAM
   RST_STREAM 5 NO_ERROR
   streams: 0
+a taken body held at its first piece:
+  SETTINGS 0 4 values
+  SETTINGS 0 ACK 0 values
+  (handler: BODY 9000, holds)
+  then 30000 bytes held, past half the stream's window:
+  WINDOW_UPDATE 0 +33558
+  held: 30000
+  another stream's body:
+  HEADERS 3 :status=200 server=goose content-type=text/plain content-length=11
+  DATA 3 11 'pieces 9000' END_STREAM
+  the held stream's END_STREAM, held too:
+  (handler: WAKE, takes the body again)
+  (handler: BODY 30000)
+  HEADERS 1 :status=200 server=goose content-type=text/plain content-length=12
+  DATA 1 12 'pieces 39000' END_STREAM
+  streams: 0, timers: 0
+a held body past max_body:
+  (handler: BODY 9000, holds)
+  WINDOW_UPDATE 0 +39808
+  (handler: CLOSED)
+  HEADERS 5 :status=413 server=goose content-length=0 END_STREAM
+  RST_STREAM 5 NO_ERROR
+  streams: 0, timers: 0
