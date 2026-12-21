@@ -88,3 +88,9 @@ adversarially re-checked against the code and confirmed. Outcome per finding:
 The vetting disagrees with the audit's severity labels on 02, 04, 05
 (P1→P2) and 03 (P1→provisional); per the handoff rule these were put to the
 maintainer before choosing what to implement.
+
+Pending check (recorded per the release rule): the repo-standard `perf`
+instruction/cycle benchmarks (`bench/count.sh`) run on the Linux benchmark
+desktop in batches; the fixes' hot-path evidence so far is the generated-C
+diffs and the local h2load before/afters recorded in files 01 and 03. The
+desktop batch should confirm no regression when it next runs.
