@@ -1522,6 +1522,19 @@ def drop(port):
             if not c.closed():
                 fail(f"drop {what}: open after the response")
             c.close()
+    # 120 KB, past the allowance, then the client stops sending, and shuts
+    # its side, and reads only after the server's socket has taken the whole
+    # response: the linger reads what the allowance left, and the close
+    # sends no reset.
+    c = Conn(port, rcvbuf=4096)
+    c.send(request(b"/upload?drop=1000000", b"POST", upload) + b"u" * 120000)
+    if not TLS:
+        c.sock.shutdown(socket.SHUT_WR)
+    time.sleep(0.4)
+    check(c.response(), 1000000, "120 KB sent, then a stop")
+    if not c.closed():
+        fail("drop 120 KB sent, then a stop: open after the response")
+    c.close()
     # A client that writes 60 KB, past both sides' socket buffers but within
     # the allowance, before it reads: the server reads it while its own sends
     # block, and the whole response comes.

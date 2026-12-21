@@ -539,12 +539,16 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
                     net_shutdown(c.fd, SHUT_WR);
                     c.state = DRAINING;
                     c.deadline = now + cfg.linger_ms;
-                    c.x.taken = 0;
                     // A dropped body's pause ends: the linger reads what
-                    // waits now, with no edge to come for it.
+                    // waits now, with no edge to come for it, and what's left
+                    // of max_drain besides, which a response the socket took
+                    // at once left unread.
                     if c.x.body == BodyReader.Discard {
+                        c.x.taken = min(c.x.taken - cfg.max_drain, 0);
                         c.quiet = 0;
                         drained = false;
+                    } else {
+                        c.x.taken = 0;
                     }
                 }
             }

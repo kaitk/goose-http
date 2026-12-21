@@ -59,16 +59,23 @@ after it. Until a fix, a handler that waits after a file waits from the `MORE` t
 comes once the file has gone, not in the call that handed it over
 ([API](api.md#files)).
 
-### A dropped upload's client must read
+### A dropped upload's client must stop sending
 
 After `drop_input`, an HTTP/1.x connection reads and throws away up to
 `Config.max_drain` bytes, then stops reading. A client that writes its whole upload
 before it reads its response, as curl and Python's `http.client` do, stalls once the
-socket buffers fill, and `Config.write_ms` closes it; one whose upload fits the
-allowance gets the response. When the connection closes after the response while the
-client still sends, the kernel can answer its next bytes with a reset, which may
-discard the end of the response in the client's receive buffer: the linger
-(`Config.linger_ms`) reads on for a while to make that rare. On h2, a dropped
+socket buffers fill, and `Config.write_ms` closes it. After the response, the linger
+reads for up to `Config.linger_ms`, another 64 KiB and what's left of `max_drain`,
+counted on the wire, TLS records with their overhead; each count is checked after a
+read, so a read can pass it. The whole response is promised only to a client that stops
+sending within those. One still sending when the response ends, or past them, can lose
+the tail of it, whether or not it reads meanwhile: the connection closes with its bytes
+unread, the kernel answers them with a reset, and the client's TCP discards what of the
+response it hasn't read yet. A client
+that reads while it keeps sending got 1.5 MB of a 3 MB response, and of 40 such
+uploads at once, 0 got the whole response on `serve_epoll` and 2 on `serve`
+(2026-12-21). A proxy in front, which takes the response before it forwards the rest
+of the upload, isn't affected. On h2, a dropped
 stream's DATA is thrown away as the connection's window lets it come, and a client
 that keeps the stream's response window shut keeps the stream as long as it keeps any
 stalled stream.
