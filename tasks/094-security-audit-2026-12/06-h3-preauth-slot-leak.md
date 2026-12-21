@@ -1,9 +1,8 @@
 # 06: H3 pre-auth connection-slot leak, no expiry (P1)
 
-Status: vetted P1, fix design preferred by vetting, ready to implement on
-maintainer go-ahead (2026-12-21: external vetting confirms P1 and prefers
-prompt release of newly allocated state on definitive admission failure over
-touch-before-auth)
+Status: fix design agreed (2026-12-21: datagram-loop admission ownership,
+endorsed by Codex Astra in [plan-review-results.md](plan-review-results.md)
+after the maintainer asked for a joint decision); implementation next
 
 On an H3 listener, a datagram that fails packet authentication after
 `h3_accept` has already admitted it leaves a live connection slot with no idle
@@ -61,9 +60,37 @@ should verify live slot counts return to baseline and capacity is reusable,
 not RSS alone. The audit's claim that recovery requires restart remains
 unverified. Zero-Length rejection alone would not fix the leak.
 
+## Agreed design (2026-12-21, with Codex Astra)
+
+Admission ownership in the datagram loop (`h3_datagram`, :1806-1844), not a
+flag threaded into `h3_packet`. The loop already knows when lookup failed and
+`h3_accept` succeeded; it holds a `fresh` flag for that allocation and, after
+the first `h3_packet` call, applies the invariant Codex stated: **a newly
+allocated connection must either enter the managed lifecycle or be released
+before admission processing finishes.** Concretely: if the fresh connection is
+still live but untouched (no success-path touch at :1788, no `h3_close_conn`
+touch at :936), `h3_free(ci)` releases it and the loop breaks. The flag is
+consumed on the first packet, so coalesced packets and later datagrams get
+ordinary established-connection semantics (an unconditional untouched-cleanup
+would be wrong: `h3_pass` clears `touched` at :3470). This avoids enumerating
+failure branches inside `h3_packet`: missing-keys, unprotect-failure and
+AEAD-failure returns all leave the fresh connection untouched and are reclaimed;
+reserved-bit and AEAD-limit closes touch via `h3_close_conn` and keep their
+closing lifecycle; a duplicate packet number cannot occur on a fresh
+connection (receive ranges start empty, `quic.goose:211`).
+
+Regression test under `test/h3/` (in-process, like `short_initial.goose`):
+crafted failing datagrams return the live count to baseline immediately,
+capacity is reusable, lookup state is released, normal admission still reaches
+service and timer processing, invalid packets against an established
+connection preserve its state, and coalesced processing preserves an already
+admitted connection. Live ownership and capacity reuse are the pass/fail
+criteria, not RSS (allocator retention).
+
 ## Acceptance criteria
 
-- [ ] Failure paths free or arm the slot per the vetted design
+- [ ] Failure paths free or arm the slot per the agreed design (datagram-loop
+      admission ownership)
 - [ ] Regression test under `test/h3/`: crafted failing datagrams leave no
       unexpiring slots (slot count and memory return after the idle constant)
 - [ ] h3 tests pass (`scripts/test-h3.sh` where runnable)

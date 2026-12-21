@@ -1,8 +1,8 @@
 # 01: h2 negative stream window + final DATA aborts the process (P0)
 
-Status: vetted P0, fix design to be chosen by the maintainer (2026-12-21:
-external vetting confirms P0 and prefers candidate A; adversarial re-check
-found RFC 9113 §6.9.1 textually permits candidate B — see Vetting below)
+Status: fix design agreed (2026-12-21: candidate B, clamp the computed `n`,
+endorsed by Codex Astra in [plan-review-results.md](plan-review-results.md)
+after the maintainer asked for a joint decision); implementation next
 
 One pre-authentication HTTP/2 connection kills the whole server process. Goose
 aborts on a bounds failure and the abort ends every worker, so a single
@@ -84,12 +84,38 @@ Candidate B is a one-line change in `data_frames`; candidate A needs
 coordinated changes in `data_frames`, `queue`, the drain, `h2_blocked`, and
 `h2_waits`. Put to the maintainer before implementing.
 
+## Agreed design (2026-12-21, with Codex Astra)
+
+Candidate **B**: clamp the computed `n` itself to `>= 0` at the `min()` in
+`data_frames` (one line; not only the slice, so `at += n` and the window debits
+stay consistent). The empty final DATA with END_STREAM is then sent immediately
+at a negative window; non-empty finals still defer through the existing guard,
+`queue` buffering, and stall/`write_ms` path. Codex endorsed B over A: A needs
+coordinated changes to `queue`, the drain, `h2_blocked` (at :297-298, not
+:288-291) and `h2_waits`, while B fits the existing representation. Qualification
+recorded honestly: the RFC reading is genuinely in tension — §6.9.1's
+frame-specific exception favors B, §6.9.2's negative-window rule can be read as
+overriding it; B is not unambiguously mandated. Codex also dropped the
+"zero hot-path cost" claim pending measurement (benchmark check stays in the
+acceptance criteria).
+
+Regression matrix (Codex's additions included): the exact attack sequence and
+the 1-byte final request DATA variant (both reach an empty *response* end); a
+genuinely non-empty final *response* stays pending until WINDOW_UPDATE credit
+arrives, then completes exactly once; the empty final leaves both flow-control
+counters unchanged and completes exactly once; trailers carry END_STREAM
+without a preceding empty DATA; window-exactly-0 and positive-window controls
+still answer 200 with END_STREAM.
+
 ## Acceptance criteria
 
-- [ ] Fix implemented per the vetted design, in `h2.goose` only
+- [ ] Fix implemented per the agreed design (candidate B), in `h2.goose` only
 - [ ] Regression test under `test/h2/` with a golden file in `test/expected/`
       feeding the exact attack sequence (and the 1-byte-final-DATA variant):
-      server survives, control sequence still answers 200 with END_STREAM
+      server survives, control sequence still answers 200 with END_STREAM —
+      plus the agreed matrix: non-empty final response deferred until credit
+      then completed exactly once, counters unchanged on the empty final,
+      trailers END_STREAM without a preceding empty DATA
 - [ ] Existing h2 tests and `scripts/test-h2spec.sh` pass
 - [ ] No hot-path cost on the normal send path (benchmark check)
 - [x] External vetting (second opinion, performance, resilience) recorded

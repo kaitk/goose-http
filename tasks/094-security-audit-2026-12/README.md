@@ -1,10 +1,12 @@
 # 094: Security audit 2026-12 — findings and proposed fixes
 
 Status: in-progress (2026-12-21: audit and PoC validation done; external
-vetting received and recorded in [vetting-results.md](vetting-results.md) —
-01 vetted P0 (fix design A vs B put to the maintainer), 06 vetted P1 (fix
-design preferred), 03 vetted P1 provisional, 02/04/05 downgraded to P2 by the
-vetting and parked pending maintainer confirmation, 07 docs-only endorsed)
+vetting received and recorded in [vetting-results.md](vetting-results.md);
+fix designs for 01 (candidate B) and 06 (datagram-loop admission ownership)
+agreed with Codex Astra per the maintainer's instruction and recorded in
+[plan-review-results.md](plan-review-results.md) — implementation in progress;
+03 vetted P1 provisional and held, 02/04/05 downgraded to P2 by the vetting
+and parked pending maintainer confirmation, 07 docs-only endorsed)
 
 An audit of goose-http v0.8.16 (commit `4fa11fda`) for P0/P1 vulnerabilities:
 remote, pre-authentication, exploitable with an observed proof of concept.
@@ -67,12 +69,12 @@ adversarially re-checked against the code and confirmed. Outcome per finding:
 
 | File | Audit | Vetting | State |
 |---|---|---|---|
-| [01](01-h2-window-abort.md) | P0 | P0 confirmed; prefers candidate A (defer) | design choice A vs B put to the maintainer — RFC 9113 §6.9.1's empty-END_STREAM carve-out textually permits B, §6.9.2 reads against it; implementations split |
+| [01](01-h2-window-abort.md) | P0 | P0 confirmed; prefers candidate A (defer) | **agreed: candidate B** (clamp `n`), endorsed by Codex Astra ([plan-review-results.md](plan-review-results.md)); implementing |
 | [02](02-h2-refusal-reset-budget.md) | P1 | P2 | parked pending maintainer confirmation |
 | [03](03-h2-continuation-fragment-cpu.md) | P1 | P1 provisional; per-header-block fragment limit (64) preferred | pending maintainer confirmation |
 | [04](04-compression-encoder-pool.md) | P1 | P2 | parked pending maintainer confirmation; no silent identity fallback if ever bounded |
 | [05](05-h1-slow-drip-reparse.md) | P1 | P2 | parked pending maintainer confirmation |
-| [06](06-h3-preauth-slot-leak.md) | P1 | P1 confirmed; prompt release on admission failure preferred | ready to implement on maintainer go-ahead |
+| [06](06-h3-preauth-slot-leak.md) | P1 | P1 confirmed; prompt release on admission failure preferred | **agreed: datagram-loop admission ownership**, endorsed by Codex Astra; implementing |
 | [07](07-static-root-symlinks.md) | docs-only | endorsed, closed as documented behavior | done |
 
 The vetting disagrees with the audit's severity labels on 02, 04, 05
