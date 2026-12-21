@@ -41,8 +41,11 @@ wait.
 
 On `http::serve_epoll`, a `WAKE`, `REPLY`, or `TIMEOUT` that comes while the socket
 hasn't taken a file handed to the loop with `send_file`, or the bytes queued before
-it, is lost: the loop answers nothing until the file has gone, and the handler then
-gets `MORE`, with its wait already over. A response that waits for the rest of its
+it, can be lost: when the socket can't take the rest of them in that turn, the loop
+answers nothing until the file has gone, and the handler then gets `MORE`, with its
+wait already over. The lost event's wait goes back as at a return: its timer, for
+another exchange to wait with, and `later_reply`'s address, which a late reply then
+finds `STALE`. A response that waits for the rest of its
 body after a file can close short, or hang until a deadline closes it. `http::serve`
 keeps the event. A fix that held the event until the file had gone was reverted
 (2026-12-21): it wrote the handler's tail after a closing connection's shutdown, missed

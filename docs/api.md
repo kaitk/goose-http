@@ -485,7 +485,8 @@ so does `/static/NAME`, as HttpArena's static profiles ask.
   downloads at once may queue there. A smaller file, which one read and a send serve
   faster, and a chunked response read up to 64 KB with `pread` per call. On
   `serve_epoll`, a `WAKE`, `REPLY`, or `TIMEOUT` that comes while a file the loop holds,
-  or the bytes before it, waits for the socket is lost. `send_file` hands the file over
+  or the bytes before it, waits for the socket can be lost, and its wait's timer and
+  `later_reply` address go back as at a return. `send_file` hands the file over
   and returns false at once, so a response that waits after a file waits from the
   `MORE` that comes once the file has gone, not in the call that handed it over
   ([known issues](known-issues.md#serve_epoll-loses-a-waits-event-while-a-file-waits-for-the-socket)).
@@ -564,7 +565,11 @@ else { out.respond(503, "text/plain", "busy"); return; }
   `later` there starts a new limit. An exchange whose limit has passed, at `TIMEOUT` or
   at mail the loop took before its `TIMEOUT` came, or that hasn't waited, finds no
   room: `out.stream.waiting` is false after the call, and the handler answers as at
-  `TIMEOUT`, or gets 500. On an upgraded exchange, a `wait_on` at `BODY` or `DRAINED`
+  `TIMEOUT`; one that doesn't gets 500 for a request whose body has ended and whose
+  response hasn't begun. The refusal ends the wait in the call: its timer, its sockets
+  on `http::serve`'s ring, and `later_reply`'s address go back, so a wait the handler
+  starts next in the call is a new one, and the old reply address is `STALE`. On an
+  upgraded exchange, a `wait_on` at `BODY` or `DRAINED`
   after the limit ends the wait there, and no `TIMEOUT` follows.
 - `out.later_reply(ms)` is `later`, but returns an address of the wait's own, for a
   job's reply: mail to it calls the handler with `REPLY`, and mail to the exchange's

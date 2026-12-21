@@ -17,9 +17,11 @@ Added:
   publisher's wake during a reply wait, waits on without moving its limit. Past the
   limit, before its `TIMEOUT` comes, it finds no room and the exchange doesn't wait, so
   a handler checks `out.stream.waiting` after it and answers as at `TIMEOUT`:
-  `if !out.stream.waiting { out.respond(504, ...); }`. One that doesn't gets 500. The
-  wait ends there as any does: on `http::serve`'s ring, a socket that `wait_socket`
-  armed for it is disarmed in the call, before a wait the handler starts next.
+  `if !out.stream.waiting { out.respond(504, ...); }`. One that doesn't gets 500 for a
+  request whose body has ended and whose response hasn't begun. The wait ends there as
+  any does, in the call: its timer and `later_reply`'s address go back, and on
+  `http::serve`'s ring, a socket that `wait_socket` armed for it is disarmed, before a
+  wait the handler starts next.
 
 Changed:
 
@@ -65,8 +67,9 @@ Changed:
   The behavior is unchanged.
 - The known issues say that on `http::serve_epoll` a `WAKE`, `REPLY`, or `TIMEOUT` that
   comes while a file handed to the loop (`send_file`), or the bytes before it, waits
-  for the socket is lost, and that such a file outlives `Config.write_ms` while its
-  exchange waits. Both predate this release; `http::serve` keeps the event.
+  for the socket can be lost, and that such a file outlives `Config.write_ms` while its
+  exchange waits. Both predate this release; `http::serve` keeps the event. The lost
+  event's wait now goes back as at a return: its timer, and `later_reply`'s address.
 
 Fixed:
 

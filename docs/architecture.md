@@ -505,7 +505,9 @@ piece and the handler's next `later`, and is cleared once the handler answers or
 waiting, and before `TIMEOUT` and `CLOSED`; after an upgrade, `TIMEOUT` is a tick that
 ends nothing, and clears only the reply's key. The timer stays booked through `WAKE`
 and `REPLY`, so `wait_on` waits again until it, and goes back, its handle with it,
-when the handler returns without waiting.
+when the handler returns without waiting, or in the call when a `wait_on` past the
+limit finds no room, so a wait started next in the call can have it. On
+`serve_epoll`, an event lost behind a file gives it back too.
 At `CLOSED` and `DONE` the handler's stream has a timer slot of `OVER`, so a `later`
 there books nothing that the loop would have to give back, and its address stays the
 one the exchange had. HTTP/3's `CLOSED` has no `OVER`: with no box, `later` finds no
