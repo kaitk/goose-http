@@ -11,7 +11,8 @@
 // keep-alive, the flood guards, a request repeated, which frames move a
 // stream, and so the connection's deadline, responses with trailers, a
 // request's trailers that come after the server reset its stream, bodies
-// dropped (drop_input), and a taken body held again (hold_input).
+// dropped (drop_input), a taken body held again (hold_input), and frames in
+// flight for a stream the server reset, however many it reset since.
 // Each frame the server writes is printed, its Date left out.
 import std;
 import http from "../../";
@@ -53,10 +54,11 @@ var pending: u8[>..] = [];
 var pings = 0;
 // Whether a stream moved in feed's last call (h2_answer).
 var moved = false;
-// While quiet, RST_STREAMs and CLOSED calls are counted, and of the frames
-// only GOAWAY is printed.
+// While quiet, RST_STREAMs, those with NO_ERROR, and CLOSED calls are
+// counted, and of the frames only GOAWAY is printed.
 var quiet = false;
 var rsts = 0;
+var calm_rsts = 0;
 var closes = 0;
 // The loop's clock, in milliseconds, which feed passes as now.
 var clock = 0;
@@ -243,6 +245,8 @@ fn handle(ev: http::Event, st: St&, out: http::Reply) {
             http::send(out, "first ");
         } else if path == "/drop-wait" {
             http::later(out, 1000);
+        } else if path == "/drop-early" {
+            http::respond(out, 200, "text/plain", "early");
         }
     } else if path == "/stall" {
         st.stalled = true;
@@ -333,7 +337,10 @@ fn show(out: const u8[:]) {
             pings = 0;
         }
         if quiet && fr.kind != http::H2_GOAWAY {
-            if fr.kind == http::H2_RST_STREAM { rsts++; }
+            if fr.kind == http::H2_RST_STREAM {
+                rsts++;
+                if fr.error == http::H2_NO_ERROR { calm_rsts++; }
+            }
             // Decoded, so that the table follows the server's.
             if fr.kind == http::H2_HEADERS {
                 var scratch: u8[>..] = [];
@@ -1386,9 +1393,7 @@ fn stalls() {
     http::mail_close(box);
     http::timer_reset(http::wait_timers, 0);
 
-    // 8 a pass, so that the reset streams the connection remembers, 16,
-    // hold those of the last two passes: late DATA for the first is ignored
-    // after the second.
+    // 8 a pass. Late DATA for the first is ignored after all 17 are reset.
     print("17 due at once, the first with its body open: 8 reset a pass, and late DATA for the first ignored:");
     session(http::Config { write_ms: 1000, .. });
     input.clear();
@@ -1407,10 +1412,10 @@ fn stalls() {
         sweep_at(ms);
         print("  resets: ", rsts);
     }
+    sweep_at(3000);
     input.clear();
     http::h2_write_data(input, 1, "late", true);
     feed(input);
-    sweep_at(3000);
     print("  resets: ", rsts, ", CLOSED: ", closes, ", streams: ", conns[h].streams.len);
     quiet = false;
     input.clear();
@@ -1514,6 +1519,147 @@ fn held_upload() {
     http::timer_reset(http::wait_timers, 0);
 }
 
+// Feeds 17 uploads to /drop-early, quietly, from stream first on, each past
+// what's gathered, so that each is answered and reset before its end.
+fn early_uploads(first: i64, big: const u8[:]) {
+    var input: u8[>..] = [];
+    for i in 17 {
+        request(input, first + 2 * i, "POST", "/drop-early", "", false);
+        http::h2_write_data(input, first + 2 * i, big, false);
+    }
+    quiet = true;
+    rsts = 0;
+    calm_rsts = 0;
+    feed(input);
+    quiet = false;
+    print("  resets: ", rsts, ", with NO_ERROR: ", calm_rsts, ", streams: ", conns[h].streams.len);
+}
+
+// Frames in flight for a stream the server reset are ignored however many it
+// has reset since (RFC 9113 §5.1): DATA is taken from the connection's window
+// and its credit kept to give back, with no WINDOW_UPDATE for the stream and
+// no call to its handler, and trailers are decoded, for the HPACK table, and
+// dropped. Resets come out of id order too. A stream that closed otherwise
+// above the highest reset still ends the connection.
+fn late_frames() {
+    print("17 uploads answered early and dropped, then DATA and trailers in flight for the first ones:");
+    session(http::Config { .. });
+    var input: u8[>..] = [];
+    opening(input, http::H2Settings { .. });
+    feed(input);
+    var big: u8[>..] = [];
+    big.resize(9000, 'x');
+    early_uploads(1, big);
+    let window = conns[h].recv_window;
+    let taken = conns[h].taken;
+    input.clear();
+    padded(input, 1, 1000);
+    http::h2_write_data(input, 1, "late", false);
+    feed(input);
+    print("  padded DATA and DATA for stream 1: connection window -", window - conns[h].recv_window,
+          ", credit to give back +", conns[h].taken - taken);
+    input.clear();
+    var fb: u8[>..] = [];
+    http::hpack_encode(cenc, fb, "x-sum", "one");
+    http::h2_write_headers(input, 1, fb, true);
+    request(input, 35, "GET", "/seen", "x-sum: one", true);
+    feed(input);
+    print("  trailers for stream 3 with a CONTINUATION:");
+    input.clear();
+    fb.clear();
+    http::hpack_encode(cenc, fb, "x-sum", "two");
+    http::h2_head(input, 1, http::H2_HEADERS, http::H2_END_STREAM, 3);
+    input.push(fb[0]);
+    http::h2_head(input, fb.len - 1, http::H2_CONTINUATION, http::H2_END_HEADERS, 3);
+    input.append(fb[1..]);
+    request(input, 37, "GET", "/seen", "x-sum: two", true);
+    feed(input);
+
+    print("resets out of id order: stream 1 waits while 3 to 35 are reset, then is reset itself:");
+    let box = waits_session(http::Config { mail_slots: 2, max_waiting: 2, .. });
+    input.clear();
+    opening(input, http::H2Settings { .. });
+    request(input, 1, "POST", "/wait-upload", "", false);
+    http::h2_write_data(input, 1, big, false);
+    feed(input);
+    early_uploads(3, big);
+    var at = stream_at(1);
+    // As the loop's delivered does.
+    streams[at].x.stream.waiting = false;
+    feed("", http::WAKE, at);
+    print("  DATA in flight for streams 3, 35, and 1, then a GET:");
+    input.clear();
+    for id in [3, 35, 1] { http::h2_write_data(input, id, "late", true); }
+    request(input, 37, "GET", "/", "", true);
+    feed(input);
+    http::mail_close(box);
+    http::timer_reset(http::wait_timers, 0);
+
+    print("18 streams refused past h2_max_streams, then DATA and trailers in flight for the first:");
+    let box2 = waits_session(http::Config { h2_max_streams: 1, mail_slots: 2, max_waiting: 2, .. });
+    input.clear();
+    opening(input, http::H2Settings { .. });
+    request(input, 1, "GET", "/wait", "", true);
+    feed(input);
+    input.clear();
+    for i in 18 {
+        request(input, 3 + 2 * i, "POST", "/echo", "", false);
+        http::h2_write_data(input, 3 + 2 * i, "body", false);
+    }
+    quiet = true;
+    rsts = 0;
+    feed(input);
+    quiet = false;
+    print("  resets: ", rsts);
+    input.clear();
+    http::h2_write_data(input, 3, "late", false);
+    fb.clear();
+    http::hpack_encode(cenc, fb, "x-sum", "three");
+    http::h2_write_headers(input, 3, fb, true);
+    feed(input);
+    at = stream_at(1);
+    streams[at].x.stream.waiting = false;
+    feed("", http::WAKE, at);
+    input.clear();
+    request(input, 39, "GET", "/seen", "x-sum: three", true);
+    feed(input);
+    http::mail_close(box2);
+    http::timer_reset(http::wait_timers, 0);
+
+    print("a stream closed without a reset, below the highest reset, then one above it:");
+    session(http::Config { .. });
+    input.clear();
+    opening(input, http::H2Settings { .. });
+    request(input, 1, "GET", "/", "", true);
+    request(input, 3, "POST", "/drop-early", "", false);
+    http::h2_write_data(input, 3, big, false);
+    request(input, 5, "GET", "/", "", true);
+    feed(input);
+    print("  DATA for stream 1, ignored:");
+    input.clear();
+    http::h2_write_data(input, 1, "late", true);
+    feed(input);
+    print("  DATA for stream 5:");
+    input.clear();
+    http::h2_write_data(input, 5, "late", true);
+    feed(input);
+
+    print("a stream the client reset, above the highest reset:");
+    session(http::Config { .. });
+    input.clear();
+    opening(input, http::H2Settings { .. });
+    request(input, 1, "POST", "/drop-early", "", false);
+    http::h2_write_data(input, 1, big, false);
+    request(input, 3, "POST", "/echo", "", false);
+    http::h2_write_data(input, 3, "body", false);
+    http::h2_write_rst_stream(input, 3, http::H2_CANCEL);
+    feed(input);
+    print("  DATA for stream 3:");
+    input.clear();
+    http::h2_write_data(input, 3, "late", true);
+    feed(input);
+}
+
 fn main() {
     trailers();
     closed_in_call();
@@ -1541,4 +1687,5 @@ fn main() {
     stalls();
     dropped();
     held_upload();
+    late_frames();
 }

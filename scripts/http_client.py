@@ -29,6 +29,8 @@
     http_client.py PORT drop        uploads answered before they end, and dropped, for a
                                     server started with MAX_DRAIN and MAIL_SLOTS
     http_client.py PORT tls-drop    drop over TLS, PORT being the server's TLS port
+    http_client.py PORT h2-reset    h2c: DATA in flight for a stream the server reset,
+                                    after 17 resets, PORT being an h2c port
     http_client.py PORT listen ADDRESS [v6only]
                                     a server started with ADDRESS (and IPV6_ONLY):
                                     "::" over IPv6 and IPv4, or a Unix socket
@@ -1585,6 +1587,65 @@ def tls_drop(port):
     TLS = False
 
 
+def h2_reset(port):
+    """h2c on PORT: 17 uploads that /upload?drop=0 answers before their end,
+    each stream reset with NO_ERROR, then DATA for the first that a client
+    sent before it saw the reset, and a GET, queued at once on one
+    connection. The late DATA is ignored (RFC 9113 §5.1), and the GET
+    answered."""
+    def frame(kind, flags, stream, payload):
+        return len(payload).to_bytes(3, "big") + bytes([kind, flags]) + stream.to_bytes(4, "big") + payload
+
+    def head(path, method):
+        return method + b"\x86" + b"\x04" + bytes([len(path)]) + path + b"\x01\x09localhost"
+
+    s = socket.create_connection((HOST, port), 5)
+    s.sendall(H2_PREFACE)
+    # The server's SETTINGS and the WINDOW_UPDATE that opens its connection
+    # window past the 65,535 bytes the uploads take.
+    got = b""
+    while not any(t == 8 and st == 0 for t, _, st, _ in h2_frames(got)):
+        chunk = s.recv(65536)
+        if not chunk:
+            fail("h2 reset: closed before the server's settings")
+        got += chunk
+    # Each body past what the server gathers before REQUEST.
+    out = frame(4, 1, 0, b"")
+    for i in range(17):
+        out += frame(1, 4, 1 + 2 * i, head(b"/upload?drop=0", b"\x83"))
+        out += frame(0, 0, 1 + 2 * i, b"u" * 9000)
+    out += frame(0, 1, 1, b"late")
+    out += frame(1, 5, 35, head(b"/plaintext", b"\x82"))
+    s.sendall(out)
+    got = b""
+    resets = set()
+    s.settimeout(5)
+    while True:
+        frames = h2_frames(got)
+        for t, flags, st, payload in frames:
+            if t == 7:
+                fail(f"h2 reset: GOAWAY {int.from_bytes(payload[4:8], 'big')} after {len(resets)} resets")
+            if t == 3:
+                if payload != b"\0\0\0\0":
+                    fail(f"h2 reset: stream {st} reset with {int.from_bytes(payload, 'big')}")
+                resets.add(st)
+        if any(t == 0 and st == 35 and flags & 1 for t, flags, st, _ in frames):
+            break
+        try:
+            chunk = s.recv(65536)
+        except OSError:
+            chunk = b""
+        if not chunk:
+            fail(f"h2 reset: closed after {len(resets)} resets, the GET unanswered")
+        got += chunk
+    if not any(t == 1 and st == 35 and p[:1] == b"\x88" for t, _, st, p in frames):
+        fail("h2 reset: the GET's response isn't a 200")
+    if resets != set(range(1, 35, 2)):
+        fail(f"h2 reset: streams reset: {sorted(resets)}")
+    s.close()
+    print("h2 reset: ok")
+
+
 def later(port):
     """Against a server started with MAIL_SLOTS: /later's answer comes from
     the backend thread after its delay, and 504 when the time limit passes
@@ -2096,7 +2157,7 @@ def main():
          "hostile": hostile, "slow": slow, "stream": stream, "requests": requests,
          "client": client, "later": later, "later-off": later_off, "forms": forms,
          "tls": tls_checks, "tls-slow": tls_slow, "tls-h2": tls_h2, "websocket": websocket,
-         "drop": drop, "tls-drop": tls_drop}[mode](port)
+         "drop": drop, "tls-drop": tls_drop, "h2-reset": h2_reset}[mode](port)
 
 
 if __name__ == "__main__":

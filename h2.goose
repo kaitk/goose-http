@@ -38,9 +38,6 @@ let H2_RESET_RATE = 32;
 // 64 leaves room for blocks split near the frame size; an application that
 // raises max_head far past the default can meet this cap first.
 let H2_CONTINUATION_CAP = 64;
-// Streams this side reset lately, whose frames in flight are ignored
-// rather than taken for a closed stream's (§5.1).
-let H2_RECENT_RESETS = 16;
 // The longest request, and its block, that field_block keeps for reuse;
 // and how many it keeps besides the last: with it, enough for HttpArena's
 // seven JSON URIs taken in turn.
@@ -96,13 +93,15 @@ struct H2Conn {
     fb_broken: bool = false,
     fb_fragments: i64 = 0,
     fb:        u8[:],
-    // The flood budgets, and when they last grew, and the streams this side
-    // reset lately.
-    control:   i64                   = H2_CONTROL_BURST,
-    resets:    i64                   = H2_RESET_BURST,
-    refilled:  i64                   = 0,
-    recent:    i64[H2_RECENT_RESETS] = [0; H2_RECENT_RESETS],
-    recent_at: i64                   = 0,
+    // The flood budgets, and when they last grew. And the highest stream
+    // this side reset: frames for a client stream at or below it that isn't
+    // open are ignored, as frames in flight at a reset must be (§5.1). A
+    // stream that closed otherwise below it is ignored too, where a record
+    // of each reset would grow with the streams.
+    control:  i64 = H2_CONTROL_BURST,
+    resets:   i64 = H2_RESET_BURST,
+    refilled: i64 = 0,
+    reset_to: i64 = 0,
     // The streams open, as indexes into the stream pool, and where the
     // scheduler's turn starts.
     streams: i32[..H2_STREAM_CAP] = [],
@@ -650,14 +649,16 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
         if h.resets < 0 { conn_error(H2_ENHANCE_YOUR_CALM); }
     }
 
+    // Resets may come out of id order. One of an idle stream, past
+    // last_stream, isn't kept: frames there keep their errors.
     fn remember_reset(id: i64) {
-        h.recent[h.recent_at] = id;
-        h.recent_at = (h.recent_at + 1) % H2_RECENT_RESETS;
+        if id > h.reset_to && id <= h.last_stream { h.reset_to = id; }
     }
 
+    // Whether frames for id, a stream not open and at or below last_stream,
+    // are ignored.
     fn was_reset(id: i64) -> bool {
-        for r in h.recent { if r == id { return true; } }
-        return false;
+        return id <= h.reset_to && h2_client_stream(id);
     }
 
     // The pool index of stream id, or -1 for one not open.
@@ -1745,8 +1746,7 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
     var full = false;
     // After the WAKE and the frames read, which may have moved a stream: the
     // streams still due, at most 8 a pass, so that a pass writes a bounded
-    // run of RST_STREAMs whatever the send queue holds, and keeps most of
-    // the resets the connection remembers (H2_RECENT_RESETS).
+    // run of RST_STREAMs whatever the send queue holds.
     if h.expire && !dead {
         h.expire = false;
         var left = 8;

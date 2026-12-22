@@ -2996,12 +2996,39 @@ one field a stream and a check of its streams a second. The limit is sampled, so
 comes between `write_ms` and a few seconds past it, and later for streams past the 8 a
 pass resets. Measured in [the results](../bench/results/2026-12-21-h2-stall-reset.md):
 up to 0.5% more instructions an h2 request, and within 0.1% for HTTP/1.1, which runs
-none of it. As with any reset of the server's, a connection remembers the last 16:
-once more are reset, a client's late DATA or trailers for an older one end the
-connection with `STREAM_CLOSED`, as RFC 9113 §5.1 allows.
+none of it. As with any reset of the server's, a client's late DATA or trailers for a
+stream reset this way are ignored, as RFC 9113 §5.1 requires (below).
 
 Rejected: closing the connection, which ends the streams that move; and a timer for each
 held stream, which the sampled limit makes unneeded.
+
+## An h2 connection ignores frames at or below the highest stream it reset
+
+Decided 2026-12-22.
+
+RFC 9113 §5.1 has an endpoint ignore frames that arrive on a stream after it sent
+RST_STREAM, since the peer may have sent them before the reset reached it, and §8.1 lets
+a server answer before a request's end and reset the rest with `NO_ERROR`. §5.1 lets an
+endpoint limit how long it ignores them, and a connection kept the last 16 streams it
+reset, taking DATA or trailers for an older one for a closed stream's: a connection
+error, which ended every other stream. A well-behaved client within the default 128
+concurrent streams met it: 17 uploads answered early, then DATA for the first that was
+already on its way.
+
+A connection now keeps one number, the highest stream it reset, as a maximum, since
+resets come out of order. A client stream that isn't open, at or below the highest the
+client opened and at or below that mark, gets what a reset stream's frames got: DATA is
+debited from the connection's window, its credit given back, and dropped, and a header
+block is decoded, for the HPACK table, and dropped, spending what a reset does. The
+cost: a stream that closed without a reset below the mark is treated so too, where
+§5.1 has a frame after the client's END_STREAM end the connection with
+`STREAM_CLOSED`. Above the mark it still does, and h2spec's stream-state tests pass.
+Only a client that breaks the protocol sends such frames, and ignoring them gives it
+nothing it couldn't spend on a reset stream's. A connection is 128 bytes smaller.
+
+Rejected: a larger record, which a client still outruns, as it may keep sending on every
+stream it hasn't seen the reset of; and one bit a stream id, which grows with the
+connection's life.
 
 ## The program raises its open-file limit
 

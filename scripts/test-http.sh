@@ -317,7 +317,8 @@ echo "load: ok"
 # h2c, on the port the server says it serves it on (H2C_PORT, the port + 2):
 # responses through curl with prior knowledge, /delay's TIMEOUT at once
 # without waiting configured, a body larger than a stream's window both ways,
-# a file, and a short h2load run; and h2c on the HTTP/1.1 port too. h2spec is
+# a file, uploads answered early, with DATA in flight after their resets, and
+# a short h2load run; and h2c on the HTTP/1.1 port too. h2spec is
 # scripts/test-h2spec.sh's.
 h2c=$(sed -n 's/.*, h2c on port \([0-9]*\),.*/\1/p' "$log" | head -n 1)
 if [ -z "$h2c" ]; then
@@ -353,6 +354,7 @@ else
     # after the whole response.
     size=$(h2get --data-binary "@$files/h2c.bin" "$h2url/upload?drop=1000000" | wc -c | tr -d ' ')
     [ "$size" = 1000000 ] || fail "h2c /upload?drop sent $size bytes"
+    python3 "$root/scripts/http_client.py" "$h2c" h2-reset
     rm -f "$files/h2c.bin" "$files/h2c.echo" "$files/h2c.file"
     h2load -c 64 -m 100 -n 200000 "$h2url/plaintext" >"$out"
     grep -q 'succeeded, 0 failed, 0 errored, 0 timeout' "$out" || { cat "$out"; fail "h2load h2c"; }

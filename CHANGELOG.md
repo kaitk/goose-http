@@ -2,6 +2,18 @@
 
 What each tag adds. Each release names the Goose compiler it was built and tested with.
 
+## Unreleased
+
+Fixed:
+
+- h2: DATA or trailers in flight when the server reset their stream are ignored
+  whatever the number of resets since (RFC 9113 §5.1). A connection kept only the last
+  16, so after 17 uploads answered early, as with `drop_input`, DATA already on its way
+  for the first ended the connection with `STREAM_CLOSED`, and every other stream with
+  it. A connection now keeps the highest stream it reset, and ignores such frames for
+  any stream not open at or below it; one that closed without a reset above it still
+  ends the connection with `STREAM_CLOSED`.
+
 ## v0.8.18 (2026-12-21)
 
 `http::raise_open_files` raises the soft open-file limit to a need. Goose `v2026.6`,
