@@ -323,6 +323,7 @@ thread_fn worker(cfg: http::Config) {
 | `TIMEOUT` | `later`'s time limit passed first. |
 | `DRAINED` | An upgraded connection's output that `after_drain` asked about has reached the socket. ([WebSocket](#websocket)) |
 | `WORKER` | Mail came to the worker's own address, `http::worker_address()`: its bytes in `ev.data`, its tag in `ev.tag`. It belongs to no exchange. ([Worker addresses](#worker-addresses)) |
+| `STARTED` | The worker's loop is about to take its first connection: once per loop, as `WORKER` otherwise, with no bytes and tag 0. `http::worker_address()` is valid from here. ([Worker addresses](#worker-addresses)) |
 | `DONE` | With `Config.log`, the response is whole: `ev.status`, `ev.sent` bytes, and `ev.ms` from the head's first byte, for an access log. `ev.req` is the request only when it was answered at `REQUEST`. |
 
 - `out.begin(status, length)` opens a response: `Content-Length`, or chunked
@@ -791,7 +792,7 @@ A publisher that serves readers on several workers can mail each worker once, ra
 than one of each worker's exchanges, and let the worker wake its own readers.
 
 ```rust
-// In each worker, once: tell the publisher where it is.
+// At STARTED: tell the publisher where this worker is, before any request.
 http::mail_send_value(publisher, HELLO, http::worker_address());
 // At WORKER: wake the readers this message is for, without a mailbox slot each.
 for to in st.readers { to.wake(ev.tag); }
@@ -801,6 +802,11 @@ for to in st.readers { to.wake(ev.tag); }
   in a loop with a box. Mail to it calls the handler with `WORKER`, with a copy of
   `fresh` for that call, and a reply that sends nothing: keep the worker's own state
   in the worker thread's locals or globals.
+- Each loop, `serve` and `serve_epoll`, with TLS or HTTP/3 or without, calls the
+  handler with `STARTED` once, after its listeners and box are open and before it
+  takes a connection, as it calls it with `WORKER`. A handler that ignores kinds it
+  doesn't know, as `serve(cfg)`'s does, ignores it. One whose `else` takes every kind
+  not named before it gets `STARTED` there too.
 - `to.wake(tag)` is `http::mail_send(to, tag, "")`, but from the worker that
   owns `to` it takes no slot: the exchange gets `WAKE`, or `REPLY` where `to` is a
   `later_reply` address, once the call that asked

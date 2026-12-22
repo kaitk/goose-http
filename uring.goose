@@ -691,7 +691,7 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     // the worker.
     fn delivered(key: u64, tag: i32, bytes: const u8[:]) {
         if key == worker_key(cfg) {
-            call_worker(fresh, tag, bytes, H);
+            call_worker(fresh, WORKER, tag, bytes, H);
             return;
         }
         let k = h2_key_index(cfg.max_conns, key);
@@ -1132,6 +1132,7 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     }
 
     let handler_must_not_return_out_of_serve = hold_loop();
+    call_worker(fresh, STARTED, 0, "", H);
     let failed = spin();
     let_go(handler_must_not_return_out_of_serve);
     for i in conns.len {

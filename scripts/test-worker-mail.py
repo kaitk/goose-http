@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Mail to the worker's own address, from its thread and another, reaches the handler as
-WORKER, which wakes the waiting exchanges with http::wake: every live one gets WAKE with the
-message's tag, and one whose client left is STALE. LOOP=uring needs io_uring, and is skipped
-where the fixture finds none."""
+"""STARTED comes once, before any request, with the worker's address valid: mail to it then
+comes as WORKER. Mail to the worker's own address, from its thread and another, reaches the
+handler as WORKER, which wakes the waiting exchanges with http::wake: every live one gets WAKE
+with the message's tag, and one whose client left is STALE. LOOP=uring needs io_uring, and is
+skipped where the fixture finds none."""
 import json
 import os
 from pathlib import Path
@@ -64,8 +65,9 @@ for loop in ("uring", "emulated", "epoll"):
                     assert body(sock) == f"woken {tag}", (loop, path)
             time.sleep(.2)
             log.seek(0)
-            lines = [l for l in log.read().splitlines() if l.startswith("tag ")]
-            assert lines == ["tag 7: woke 3, stale 1", "tag 9: woke 3, stale 1"], (loop, lines)
+            lines = [l for l in log.read().splitlines() if l.startswith(("started ", "tag "))]
+            assert lines == ["started 1: sent", "tag 5: woke 0, stale 0", "tag 7: woke 3, stale 1",
+                             "tag 9: woke 3, stale 1"], (loop, lines)
             print(json.dumps({"loop": loop, "worker_mail": "ok"}), flush=True)
         finally:
             if proc.poll() is None:

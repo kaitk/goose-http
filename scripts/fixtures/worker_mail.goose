@@ -1,8 +1,9 @@
-// The worker's own address and local wakes. /wait waits; /ping mails the
-// worker's address from its own thread, and /far from another thread, and
-// the WORKER call that follows wakes every exchange that waits, with the
-// message's tag, through http::wake. LOOP picks the loop: epoll, uring
-// (io_uring, required), emulated, or serve's own choice otherwise.
+// The worker's own address and local wakes. STARTED, before any request,
+// mails the worker's address; /wait waits; /ping mails it from its own
+// thread, and /far from another thread, and the WORKER call that follows
+// wakes every exchange that waits, with the message's tag, through
+// http::wake. LOOP picks the loop: epoll, uring (io_uring, required),
+// emulated, or serve's own choice otherwise.
 import std;
 import os;
 import http from "../../";
@@ -13,13 +14,20 @@ struct State { n: i64 = 0 }
 // woken on.
 var waiters: http::MailAddress[>..] = [];
 var woken:   i64                    = 0;
+var starts:  i64                    = 0;
 
 thread_fn far(to: http::MailAddress) {
     while http::mail_send(to, 9, "hi") == http::FULL { sleep_ms(1); }
 }
 
 fn handle(ev: http::Event, state: State&, out: http::Reply) {
-    if ev.kind == http::WORKER {
+    if ev.kind == http::STARTED {
+        starts++;
+        let sent = http::mail_send(http::worker_address(), 5, "hi");
+        print(str("started ", starts, ": ", if sent == http::SENT { "sent" } else { "refused" }));
+    } else if ev.kind == http::REQUEST && starts != 1 {
+        http::respond(out, 500, "text/plain", "not started");
+    } else if ev.kind == http::WORKER {
         assert(ev.data == "hi");
         var woke = 0;
         var stale = 0;

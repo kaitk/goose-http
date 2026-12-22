@@ -337,6 +337,10 @@ let WORKER: u8 = 9;
 // A message came to the address later_reply returned, rather than to the
 // exchange's own: as WAKE otherwise.
 let REPLY: u8 = 10;
+// The worker's loop is about to take its first connection: once per loop,
+// with worker_address() valid, so that the worker can tell a lane where it
+// is before any request. As WORKER otherwise, with no bytes and tag 0.
+let STARTED: u8 = 11;
 // No event, for answer's wake.
 let NO_EVENT: u8 = 255;
 
@@ -783,17 +787,17 @@ struct Exchange<S> {
     state:      S,
 }
 
-// Calls H with WORKER, for mail to the worker's own address
-// (worker_address), with a copy of fresh and a reply that sends nothing. Its
-// own locals, so a loop whose program never mails its worker holds no state
-// or buffer for it.
-fn call_worker<S, H>(fresh: const S&, tag: i32, bytes: const u8[:]) {
+// Calls H with kind, WORKER for mail to the worker's own address
+// (worker_address) or STARTED, with a copy of fresh and a reply that sends
+// nothing. Its own locals, so a loop whose program never mails its worker
+// holds no state or buffer for it.
+fn call_worker<S, H>(fresh: const S&, kind: u8, tag: i32, bytes: const u8[:]) {
     var state = fresh;
     var sink: u8[>..] = [];
     var stream = Stream { .. };
     var keep = false;
     let none = Request { .. };
-    H(Event { kind: WORKER, req: none, data: bytes, whole: false, trailers: "", tag: tag }, &state,
+    H(Event { kind: kind, req: none, data: bytes, whole: false, trailers: "", tag: tag }, &state,
       Reply { buf: sink, common: "", keep_alive: keep, minor: 1, head: false, stream: stream });
 }
 

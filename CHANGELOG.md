@@ -2,6 +2,18 @@
 
 What each tag adds. Each release names the Goose compiler it was built and tested with.
 
+## Unreleased
+
+Added:
+
+- `http::STARTED`: each loop calls the handler with it once, after its listeners and
+  box are open and before it takes a connection, with `http::worker_address()` valid,
+  as for `WORKER`: no bytes, tag 0, a copy of `fresh`, and a reply that sends nothing.
+  A worker can tell a lane or a publisher where it is before its first request. On
+  io_uring, the emulated ring, IOCP, and `serve_epoll`, with TLS and HTTP/3. A handler
+  that ignores kinds it doesn't know, as `serve(cfg)`'s does, is unchanged; one whose
+  `else` takes every kind not named before it gets `STARTED` there too.
+
 ## v0.8.20 (2026-12-22)
 
 On Linux, `write_ms` counts what a slow reader acknowledges as progress. Goose
