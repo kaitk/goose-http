@@ -2,7 +2,11 @@
 
 What each tag adds. Each release names the Goose compiler it was built and tested with.
 
-## Unreleased
+## v0.8.19 (2026-12-22)
+
+h2 ignores frames in flight for a stream it reset however many it reset since, and
+streams a client opens after a GOAWAY. Goose `v2026.6`, goose-hash `v0.0.8`, goose-tls
+`v0.0.10`, and goose-compress `v0.1.7`, as in v0.8.18.
 
 Fixed:
 
