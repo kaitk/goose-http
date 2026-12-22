@@ -656,6 +656,12 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
         if id > h.reset_to && id <= h.last_stream { h.reset_to = id; }
     }
 
+    // Whether id is idle: past the last stream the client opened, and not
+    // one it opened after a GOAWAY, whose frames this side ignores (§6.8).
+    fn idle_stream(id: i64) -> bool {
+        return id > h.last_stream && !(h.goaway && h2_client_stream(id));
+    }
+
     // Whether frames for id, a stream not open and at or below last_stream,
     // are ignored.
     fn was_reset(id: i64) -> bool {
@@ -1209,14 +1215,6 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
             remote_end(k);
             return;
         }
-        // A GOAWAY that went out between the block's HEADERS and its last
-        // CONTINUATION, at a stop or a handler's end of keep-alive, named
-        // the stream: it's refused, so the client may send it again.
-        guard !h.goaway else {
-            h2_write_rst_stream(wbuf, id, H2_REFUSED_STREAM);
-            remember_reset(id);
-            return;
-        }
         // A stream this call closed still counts: the client learns of its
         // end only once what this call writes reaches it.
         if h.streams.len + closed_now >= h.ours.max_concurrent_streams {
@@ -1389,10 +1387,11 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
         // first, as it may change the HPACK table (§4.3).
         if err.code != 0 && f.kind != H2_HEADERS {
             let k = stream_at(id);
-            // An idle stream gets no RST_STREAM (§6.4), and only HEADERS or
-            // PRIORITY may name it (§5.1).
+            // An idle stream gets no RST_STREAM (§6.4): a PRIORITY's error
+            // there ends the connection with its code, and any other frame,
+            // which can't name an idle stream (§5.1), with PROTOCOL_ERROR.
             if k >= 0 { fault(k, err.code); }
-            else if id > h.last_stream && f.kind != H2_PRIORITY { conn_error(H2_PROTOCOL_ERROR); }
+            else if idle_stream(id) { conn_error(if f.kind == H2_PRIORITY { err.code } else { H2_PROTOCOL_ERROR }); }
             else { fault_unopened(id, err.code); }
             return;
         }
@@ -1408,8 +1407,9 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
                     // (§5.1): decoded, for the HPACK table, and dropped. Each
                     // spends what a reset does, so a client can't repeat
                     // them on the id for free. A block without END_STREAM
-                    // isn't trailers but a stream opened below the last
-                    // (§5.1.1).
+                    // isn't trailers: it would open a stream on an id
+                    // already closed (§5.1.1), STREAM_CLOSED as for any
+                    // frame on a closed stream not ignored (§5.1).
                     guard f.flags & H2_END_STREAM != 0 && was_reset(id) else { conn_error(H2_STREAM_CLOSED); return; }
                     spend_reset();
                     guard !dead else { return; }
@@ -1454,14 +1454,26 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
                 if f.flags & H2_END_HEADERS != 0 {
                     let sid = h.fb_stream;
                     h.fb_stream = 0;
-                    field_block(sid, h.fb, h.fb_end, h.fb_broken, h.fb_fresh);
+                    // A GOAWAY that went out after the block's HEADERS, at a
+                    // stop or a handler's end of keep-alive, named the
+                    // stream: it's decoded and refused, so the client may
+                    // send it again.
+                    if h.fb_fresh && h.goaway {
+                        field_block(sid, h.fb, h.fb_end, h.fb_broken, false);
+                        if !dead {
+                            h2_write_rst_stream(wbuf, sid, H2_REFUSED_STREAM);
+                            remember_reset(sid);
+                        }
+                    } else {
+                        field_block(sid, h.fb, h.fb_end, h.fb_broken, h.fb_fresh);
+                    }
                     if h.fb.len > 0 { spill.free_slice(h.fb); }
                     h.fb = h.fb[..0];
                 }
             },
             H2_PRIORITY => { spend_control(); },
             H2_RST_STREAM => {
-                guard id <= h.last_stream else { conn_error(H2_PROTOCOL_ERROR); return; }
+                guard !idle_stream(id) else { conn_error(H2_PROTOCOL_ERROR); return; }
                 // Every reset the client sends spends, of a stream answered or
                 // gone too: a client that sends each request with its reset,
                 // and reads nothing, has its answers queued with no other limit.
@@ -1487,15 +1499,22 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
                 }
             },
             H2_GOAWAY => {
-                // The client opens no more streams; those open finish.
-                h.goaway = true;
+                // A client's GOAWAY limits only the streams this side would
+                // open, which it opens none of (§6.8). As Go's server does,
+                // this side answers with its own and ends the connection
+                // once the streams open finish; the client learns which of
+                // its later streams went unread.
+                if !h.goaway {
+                    h2_write_goaway(wbuf, h.last_stream, H2_NO_ERROR);
+                    h.goaway = true;
+                }
             },
             H2_WINDOW_UPDATE => {
                 if id == 0 {
                     h.send_window += f.increment;
                     if h.send_window > H2_MAX_WINDOW { conn_error(H2_FLOW_CONTROL_ERROR); return; }
                 } else {
-                    guard id <= h.last_stream else { conn_error(H2_PROTOCOL_ERROR); return; }
+                    guard !idle_stream(id) else { conn_error(H2_PROTOCOL_ERROR); return; }
                     let k = stream_at(id);
                     guard k >= 0 else { return; }
                     streams[k].send_window += f.increment;

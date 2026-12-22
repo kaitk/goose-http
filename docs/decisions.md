@@ -3021,7 +3021,8 @@ client opened and at or below that mark, gets what a reset stream's frames got: 
 debited from the connection's window, its credit given back, and dropped, an empty one
 spending from the control budget, and a header block with END_STREAM is decoded, for
 the HPACK table, and dropped, spending what a reset does. A block without END_STREAM
-can't be trailers: it opens a stream below the last, a connection error (§5.1.1).
+can't be trailers: it would open a stream on an id already closed (§5.1.1), and ends
+the connection with `STREAM_CLOSED`.
 
 Streams below the mark that closed otherwise, by END_STREAM both ways, by the client's
 own RST_STREAM, or unopened below a higher one (§5.1.1), are all closed streams, and are
@@ -3032,11 +3033,16 @@ END_STREAM or RST_STREAM. Above the mark those frames still end the connection w
 `STREAM_CLOSED`, as before, and h2spec's stream-state tests pass. A connection is 128
 bytes smaller.
 
-A stream a client opens after a GOAWAY, its own or this side's, is ignored the same
-way (§6.8), and doesn't raise the highest stream the client opened, so a later GOAWAY
-can't name a higher one. Before, its DATA ended the connection with `STREAM_CLOSED`,
-streams still finishing with it, as when a client's upload was in flight at a graceful
-stop.
+A stream a client opens after this side's GOAWAY is ignored the same way (§6.8), as are
+its RST_STREAM and WINDOW_UPDATE, and doesn't raise the highest stream the client
+opened, so a later GOAWAY can't name a higher one. Before, its DATA ended the
+connection with `STREAM_CLOSED`, streams still finishing with it, as when a client's
+upload was in flight at a graceful stop. A GOAWAY that goes out between a stream's
+HEADERS and its last CONTINUATION named the stream, which is refused with
+`REFUSED_STREAM`. A client's own GOAWAY limits only the streams this side would open,
+none, so it's answered as Go's server answers it: with this side's GOAWAY, after which
+the streams open finish and the connection ends. It had stopped the client's later
+streams with no GOAWAY to tell it so.
 
 Rejected: a larger record, which a client still outruns, as it may keep sending on every
 stream it hasn't seen the reset of; and one bit a stream id, which grows with the

@@ -22,6 +22,7 @@ import check from "../";
 
 struct St { n: i64 = 0, open: bool = false, gathering: bool = false, trailing: bool = false, stalled: bool = false,
             cutting: bool = false, replying: bool = false, dropped: bool = false, holding: bool = false,
+            closing: bool = false,
             body: http::Gather = http::Gather { .. } }
 
 // The address of the last /spill-reply's reply wait.
@@ -98,6 +99,7 @@ fn handle(ev: http::Event, st: St&, out: http::Reply) {
     }
     if ev.kind == http::WAKE || ev.kind == http::TIMEOUT {
         print("  (handler: ", if ev.kind == http::WAKE { "WAKE" } else { "TIMEOUT" }, ")");
+        if st.closing { out.keep_alive = false; }
         if st.open {
             http::send(out, "waited");
             http::end(out);
@@ -146,7 +148,9 @@ fn handle(ev: http::Event, st: St&, out: http::Reply) {
         st.cutting = true;
         http::begin(out, 200, -1);
         http::send(out, "first ");
-    } else if path == "/wait" {
+    } else if path == "/wait" || path == "/wait-close" {
+        // /wait-close ends keep-alive at its WAKE.
+        st.closing = path == "/wait-close";
         http::later(out, 1000);
     } else if path == "/wait-upload" {
         http::later(out, 60000);
@@ -1541,9 +1545,10 @@ fn early_uploads(first: i64, big: const u8[:]) {
 // no call to its handler, and trailers are decoded, for the HPACK table, and
 // dropped. Resets come out of id order too. A stream that closed otherwise
 // above the highest reset still ends the connection, as do HEADERS without
-// END_STREAM below it, DATA for an even stream, and a frame other than
-// PRIORITY in error on an idle one. An empty DATA with END_STREAM spends
-// from the control budget. A stream opened after a GOAWAY is ignored.
+// END_STREAM below it, DATA for an even stream, and a frame in error on an
+// idle one. An empty DATA with END_STREAM spends from the control budget. A
+// client's GOAWAY is answered with one, and a stream opened after the
+// server's GOAWAY is ignored, or refused if its HEADERS came before it.
 fn late_frames() {
     print("17 uploads answered early and dropped, then DATA and trailers in flight for the first ones:");
     session(http::Config { .. });
@@ -1688,17 +1693,38 @@ fn late_frames() {
     http::h2_write_data(input, 2, "even", true);
     feed(input);
 
-    print("a reset of an idle stream (a PRIORITY of 4 bytes) leaves the mark, and a closed stream's DATA ends the connection:");
+    print("a PRIORITY of 4 bytes for an idle stream ends the connection, with no RST_STREAM:");
     session(http::Config { .. });
     input.clear();
     opening(input, http::H2Settings { .. });
     http::h2_head(input, 4, http::H2_PRIORITY, 0, 99);
     for i in 4 { input.push(0); }
+    feed(input);
+    print("  one of 5 bytes is taken, and the stream opens after it:");
+    session(http::Config { .. });
+    input.clear();
+    opening(input, http::H2Settings { .. });
+    http::h2_head(input, 5, http::H2_PRIORITY, 0, 1);
+    for i in 4 { input.push(0); }
+    input.push(15);
     request(input, 1, "GET", "/", "", true);
     feed(input);
+
+    print("a reset of a stream opened after the GOAWAY leaves the mark, and a closed stream's DATA ends the connection:");
+    let box4 = waits_session(http::Config { mail_slots: 2, max_waiting: 2, .. });
     input.clear();
-    http::h2_write_data(input, 1, "late", true);
+    opening(input, http::H2Settings { .. });
+    request(input, 1, "GET", "/wait", "", true);
+    request(input, 3, "GET", "/", "", true);
+    http::h2_write_goaway(input, 0, http::H2_NO_ERROR);
+    request(input, 5, "POST", "/echo", "", false);
+    http::h2_write_window_update(input, 5, 0);
     feed(input);
+    input.clear();
+    http::h2_write_data(input, 3, "late", true);
+    feed(input);
+    http::mail_close(box4);
+    http::timer_reset(http::wait_timers, 0);
 
     print("a WINDOW_UPDATE of 0 for an idle stream ends the connection, with no RST_STREAM:");
     session(http::Config { .. });
@@ -1742,19 +1768,46 @@ fn late_frames() {
     feed(input);
     print("  window ", conns[h].recv_window, ", credit ", conns[h].taken);
 
-    print("a client's GOAWAY, then a stream it opens anyway, with DATA: ignored, and the open one answered:");
+    print("a client's GOAWAY, answered with one, then a stream it opens anyway, with DATA, RST_STREAM, and WINDOW_UPDATE: ignored, and the open one answered:");
     let box3 = waits_session(http::Config { mail_slots: 2, max_waiting: 2, .. });
     input.clear();
     opening(input, http::H2Settings { .. });
     request(input, 1, "GET", "/wait", "", true);
     http::h2_write_goaway(input, 0, http::H2_NO_ERROR);
     request(input, 3, "POST", "/echo", "", false);
-    http::h2_write_data(input, 3, "body", true);
+    http::h2_write_data(input, 3, "body", false);
+    http::h2_write_window_update(input, 3, 100);
+    http::h2_write_rst_stream(input, 3, http::H2_CANCEL);
     feed(input);
     at = stream_at(1);
     streams[at].x.stream.waiting = false;
     feed("", http::WAKE, at);
     http::mail_close(box3);
+    http::timer_reset(http::wait_timers, 0);
+
+    print("a GOAWAY between a stream's HEADERS and its CONTINUATION, at a handler's end of keep-alive: the stream refused:");
+    let box5 = waits_session(http::Config { mail_slots: 2, max_waiting: 2, .. });
+    input.clear();
+    opening(input, http::H2Settings { .. });
+    request(input, 1, "GET", "/wait-close", "", true);
+    request(input, 3, "GET", "/wait", "", true);
+    fb.clear();
+    block_of(fb, "GET", "/", "");
+    http::h2_head(input, 1, http::H2_HEADERS, http::H2_END_STREAM, 5);
+    input.push(fb[0]);
+    feed(input);
+    at = stream_at(1);
+    streams[at].x.stream.waiting = false;
+    feed("", http::WAKE, at);
+    input.clear();
+    http::h2_head(input, fb.len - 1, http::H2_CONTINUATION, http::H2_END_HEADERS, 5);
+    input.append(fb[1..]);
+    feed(input);
+    print("  last stream ", conns[h].last_stream, ", streams ", conns[h].streams.len);
+    at = stream_at(3);
+    streams[at].x.stream.waiting = false;
+    feed("", http::WAKE, at);
+    http::mail_close(box5);
     http::timer_reset(http::wait_timers, 0);
 
     print("this side's GOAWAY at a handler's end of keep-alive, then a stream already sent, with DATA: ignored, and no second GOAWAY:");

@@ -338,6 +338,7 @@ one past the most streams, then one after the client's GOAWAY:
   (handler: GET /seen | user: frank host: example.test)
   HEADERS 5 :status=200 server=goose content-type=text/plain content-length=4
   DATA 5 4 'seen' END_STREAM
+  GOAWAY 0 NO_ERROR last 5
   entries added: 1
 one whose block doesn't decode:
   SETTINGS 0 4 values
@@ -868,14 +869,27 @@ DATA for an even stream below the highest reset:
   DATA 3 5 'early' END_STREAM
   RST_STREAM 3 NO_ERROR
   GOAWAY 0 STREAM_CLOSED last 3
-a reset of an idle stream (a PRIORITY of 4 bytes) leaves the mark, and a closed stream's DATA ends the connection:
+a PRIORITY of 4 bytes for an idle stream ends the connection, with no RST_STREAM:
   SETTINGS 0 4 values
   WINDOW_UPDATE 0 +983041
   SETTINGS 0 ACK 0 values
-  RST_STREAM 99 FRAME_SIZE_ERROR
+  GOAWAY 0 FRAME_SIZE_ERROR last 0
+  one of 5 bytes is taken, and the stream opens after it:
+  SETTINGS 0 4 values
+  WINDOW_UPDATE 0 +983041
+  SETTINGS 0 ACK 0 values
   HEADERS 1 :status=200 server=goose content-type=text/plain content-length=18
   DATA 1 18 'hello example.test' END_STREAM
-  GOAWAY 0 STREAM_CLOSED last 1
+a reset of a stream opened after the GOAWAY leaves the mark, and a closed stream's DATA ends the connection:
+  SETTINGS 0 4 values
+  WINDOW_UPDATE 0 +983041
+  SETTINGS 0 ACK 0 values
+  HEADERS 3 :status=200 server=goose content-type=text/plain content-length=18
+  DATA 3 18 'hello example.test' END_STREAM
+  GOAWAY 0 NO_ERROR last 3
+  RST_STREAM 5 PROTOCOL_ERROR
+  (handler: CLOSED)
+  GOAWAY 0 STREAM_CLOSED last 3
 a WINDOW_UPDATE of 0 for an idle stream ends the connection, with no RST_STREAM:
   SETTINGS 0 4 values
   WINDOW_UPDATE 0 +983041
@@ -904,13 +918,27 @@ DATA for a reset stream past half the connection's window: its WINDOW_UPDATE, an
   window 56535, credit 9000
   WINDOW_UPDATE 0 +33060
   window 65535, credit 0
-a client's GOAWAY, then a stream it opens anyway, with DATA: ignored, and the open one answered:
+a client's GOAWAY, answered with one, then a stream it opens anyway, with DATA, RST_STREAM, and WINDOW_UPDATE: ignored, and the open one answered:
+  SETTINGS 0 4 values
+  WINDOW_UPDATE 0 +983041
+  SETTINGS 0 ACK 0 values
+  GOAWAY 0 NO_ERROR last 1
+  (handler: WAKE)
+  HEADERS 1 :status=200 server=goose content-type=text/plain content-length=6
+  DATA 1 6 'waited' END_STREAM
+a GOAWAY between a stream's HEADERS and its CONTINUATION, at a handler's end of keep-alive: the stream refused:
   SETTINGS 0 4 values
   WINDOW_UPDATE 0 +983041
   SETTINGS 0 ACK 0 values
   (handler: WAKE)
   HEADERS 1 :status=200 server=goose content-type=text/plain content-length=6
   DATA 1 6 'waited' END_STREAM
+  GOAWAY 0 NO_ERROR last 5
+  RST_STREAM 5 REFUSED_STREAM
+  last stream 5, streams 1
+  (handler: WAKE)
+  HEADERS 3 :status=200 server=goose content-type=text/plain content-length=6
+  DATA 3 6 'waited' END_STREAM
 this side's GOAWAY at a handler's end of keep-alive, then a stream already sent, with DATA: ignored, and no second GOAWAY:
   SETTINGS 0 4 values
   WINDOW_UPDATE 0 +983041

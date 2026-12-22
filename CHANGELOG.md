@@ -16,12 +16,18 @@ Fixed:
   ignored there too. Above it, such frames still end the connection with
   `STREAM_CLOSED`. An empty DATA with END_STREAM on an ignored stream spends from the
   control budget, as one without END_STREAM did.
-- h2: a stream a client opens after a GOAWAY is ignored (§6.8): its DATA ended the
-  connection with `STREAM_CLOSED`, with the streams still finishing, and a later GOAWAY
-  named its id, higher than the first one's.
-- h2: a stream error on an idle stream other than PRIORITY's, as a WINDOW_UPDATE of 0
-  past the last stream opened, ends the connection with `PROTOCOL_ERROR` rather than
-  sending RST_STREAM for an idle stream (§6.4).
+- h2: a stream a client opens after the server's GOAWAY is ignored, with its DATA,
+  RST_STREAM, and WINDOW_UPDATE (§6.8): its DATA ended the connection with
+  `STREAM_CLOSED`, with the streams still finishing, and a later GOAWAY named its id,
+  higher than the first one's. One whose HEADERS came before the GOAWAY and its last
+  CONTINUATION after is refused with `REFUSED_STREAM`.
+- h2: a client's GOAWAY is answered with the server's own, after which the streams open
+  finish and the connection ends. The client's later streams were dropped with no
+  GOAWAY to say so.
+- h2: a stream error on an idle stream ends the connection rather than sending
+  RST_STREAM for an idle stream (§6.4): with `PROTOCOL_ERROR`, as for a WINDOW_UPDATE of
+  0 past the last stream opened, or a PRIORITY's own code, as `FRAME_SIZE_ERROR` for one
+  of 4 bytes.
 
 ## v0.8.18 (2026-12-21)
 
