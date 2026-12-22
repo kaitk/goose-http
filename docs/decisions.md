@@ -3018,13 +3018,25 @@ already on its way.
 A connection now keeps one number, the highest stream it reset, as a maximum, since
 resets come out of order. A client stream that isn't open, at or below the highest the
 client opened and at or below that mark, gets what a reset stream's frames got: DATA is
-debited from the connection's window, its credit given back, and dropped, and a header
-block is decoded, for the HPACK table, and dropped, spending what a reset does. The
-cost: a stream that closed without a reset below the mark is treated so too, where
-§5.1 has a frame after the client's END_STREAM end the connection with
-`STREAM_CLOSED`. Above the mark it still does, and h2spec's stream-state tests pass.
-Only a client that breaks the protocol sends such frames, and ignoring them gives it
-nothing it couldn't spend on a reset stream's. A connection is 128 bytes smaller.
+debited from the connection's window, its credit given back, and dropped, an empty one
+spending from the control budget, and a header block with END_STREAM is decoded, for
+the HPACK table, and dropped, spending what a reset does. A block without END_STREAM
+can't be trailers: it opens a stream below the last, a connection error (§5.1.1).
+
+Streams below the mark that closed otherwise, by END_STREAM both ways, by the client's
+own RST_STREAM, or unopened below a higher one (§5.1.1), are all closed streams, and are
+treated so too. RFC 9113 lets an endpoint do that: §5.1 lets it process and discard
+frames minimally for every closed stream, and makes treating a frame on a closed stream
+as a connection error a "MAY", where RFC 7540 had a "MUST" for frames after the peer's
+END_STREAM or RST_STREAM. Above the mark those frames still end the connection with
+`STREAM_CLOSED`, as before, and h2spec's stream-state tests pass. A connection is 128
+bytes smaller.
+
+A stream a client opens after a GOAWAY, its own or this side's, is ignored the same
+way (§6.8), and doesn't raise the highest stream the client opened, so a later GOAWAY
+can't name a higher one. Before, its DATA ended the connection with `STREAM_CLOSED`,
+streams still finishing with it, as when a client's upload was in flight at a graceful
+stop.
 
 Rejected: a larger record, which a client still outruns, as it may keep sending on every
 stream it hasn't seen the reset of; and one bit a stream id, which grows with the

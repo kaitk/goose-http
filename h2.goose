@@ -95,9 +95,10 @@ struct H2Conn {
     fb:        u8[:],
     // The flood budgets, and when they last grew. And the highest stream
     // this side reset: frames for a client stream at or below it that isn't
-    // open are ignored, as frames in flight at a reset must be (§5.1). A
-    // stream that closed otherwise below it is ignored too, where a record
-    // of each reset would grow with the streams.
+    // open are ignored, as frames in flight at a reset must be (§5.1). Those
+    // for a stream below it that closed otherwise, or never opened, are
+    // ignored too, as §5.1 lets an endpoint do for any closed stream, where
+    // a record of each reset would grow with the streams.
     control:  i64 = H2_CONTROL_BURST,
     resets:   i64 = H2_RESET_BURST,
     refilled: i64 = 0,
@@ -1208,7 +1209,14 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
             remote_end(k);
             return;
         }
-        guard !h.goaway else { return; }
+        // A GOAWAY that went out between the block's HEADERS and its last
+        // CONTINUATION, at a stop or a handler's end of keep-alive, named
+        // the stream: it's refused, so the client may send it again.
+        guard !h.goaway else {
+            h2_write_rst_stream(wbuf, id, H2_REFUSED_STREAM);
+            remember_reset(id);
+            return;
+        }
         // A stream this call closed still counts: the client learns of its
         // end only once what this call writes reaches it.
         if h.streams.len + closed_now >= h.ours.max_concurrent_streams {
@@ -1381,7 +1389,11 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
         // first, as it may change the HPACK table (§4.3).
         if err.code != 0 && f.kind != H2_HEADERS {
             let k = stream_at(id);
-            if k >= 0 { fault(k, err.code); } else { fault_unopened(id, err.code); }
+            // An idle stream gets no RST_STREAM (§6.4), and only HEADERS or
+            // PRIORITY may name it (§5.1).
+            if k >= 0 { fault(k, err.code); }
+            else if id > h.last_stream && f.kind != H2_PRIORITY { conn_error(H2_PROTOCOL_ERROR); }
+            else { fault_unopened(id, err.code); }
             return;
         }
         match f.kind {
@@ -1395,8 +1407,16 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
                     // Trailers in flight when this side reset the stream
                     // (§5.1): decoded, for the HPACK table, and dropped. Each
                     // spends what a reset does, so a client can't repeat
-                    // them on the id for free.
-                    guard was_reset(id) else { conn_error(H2_STREAM_CLOSED); return; }
+                    // them on the id for free. A block without END_STREAM
+                    // isn't trailers but a stream opened below the last
+                    // (§5.1.1).
+                    guard f.flags & H2_END_STREAM != 0 && was_reset(id) else { conn_error(H2_STREAM_CLOSED); return; }
+                    spend_reset();
+                    guard !dead else { return; }
+                } else if h.goaway {
+                    // A stream opened after a GOAWAY, which this side
+                    // ignores (§6.8): decoded and dropped, as above, and
+                    // last_stream stays as the GOAWAY may have given it.
                     spend_reset();
                     guard !dead else { return; }
                 } else {
@@ -1449,9 +1469,10 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
                 guard !dead else { return; }
                 let k = stream_at(id);
                 guard k >= 0 else { return; }
-                // The client's frames after its own reset are STREAM_CLOSED
-                // (§5.1), so the stream isn't remembered as one this side
-                // reset.
+                // Not a reset of this side's: the client's frames after it
+                // are STREAM_CLOSED, which §5.1 allows, unless the stream is
+                // at or below the highest this side reset, where they're
+                // ignored as for any closed stream there.
                 h2_abandon(streams[k], c.fd, H);
                 close_stream(k);
                 // The client knows this one closed (closed_now).
@@ -1524,13 +1545,21 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
         var target = id;
         let k = stream_at(id);
         if k < 0 {
+            // Ignored: a stream this side reset (was_reset), or one opened
+            // after a GOAWAY. An empty one with END_STREAM spends as one
+            // without it does, since none of them moves a stream.
             if id > h.last_stream {
-                conn_error(H2_PROTOCOL_ERROR);
-                return true;
-            }
-            if !was_reset(id) {
+                guard h.goaway && h2_client_stream(id) else {
+                    conn_error(H2_PROTOCOL_ERROR);
+                    return true;
+                }
+            } else if !was_reset(id) {
                 conn_error(H2_STREAM_CLOSED);
                 return true;
+            }
+            if len == 0 && end {
+                spend_control();
+                guard !dead else { return true; }
             }
             target = 0;
         } else if streams[k].remote_closed {

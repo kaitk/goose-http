@@ -1540,7 +1540,10 @@ fn early_uploads(first: i64, big: const u8[:]) {
 // and its credit kept to give back, with no WINDOW_UPDATE for the stream and
 // no call to its handler, and trailers are decoded, for the HPACK table, and
 // dropped. Resets come out of id order too. A stream that closed otherwise
-// above the highest reset still ends the connection.
+// above the highest reset still ends the connection, as do HEADERS without
+// END_STREAM below it, DATA for an even stream, and a frame other than
+// PRIORITY in error on an idle one. An empty DATA with END_STREAM spends
+// from the control budget. A stream opened after a GOAWAY is ignored.
 fn late_frames() {
     print("17 uploads answered early and dropped, then DATA and trailers in flight for the first ones:");
     session(http::Config { .. });
@@ -1658,6 +1661,111 @@ fn late_frames() {
     input.clear();
     http::h2_write_data(input, 3, "late", true);
     feed(input);
+
+    print("below the highest reset, DATA for a stream never opened is ignored, and HEADERS without END_STREAM there end the connection:");
+    session(http::Config { .. });
+    input.clear();
+    opening(input, http::H2Settings { .. });
+    request(input, 1, "GET", "/", "", true);
+    request(input, 5, "POST", "/drop-early", "", false);
+    http::h2_write_data(input, 5, big, false);
+    feed(input);
+    input.clear();
+    http::h2_write_data(input, 3, "late", true);
+    feed(input);
+    print("  HEADERS for stream 3:");
+    input.clear();
+    request(input, 3, "GET", "/", "", false);
+    feed(input);
+
+    print("DATA for an even stream below the highest reset:");
+    session(http::Config { .. });
+    input.clear();
+    opening(input, http::H2Settings { .. });
+    request(input, 1, "GET", "/", "", true);
+    request(input, 3, "POST", "/drop-early", "", false);
+    http::h2_write_data(input, 3, big, false);
+    http::h2_write_data(input, 2, "even", true);
+    feed(input);
+
+    print("a reset of an idle stream (a PRIORITY of 4 bytes) leaves the mark, and a closed stream's DATA ends the connection:");
+    session(http::Config { .. });
+    input.clear();
+    opening(input, http::H2Settings { .. });
+    http::h2_head(input, 4, http::H2_PRIORITY, 0, 99);
+    for i in 4 { input.push(0); }
+    request(input, 1, "GET", "/", "", true);
+    feed(input);
+    input.clear();
+    http::h2_write_data(input, 1, "late", true);
+    feed(input);
+
+    print("a WINDOW_UPDATE of 0 for an idle stream ends the connection, with no RST_STREAM:");
+    session(http::Config { .. });
+    input.clear();
+    opening(input, http::H2Settings { .. });
+    http::h2_write_window_update(input, 99, 0);
+    feed(input);
+
+    print("a stream refused for want of keys, then its DATA, ignored:");
+    session(http::Config { max_conns: (1 << 20) - 1, .. });
+    input.clear();
+    opening(input, http::H2Settings { .. });
+    request(input, 1, "POST", "/echo", "", false);
+    feed(input);
+    input.clear();
+    http::h2_write_data(input, 1, "late", true);
+    feed(input);
+    print("  open: ", conn.state == http::OPEN);
+
+    print("empty DATA with END_STREAM for a reset stream, past the control budget:");
+    session(http::Config { .. });
+    input.clear();
+    opening(input, http::H2Settings { .. });
+    request(input, 1, "POST", "/drop-early", "", false);
+    http::h2_write_data(input, 1, big, false);
+    feed(input);
+    input.clear();
+    for i in http::H2_CONTROL_BURST + 1 { http::h2_write_data(input, 1, "", true); }
+    feed(input);
+
+    print("DATA for a reset stream past half the connection's window: its WINDOW_UPDATE, and none for the stream:");
+    session(http::Config { h2_conn_window: 65535, .. });
+    input.clear();
+    opening(input, http::H2Settings { .. });
+    request(input, 1, "POST", "/drop-early", "", false);
+    http::h2_write_data(input, 1, big, false);
+    feed(input);
+    print("  window ", conns[h].recv_window, ", credit ", conns[h].taken);
+    input.clear();
+    for i in 3 { padded(input, 1, 8000); }
+    feed(input);
+    print("  window ", conns[h].recv_window, ", credit ", conns[h].taken);
+
+    print("a client's GOAWAY, then a stream it opens anyway, with DATA: ignored, and the open one answered:");
+    let box3 = waits_session(http::Config { mail_slots: 2, max_waiting: 2, .. });
+    input.clear();
+    opening(input, http::H2Settings { .. });
+    request(input, 1, "GET", "/wait", "", true);
+    http::h2_write_goaway(input, 0, http::H2_NO_ERROR);
+    request(input, 3, "POST", "/echo", "", false);
+    http::h2_write_data(input, 3, "body", true);
+    feed(input);
+    at = stream_at(1);
+    streams[at].x.stream.waiting = false;
+    feed("", http::WAKE, at);
+    http::mail_close(box3);
+    http::timer_reset(http::wait_timers, 0);
+
+    print("this side's GOAWAY at a handler's end of keep-alive, then a stream already sent, with DATA: ignored, and no second GOAWAY:");
+    session(http::Config { .. });
+    input.clear();
+    opening(input, http::H2Settings { .. });
+    request(input, 1, "GET", "/close", "", true);
+    request(input, 3, "POST", "/echo", "", false);
+    http::h2_write_data(input, 3, "body", true);
+    feed(input);
+    print("  last stream ", conns[h].last_stream, ", streams ", conns[h].streams.len);
 }
 
 fn main() {

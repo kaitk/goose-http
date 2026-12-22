@@ -10,9 +10,18 @@ Fixed:
   whatever the number of resets since (RFC 9113 §5.1). A connection kept only the last
   16, so after 17 uploads answered early, as with `drop_input`, DATA already on its way
   for the first ended the connection with `STREAM_CLOSED`, and every other stream with
-  it. A connection now keeps the highest stream it reset, and ignores such frames for
-  any stream not open at or below it; one that closed without a reset above it still
-  ends the connection with `STREAM_CLOSED`.
+  it. A connection now keeps the highest stream it reset, and ignores DATA, and header
+  blocks with END_STREAM, for any stream not open at or below it, as RFC 9113 §5.1
+  allows for a closed stream: one that closed normally or by the client's reset is
+  ignored there too. Above it, such frames still end the connection with
+  `STREAM_CLOSED`. An empty DATA with END_STREAM on an ignored stream spends from the
+  control budget, as one without END_STREAM did.
+- h2: a stream a client opens after a GOAWAY is ignored (§6.8): its DATA ended the
+  connection with `STREAM_CLOSED`, with the streams still finishing, and a later GOAWAY
+  named its id, higher than the first one's.
+- h2: a stream error on an idle stream other than PRIORITY's, as a WINDOW_UPDATE of 0
+  past the last stream opened, ends the connection with `PROTOCOL_ERROR` rather than
+  sending RST_STREAM for an idle stream (§6.4).
 
 ## v0.8.18 (2026-12-21)
 
