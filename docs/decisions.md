@@ -3105,9 +3105,9 @@ loopback socket held, and one whose buffer grew to 4 MB and that then slows belo
   and well above a window's step.
 - **Nothing on the request path.** The samples are a worker's array of 4 bytes a slot,
   up to the highest slot a sweep has sampled, and a sweep makes one `ioctl` for each
-  connection whose output waits: 10,000 writers blocked on one worker cost about 9 ms of
-  CPU a second, 0.85 µs each, and moved an unrelated request's p99 from 0.3-0.6 to 0.7
-  ms; per request, epoll's user instructions were unchanged, and io_uring's 6 more, 0.2%,
+  connection whose output waits: 10,000 writers blocked on one worker cost about 7 to 8 ms
+  of CPU a second, under 1 µs each, and moved an unrelated request's p99 from 0.25-0.55
+  to up to 0.76 ms; per request, epoll's user instructions were unchanged, and io_uring's 6 more, 0.2%,
   in how gcc laid out its loop (2026-12-22, Ryzen 7 5800X3D, WSL2 6.18, one worker,
   `perf stat`, 200,000 requests on one connection, three runs). Sends and requests do no
   more work. Rejected: sampling only connections within two sweeps of their deadline,
