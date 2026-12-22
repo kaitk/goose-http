@@ -1683,7 +1683,7 @@ fn late_frames() {
     request(input, 3, "GET", "/", "", false);
     feed(input);
 
-    print("DATA for an even stream below the highest reset:");
+    print("DATA for an even stream below the highest reset, which is idle:");
     session(http::Config { .. });
     input.clear();
     opening(input, http::H2Settings { .. });
@@ -1698,6 +1698,14 @@ fn late_frames() {
     input.clear();
     opening(input, http::H2Settings { .. });
     http::h2_head(input, 4, http::H2_PRIORITY, 0, 99);
+    for i in 4 { input.push(0); }
+    feed(input);
+    print("  and one for stream 2, after stream 5 opened, which leaves it idle:");
+    session(http::Config { .. });
+    input.clear();
+    opening(input, http::H2Settings { .. });
+    request(input, 5, "GET", "/", "", true);
+    http::h2_head(input, 4, http::H2_PRIORITY, 0, 2);
     for i in 4 { input.push(0); }
     feed(input);
     print("  one of 5 bytes is taken, and the stream opens after it:");

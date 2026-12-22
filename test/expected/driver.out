@@ -859,7 +859,7 @@ below the highest reset, DATA for a stream never opened is ignored, and HEADERS 
   RST_STREAM 5 NO_ERROR
   HEADERS for stream 3:
   GOAWAY 0 STREAM_CLOSED last 5
-DATA for an even stream below the highest reset:
+DATA for an even stream below the highest reset, which is idle:
   SETTINGS 0 4 values
   WINDOW_UPDATE 0 +983041
   SETTINGS 0 ACK 0 values
@@ -868,12 +868,19 @@ DATA for an even stream below the highest reset:
   HEADERS 3 :status=200 server=goose content-type=text/plain content-length=5
   DATA 3 5 'early' END_STREAM
   RST_STREAM 3 NO_ERROR
-  GOAWAY 0 STREAM_CLOSED last 3
+  GOAWAY 0 PROTOCOL_ERROR last 3
 a PRIORITY of 4 bytes for an idle stream ends the connection, with no RST_STREAM:
   SETTINGS 0 4 values
   WINDOW_UPDATE 0 +983041
   SETTINGS 0 ACK 0 values
   GOAWAY 0 FRAME_SIZE_ERROR last 0
+  and one for stream 2, after stream 5 opened, which leaves it idle:
+  SETTINGS 0 4 values
+  WINDOW_UPDATE 0 +983041
+  SETTINGS 0 ACK 0 values
+  HEADERS 5 :status=200 server=goose content-type=text/plain content-length=18
+  DATA 5 18 'hello example.test' END_STREAM
+  GOAWAY 0 FRAME_SIZE_ERROR last 5
   one of 5 bytes is taken, and the stream opens after it:
   SETTINGS 0 4 values
   WINDOW_UPDATE 0 +983041

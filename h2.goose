@@ -660,17 +660,18 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
         if id > h.reset_to && id <= h.last_stream { h.reset_to = id; }
     }
 
-    // Whether id is idle: past the last stream the client opened, and not
-    // one it opened after a GOAWAY, or closed by opening one (§5.1.1),
-    // whose frames this side ignores (§6.8).
+    // Whether id is idle: an even one, as this side opens none; or past the
+    // last stream the client opened, and not one it opened after a GOAWAY,
+    // or closed by opening one (§5.1.1), whose frames this side ignores
+    // (§6.8).
     fn idle_stream(id: i64) -> bool {
-        return id > h.last_stream && !(id <= h.dropped_to && h2_client_stream(id));
+        return (id > h.last_stream && id > h.dropped_to) || !h2_client_stream(id);
     }
 
-    // Whether frames for id, a stream not open and at or below last_stream,
-    // are ignored.
+    // Whether frames for id, a client stream not open and at or below
+    // last_stream, are ignored.
     fn was_reset(id: i64) -> bool {
-        return id <= h.reset_to && h2_client_stream(id);
+        return id <= h.reset_to;
     }
 
     // The pool index of stream id, or -1 for one not open.
@@ -1573,12 +1574,10 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
             // Ignored: a stream this side reset (was_reset), or one opened
             // after a GOAWAY. An empty one with END_STREAM spends as one
             // without it does, since none of them moves a stream.
-            if id > h.last_stream {
-                guard !idle_stream(id) else {
-                    conn_error(H2_PROTOCOL_ERROR);
-                    return true;
-                }
-            } else if !was_reset(id) {
+            if idle_stream(id) {
+                conn_error(H2_PROTOCOL_ERROR);
+                return true;
+            } else if id <= h.last_stream && !was_reset(id) {
                 conn_error(H2_STREAM_CLOSED);
                 return true;
             }

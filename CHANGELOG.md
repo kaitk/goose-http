@@ -27,7 +27,9 @@ Fixed:
 - h2: a stream error on an idle stream ends the connection rather than sending
   RST_STREAM for an idle stream (§6.4): with `PROTOCOL_ERROR`, as for a WINDOW_UPDATE of
   0 past the last stream opened, or a PRIORITY's own code, as `FRAME_SIZE_ERROR` for one
-  of 4 bytes.
+  of 4 bytes. Every even stream is idle, as the server opens none: DATA, RST_STREAM, or
+  WINDOW_UPDATE for one below the last stream opened, which got `STREAM_CLOSED` or was
+  ignored, ends the connection with `PROTOCOL_ERROR`.
 
 ## v0.8.18 (2026-12-21)
 
