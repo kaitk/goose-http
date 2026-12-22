@@ -10,8 +10,10 @@ Fixed:
   slowly but steadily, as at 64 KiB/s, or that slowed below about 140 KB/s once its
   send buffer had grown to 4 MB: Linux takes more of a full socket only once about a
   third of its buffer is free. The sweep now counts the bytes a client acknowledges as
-  progress, from its second sample, on io_uring, the emulated ring, and `serve_epoll`;
-  not with `Config.ring_direct`, nor on macOS or Windows. A client that acknowledges
+  progress, 16 KiB at a time, from its second sample, on io_uring, the emulated ring,
+  and `serve_epoll`, for a response that keeps its connection or closes it; not with
+  `Config.ring_direct`, nor on macOS or Windows. A client that takes less than about
+  16 KiB per `write_ms` is closed as before. A client that acknowledges
   less often than `write_ms`, as one at 8 KiB/s with a default receive buffer does, is
   still closed, and below a `write_ms` of about 2 s the second sample can come too late
   ([decision](docs/decisions.md#a-slow-readers-acknowledgements-are-progress)).

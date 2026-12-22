@@ -1350,13 +1350,16 @@ for that long. The socket taking a send counts as the client taking some, and on
 so do the bytes it acknowledges, which the sweep reads about once a second, and up to 2
 s apart on a quiet worker: Linux takes more of a full socket only once about a third of
 its buffer, up to 4 MB, is free, which a slow reader can take far longer than `write_ms`
-to free. A client acknowledges in steps of its receive window, so one too slow to free
-a step within `write_ms` is still closed: over loopback, with Linux's default receive
-buffer, a reader at 8 KiB/s acknowledged every 8 to 16 s. A deadline moves from the
-second sample on, so with `write_ms` below about 2 s a slow reader keeps its response
-only where the first sample comes in time. `Config.ring_direct` and Windows don't
-sample, and close such a reader at `write_ms`; macOS doesn't sample either
-([decision](decisions.md#a-slow-readers-acknowledgements-are-progress)).
+to free. The sweep counts acknowledgements once they add up to 16 KiB, so a client that
+takes less than about 16 KiB per `write_ms`, 1.6 KB/s at the default, is closed as one
+that takes nothing is. This holds for a response that closes its connection too, such
+as one to `Connection: close`. A client acknowledges in steps of its receive window,
+so one too slow to free a step within `write_ms` is still closed: over loopback, with
+Linux's default receive buffer, a reader at 8 KiB/s acknowledged every 8 to 16 s. A
+deadline moves from the second sample on, so with `write_ms` below about 2 s a slow
+reader keeps its response only where the first sample comes in time.
+`Config.ring_direct` and Windows don't sample, and close such a reader at `write_ms`;
+macOS doesn't sample either ([decision](decisions.md#a-slow-readers-acknowledgements-are-progress)).
 
 `http::run(cfg, worker)` spawns `http::worker_count(cfg)` workers, each a `thread_fn`
 that calls a loop with its own copy of `cfg`, and returns once every one has returned.

@@ -1001,21 +1001,20 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         }
     }
 
-    // Restarts write_ms for HTTP/1.1 connection c, in slot i, whose sends
-    // wait for its socket, when the bytes its client hasn't acknowledged fell
-    // since the last sweep. Linux completes a send that waits only once about
-    // a third of the send buffer is free, which a slow reader of a large
+    // Restarts write_ms for connection c, in slot i, whose sends wait for
+    // its socket, once its client has acknowledged ACK_STEP bytes since
+    // (acked_step). Linux completes a send that waits only once about a
+    // third of the send buffer is free, which a slow reader of a large
     // buffer, taking bytes all along, can take longer than write_ms to free.
-    // A first sample can't tell progress from a stall, so a deadline moves
-    // from the second on.
+    // max keeps a longer deadline, such as a refusal's linger_ms, that the
+    // next completion would replace anyway.
     fn acked(c: RingConn<S>&, i: i64) {
-        let q = if c.h2 < 0 && c.queued > 0 && c.state == OPEN && (c.tls < 0 || tls_ready(tls, c.tls)) {
-            net_unacked(c.fd)
-        } else { -1 };
+        let q = if sampled(c, c.queued > 0) && (c.tls < 0 || tls_ready(tls, c.tls)) { net_unacked(c.fd) } else { -1 };
         guard q >= 0 || i < unacked.len else { return; }
         if i >= unacked.len { unacked.resize(i + 1, -1); }
-        if q > 0 && q < unacked[i] { c.deadline = max(c.deadline, now + cfg.write_ms); }
-        unacked[i] = q;
+        let base, moved = acked_step(unacked[i], q);
+        if moved { c.deadline = max(c.deadline, now + cfg.write_ms); }
+        unacked[i] = base;
     }
 
     // Resets the streams of h2 connection c, which its deadline keeps, that

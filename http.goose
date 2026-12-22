@@ -1209,6 +1209,34 @@ fn busy_ms(c, writing: bool, cfg: const Config&) -> i64 {
            else { cfg.request_ms };
 }
 
+// What a client must acknowledge for the sweep to restart write_ms without
+// a send having gone (acked_step): one that takes less than about this per
+// write_ms is closed as one that takes nothing is, rather than hold a
+// response open at a few bytes a second (docs/decisions.md).
+let ACK_STEP: i32 = 16384;
+
+// Whether the sweep samples connection c's unacknowledged bytes: HTTP/1.1
+// with output waiting (writing), open or closing after its last response.
+// A closing connection's sends already have write_ms (touch, wait);
+// DRAINING's linger_ms bounds a client that only reads, and isn't moved.
+// The loops check the TLS handshake after it.
+fn sampled(c, writing: bool) -> bool {
+    return c.h2 < 0 && writing && (c.state == OPEN || c.state == CLOSING);
+}
+
+// The sweep's step for a connection's sample: from base, the bytes
+// unacknowledged at its baseline (negative for none), and q, those now
+// (negative when it isn't sampled or the read failed), the new baseline,
+// and whether write_ms restarts. It does once q is ACK_STEP below base, and
+// q is the baseline then. A q above base, after a send went, is the
+// baseline instead; a smaller fall keeps base, so falls add up across
+// sweeps. A first sample, an empty queue, or none moves nothing.
+fn acked_step(base: i32, q: i32) -> i32, bool {
+    guard q > 0 && base > 0 else { return q, false; }
+    if base - q >= ACK_STEP { return q, true; }
+    return max(base, q), false;
+}
+
 // Whether c is between requests, with nothing of one received or to send.
 fn idle(c) -> bool {
     return c.held.len == 0 && c.x.body == BodyReader.None && !c.x.stream.open && !c.x.stream.waiting;

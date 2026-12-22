@@ -3080,18 +3080,39 @@ loopback socket held, and one whose buffer grew to 4 MB and that then slows belo
 140 KB/s takes more than the default 10 s: `write_ms` closed both while they read
 (`test/http/write_progress`, at 2 s, on all three Linux loops).
 
-- **The sweep samples, about once a second.** For each HTTP/1.1 connection that is open, past
-  its TLS handshake, with output waiting in the loop, it reads the bytes the kernel
-  holds unacknowledged (`SIOCOUTQ`: sent or queued, and not yet acknowledged). When that
-  fell since the last sweep, the deadline moves to `write_ms` from now. A first sample,
-  an unchanged or empty queue, or a failed read moves nothing, and a sample is forgotten
-  when the connection stops writing or closes. Sends the socket takes count as before.
-  A refusal keeps `linger_ms`, a handshake `request_ms`, and a handler's calls while the
-  client takes nothing still don't count ([a wait doesn't keep a client that takes
-  nothing](#a-wait-doesnt-keep-a-client-that-takes-nothing)); h2 keeps its own rules.
+- **The sweep samples, about once a second.** For each HTTP/1.1 connection past its TLS
+  handshake with output waiting in the loop, open or closing after its last response
+  (`Connection: close`, HTTP/1.0, `max_requests`, a stop), it reads the bytes the kernel
+  holds unacknowledged (`SIOCOUTQ`: sent or queued, and not yet acknowledged). Once that
+  has fallen 16 KiB (`ACK_STEP`) below the baseline, the deadline moves to `write_ms`
+  from now, and the sample is the new baseline; a smaller fall keeps the baseline, so
+  falls add up across sweeps, and a rise, after a send went, is the new baseline. A
+  first sample, an empty queue, or a failed read moves nothing, and a sample is
+  forgotten when the connection stops writing or closes. Sends the socket takes count
+  as before. A handshake keeps `request_ms`, a handler's calls while the client takes
+  nothing still don't count ([a wait doesn't keep a client that takes
+  nothing](#a-wait-doesnt-keep-a-client-that-takes-nothing)), and h2 keeps its own
+  rules. A DRAINING connection, shut down after a refusal or its last response, keeps
+  `linger_ms`. A refusal still sending is CLOSING, as a response's close is, and isn't
+  told apart: its sends already restart `write_ms` there, and a sample only does the
+  same, never shortening a longer deadline.
+- **A floor of 16 KiB per `write_ms`.** Any fall counting kept a client reading at 600
+  B/s, with MSS 536 and the smallest receive buffer, on a 6 MiB response at `write_ms` 2
+  s; at the default 10 s the floor would have been a receive window's step per 10 s,
+  around 120 B/s. `ACK_STEP` closes a client that acknowledges less than about 16 KiB
+  per `write_ms`, 1.6 KB/s at the default, less what falls between its last send and
+  the next sweep. A constant, not a setting: it's well below any reader worth keeping
+  and well above a window's step.
 - **Nothing on the request path.** The samples are a worker's array of 4 bytes a slot,
   up to the highest slot a sweep has sampled, and a sweep makes one `ioctl` for each
-  connection whose output waits. Sends and requests do no more work.
+  connection whose output waits: 10,000 writers blocked on one worker cost about 9 ms of
+  CPU a second, 0.85 µs each, and moved an unrelated request's p99 from 0.3-0.6 to 0.7
+  ms; per request, epoll's user instructions were unchanged, and io_uring's 6 more, 0.2%,
+  in how gcc laid out its loop (2026-12-22, Ryzen 7 5800X3D, WSL2 6.18, one worker,
+  `perf stat`, 200,000 requests on one connection, three runs). Sends and requests do no
+  more work. Rejected: sampling only connections within two sweeps of their deadline,
+  which cuts the `ioctl`s but would need the 16 KiB within those two sweeps, a floor of
+  8 KB/s at any `write_ms`.
 - **Limits.** The client sets the pace: it acknowledges in steps of its receive window,
   and one too slow to free a step within `write_ms` is still closed. Over loopback on
   Linux 6.18 (WSL2), with a 16 KiB receive buffer a reader at 64 KiB/s acknowledged at

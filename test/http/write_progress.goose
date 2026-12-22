@@ -3,17 +3,18 @@
 // the socket writable, only once about a third of its send buffer is free:
 // at 64 KiB/s, a third of a socket's 2.3 MB takes 12 s. The sweep sees the
 // bytes the client acknowledges meanwhile, so one that reads slowly and then
-// fast gets every byte, of copied and of shared bytes, as does one that reads
-// fast and then slowly. A client that reads nothing, or stops reading, is
-// closed at write_ms, as is one whose paused handler goes on sending, and one
-// on a slot whose last connection was sampled. A response the socket took
-// whole keeps its connection open past write_ms. Only Linux samples: the
-// runner skips this on macOS and Windows.
+// fast gets every byte, of copied and of shared bytes, and of a whole
+// response to Connection: close, as does one that reads fast and then
+// slowly. A client that reads nothing, or stops reading, is closed at
+// write_ms, as is one that reads below ACK_STEP a write_ms, one whose paused
+// handler goes on sending, and one on a slot whose last connection was
+// sampled. A response the socket took whole keeps its connection open past
+// write_ms. Only Linux samples: the runner skips this on macOS and Windows.
 import std;
 import http from "../../";
 import http.shared;
 
-extern fn test_dial_small(port: i32, rcvbuf: i32) -> i32;
+extern fn test_dial_small(port: i32, rcvbuf: i32, mss: i32) -> i32;
 
 let WRITE_MS = 2000;
 // The sizes of the responses, by kind (handle).
@@ -30,6 +31,10 @@ let RCVBUF = 16384;
 // acknowledges in steps of its receive window: with RCVBUF, every 0.4 s at
 // most at SLOW, and every 3 s at 8 KiB/s, which write_ms at 2 s can't wait for.
 let SLOW = 65536;
+// Below ACK_STEP a write_ms, in segments of MSS bytes, whose small send
+// buffer still takes seconds to free a third of at this rate.
+let TRICKLE = 2048;
+let MSS = 536;
 let SLOW_MS = 7500;
 let STOP_MS = 4500;
 let LATER = 163840;
@@ -56,11 +61,12 @@ fn bytes(n: i64) -> u8[>..] {
 }
 
 fn size_of(kind: u8) -> i64 {
-    return if kind == 'c' || kind == 's' { BIG } else if kind == 'm' { MID } else { WHOLE };
+    return if kind == 'c' || kind == 's' { BIG } else if kind == 'm' || kind == 'r' { MID } else { WHOLE };
 }
 
 // /<kind><id>: c and m send their bytes, and s its shared ones, then wait
-// with nothing unsent; p sends pieces at each TIMEOUT; w answers whole.
+// with nothing unsent; p sends pieces at each TIMEOUT; w and r answer whole,
+// r to a request with Connection: close, which leaves its connection closing.
 fn handle(ev: http::Event, st: St&, out: http::Reply, blob: http::Shared) {
     if ev.kind == http::REQUEST {
         let t = ev.req.target;
@@ -73,8 +79,8 @@ fn handle(ev: http::Event, st: St&, out: http::Reply, blob: http::Shared) {
         st.kind = t[1];
         st.id = t[2] - 'A';
         asked_at[st.id] = http::net_clock_ms();
-        if st.kind == 'w' {
-            http::respond(out, 200, "text/plain", bytes(WHOLE));
+        if st.kind == 'w' || st.kind == 'r' {
+            http::respond(out, 200, "text/plain", bytes(size_of(st.kind)));
             return;
         }
         if st.kind == 'p' {
@@ -114,16 +120,19 @@ thread_fn on_epoll(cfg: http::Config, blob: http::Shared) {
     http::exit_on_error(http::serve_epoll(cfg, St { .. }) { ev, st, out => handle(ev, st, out, blob); });
 }
 
-// Loop k's settings: io_uring, the emulated ring, and epoll.
+// Loop k's settings: io_uring, which fails rather than fall back to the
+// emulation, the emulated ring, and epoll.
 fn config(port: i32, k: i64) -> http::Config {
     return http::Config { address: "127.0.0.1", port: port + k as i32, workers: 1, write_ms: WRITE_MS, grace_ms: 200,
-                          emulate_ring: k == 1, mail_slots: 64, max_waiting: 64, .. };
+                          require_ring: k == 0, emulate_ring: k == 1, mail_slots: 64, max_waiting: 64, .. };
 }
 
 // How a client reads: slowly, then all; slowly, then nothing; nothing at
 // all; all of MID, then slower than a send buffer's third in write_ms, then
-// all; and nothing until WHOLE_MS, then all, twice.
-enum Plan { Slowly, Stops, Never, FastSlow, Again }
+// all; nothing until WHOLE_MS, then all, twice; and below the floor,
+// ACK_STEP a write_ms, with segments of MSS bytes, which it acknowledges
+// as it reads.
+enum Plan { Slowly, Stops, Never, FastSlow, Again, Trickle }
 
 struct Client { s: http::Socket, id: i64, kind: u8, plan: Plan, got: i64 = 0, head: i64 = -1,
                 closed: bool = false, mark: i64 = 0, base: i64 = 0, asks: i64 = 0, done: bool = false }
@@ -135,17 +144,17 @@ fn ask(c: Client&) {
     req.append("GET /");
     req.push(c.kind);
     req.push('A' + c.id as u8);
-    req.append(" HTTP/1.1\r\nHost: x\r\n\r\n");
+    req.append(if c.kind == 'r' { " HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n" } else { " HTTP/1.1\r\nHost: x\r\n\r\n" });
     assert(http::send_all(c.s, req, 1000).code == 0);
     c.asks++;
 }
 
 // A client of the server on port, with a small receive buffer unless small
-// is false.
-fn dial(port: i32, small: bool) -> http::Socket {
+// is false; for an mss above 0, the smallest, and segments of mss bytes.
+fn dial(port: i32, small: bool, mss: i32) -> http::Socket {
     for i in 500 {
         if small {
-            let fd = test_dial_small(port, RCVBUF);
+            let fd = test_dial_small(port, if mss > 0 { 1 } else { RCVBUF }, mss);
             if fd >= 0 { return http::Socket { fd: fd }; }
         } else {
             let s, e = http::connect("127.0.0.1", port, 1000);
@@ -158,7 +167,8 @@ fn dial(port: i32, small: bool) -> http::Socket {
 }
 
 fn client(port: i32, id: i64, kind: u8, plan: Plan) -> Client {
-    var c = Client { s: dial(port, plan != Plan.FastSlow), id: id, kind: kind, plan: plan };
+    var c = Client { s: dial(port, plan != Plan.FastSlow, if plan == Plan.Trickle { MSS } else { 0 }), id: id,
+                     kind: kind, plan: plan };
     ask(c);
     return c;
 }
@@ -168,6 +178,7 @@ fn allowed(c: Client&, t: i64) -> i64 {
     if c.plan == Plan.Slowly { return if t < SLOW_MS { HEAD + t * SLOW / 1000 } else { ALL }; }
     if c.plan == Plan.Stops { return HEAD + min(t, STOP_MS) * SLOW / 1000; }
     if c.plan == Plan.Never { return 0; }
+    if c.plan == Plan.Trickle { return HEAD + t * TRICKLE / 1000; }
     if c.plan == Plan.Again { return if t < WHOLE_MS { 0 } else { ALL }; }
     if c.mark == 0 {
         if body(c) < MID { return ALL; }
@@ -208,7 +219,7 @@ fn whole(c: const Client&) -> u8[>..] {
 
 // The server on port's asked_at and closed_at, by client, in turn.
 fn times(port: i32) -> i64[>..] {
-    var s = dial(port, false);
+    var s = dial(port, false, 0);
     assert(http::send_all(s, "GET /times HTTP/1.1\r\nHost: x\r\n\r\n", 1000).code == 0);
     var buf: u8[8192] = [0; 8192];
     let n = http::recv(s, buf, 3000);
@@ -252,7 +263,7 @@ fn main() {
     let names = ["serve", "serve, emulated", "serve_epoll"];
     // Each loop's clients, PER of them, and then the one that takes the slot
     // of its last, which hangs up at HANG_MS.
-    let PER = 8;
+    let PER = 10;
     var clients: Client[>..] = [];
     for k in 3 {
         let p = port + k as i32;
@@ -264,7 +275,9 @@ fn main() {
         clients.push(client(p, b + 4, 'm', Plan.Stops));
         clients.push(client(p, b + 5, 'p', Plan.Never));
         clients.push(client(p, b + 6, 'w', Plan.Again));
-        clients.push(client(p, b + 7, 'm', Plan.Never));
+        clients.push(client(p, b + 7, 'r', Plan.Slowly));
+        clients.push(client(p, b + 8, 'm', Plan.Trickle));
+        clients.push(client(p, b + 9, 'm', Plan.Never));
     }
     var reused: Client[>..] = [];
     var buf:    u8[65536]   = [0; 65536];
@@ -276,22 +289,28 @@ fn main() {
         if t >= HANG_MS && reused.len == 0 {
             for k in 3 { http::hangup(clients[k * PER + PER - 1].s); }
             sleep_ms(REUSE_MS - HANG_MS);
-            for k in 3 { reused.push(client(port + k as i32, k * 16 + 8, 'm', Plan.Never)); }
+            for k in 3 { reused.push(client(port + k as i32, k * 16 + 10, 'm', Plan.Never)); }
         }
     }
     // A sweep comes when a wait ends past the last one's second, and a wait
     // lasts up to a second: on a quiet loop, sweeps come up to 2 s apart.
     let GAP = 2000;
+    // The client below the floor frees a third of its small send buffer now
+    // and then, whose send restarts write_ms as it always did; kept by every
+    // fall, it stays open for the whole run.
+    let FLOOR_MS = 8000;
     for k in 3 {
         let c = clients[k * PER..k * PER + PER];
         let r = reused[k];
         let at = times(port + k as i32);
         print(names[k], ": slow, then fast: ", whole(c[0]), "; of shared bytes: ", whole(c[1]),
-              "; fast, then slow: ", whole(c[2]), "; taken whole, then asked again: ", whole(c[6]));
+              "; fast, then slow: ", whole(c[2]), "; with Connection: close: ", whole(c[7]),
+              "; taken whole, then asked again: ", whole(c[6]));
         print(names[k], ": reads nothing: ", closed(c[3], at, 0, WRITE_MS - 100, WRITE_MS + GAP + 500),
               "; stops reading: ", closed(c[4], at, start + STOP_MS, WRITE_MS - 1000, WRITE_MS + 2 * GAP + 500),
               "; paused, reads nothing: ", closed(c[5], at, 0, WRITE_MS - 100, WRITE_MS + GAP + 1000),
-              "; on a reused slot: ", closed(r, at, 0, WRITE_MS - 100, WRITE_MS + GAP + 500));
+              "; on a reused slot: ", closed(r, at, 0, WRITE_MS - 100, WRITE_MS + GAP + 500),
+              "; below the floor: ", closed(c[8], at, 0, WRITE_MS - 100, FLOOR_MS));
     }
     for &c in clients { http::hangup(c.s); }
     for &c in reused { http::hangup(c.s); }
