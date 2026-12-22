@@ -926,6 +926,20 @@ a client's GOAWAY, answered with one, then a stream it opens anyway, with DATA, 
   (handler: WAKE)
   HEADERS 1 :status=200 server=goose content-type=text/plain content-length=6
   DATA 1 6 'waited' END_STREAM
+after a GOAWAY and a stream dropped, a PRIORITY of 4 bytes for a stream past it, never opened:
+  (handler: CLOSED)
+  SETTINGS 0 4 values
+  WINDOW_UPDATE 0 +983041
+  SETTINGS 0 ACK 0 values
+  GOAWAY 0 NO_ERROR last 1
+  GOAWAY 0 FRAME_SIZE_ERROR last 1
+after a GOAWAY and a stream dropped, an RST_STREAM for a stream past it, never opened:
+  (handler: CLOSED)
+  SETTINGS 0 4 values
+  WINDOW_UPDATE 0 +983041
+  SETTINGS 0 ACK 0 values
+  GOAWAY 0 NO_ERROR last 1
+  GOAWAY 0 PROTOCOL_ERROR last 1
 a GOAWAY between a stream's HEADERS and its CONTINUATION, at a handler's end of keep-alive: the stream refused:
   SETTINGS 0 4 values
   WINDOW_UPDATE 0 +983041

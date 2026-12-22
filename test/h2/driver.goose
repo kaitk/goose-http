@@ -1785,6 +1785,25 @@ fn late_frames() {
     http::mail_close(box3);
     http::timer_reset(http::wait_timers, 0);
 
+    for rst in [false, true] {
+        print("after a GOAWAY and a stream dropped, ", if rst { "an RST_STREAM" } else { "a PRIORITY of 4 bytes" },
+              " for a stream past it, never opened:");
+        let box6 = waits_session(http::Config { mail_slots: 2, max_waiting: 2, .. });
+        input.clear();
+        opening(input, http::H2Settings { .. });
+        request(input, 1, "GET", "/wait", "", true);
+        http::h2_write_goaway(input, 0, http::H2_NO_ERROR);
+        request(input, 3, "GET", "/", "", true);
+        if rst { http::h2_write_rst_stream(input, 99, http::H2_CANCEL); }
+        else {
+            http::h2_head(input, 4, http::H2_PRIORITY, 0, 99);
+            for i in 4 { input.push(0); }
+        }
+        feed(input);
+        http::mail_close(box6);
+        http::timer_reset(http::wait_timers, 0);
+    }
+
     print("a GOAWAY between a stream's HEADERS and its CONTINUATION, at a handler's end of keep-alive: the stream refused:");
     let box5 = waits_session(http::Config { mail_slots: 2, max_waiting: 2, .. });
     input.clear();

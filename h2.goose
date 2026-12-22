@@ -103,6 +103,10 @@ struct H2Conn {
     resets:   i64 = H2_RESET_BURST,
     refilled: i64 = 0,
     reset_to: i64 = 0,
+    // The highest stream the client opened after a GOAWAY, which this side
+    // dropped: frames for a client stream past last_stream and at or below
+    // it are ignored (§6.8), and past it, are an idle stream's.
+    dropped_to: i64 = 0,
     // The streams open, as indexes into the stream pool, and where the
     // scheduler's turn starts.
     streams: i32[..H2_STREAM_CAP] = [],
@@ -657,9 +661,10 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
     }
 
     // Whether id is idle: past the last stream the client opened, and not
-    // one it opened after a GOAWAY, whose frames this side ignores (§6.8).
+    // one it opened after a GOAWAY, or closed by opening one (§5.1.1),
+    // whose frames this side ignores (§6.8).
     fn idle_stream(id: i64) -> bool {
-        return id > h.last_stream && !(h.goaway && h2_client_stream(id));
+        return id > h.last_stream && !(id <= h.dropped_to && h2_client_stream(id));
     }
 
     // Whether frames for id, a stream not open and at or below last_stream,
@@ -1419,6 +1424,7 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
                     // last_stream stays as the GOAWAY may have given it.
                     spend_reset();
                     guard !dead else { return; }
+                    if id > h.dropped_to { h.dropped_to = id; }
                 } else {
                     h.last_stream = id;
                     fresh = true;
@@ -1568,7 +1574,7 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
             // after a GOAWAY. An empty one with END_STREAM spends as one
             // without it does, since none of them moves a stream.
             if id > h.last_stream {
-                guard h.goaway && h2_client_stream(id) else {
+                guard !idle_stream(id) else {
                     conn_error(H2_PROTOCOL_ERROR);
                     return true;
                 }

@@ -3030,12 +3030,15 @@ treated so too. RFC 9113 lets an endpoint do that: §5.1 lets it process and dis
 frames minimally for every closed stream, and makes treating a frame on a closed stream
 as a connection error a "MAY", where RFC 7540 had a "MUST" for frames after the peer's
 END_STREAM or RST_STREAM. Above the mark those frames still end the connection with
-`STREAM_CLOSED`, as before, and h2spec's stream-state tests pass. A connection is 128
-bytes smaller.
+`STREAM_CLOSED`, as before, and h2spec's stream-state tests pass. A connection is 120
+bytes smaller, with the field below.
 
 A stream a client opens after this side's GOAWAY is ignored the same way (§6.8), as are
 its RST_STREAM and WINDOW_UPDATE, and doesn't raise the highest stream the client
-opened, so a later GOAWAY can't name a higher one. Before, its DATA ended the
+opened, so a later GOAWAY can't name a higher one. A second number keeps the highest
+stream dropped so: a frame past it names an idle stream, and gets an idle stream's
+connection error, where taking every higher id for one the client opened would send
+RST_STREAM for an idle stream (§6.4). Before, its DATA ended the
 connection with `STREAM_CLOSED`, streams still finishing with it, as when a client's
 upload was in flight at a graceful stop. A GOAWAY that goes out between a stream's
 HEADERS and its last CONTINUATION named the stream, which is refused with
