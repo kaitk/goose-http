@@ -59,7 +59,7 @@ fn dial(port: i32) -> http::Socket {
 // how many END_STREAMs were seen, and how many bare empty DATA frames (no
 // END_STREAM) came — which the trailers scenario must show as none.
 fn read1(s: http::Socket, ms: i64, status: u8[>..]&, body: u8[>..]&) -> u8[>..], i64, i64 {
-    var got: u8[>..] = [];
+    var got: u8[>..]   = [];
     var buf: u8[16384] = [0; 16384];
     var dec = http::hpack_table();
     var at = 0;
@@ -124,7 +124,7 @@ fn scenario(port: i32, path: const u8[:], final_win: i64, final_len: i64, update
     http::h2_write_data(out, 1, fin, true);
     assert(http::send_all(s, out, 2000).code == 0);
     var status: u8[>..] = [];
-    var body: u8[>..] = [];
+    var body:   u8[>..] = [];
     let end1, ends1, bare1 = read1(s, 400, status, body);
     var r: u8[>..] = [];
     format(r, status, " body=", body, " end=", if end1.len > 0 { end1 } else { "none" }, " ends=", ends1, " bare=", bare1);
@@ -157,7 +157,7 @@ fn health(port: i32) -> u8[>..] {
     http::h2_write_headers(out, 1, fb, true);
     assert(http::send_all(s, out, 2000).code == 0);
     var status: u8[>..] = [];
-    var body: u8[>..] = [];
+    var body:   u8[>..] = [];
     let end, ends, bare = read1(s, 2000, status, body);
     http::hangup(s);
     var r: u8[>..] = [];

@@ -109,11 +109,11 @@ fn fragmented_empty(out: u8[>..]&, fb: const u8[:], n: i64, stream: i64) {
 // Reads until a recv times out, collecting each stream's :status, which
 // streams ended, and any GOAWAY's error code (-1 for none).
 fn read(s: http::Socket) -> u8[>..] {
-    var got: u8[>..] = [];
+    var got: u8[>..]   = [];
     var buf: u8[16384] = [0; 16384];
     var dec = http::hpack_table();
     var at = 0;
-    var r: u8[>..] = [];
+    var r:    u8[>..] = [];
     var ends: u8[>..] = [];
     var goaway = -1;
     loop {

@@ -87,12 +87,12 @@ struct H2Conn {
     // stream, whether the HEADERS ended the stream, whether it opened it,
     // whether it was a stream error, how many CONTINUATIONs it has taken, and
     // the bytes, a run of the spill pool.
-    fb_stream: i64  = 0,
-    fb_end:    bool = false,
-    fb_fresh:  bool = false,
-    fb_broken: bool = false,
-    fb_fragments: i64 = 0,
-    fb:        u8[:],
+    fb_stream:    i64  = 0,
+    fb_end:       bool = false,
+    fb_fresh:     bool = false,
+    fb_broken:    bool = false,
+    fb_fragments: i64  = 0,
+    fb:           u8[:],
     // The flood budgets, and when they last grew. And the highest stream
     // this side reset: frames for a client stream at or below it that isn't
     // open are ignored, as frames in flight at a reset must be (§5.1). Those
