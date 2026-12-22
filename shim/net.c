@@ -19,9 +19,11 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <linux/sockios.h>
 #include <sys/epoll.h>
 #include <sys/eventfd.h>
 #include <sys/inotify.h>
+#include <sys/ioctl.h>
 #include <sys/resource.h>
 #include <sys/sendfile.h>
 #include <sys/socket.h>
@@ -1139,4 +1141,13 @@ int64_t net_sendfile(int32_t s, int64_t fd, int64_t off, int64_t len) {
 void net_file_lowat(int32_t s) {
     int v = 16384;
     if (!NET_DIRECT(s)) setsockopt(s, IPPROTO_TCP, TCP_NOTSENT_LOWAT, &v, sizeof v);
+}
+
+/* The bytes TCP socket s holds that its peer hasn't acknowledged
+   (SIOCOUTQ), or -errno. A direct descriptor, which ioctl can't reach, is
+   -EBADF. */
+int32_t net_unacked(int32_t s) {
+    int n;
+    if (NET_DIRECT(s)) return -EBADF;
+    return ioctl(s, SIOCOUTQ, &n) < 0 ? -errno : n;
 }

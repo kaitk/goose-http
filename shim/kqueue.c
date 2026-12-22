@@ -1119,3 +1119,10 @@ void net_file_lowat(int32_t s) {
     int v = 16384;
     setsockopt(s, IPPROTO_TCP, TCP_NOTSENT_LOWAT, &v, sizeof v);
 }
+
+/* Not sampled on macOS so far (docs/decisions.md, "A slow reader's
+   acknowledgements are progress"). */
+int32_t net_unacked(int32_t s) {
+    (void)s;
+    return -net_err(ENOSYS);
+}

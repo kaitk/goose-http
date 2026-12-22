@@ -199,9 +199,12 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     var parked_at = 0;
     // Files count toward read backpressure but don't occupy send buffers
     // in the loop. Several can be in flight on one connection.
-    var file_bytes: i64[>..]    = [];
-    var charges:    Charge[>..] = [];
-    var shedding:   u64[>..]    = [];
+    var file_bytes: i64[>..] = [];
+    // Each slot's bytes unacknowledged at the last sweep (acked), or
+    // negative for none.
+    var unacked:  i32[>..]    = [];
+    var charges:  Charge[>..] = [];
+    var shedding: u64[>..]    = [];
     var open = 0;
     // The generation of each connection, in its tag.
     var generation: u64 = 0;
@@ -328,6 +331,7 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         c.tag = 0;
         if c.held.len > 0 { spill.free_slice(c.held); }
         if i < file_bytes.len { file_bytes[i] = 0; }
+        if i < unacked.len { unacked[i] = -1; }
         release_blocked(charges, i);
         conns.free(i);
         open--;
@@ -952,6 +956,7 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         for i in conns.len {
             let c .= conns[i];
             if c.fd < 0 { continue; }
+            acked(c, i);
             if c.deadline > now || (c.x.stream.waiting && c.queued == 0 && c.state == OPEN) {
                 if c.h2 >= 0 { stalls(c); }
                 continue;
@@ -994,6 +999,23 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             }
             close_conn(i);
         }
+    }
+
+    // Restarts write_ms for HTTP/1.1 connection c, in slot i, whose sends
+    // wait for its socket, when the bytes its client hasn't acknowledged fell
+    // since the last sweep. Linux completes a send that waits only once about
+    // a third of the send buffer is free, which a slow reader of a large
+    // buffer, taking bytes all along, can take longer than write_ms to free.
+    // A first sample can't tell progress from a stall, so a deadline moves
+    // from the second on.
+    fn acked(c: RingConn<S>&, i: i64) {
+        let q = if c.h2 < 0 && c.queued > 0 && c.state == OPEN && (c.tls < 0 || tls_ready(tls, c.tls)) {
+            net_unacked(c.fd)
+        } else { -1 };
+        guard q >= 0 || i < unacked.len else { return; }
+        if i >= unacked.len { unacked.resize(i + 1, -1); }
+        if q > 0 && q < unacked[i] { c.deadline = max(c.deadline, now + cfg.write_ms); }
+        unacked[i] = q;
     }
 
     // Resets the streams of h2 connection c, which its deadline keeps, that

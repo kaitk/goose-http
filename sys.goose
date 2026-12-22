@@ -102,6 +102,9 @@ extern fn net_file_lowat(s: i32);
 extern fn net_peer(fd: i32, out: u8[:]) -> i32;
 // The local port of socket fd, such as a listener's bound to port 0.
 extern fn net_port(fd: i32) -> i32;
+// The bytes TCP socket fd holds that its peer hasn't acknowledged, on Linux;
+// EBADF for a direct descriptor, and ENOSYS on macOS and Windows.
+extern fn net_unacked(fd: i32) -> i32;
 
 // UDP, for QUIC (h3.goose), on Linux and macOS; ENOSYS on Windows. A
 // datagram's peer: its socket address as the kernel gave it, len bytes of

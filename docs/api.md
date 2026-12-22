@@ -1345,6 +1345,19 @@ about 0.4 to 0.8 MB/s at 80 ms, an estimate from window over RTT. Set -1 for
 autotuned receive buffers
 ([decision](decisions.md#blocked-writers-are-charged-to-a-per-worker-memory-budget)).
 
+`Config.write_ms` closes an HTTP/1.1 connection whose client takes none of its response
+for that long. The socket taking a send counts as the client taking some, and on Linux
+so do the bytes it acknowledges, which the sweep reads about once a second, and up to 2
+s apart on a quiet worker: Linux takes more of a full socket only once about a third of
+its buffer, up to 4 MB, is free, which a slow reader can take far longer than `write_ms`
+to free. A client acknowledges in steps of its receive window, so one too slow to free
+a step within `write_ms` is still closed: over loopback, with Linux's default receive
+buffer, a reader at 8 KiB/s acknowledged every 8 to 16 s. A deadline moves from the
+second sample on, so with `write_ms` below about 2 s a slow reader keeps its response
+only where the first sample comes in time. `Config.ring_direct` and Windows don't
+sample, and close such a reader at `write_ms`; macOS doesn't sample either
+([decision](decisions.md#a-slow-readers-acknowledgements-are-progress)).
+
 `http::run(cfg, worker)` spawns `http::worker_count(cfg)` workers, each a `thread_fn`
 that calls a loop with its own copy of `cfg`, and returns once every one has returned.
 Up to two of the program's values go between `cfg` and the worker, which takes them

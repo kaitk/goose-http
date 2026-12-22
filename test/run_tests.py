@@ -246,8 +246,8 @@ def find_tests(names):
     # h3/send_stall's net_udp_open fails on Windows. h2_stream_idle_epoll and
     # h2/prior_knowledge serve on serve_epoll, and http/budget_shed,
     # http/file_wait_lost, http/paused_readers, http/slow_readers, h2/malformed_heads,
-    # h2/h2_paused_output, h2/h2_stream_stall, and tls/notify_waiting on both
-    # loops.
+    # h2/h2_paused_output, h2/h2_stream_stall, tls/notify_waiting, and
+    # http/write_progress on both loops.
     # timers/never_early serves on both loops on Unix sockets, and
     # IOCP's clock, which advances every 15.6 ms, can end a wait early.
     # outbound/ring_arms and waits_closed arm sockets, which IOCP can't.
@@ -257,8 +257,13 @@ def find_tests(names):
                 "h2_stream_idle_epoll", "prior_knowledge", "never_early",
                 "budget_shed", "file_wait_lost",
                 "paused_readers", "slow_readers", "malformed_heads",
-                "h2_paused_output", "h2_stream_stall", "notify_waiting", "ring_arms", "waits_closed"}
+                "h2_paused_output", "h2_stream_stall", "notify_waiting", "ring_arms", "waits_closed",
+                "write_progress"}
         tests = [t for t in tests if t.stem not in skip]
+    # Only Linux samples a socket's unacknowledged bytes (net_unacked), which
+    # write_progress tests.
+    if sys.platform == "darwin":
+        tests = [t for t in tests if t.stem != "write_progress"]
     stems = {}
     for t in tests:
         if t.stem in stems:

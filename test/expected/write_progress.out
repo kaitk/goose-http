@@ -1,0 +1,6 @@
+serve: slow, then fast: every byte; of shared bytes: every byte; fast, then slow: every byte; taken whole, then asked again: every byte
+serve: reads nothing: closed at write_ms; stops reading: closed at write_ms; paused, reads nothing: closed at write_ms; on a reused slot: closed at write_ms
+serve, emulated: slow, then fast: every byte; of shared bytes: every byte; fast, then slow: every byte; taken whole, then asked again: every byte
+serve, emulated: reads nothing: closed at write_ms; stops reading: closed at write_ms; paused, reads nothing: closed at write_ms; on a reused slot: closed at write_ms
+serve_epoll: slow, then fast: every byte; of shared bytes: every byte; fast, then slow: every byte; taken whole, then asked again: every byte
+serve_epoll: reads nothing: closed at write_ms; stops reading: closed at write_ms; paused, reads nothing: closed at write_ms; on a reused slot: closed at write_ms

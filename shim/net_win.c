@@ -701,3 +701,8 @@ int64_t net_sendfile(int32_t s, int64_t fd, int64_t off, int64_t len) {
 void net_file_lowat(int32_t s) {
     (void)s;
 }
+
+int32_t net_unacked(int32_t s) {
+    (void)s;
+    return -NET_ENOSYS;
+}

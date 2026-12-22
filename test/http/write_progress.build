@@ -1,0 +1,2 @@
+// The client socket write_progress.goose dials.
+c_sources = ["write_progress.c"];

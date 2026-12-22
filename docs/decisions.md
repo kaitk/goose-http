@@ -2674,9 +2674,10 @@ waiting WebSocket whose output is stuck closes at `write_ms` too.
   ring's record holds every byte until then, so `max_queued` and the memory budget go on
   counting them, where bytes given back part by part would let a client hold a large
   record uncharged. On Windows a send still completes once, when it's whole.
-- **A very slow reader is still closed**, on both loops. Linux gives a full socket more
+- **A very slow reader was still closed**, on both loops. Linux gives a full socket more
   only once about a third of its send buffer is free. With `write_ms` at 2 s, a reader at
-  320 KB/s was cut and one at 640 KB/s kept (task 085).
+  320 KB/s was cut and one at 640 KB/s kept (task 085). Since 2026-12-22 the bytes it
+  acknowledges count too ([decision](#a-slow-readers-acknowledgements-are-progress)).
 - **No close for bytes queued alone**, as in [a client that pipelines without
   reading](#a-client-that-pipelines-without-reading-waits-for-the-write-deadline).
 - **DATA that begins to wait for an h2 window moves its stream.** A stream can wait past
@@ -3064,3 +3065,44 @@ passes to child processes, where code that loops to `sysconf(_SC_OPEN_MAX)` or u
 each slot about 8 bytes of kernel memory and 24 in the ring; a library that `serve` links
 shouldn't make that choice for every program. Rejected: raising the soft limit to about
 the hard limit in `serve`, as Go and Node.js do on their own at startup.
+
+## A slow reader's acknowledgements are progress
+
+Decided 2026-12-22.
+
+On Linux, an HTTP/1.1 connection whose output waits for its socket has `write_ms` from
+the last time its client acknowledged bytes, not only from the last send the socket
+took. Linux completes a send that waits, and reports EPOLLOUT, only once about a third
+of the send buffer is free (`sk_stream_wspace >= sk_wmem_queued / 2`), and the buffer
+autotunes up to `tcp_wmem`'s maximum, 4 MB by default, and to about 2.6 MB at connect on
+loopback. A client reading at 64 KiB/s takes 12 s to free a third of the 2.3 MB a
+loopback socket held, and one whose buffer grew to 4 MB and that then slows below about
+140 KB/s takes more than the default 10 s: `write_ms` closed both while they read
+(`test/http/write_progress`, at 2 s, on all three Linux loops).
+
+- **The sweep samples, about once a second.** For each HTTP/1.1 connection that is open, past
+  its TLS handshake, with output waiting in the loop, it reads the bytes the kernel
+  holds unacknowledged (`SIOCOUTQ`: sent or queued, and not yet acknowledged). When that
+  fell since the last sweep, the deadline moves to `write_ms` from now. A first sample,
+  an unchanged or empty queue, or a failed read moves nothing, and a sample is forgotten
+  when the connection stops writing or closes. Sends the socket takes count as before.
+  A refusal keeps `linger_ms`, a handshake `request_ms`, and a handler's calls while the
+  client takes nothing still don't count ([a wait doesn't keep a client that takes
+  nothing](#a-wait-doesnt-keep-a-client-that-takes-nothing)); h2 keeps its own rules.
+- **Nothing on the request path.** The samples are a worker's array of 4 bytes a slot,
+  up to the highest slot a sweep has sampled, and a sweep makes one `ioctl` for each
+  connection whose output waits. Sends and requests do no more work.
+- **Limits.** The client sets the pace: it acknowledges in steps of its receive window,
+  and one too slow to free a step within `write_ms` is still closed. Over loopback on
+  Linux 6.18 (WSL2), with a 16 KiB receive buffer a reader at 64 KiB/s acknowledged at
+  least every 0.4 s and one at 8 KiB/s every 1 to 3 s; with the default buffer, 8 KiB/s
+  acknowledged every 8 to 16 s, and 16 KiB/s every 4 to 8 s (2026-12-22). A first sample
+  can't tell progress from a stall, so a deadline moves from the second. A sweep runs
+  when the loop's wait ends past the last sweep's second, and a wait lasts up to a
+  second, so on a quiet worker sweeps come up to 2 s apart: with `write_ms` below about
+  2 s, a slow reader keeps its response only where its first sample comes before the
+  deadline, which no test can pin down; at 1 s, one run closed the 64 KiB/s reader on
+  all three loops. `Config.ring_direct`'s descriptors are the ring's, which an `ioctl`
+  can't reach: that mode keeps the old rule. Windows, where a send completes once when
+  it's whole, and macOS, whose `SO_NWRITE` would be the nearest count, don't sample; how
+  macOS wakes a full socket isn't measured.

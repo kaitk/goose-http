@@ -92,6 +92,7 @@ goose-rest's first benchmark run on the desktop. The HTTP changes it needs are o
 | 091: response reader | Done (2026-12-20). |
 | 092: cut a response | Done (2026-12-20). |
 | 093: armed sockets by slot | Done (2026-12-20). |
+| 095: write progress | The sweep counts a slow reader's acknowledgements on Linux; the request path's counts and the sweep's cost remain to measure. |
 
 Tasks 013 and 018 have completed acceptance criteria and are archived with the other
 completed work. Compression subtasks stay with their open parent. Completed platform
