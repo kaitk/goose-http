@@ -7,12 +7,16 @@ What each tag adds. Each release names the Goose compiler it was built and teste
 Added:
 
 - `http::STARTED`: each loop calls the handler with it once, after its listeners and
-  box are open and before it takes a connection, with `http::worker_address()` valid,
-  as for `WORKER`: no bytes, tag 0, a copy of `fresh`, and a reply that sends nothing.
-  A worker can tell a lane or a publisher where it is before its first request. On
-  io_uring, the emulated ring, IOCP, and `serve_epoll`, with TLS and HTTP/3. A handler
-  that ignores kinds it doesn't know, as `serve(cfg)`'s does, is unchanged; one whose
-  `else` takes every kind not named before it gets `STARTED` there too.
+  box are open and before the handler sees any connection or request, as for
+  `WORKER`: no bytes, tag 0, a copy of `fresh`, and a reply that sends nothing. In a
+  loop with a box, `http::worker_address()` is valid there, so a worker can tell a
+  lane or a publisher where it is before its first request; without one, the
+  default, it's an address every send finds `STALE`. Workers don't wait for each
+  other's `STARTED`. Tested on io_uring, the emulated ring, and `serve_epoll` on
+  Linux, with one worker and two, and without a box; IOCP, kqueue, TLS, and HTTP/3
+  run the same code in `serve` and `serve_epoll`. A handler that ignores kinds it
+  doesn't know, as `serve(cfg)`'s does, is unchanged; one whose `else` takes every
+  kind not named before it gets `STARTED` there too.
 
 ## v0.8.20 (2026-12-22)
 

@@ -337,9 +337,10 @@ let WORKER: u8 = 9;
 // A message came to the address later_reply returned, rather than to the
 // exchange's own: as WAKE otherwise.
 let REPLY: u8 = 10;
-// The worker's loop is about to take its first connection: once per loop,
-// with worker_address() valid, so that the worker can tell a lane where it
-// is before any request. As WORKER otherwise, with no bytes and tag 0.
+// The worker's loop started: once per loop, before the handler sees any
+// connection or request, with worker_address() valid in a loop with a box,
+// so that the worker can tell a lane where it is before any request. As
+// WORKER otherwise, with no bytes and tag 0.
 let STARTED: u8 = 11;
 // No event, for answer's wake.
 let NO_EVENT: u8 = 255;

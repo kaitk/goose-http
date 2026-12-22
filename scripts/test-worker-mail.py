@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""STARTED comes once, before any request, with the worker's address valid: mail to it then
-comes as WORKER. Mail to the worker's own address, from its thread and another, reaches the
-handler as WORKER, which wakes the waiting exchanges with http::wake: every live one gets WAKE
-with the message's tag, and one whose client left is STALE. LOOP=uring needs io_uring, and is
+"""STARTED comes once per worker, before any other event, with tag 0 and no bytes, and with
+the worker's address valid: mail to it then comes as WORKER. Two workers have two addresses,
+and a loop without a box gets STARTED too, with an address that takes no mail. Mail to the
+worker's own address, from its thread and another, reaches the handler as WORKER, which wakes
+the waiting exchanges with http::wake: every live one gets WAKE with the message's tag, and one
+whose client left is STALE. LOOP=uring needs io_uring, and is
 skipped where the fixture finds none."""
 import json
 import os
@@ -35,6 +37,35 @@ def body(sock):
             return rest[:length[0]].decode()
 
 
+def stop(proc):
+    if proc.poll() is None:
+        proc.terminate()
+        try:
+            proc.wait(10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+    proc.wait()
+
+
+def starts(loop, extra, want):
+    """The fixture's STARTED lines with extra in its environment, once want have come: two
+    workers each have their own address, and a loop without a box gets STARTED too."""
+    with tempfile.TemporaryFile(mode="w+") as log:
+        proc = subprocess.Popen([fixture], env={**os.environ, "LOOP": loop, **extra}, stdout=log, stderr=log)
+        try:
+            for _ in range(100):
+                log.seek(0)
+                lines = log.read().splitlines()
+                if len([l for l in lines if l.startswith("started ")]) >= want:
+                    break
+                time.sleep(.05)
+            time.sleep(.2)
+            log.seek(0)
+            return log.read().splitlines()
+        finally:
+            stop(proc)
+
+
 fixture = str(Path(sys.argv[1]).resolve())
 for loop in ("uring", "emulated", "epoll"):
     with tempfile.TemporaryFile(mode="w+") as log:
@@ -65,15 +96,14 @@ for loop in ("uring", "emulated", "epoll"):
                     assert body(sock) == f"woken {tag}", (loop, path)
             time.sleep(.2)
             log.seek(0)
-            lines = [l for l in log.read().splitlines() if l.startswith(("started ", "tag "))]
+            lines = [l for l in log.read().splitlines() if l.startswith(("started ", "tag ", "kind "))]
             assert lines == ["started 1: sent", "tag 5: woke 0, stale 0", "tag 7: woke 3, stale 1",
                              "tag 9: woke 3, stale 1"], (loop, lines)
-            print(json.dumps({"loop": loop, "worker_mail": "ok"}), flush=True)
         finally:
-            if proc.poll() is None:
-                proc.terminate()
-                try:
-                    proc.wait(10)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
-            proc.wait()
+            stop(proc)
+    lines = starts(loop, {"WORKERS": "2"}, 2)
+    assert sorted(l for l in lines if l.startswith(("started ", "kind "))) == ["started 1: sent"] * 2, (loop, lines)
+    assert len({l for l in lines if l.startswith("address ")}) == 2, (loop, lines)
+    lines = starts(loop, {"MAIL": "off"}, 1)
+    assert [l for l in lines if l.startswith(("started ", "tag ", "kind "))] == ["started 1: refused"], (loop, lines)
+    print(json.dumps({"loop": loop, "worker_mail": "ok"}), flush=True)

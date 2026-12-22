@@ -1,9 +1,9 @@
-// The worker's own address and local wakes. STARTED, before any request,
-// mails the worker's address; /wait waits; /ping mails it from its own
-// thread, and /far from another thread, and the WORKER call that follows
-// wakes every exchange that waits, with the message's tag, through
-// http::wake. LOOP picks the loop: epoll, uring (io_uring, required),
-// emulated, or serve's own choice otherwise.
+// The worker's own address and local wakes. STARTED, before any other
+// event, mails the worker's address, and any event before it is printed;
+// /wait waits; /ping mails it from its own thread, and /far from another
+// thread, and the WORKER call that follows wakes every exchange that waits,
+// with the message's tag, through http::wake. LOOP picks the loop: epoll,
+// uring (io_uring, required), emulated, or serve's own choice otherwise.
 import std;
 import os;
 import http from "../../";
@@ -23,10 +23,14 @@ thread_fn far(to: http::MailAddress) {
 fn handle(ev: http::Event, state: State&, out: http::Reply) {
     if ev.kind == http::STARTED {
         starts++;
-        let sent = http::mail_send(http::worker_address(), 5, "hi");
+        assert(ev.tag == 0 && ev.data.len == 0);
+        let to = http::worker_address();
+        let sent = http::mail_send(to, 5, "hi");
+        print(str("address ", to.box.slot, " ", to.box.gen));
         print(str("started ", starts, ": ", if sent == http::SENT { "sent" } else { "refused" }));
-    } else if ev.kind == http::REQUEST && starts != 1 {
-        http::respond(out, 500, "text/plain", "not started");
+    } else if starts != 1 {
+        print(str("kind ", ev.kind, " before STARTED"));
+        if ev.kind == http::REQUEST { http::respond(out, 500, "text/plain", "not started"); }
     } else if ev.kind == http::WORKER {
         assert(ev.data == "hi");
         var woke = 0;
@@ -75,6 +79,11 @@ fn main() {
     }
     http::exit_on_error(http::stop_on_signals());
     let port: i32 = if name == "uring" { 27894 } else if name == "emulated" { 27893 } else { 27892 };
-    http::run(http::Config { address: "127.0.0.1", port: port, workers: 1, max_conns: 16, mail_slots: 16,
-                             max_waiting: 16, .. }, worker);
+    // WORKERS=2 and MAIL=off only check STARTED: the wakes need one worker
+    // with a box.
+    var v: u8[>..] = [];
+    let workers = if env("WORKERS", v) && v == "2" { 2 } else { 1 };
+    let slots: i32 = if env("MAIL", v) && v == "off" { 0 } else { 16 };
+    http::run(http::Config { address: "127.0.0.1", port: port, workers: workers, max_conns: 16,
+                             mail_slots: slots, max_waiting: 16, .. }, worker);
 }
