@@ -308,8 +308,8 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         }
         if c.tls >= 0 {
             // close_notify, or a failed handshake's alert, only where nothing
-            // sealed is still waiting to go before it.
-            tls_close(tls, c.tls, c.fd, c.out.len == 0);
+            // sealed is still waiting to go before it, and none after cut.
+            tls_close(tls, c.tls, c.fd, c.out.len == 0 && notifies(c.x));
             c.tls = -1;
         }
         net_close(c.fd);
@@ -475,7 +475,7 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
                 full = turn.full;
             }
             if c.tls >= 0 {
-                guard tls_seal(tls, c.tls, wbuf, sealed, c.state == CLOSING) else { return false; }
+                guard tls_seal(tls, c.tls, wbuf, sealed, c.state == CLOSING && notifies(c.x)) else { return false; }
                 sealed = wbuf.len;
             }
             while woff < wbuf.len + shared_pending() {

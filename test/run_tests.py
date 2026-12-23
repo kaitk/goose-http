@@ -247,7 +247,8 @@ def find_tests(names):
     # h2/prior_knowledge serve on serve_epoll, and http/budget_shed,
     # http/file_wait_lost, http/paused_readers, http/slow_readers, h2/malformed_heads,
     # h2/h2_paused_output, h2/h2_stream_stall, tls/notify_waiting, and
-    # http/write_progress and http/closed_status on both loops.
+    # http/write_progress and http/closed_status on both loops; tls/cut_notify
+    # serves TLS on both.
     # timers/never_early serves on both loops on Unix sockets, and
     # IOCP's clock, which advances every 15.6 ms, can end a wait early.
     # outbound/ring_arms and waits_closed arm sockets, which IOCP can't.
@@ -258,7 +259,7 @@ def find_tests(names):
                 "budget_shed", "file_wait_lost",
                 "paused_readers", "slow_readers", "malformed_heads",
                 "h2_paused_output", "h2_stream_stall", "notify_waiting", "ring_arms", "waits_closed",
-                "write_progress", "closed_status"}
+                "write_progress", "closed_status", "cut_notify"}
         tests = [t for t in tests if t.stem not in skip]
     # Only Linux samples a socket's unacknowledged bytes (net_unacked), which
     # write_progress tests.

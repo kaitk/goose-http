@@ -1,0 +1,15 @@
+serve_epoll
+  cut, with a length: HTTP/1.1 200 OK, 5 bytes of body, then the socket's end without close_notify
+  cut, chunked: HTTP/1.1 200 OK, 10 bytes of body, then the socket's end without close_notify
+  whole, Connection: close: HTTP/1.1 200 OK, 5 bytes of body, then close_notify
+  h2: RST_STREAM 2, then stream 3 answered
+serve
+  cut, with a length: HTTP/1.1 200 OK, 5 bytes of body, then the socket's end without close_notify
+  cut, chunked: HTTP/1.1 200 OK, 10 bytes of body, then the socket's end without close_notify
+  whole, Connection: close: HTTP/1.1 200 OK, 5 bytes of body, then close_notify
+  h2: RST_STREAM 2, then stream 3 answered
+serve, emulated
+  cut, with a length: HTTP/1.1 200 OK, 5 bytes of body, then the socket's end without close_notify
+  cut, chunked: HTTP/1.1 200 OK, 10 bytes of body, then the socket's end without close_notify
+  whole, Connection: close: HTTP/1.1 200 OK, 5 bytes of body, then close_notify
+  h2: RST_STREAM 2, then stream 3 answered

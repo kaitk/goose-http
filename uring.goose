@@ -368,7 +368,8 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
 
     // Queues wbuf to send, behind the connection's sends before it. On a TLS
     // connection, it queues sealed instead: what OpenSSL has waiting to send,
-    // then wbuf sealed, and close_notify once the connection is CLOSING. If
+    // then wbuf sealed, and close_notify once the connection is CLOSING,
+    // unless its response was cut (notifies). If
     // OpenSSL fails, the connection sends nothing more, and the sweep closes
     // it.
     fn flush(c: RingConn<S>&) {
@@ -408,7 +409,7 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     // Seals wbuf after what sealed holds, for TLS connection c. If OpenSSL
     // fails, c sends nothing more, and the sweep closes it.
     fn seal(c: RingConn<S>&) -> bool {
-        let ok = tls_seal_to(tls, c.tls, wbuf, sealed, c.state == CLOSING);
+        let ok = tls_seal_to(tls, c.tls, wbuf, sealed, c.state == CLOSING && notifies(c.x));
         wbuf.clear();
         if !ok {
             sealed.clear();

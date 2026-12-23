@@ -1069,10 +1069,10 @@ fn end(out: Reply, trailers: const u8[:] = "") {
 
 // Ends the response begin started as failed, so the client sees it cut
 // short rather than whole, as a proxy does when its upstream fails partway:
-// HTTP/1.1 closes the connection, without a chunked body's end, once what
-// was sent has gone; HTTP/2 and HTTP/3 reset the stream, and drop what they
-// hold of it. After an upgrade, as end. Does nothing once the response has
-// ended, or before begin.
+// HTTP/1.1 closes the connection, without a chunked body's end or TLS's
+// close_notify (notifies), once what was sent has gone; HTTP/2 and HTTP/3
+// reset the stream, and drop what they hold of it. After an upgrade, as end.
+// Does nothing once the response has ended, or before begin.
 fn cut(out: Reply) {
     let s .= out.stream;
     guard s.open else { return; }

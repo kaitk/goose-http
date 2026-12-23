@@ -335,11 +335,13 @@ thread_fn worker(cfg: http::Config) {
 - `out.cut()` ends a begun response as failed, as a proxy does when its backend
   fails partway, so the client doesn't take what it got for the whole response.
   HTTP/1.1 closes the connection once what was sent has gone, without a chunked body's
-  last chunk. On h2 and HTTP/3, the stream is reset (`INTERNAL_ERROR`,
-  `H3_REQUEST_CANCELLED`): what the stream holds unsent is dropped, and the connection
-  carries on. After an upgrade it is `end`. On HTTP/1.x, a response with a
-  `Content-Length` that has all its bytes, or one that ends with the connection, as on
-  HTTP/1.0, looks whole whatever ends it (since 2026-12-20).
+  last chunk, and over TLS without close_notify, so a client that reads to the close
+  can tell a truncation (RFC 8446 §6.1; since v0.8.22). On h2 and HTTP/3, the stream
+  is reset (`INTERNAL_ERROR`, `H3_REQUEST_CANCELLED`): what the stream holds unsent is
+  dropped, and the connection carries on. After an upgrade it is `end`. On HTTP/1.x, a
+  response with a `Content-Length` that has all its bytes looks whole whatever ends it,
+  and so does one that ends with the connection, as on HTTP/1.0, to a client that
+  doesn't check for close_notify, or without TLS (since 2026-12-20).
 - The loop calls `MORE` only while the client takes what it's sent, so a slow client
   can't make the worker hold a whole response. A `MORE` that neither sends, ends, nor
   waits closes the connection. The client has fallen behind once the output queued for
