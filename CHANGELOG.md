@@ -2,6 +2,34 @@
 
 What each tag adds. Each release names the Goose compiler it was built and tested with.
 
+## v0.8.23 (2026-12-23)
+
+`http::peer` makes one `getpeername` a connection on Linux rather than one a call, and
+`Config.max_body` has a documented value for no limit. Goose `v2026.6`, goose-hash
+`v0.0.8`, goose-tls `v0.0.10`, and goose-compress `v0.1.7`, as in v0.8.22.
+
+Changed:
+
+- `http::peer`, and `http::client` through it, on Linux: the first call for a connection
+  makes a `getpeername`, and the shim keeps the address by descriptor until the socket
+  closes, so the connection's later requests and h2 streams, over TLS or not, read it
+  with no system call. The table is the process's, 20 bytes a descriptor in blocks of
+  1,024, allocated only once a program calls `peer`, for descriptors below 1,048,576.
+  Every close of a socket clears its entry first, so a descriptor's next connection,
+  on any worker, never gets the last one's address; the entries are atomics. A program
+  that never calls `peer` runs nothing new on a request's path: it has an 8 KiB table
+  of null block pointers, and each close checks one. `http::net_peer` still asks each
+  call. A client that resets after its peer was kept still has its address, where
+  `getpeername` gave `ENOTCONN`. macOS and Windows still make one call each time (task
+  098).
+- `docs/api.md`: `Config.max_body` set to `1 << 62` is no limit. No body reaches it, as
+  a `Content-Length` has at most 18 digits.
+
+Request costs: user instructions a request unchanged for a request that doesn't call
+`peer`, 829.4 on `serve_epoll` and 884.8 on io_uring; one that calls it twice makes no
+`getpeername` after the connection's first, about 2,600 kernel instructions fewer and 12
+user instructions more (task 098).
+
 ## v0.8.22 (2026-12-23)
 
 What an access log and metrics need, off every request's path: a blocking write that a
