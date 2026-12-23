@@ -4,7 +4,7 @@
 // over HTTP/1.1 and h2, with CLOSED first, as any refusal of an h3 stream.
 import std;
 import http from "../../";
-import tls from "github.com/kaitk/goose-tls@v0.0.10";
+import tls from "github.com/kaitk/goose-tls@v0.0.11";
 import http.qpack;
 import http.tls;
 import http.h3;

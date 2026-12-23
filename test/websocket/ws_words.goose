@@ -3,7 +3,7 @@
 // echo is compared with what was sent, and a summary is printed.
 import std;
 import http from "../../";
-import hash from "github.com/kaitk/goose-hash@v0.0.8";
+import hash from "github.com/kaitk/goose-hash@v0.0.10";
 import http.websocket;
 import check from "../";
 

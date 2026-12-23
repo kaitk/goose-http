@@ -13,7 +13,7 @@ import std;
 import http from "../../";
 import http.hpack;
 import http.h2frame;
-import tls from "github.com/kaitk/goose-tls@v0.0.10";
+import tls from "github.com/kaitk/goose-tls@v0.0.11";
 import http.tls;
 
 let NAME = "test_cut_notify.tmp";

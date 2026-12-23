@@ -8,8 +8,8 @@
 import std;
 import os;
 import http from "../../";
-import hash from "github.com/kaitk/goose-hash@v0.0.8";
-import tls from "github.com/kaitk/goose-tls@v0.0.10";
+import hash from "github.com/kaitk/goose-hash@v0.0.10";
+import tls from "github.com/kaitk/goose-tls@v0.0.11";
 import http.tls;
 import http.websocket;
 import http.wsclient;

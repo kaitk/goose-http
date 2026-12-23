@@ -6,7 +6,7 @@
 // and 5.2).
 import std;
 import http from "../../";
-import tls from "github.com/kaitk/goose-tls@v0.0.10";
+import tls from "github.com/kaitk/goose-tls@v0.0.11";
 import http.tls;
 import http.h3;
 

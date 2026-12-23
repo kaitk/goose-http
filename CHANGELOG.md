@@ -2,6 +2,21 @@
 
 What each tag adds. Each release names the Goose compiler it was built and tested with.
 
+## v0.8.24 (2026-12-24)
+
+Newer goose-hash and goose-tls; goose-http's own code is as in v0.8.23. Goose `v2026.6`,
+goose-hash `v0.0.10`, goose-tls `v0.0.11`, and goose-compress `v0.1.7`.
+
+Changed:
+
+- goose-hash `v0.0.10`, from `v0.0.8`, which `http.websocket` and `http.wsclient`
+  declare, and goose-tls `v0.0.11`, from `v0.0.10`, which `http.tls`, `http.h3`,
+  `http.client`, and `http.wsclient` do: a program that imports one of these declares
+  the same tags. goose-hash's scrypt now gives its memory back to the OS when it
+  returns, 64 MB at the usual cost, and goose-hash checks bcrypt hashes; goose-tls adds
+  `tls::covers` and `tls::not_after`, a certificate's names and expiry. goose-http uses
+  none of these.
+
 ## v0.8.23 (2026-12-23)
 
 `http::peer` makes one `getpeername` a connection on Linux rather than one a call, and

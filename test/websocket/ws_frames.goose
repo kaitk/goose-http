@@ -4,7 +4,7 @@
 // printed as the frames the server sent back.
 import std;
 import http from "../../";
-import hash from "github.com/kaitk/goose-hash@v0.0.8";
+import hash from "github.com/kaitk/goose-hash@v0.0.10";
 import http.websocket;
 import check from "../";
 
