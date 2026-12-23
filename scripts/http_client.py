@@ -31,6 +31,10 @@
     http_client.py PORT tls-drop    drop over TLS, PORT being the server's TLS port
     http_client.py PORT h2-reset    h2c: DATA in flight for a stream the server reset,
                                     after 17 resets, PORT being an h2c port
+    http_client.py PORT peers       /client from two loopback addresses in turn, on
+                                    connections that may reuse a closed one's descriptor
+    http_client.py PORT h2-peers [tls]
+                                    peers on h2c, or h2 over TLS, two streams a connection
     http_client.py PORT listen ADDRESS [v6only]
                                     a server started with ADDRESS (and IPV6_ONLY):
                                     "::" over IPv6 and IPv4, or a Unix socket
@@ -132,13 +136,16 @@ class Response:
 class Conn:
     """A blocking connection that reads responses one at a time."""
 
-    def __init__(self, port, timeout=5, rcvbuf=0, family=socket.AF_INET, addr=None):
+    def __init__(self, port, timeout=5, rcvbuf=0, family=socket.AF_INET, addr=None, source=None):
         """A connection to HOST and port, or to addr in family: an IPv6
-        address and port, or a Unix socket's path."""
+        address and port, or a Unix socket's path; from address source if
+        given."""
         self.sock = socket.socket(family, socket.SOCK_STREAM)
         # Before connecting, so that the window starts small.
         if rcvbuf:
             self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, rcvbuf)
+        if source:
+            self.sock.bind((source, 0))
         self.sock.settimeout(timeout)
         self.sock.connect(addr if addr is not None else (HOST, port))
         if TLS:
@@ -1057,7 +1064,8 @@ def graceful_stop(port, send):
 
 def tls_checks(port):
     """HTTP/1.1 over TLS, on the port the server serves it on: TLS 1.3 with
-    ALPN http/1.1; tfb, pipeline, large, keepalive, and websocket over it, each close
+    ALPN http/1.1; tfb, pipeline, large, keepalive, websocket, client, and peers
+    over it, each close
     after Connection: close with close_notify; a client that offers TLS 1.2
     alone, refused with an alert; and plaintext sent to the port, closed
     unanswered. Not stream, whose threads send and receive on one connection
@@ -1069,7 +1077,7 @@ def tls_checks(port):
     if c.sock.version() != "TLSv1.3" or c.sock.selected_alpn_protocol() != "http/1.1":
         fail(f"tls: {c.sock.version()} with ALPN {c.sock.selected_alpn_protocol()}")
     c.close()
-    for check in (tfb, pipeline, large, keepalive, websocket):
+    for check in (tfb, pipeline, large, keepalive, websocket, client, peers):
         check(port)
     TLS = False
     sock = socket.create_connection((HOST, port), 5)
@@ -1466,6 +1474,89 @@ def client(port):
             fail(f"/client with {extra!r}: {r.status} {r.body!r}")
     c.close()
     print("client: ok")
+
+
+# Loopback addresses other than HOST, for peers the server must tell apart.
+# Linux routes all of 127.0.0.0/8 to loopback; macOS has only 127.0.0.1
+# unless an alias is added.
+SOURCES = ("127.0.0.2", "127.0.0.3")
+
+
+def can_bind(source):
+    try:
+        with socket.socket() as s:
+            s.bind((source, 0))
+        return True
+    except OSError:
+        return False
+
+
+def peers(port):
+    """/client from 127.0.0.2 and 127.0.0.3 in turn, three requests on each
+    connection, which the server closes before the next opens, so the next
+    often takes its descriptor: each request gets its own connection's
+    address and port, never a kept one of the last."""
+    if not all(can_bind(s) for s in SOURCES):
+        print("peers: skipped, 127.0.0.2 and 127.0.0.3 can't be bound here")
+        return
+    for i in range(8):
+        source = SOURCES[i % 2]
+        c = Conn(port, source=source)
+        own = c.sock.getsockname()
+        for k in range(3):
+            c.send(request(b"/client", extra=b"Connection: close\r\n" if k == 2 else b""))
+            r = c.response()
+            if r.status != 200 or r.body != f"peer {own[0]} {own[1]}\nclient {own[0]}\n".encode():
+                fail(f"/client from {source}, request {k + 1} of connection {i + 1}: {r.status} {r.body!r}")
+        if not c.closed():
+            fail("the connection stayed open after Connection: close")
+        c.close()
+    print("peers: ok")
+
+
+def h2_peers(port, tls=False):
+    """/client on h2c, or h2 over TLS, from 127.0.0.2 and 127.0.0.3 in
+    turn: two streams on each connection, and each gets its connection's
+    address and port."""
+    if not all(can_bind(s) for s in SOURCES):
+        print("h2 peers: skipped, 127.0.0.2 and 127.0.0.3 can't be bound here")
+        return
+    # GET /client, in HPACK: :method GET and :scheme from the static table,
+    # :path and :authority as literals with indexed names.
+    get = b"\x82" + (b"\x87" if tls else b"\x86") + b"\x04\x07/client\x01\x09localhost"
+    for i in range(6):
+        source = SOURCES[i % 2]
+        s = socket.socket()
+        s.bind((source, 0))
+        s.settimeout(5)
+        s.connect((HOST, port))
+        own = s.getsockname()
+        if tls:
+            s = tls_context(["h2"]).wrap_socket(s, suppress_ragged_eofs=False)
+        out = H2_PREFACE
+        for stream in (1, 3):
+            out += len(get).to_bytes(3, "big") + bytes([1, 5]) + stream.to_bytes(4, "big") + get
+        s.sendall(out)
+        got = b""
+        while True:
+            frames = h2_frames(got)
+            ended = {st for t, f, st, _ in frames if t in (0, 1) and f & 1}
+            if ended >= {1, 3}:
+                break
+            chunk = s.recv(65536)
+            if not chunk:
+                fail(f"h2 peers: closed before both responses, from {source}")
+            got += chunk
+        want = f"peer {own[0]} {own[1]}\nclient {own[0]}\n".encode()
+        for stream in (1, 3):
+            body = b"".join(p for t, _, st, p in frames if t == 0 and st == stream)
+            if body != want:
+                fail(f"h2 peers: stream {stream} of connection {i + 1}, from {source}: {body!r}")
+        s.close()
+        # For the server to see the close, so the next connection may take
+        # its descriptor.
+        time.sleep(0.1)
+    print("h2 peers over TLS: ok" if tls else "h2 peers: ok")
 
 
 def max_conns(port, n):
@@ -2148,6 +2239,8 @@ def main():
         compress(port, sys.argv[3])
     elif mode == "log":
         access_log(port, sys.argv[3])
+    elif mode == "h2-peers":
+        h2_peers(port, len(sys.argv) > 3 and sys.argv[3] == "tls")
     elif mode == "listen":
         listen_where(port, sys.argv[3], len(sys.argv) > 4 and sys.argv[4] == "v6only")
     elif mode == "stop-break":
@@ -2155,7 +2248,7 @@ def main():
     else:
         {"tfb": tfb, "pipeline": pipeline, "large": large, "chunked": chunked, "keepalive": keepalive,
          "hostile": hostile, "slow": slow, "stream": stream, "requests": requests,
-         "client": client, "later": later, "later-off": later_off, "forms": forms,
+         "client": client, "peers": peers, "later": later, "later-off": later_off, "forms": forms,
          "tls": tls_checks, "tls-slow": tls_slow, "tls-h2": tls_h2, "websocket": websocket,
          "drop": drop, "tls-drop": tls_drop, "h2-reset": h2_reset}[mode](port)
 

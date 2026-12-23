@@ -299,6 +299,9 @@ int32_t net_peer(int32_t fd, net_bytes out) {
     return -97;
 }
 
+/* shim/net.c keeps a connection's peer; here each call asks. */
+int32_t net_conn_peer(int32_t fd, net_bytes out) { return net_peer(fd, out); }
+
 /* A shared listener stays open while another caller of net_listen holds it. */
 int32_t net_close(int32_t fd) {
     AcquireSRWLockExclusive(&net_shared_lock);

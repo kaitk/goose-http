@@ -421,6 +421,9 @@ int32_t net_peer(int32_t fd, net_bytes out) {
     return -net_err(EAFNOSUPPORT);
 }
 
+/* shim/net.c keeps a connection's peer; here each call asks. */
+int32_t net_conn_peer(int32_t fd, net_bytes out) { return net_peer(fd, out); }
+
 /* A worker's fd for a shared listener goes back to the table (above). */
 int32_t net_close(int32_t fd) {
     struct net_mine *m = net_mine_of(fd);

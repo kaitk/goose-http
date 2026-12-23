@@ -3127,3 +3127,48 @@ loopback socket held, and one whose buffer grew to 4 MB and that then slows belo
   can't reach: that mode keeps the old rule. Windows, where a send completes once when
   it's whole, and macOS, whose `SO_NWRITE` would be the nearest count, don't sample; how
   macOS wakes a full socket isn't measured.
+
+## The shim keeps a connection's peer once it's asked for
+
+Decided 2026-12-23, for a proxy that tells its upstream the client's address on every
+request (task 098).
+
+On Linux, `http::peer` makes a `getpeername` the first time it's called for a
+connection, and the shim's `net_conn_peer` keeps the answer, by descriptor, until the
+loop closes the socket; the connection's later requests and h2 streams, over TLS or
+not, read it. One `getpeername` a request cost a proxy 4.4% of a small `GET`'s
+instructions, most of it in the kernel.
+
+- **A table in the shim, shared by the workers.** 20 bytes a descriptor, in blocks of
+  1,024 (20 KiB) allocated as a descriptor in each first asks, for descriptors below
+  1,048,576; past them, each call asks. A descriptor is one worker's from its accept to
+  its close, and the next connection on its number may be another worker's. An entry's
+  fields are atomics: a set stores the address words, then releases the port; a read
+  acquires the port, then loads the words; a close releases a port of 0. On x86 these
+  are plain moves, and the counts didn't move (task 098).
+- **Cleared at every close.** `net_close` and the io_uring ring's close clear the entry
+  before the kernel can give the number to another connection, and the loops call a
+  handler with a connection's `Reply` only before its close. Only `http::peer` keeps
+  addresses: `net_peer`, which a program may call on a socket it closes itself, asks
+  each time. A program that never calls `peer` allocates no block: it has the 8 KiB
+  table of block pointers, and each close, one a connection, a bounds check and the
+  load of a null pointer; nothing runs on a request's path.
+- **Tested.** `scripts/fixtures/peer_reuse.c` closes a connection whose peer was kept,
+  has the kernel give its number to a connection from another address, and reads it
+  from another thread; it passes under ThreadSanitizer. `peer_race.c` hands descriptors
+  between four accepting threads and checks each kept peer against `getpeername`, and
+  catches a clear made after the close. `test-http.sh`'s `peers` and
+  `h2-peers` connect from two loopback addresses in turn on every loop.
+- **Direct descriptors keep theirs at accept**, as before
+  ([decision](#direct-descriptors-and-rings-past-the-first-behind-configring_direct));
+  macOS and Windows still ask each call.
+
+Rejected: a field in each loop's connection, which every connection would pay for,
+5 to 8% of an idle HTTP/1.1 connection's 0.25 to 0.42 KB (task 079), whether its
+program asks or not; taking the address at accept, which needs single-shot accepts on
+io_uring, as only direct descriptors use, and a copy for every connection; a dense
+table per worker, or one in Goose, whose globals are each worker's, which would cost
+a descriptor's 20 bytes once in every worker, since each worker's descriptors spread
+over the whole range; and a sparse map per worker, which would hold only its own but
+needs hashing, deletion at each close, and growth, more code than the atomics for the
+same result.

@@ -244,9 +244,41 @@ int32_t net_reset(int32_t fd) {
     return setsockopt(fd, SOL_SOCKET, SO_LINGER, &l, sizeof l) < 0 ? -errno : 0;
 }
 
+/* The peers net_conn_peer found, by descriptor, so that a connection's
+   later requests and h2 streams make no getpeername: blocks of
+   NET_PEER_BLOCK entries, allocated as a descriptor in each first asks, and
+   shared by every thread. A connection's descriptor is one worker's from its
+   accept to its close; every close of a socket, net_close or the io_uring
+   ring's (net_forget_peer), clears its entry before the kernel can give the
+   number to another connection, which may be another worker's. The close
+   and the accept, system calls, order that hand-over; an entry's fields are
+   atomics so that it is no data race in C either, with port stored last and
+   loaded first. On x86 these are plain moves. A program that never asks
+   allocates no block: it has the 8 KiB table of block pointers, and each
+   close a bounds check and a load of a null pointer. Descriptors past the
+   blocks ask each time. */
+#define NET_PEER_BLOCK 1024
+#define NET_PEER_BLOCKS 1024
+struct net_kept_peer {
+    _Atomic uint32_t addr[4];
+    _Atomic int32_t port; /* the port + 1; 0 for none kept */
+};
+static struct net_kept_peer *_Atomic net_peers[NET_PEER_BLOCKS];
+
+static struct net_kept_peer *net_peer_block(int32_t fd) {
+    if (fd < 0 || fd >= NET_PEER_BLOCK * NET_PEER_BLOCKS) return NULL;
+    return atomic_load_explicit(&net_peers[fd / NET_PEER_BLOCK], memory_order_acquire);
+}
+
+void net_forget_peer(int32_t fd) {
+    struct net_kept_peer *b = net_peer_block(fd);
+    if (b) atomic_store_explicit(&b[fd % NET_PEER_BLOCK].port, 0, memory_order_release);
+}
+
 /* A worker's fd for a shared Unix socket goes back to the table (above). */
 int32_t net_close(int32_t fd) {
     if (NET_DIRECT(fd)) return net_direct_close(fd);
+    net_forget_peer(fd);
     if (fd == net_my_lfd) {
         pthread_mutex_lock(&net_shared_lock);
         if (--net_shared[net_my_entry].sharers == 0) {
@@ -281,6 +313,44 @@ int32_t net_peer(int32_t fd, net_bytes out) {
         return ntohs(a->sin6_port);
     }
     return -EAFNOSUPPORT;
+}
+
+/* net_peer for a connection the loop holds, whose close is net_close's or
+   the ring's: a getpeername the first time, then kept (net_peers). */
+int32_t net_conn_peer(int32_t fd, net_bytes out) {
+    struct net_kept_peer *b = net_peer_block(fd);
+    if (b && out.len >= 16) {
+        struct net_kept_peer *k = &b[fd % NET_PEER_BLOCK];
+        int32_t port = atomic_load_explicit(&k->port, memory_order_acquire);
+        if (port) {
+            for (int i = 0; i < 4; i++) {
+                uint32_t w = atomic_load_explicit(&k->addr[i], memory_order_relaxed);
+                memcpy(out.data + 4 * i, &w, 4);
+            }
+            return port - 1;
+        }
+    }
+    int32_t port = net_peer(fd, out);
+    if (port < 0 || NET_DIRECT(fd) || fd >= NET_PEER_BLOCK * NET_PEER_BLOCKS) return port;
+    if (!b) {
+        struct net_kept_peer *fresh = calloc(NET_PEER_BLOCK, sizeof *fresh), *none = NULL;
+        if (!fresh) return port;
+        if (atomic_compare_exchange_strong_explicit(&net_peers[fd / NET_PEER_BLOCK], &none, fresh,
+                                                    memory_order_acq_rel, memory_order_acquire)) {
+            b = fresh;
+        } else {
+            free(fresh);
+            b = none;
+        }
+    }
+    struct net_kept_peer *k = &b[fd % NET_PEER_BLOCK];
+    for (int i = 0; i < 4; i++) {
+        uint32_t w;
+        memcpy(&w, out.data + 4 * i, 4);
+        atomic_store_explicit(&k->addr[i], w, memory_order_relaxed);
+    }
+    atomic_store_explicit(&k->port, port + 1, memory_order_release);
+    return port;
 }
 
 /* The local port of socket fd, as bound. */

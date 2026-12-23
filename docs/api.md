@@ -181,7 +181,11 @@ call's result to a reference parameter.
   HTTP/3 sends STOP_SENDING. A WebSocket is promised the bytes it holds of a message
   ([WebSocket](#websocket))
   ([decision](decisions.md#a-gathered-body-is-promised-its-bytes-as-they-arrive)).
-- `out.peer()`: the connection's address and port. `req.client(out, trusted,
+- `out.peer()`: the connection's address and port. On Linux the first call for a
+  connection makes a `getpeername`, and the rest, on later requests and h2 streams,
+  read the address kept from it, 20 bytes a descriptor in blocks of 1,024 that every
+  worker shares, allocated only once a program calls it, until the loop closes the
+  socket; on macOS and Windows each call makes one. `req.client(out, trusted,
   field)`: the client a trusted proxy forwarded for, with `trusted` from
   `http::network("10.0.0.0/8")`, and `field` the one the proxy writes,
   `X-Forwarded-For` by default. Behind a proxy that writes `Forwarded`, pass

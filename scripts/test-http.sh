@@ -200,6 +200,7 @@ $client chunked
 $client compress "$dataset"
 $client keepalive
 $client client
+$client peers
 $client later-off
 $client hostile
 $client many 10000
@@ -355,6 +356,7 @@ else
     size=$(h2get --data-binary "@$files/h2c.bin" "$h2url/upload?drop=1000000" | wc -c | tr -d ' ')
     [ "$size" = 1000000 ] || fail "h2c /upload?drop sent $size bytes"
     python3 "$root/scripts/http_client.py" "$h2c" h2-reset
+    python3 "$root/scripts/http_client.py" "$h2c" h2-peers
     rm -f "$files/h2c.bin" "$files/h2c.echo" "$files/h2c.file"
     h2load -c 64 -m 100 -n 200000 "$h2url/plaintext" >"$out"
     grep -q 'succeeded, 0 failed, 0 errored, 0 timeout' "$out" || { cat "$out"; fail "h2load h2c"; }
@@ -442,6 +444,7 @@ else
     curl -sSk --http2 -o "$files/h2tls.file" "$h2tlsurl/files/h2tls.bin"
     cmp -s "$files/h2tls.bin" "$files/h2tls.file" || fail "h2 over TLS /files/ didn't send the file"
     rm -f "$files/h2tls.bin" "$files/h2tls.echo" "$files/h2tls.file"
+    python3 "$root/scripts/http_client.py" "$h2tls" h2-peers tls
     h2load -c 64 -m 100 -n 100000 "$h2tlsurl/plaintext" >"$out"
     grep -q 'succeeded, 0 failed, 0 errored, 0 timeout' "$out" || { cat "$out"; fail "h2load h2 over TLS"; }
     grep -q 'status codes: 100000 2xx, 0 3xx, 0 4xx, 0 5xx' "$out" || { cat "$out"; fail "h2load h2 over TLS"; }

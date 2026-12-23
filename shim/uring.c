@@ -287,6 +287,7 @@ void net_loop_ring(int32_t (*arm)(int32_t fd, uint32_t events, uint64_t tag), vo
                    void (*unarm)(int32_t fd));
 void net_direct_ring(int32_t (*close_fd)(int32_t), int32_t (*peer)(int32_t, uint8_t *),
                      int32_t (*shut)(int32_t, int32_t));
+void net_forget_peer(int32_t fd);
 static int32_t ur_direct_close(int32_t fd);
 static int32_t ur_direct_peer(int32_t fd, uint8_t *out);
 static int32_t ur_direct_shutdown(int32_t fd, int32_t how);
@@ -1010,6 +1011,7 @@ static void ur_close_now(struct ur_ring *r, int32_t fd) {
         io_uring_prep_close_direct(sqe, (unsigned)UR_FD_SLOT(fd));
         r->open--;
     } else {
+        net_forget_peer(fd);
         io_uring_prep_close(sqe, fd);
     }
     io_uring_sqe_set_data64(sqe, UR_QUIET);

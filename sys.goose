@@ -100,6 +100,9 @@ extern fn net_file_lowat(s: i32);
 // IPv4 one as IPv4-mapped IPv6, and returns its port. EAFNOSUPPORT for a peer
 // with no IP address.
 extern fn net_peer(fd: i32, out: u8[:]) -> i32;
+// net_peer for a connection a loop holds and closes: on Linux, the first
+// call's answer is kept until the loop closes the socket.
+extern fn net_conn_peer(fd: i32, out: u8[:]) -> i32;
 // The local port of socket fd, such as a listener's bound to port 0.
 extern fn net_port(fd: i32) -> i32;
 // The bytes TCP socket fd holds that its peer hasn't acknowledged, on Linux;

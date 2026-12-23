@@ -315,6 +315,9 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             tls_close(tls, c.tls, c.fd, clean);
             c.tls = -1;
         }
+        // After every handler call with this connection's Reply: a peer
+        // asked for after the close would be kept for the descriptor's next
+        // connection (net_conn_peer).
         net_close(c.fd);
         c.fd = -1;
         if c.x.stream.file >= 0 {

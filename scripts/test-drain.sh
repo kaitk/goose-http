@@ -4,7 +4,8 @@
 # write_fd to pipes and a file, and on
 # Linux the uring_send and uring_slots fixtures, which need io_uring,
 # ring_epoll_send, the emulated ring's inline pass, and ring_shared, the
-# rings' gathered sends, on io_uring where it can.
+# rings' gathered sends, on io_uring where it can, and peer_reuse and
+# peer_race, a kept peer handed to the next connection on its descriptor.
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
 . "$root/scripts/goose.sh"
@@ -49,4 +50,10 @@ if [ "$(uname -s)" = Linux ]; then
         "$root/scripts/fixtures/ring_shared.c" "$root/shim/uring.c" "$root/shim/ring_epoll.c" \
         "$root/shim/net.c" "$root/shim/mail.c" "$root/shim/shared.c" -luring -lpthread
     "$root/build/ring-shared"
+    "${CC:-gcc}" -Wall -Werror -I "$root/scripts/fixtures" -o "$root/build/peer-reuse" \
+        "$root/scripts/fixtures/peer_reuse.c" "$root/shim/mail.c" "$root/shim/shared.c" -lpthread
+    "$root/build/peer-reuse"
+    "${CC:-gcc}" -Wall -Werror -I "$root/scripts/fixtures" -o "$root/build/peer-race" \
+        "$root/scripts/fixtures/peer_race.c" "$root/shim/mail.c" "$root/shim/shared.c" -lpthread
+    "$root/build/peer-race"
 fi

@@ -322,6 +322,9 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             tls_close(tls, c.tls, c.fd, false);
             c.tls = -1;
         }
+        // After every handler call with this connection's Reply: a peer
+        // asked for after the close would be kept for the descriptor's next
+        // connection (net_conn_peer).
         ring_close(r, c.fd, c.tag, c.reading);
         c.fd = -1;
         if c.x.stream.file >= 0 {
