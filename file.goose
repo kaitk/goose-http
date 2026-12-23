@@ -476,9 +476,10 @@ inline fn file_fields(out: Reply, f: File, tag: const u8[:]) {
 // begin started. Returns whether more is left; after the last piece, it
 // closes the file. Where the loop sends files itself (Stream.direct) and
 // the response has a Content-Length, it gives the loop the file and the rest
-// of b at once, and returns false. A read that fails, or ends early as for a file cut short
-// meanwhile, stops the response there and closes the connection after it,
-// since what the head promised can't be sent; end is then a no-op.
+// of b at once, and returns false. A read that fails, or ends early as for a
+// file cut short meanwhile, cuts the response there, as cut does, unless a
+// Content-Length was met: what the head promised can't be sent. end is then
+// a no-op.
 fn send_file(out: Reply, b: FileBody&) -> bool {
     let s .= out.stream;
     send(out, "");
@@ -507,7 +508,11 @@ fn send_file(out: Reply, b: FileBody&) -> bool {
     let piece = file_piece[..n];
     guard n > 0 && net_file_read(b.fd, piece, b.off) == n else {
         s.open = false;
-        out.keep_alive = false;
+        // A file that fails or ends early is cut, short of what a length
+        // promised or of the file: no close_notify, or h2's end of stream.
+        // On HTTP/2 and HTTP/3, as for cut, the reset ends the stream alone.
+        if left != 0 { s.framing = Framing.Cut; }
+        if out.minor != H2_MINOR || left == 0 { out.keep_alive = false; }
         close_body(b);
         return false;
     }

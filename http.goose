@@ -1227,9 +1227,13 @@ fn refused<S>(x: Exchange<S>&, status: i32) {
 }
 
 // Whether a TLS connection whose exchange is x may end with close_notify: not
-// after cut, whose response a client reading to the close would otherwise
-// take as whole (RFC 8446 §6.1).
-fn notifies<S>(x: const Exchange<S>&) -> bool { x.stream.framing != Framing.Cut }
+// after cut, nor with a response that hasn't ended, as at a MORE that does
+// nothing or a stop's end, whose body a client reading to the close would
+// otherwise take as whole (RFC 8446 §6.1). An upgraded connection's bytes
+// have no end of their own, so it closes as any other.
+fn notifies<S>(x: const Exchange<S>&) -> bool {
+    return x.stream.framing != Framing.Cut && (!x.stream.open || raw(x.stream));
+}
 
 // How long connection c may wait without progress, in milliseconds, when it
 // isn't idle: for the client to take a response, which writing says it

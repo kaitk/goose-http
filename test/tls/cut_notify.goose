@@ -1,9 +1,13 @@
-// A response cut over TLS (http::cut) ends the connection without
-// close_notify, so that a client reading to the close can tell a truncation
-// from a whole body (RFC 8446 §6.1), with a Content-Length and chunked; a
-// whole response whose connection closes ends with close_notify. Over h2 the
-// cut resets the stream, and the connection answers the next. On serve's ring (io_uring
-// where there is one), the emulated ring, and serve_epoll.
+// A response cut over TLS (http::cut), or left unfinished, ends the
+// connection without close_notify, so that a client reading to the close can
+// tell a truncation from a whole body (RFC 8446 §6.1): a cut with a
+// Content-Length, a chunked one, one with a request pipelined after it, an
+// HTTP/1.0 body that ends with the connection at a MORE that does nothing,
+// or with a file that ends early, and one open at the stop that ends the
+// loop. A whole response whose connection closes ends with close_notify,
+// alone or after a keep-alive one. Over h2 a cut, and a file that ends
+// early, reset the stream, and the connection answers the next. On serve's
+// ring (io_uring where there is one), the emulated ring, and serve_epoll.
 // Windows lacks serve_epoll, and IOCP has no TLS.
 import std;
 import http from "../../";
@@ -12,10 +16,28 @@ import http.h2frame;
 import tls from "github.com/kaitk/goose-tls@v0.0.10";
 import http.tls;
 
+let NAME = "test_cut_notify.tmp";
+
+// A MORE does nothing: /stall's, which the loop then closes as stalled.
 fn handle(ev: http::Event, st: bool&, out: http::Reply) {
     guard ev.kind == http::REQUEST else { return; }
     if ev.req.target == "/whole" {
         http::respond(out, 200, "text/plain", "hello");
+    } else if ev.req.target == "/file" {
+        // A file 10 bytes long, sent as if it held 20, at once: the read
+        // falls short.
+        let f, status = http::open_file(NAME);
+        assert(status == 200);
+        var body = http::FileBody { fd: f.fd, off: 0, left: 20 };
+        http::begin(out, 200, -1);
+        http::send(out, "hello");
+        assert(!http::send_file(out, body));
+        http::end(out);
+    } else if ev.req.target == "/stall" || ev.req.target == "/hang" {
+        // On HTTP/1.0, a body that ends with the connection.
+        http::begin(out, 200, -1);
+        http::send(out, "hello");
+        if ev.req.target == "/hang" { http::later(out, 60000); }
     } else {
         http::begin(out, 200, if ev.req.target == "/cut-chunked" { -1 } else { 10 });
         http::send(out, "hello");
@@ -111,14 +133,54 @@ fn ending(e: i64) -> const u8[:] {
            else { "no end" };
 }
 
-fn h1(port: i32, chain: const u8[:], label: const u8[:], target: const u8[:], close: bool) {
-    let request = str("GET ", target, " HTTP/1.1\r\nHost: localhost\r\n", if close { "Connection: close\r\n" } else { "" },
-                      "\r\n");
+fn get1(target: const u8[:], version: const u8[:], close: bool) -> u8[>..] {
+    var r: u8[>..] = [];
+    r.append(str("GET ", target, " HTTP/", version, "\r\nHost: localhost\r\n"));
+    if close { r.append("Connection: close\r\n"); }
+    r.append("\r\n");
+    return r;
+}
+
+// Sends request, and says what came back: the responses, the last one's
+// status and body, and how the connection ended.
+fn h1(port: i32, chain: const u8[:], label: const u8[:], request: const u8[:]) {
     var c = open(port, "http/1.1", chain, request);
     var got: u8[>..] = [];
     let e = take(c, got, 5000);
-    let body = got[find(got, "\r\n\r\n") + 4..];
-    print("  ", label, ": ", got[..find(got, "\r\n")], ", ", body.len, " bytes of body, then ", ending(e));
+    say(label, got, e);
+    tls::free(c.conn);
+    http::hangup(c.s);
+}
+
+fn say(label: const u8[:], got: const u8[:], e: i64) {
+    var n = 0;
+    var last = 0;
+    var from = 0;
+    loop {
+        let at = find(got[from..], "HTTP/1.1 ");
+        guard at >= 0 else { break; }
+        n++;
+        last = from + at;
+        from = last + 1;
+    }
+    let rest = got[last..];
+    let body = rest[find(rest, "\r\n\r\n") + 4..];
+    print("  ", label, ": ", n, if n == 1 { " response, " } else { " responses, " }, rest[..find(rest, "\r\n")],
+          ", ", body.len, " bytes of body, then ", ending(e));
+}
+
+// A response that waits, open, at the stop that ends the loop.
+fn stopped(port: i32, chain: const u8[:]) {
+    var c = open(port, "http/1.1", chain, get1("/hang", "1.0", false));
+    var got: u8[>..] = [];
+    let until = http::net_clock_ms() + 5000;
+    while find(got, "hello") < 0 {
+        assert(http::net_clock_ms() < until);
+        assert(take(c, got, 100) == QUIET);
+    }
+    http::stop();
+    let e = take(c, got, 5000);
+    say("open at the stop", got, e);
     tls::free(c.conn);
     http::hangup(c.s);
 }
@@ -154,45 +216,64 @@ fn get(out: u8[>..]&, enc: http::HpackTable&, id: i64, path: const u8[:]) {
     http::h2_write_headers(out, id, fb, true);
 }
 
-// Takes from c into got until stream id has a frame of kind, or the
-// connection ends, or 5 s pass.
-fn until_frame(c: Client, got: u8[>..]&, kind: u8, id: i64) -> i64, i64 {
+// On stream id, a GET of path, and what came of it: RST_STREAM's code, or
+// "answered" for HEADERS.
+fn ask(c: Client, enc: http::HpackTable&, got: u8[>..]&, id: i64, path: const u8[:]) -> u8[>..], i64 {
+    var out: u8[>..] = [];
+    get(out, enc, id, path);
+    assert(tls::write(c.conn, out) == out.len);
+    flush(c.s, c.conn);
     let until = http::net_clock_ms() + 5000;
     var e = QUIET;
-    while frame(got, kind, id) < 0 && e == QUIET && http::net_clock_ms() < until { e = take(c, got, 100); }
-    return frame(got, kind, id), e;
+    while frame(got, http::H2_RST_STREAM, id) < 0 && frame(got, http::H2_HEADERS, id) < 0 && e == QUIET &&
+          http::net_clock_ms() < until {
+        e = take(c, got, 100);
+    }
+    let code = frame(got, http::H2_RST_STREAM, id);
+    return if code >= 0 { str("RST_STREAM ", code) } else if frame(got, http::H2_HEADERS, id) >= 0 { str("answered") }
+           else { str("nothing") }, e;
 }
 
-// A cut stream is reset, and the connection answers the next.
+// A cut stream, and one whose file ends early, are reset, and the
+// connection answers the next.
 fn h2(port: i32, chain: const u8[:]) {
     var out: u8[>..] = [];
     out.append(http::H2_PREFACE);
     http::h2_write_settings(out, http::H2Settings { .. });
-    var enc = http::hpack_table();
-    get(out, enc, 1, "/cut");
     var c = open(port, "h2", chain, out);
+    var enc = http::hpack_table();
     var got: u8[>..] = [];
-    let code, e = until_frame(c, got, http::H2_RST_STREAM, 1);
-    out.clear();
-    get(out, enc, 3, "/whole");
-    assert(tls::write(c.conn, out) == out.len);
-    flush(c.s, c.conn);
-    let answered, e3 = until_frame(c, got, http::H2_HEADERS, 3);
-    print("  h2: RST_STREAM ", code, ", then ", if answered >= 0 { "stream 3 answered" } else { "stream 3 unanswered" },
-          if e == QUIET && e3 == QUIET { "" } else { ", and an end" });
+    var ended = false;
+    let paths = ["/cut", "/whole", "/file", "/whole"];
+    for i in paths.len {
+        let p = paths[i];
+        let what, e = ask(c, enc, got, 1 + 2 * i, p);
+        ended = ended || e != QUIET;
+        print("  h2 ", p, ": ", what);
+    }
+    if ended { print("  h2: the connection ended"); }
     tls::free(c.conn);
     http::hangup(c.s);
 }
 
 fn run(loop_kind: i64, port: i32, ctx: tls::Context, chain: const u8[:]) {
     print(["serve_epoll", "serve", "serve, emulated"][loop_kind]);
-    let cfg = http::Config { address: "127.0.0.1", port: port, tls: true, workers: 1, .. };
+    let cfg = http::Config { address: "127.0.0.1", port: port, tls: true, workers: 1, grace_ms: 300, mail_slots: 64,
+                             max_waiting: 64, .. };
     let w = thread_spawn(worker, cfg, ctx, loop_kind);
-    h1(port, chain, "cut, with a length", "/cut", false);
-    h1(port, chain, "cut, chunked", "/cut-chunked", false);
-    h1(port, chain, "whole, Connection: close", "/whole", true);
+    h1(port, chain, "cut, with a length", get1("/cut", "1.1", false));
+    h1(port, chain, "cut, chunked", get1("/cut-chunked", "1.1", false));
+    var piped = get1("/cut", "1.1", false);
+    piped.append(get1("/whole", "1.1", false));
+    h1(port, chain, "cut, a request pipelined after it", piped);
+    h1(port, chain, "whole, Connection: close", get1("/whole", "1.1", true));
+    var two = get1("/whole", "1.1", false);
+    two.append(get1("/whole", "1.1", true));
+    h1(port, chain, "whole, then whole with Connection: close", two);
+    h1(port, chain, "HTTP/1.0, a MORE that does nothing", get1("/stall", "1.0", false));
+    h1(port, chain, "HTTP/1.0, a file that ends early", get1("/file", "1.0", false));
     h2(port, chain);
-    http::stop();
+    stopped(port, chain);
     thread_wait(w);
 }
 
@@ -208,6 +289,8 @@ fn main() {
     assert(failed.len == 0);
     let ctx, ok = tls::server(chain, key, ["h2", "http/1.1"]);
     assert(ok);
+    assert(write_file(NAME, "0123456789"));
+    defer assert(delete_file(NAME));
     // Below the ephemeral ports (32768 up), where another test's client blocks the bind.
     let port = 20000 + (random_seed() % 9000) as i32;
     run(EPOLL, port, ctx, chain);

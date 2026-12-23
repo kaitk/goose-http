@@ -1,15 +1,39 @@
 serve_epoll
-  cut, with a length: HTTP/1.1 200 OK, 5 bytes of body, then the socket's end without close_notify
-  cut, chunked: HTTP/1.1 200 OK, 10 bytes of body, then the socket's end without close_notify
-  whole, Connection: close: HTTP/1.1 200 OK, 5 bytes of body, then close_notify
-  h2: RST_STREAM 2, then stream 3 answered
+  cut, with a length: 1 response, HTTP/1.1 200 OK, 5 bytes of body, then the socket's end without close_notify
+  cut, chunked: 1 response, HTTP/1.1 200 OK, 10 bytes of body, then the socket's end without close_notify
+  cut, a request pipelined after it: 1 response, HTTP/1.1 200 OK, 5 bytes of body, then the socket's end without close_notify
+  whole, Connection: close: 1 response, HTTP/1.1 200 OK, 5 bytes of body, then close_notify
+  whole, then whole with Connection: close: 2 responses, HTTP/1.1 200 OK, 5 bytes of body, then close_notify
+  HTTP/1.0, a MORE that does nothing: 1 response, HTTP/1.1 200 OK, 5 bytes of body, then the socket's end without close_notify
+  HTTP/1.0, a file that ends early: 1 response, HTTP/1.1 200 OK, 5 bytes of body, then the socket's end without close_notify
+  h2 /cut: RST_STREAM 2
+  h2 /whole: answered
+  h2 /file: RST_STREAM 2
+  h2 /whole: answered
+  open at the stop: 1 response, HTTP/1.1 200 OK, 5 bytes of body, then the socket's end without close_notify
 serve
-  cut, with a length: HTTP/1.1 200 OK, 5 bytes of body, then the socket's end without close_notify
-  cut, chunked: HTTP/1.1 200 OK, 10 bytes of body, then the socket's end without close_notify
-  whole, Connection: close: HTTP/1.1 200 OK, 5 bytes of body, then close_notify
-  h2: RST_STREAM 2, then stream 3 answered
+  cut, with a length: 1 response, HTTP/1.1 200 OK, 5 bytes of body, then the socket's end without close_notify
+  cut, chunked: 1 response, HTTP/1.1 200 OK, 10 bytes of body, then the socket's end without close_notify
+  cut, a request pipelined after it: 1 response, HTTP/1.1 200 OK, 5 bytes of body, then the socket's end without close_notify
+  whole, Connection: close: 1 response, HTTP/1.1 200 OK, 5 bytes of body, then close_notify
+  whole, then whole with Connection: close: 2 responses, HTTP/1.1 200 OK, 5 bytes of body, then close_notify
+  HTTP/1.0, a MORE that does nothing: 1 response, HTTP/1.1 200 OK, 5 bytes of body, then the socket's end without close_notify
+  HTTP/1.0, a file that ends early: 1 response, HTTP/1.1 200 OK, 5 bytes of body, then the socket's end without close_notify
+  h2 /cut: RST_STREAM 2
+  h2 /whole: answered
+  h2 /file: RST_STREAM 2
+  h2 /whole: answered
+  open at the stop: 1 response, HTTP/1.1 200 OK, 5 bytes of body, then the socket's end without close_notify
 serve, emulated
-  cut, with a length: HTTP/1.1 200 OK, 5 bytes of body, then the socket's end without close_notify
-  cut, chunked: HTTP/1.1 200 OK, 10 bytes of body, then the socket's end without close_notify
-  whole, Connection: close: HTTP/1.1 200 OK, 5 bytes of body, then close_notify
-  h2: RST_STREAM 2, then stream 3 answered
+  cut, with a length: 1 response, HTTP/1.1 200 OK, 5 bytes of body, then the socket's end without close_notify
+  cut, chunked: 1 response, HTTP/1.1 200 OK, 10 bytes of body, then the socket's end without close_notify
+  cut, a request pipelined after it: 1 response, HTTP/1.1 200 OK, 5 bytes of body, then the socket's end without close_notify
+  whole, Connection: close: 1 response, HTTP/1.1 200 OK, 5 bytes of body, then close_notify
+  whole, then whole with Connection: close: 2 responses, HTTP/1.1 200 OK, 5 bytes of body, then close_notify
+  HTTP/1.0, a MORE that does nothing: 1 response, HTTP/1.1 200 OK, 5 bytes of body, then the socket's end without close_notify
+  HTTP/1.0, a file that ends early: 1 response, HTTP/1.1 200 OK, 5 bytes of body, then the socket's end without close_notify
+  h2 /cut: RST_STREAM 2
+  h2 /whole: answered
+  h2 /file: RST_STREAM 2
+  h2 /whole: answered
+  open at the stop: 1 response, HTTP/1.1 200 OK, 5 bytes of body, then the socket's end without close_notify

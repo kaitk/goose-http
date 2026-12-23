@@ -300,6 +300,8 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
 
     fn close_conn(i: i64) {
         let c .= conns[i];
+        // Before abandon, which ends the exchange's response.
+        let clean = c.tls >= 0 && c.out.len == 0 && notifies(c.x);
         abandon(c, H);
         if c.h2 >= 0 {
             h2_release(h2conns[c.h2], h2streams, spill, c.fd, H);
@@ -308,8 +310,9 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         }
         if c.tls >= 0 {
             // close_notify, or a failed handshake's alert, only where nothing
-            // sealed is still waiting to go before it, and none after cut.
-            tls_close(tls, c.tls, c.fd, c.out.len == 0 && notifies(c.x));
+            // sealed is still waiting to go before it, and none for a
+            // response cut or unfinished (notifies).
+            tls_close(tls, c.tls, c.fd, clean);
             c.tls = -1;
         }
         net_close(c.fd);
