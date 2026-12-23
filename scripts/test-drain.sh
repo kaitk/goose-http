@@ -1,6 +1,7 @@
 #!/bin/sh
 # Builds and tests mailbox and direct drain publishers on the two Unix loops,
-# send_shared on each, clients that shut their side after a request, and on
+# send_shared on each, clients that shut their side after a request,
+# write_fd to pipes and a file, and on
 # Linux the uring_send and uring_slots fixtures, which need io_uring,
 # ring_epoll_send, the emulated ring's inline pass, and ring_shared, the
 # rings' gathered sends, on io_uring where it can.
@@ -22,6 +23,9 @@ python3 "$root/scripts/test-shared-send.py" "$root/build/shared-send"
 "$GOOSE" build --cc "${CC:-gcc}" --standalone -o "$root/build/worker-mail" \
     "$root/scripts/fixtures/worker_mail.goose"
 python3 "$root/scripts/test-worker-mail.py" "$root/build/worker-mail"
+"$GOOSE" build --cc "${CC:-gcc}" --standalone -o "$root/build/write-fd" \
+    "$root/scripts/fixtures/write_fd.goose"
+python3 "$root/scripts/test-write-fd.py" "$root/build/write-fd"
 "$GOOSE" build --cc "${CC:-gcc}" --standalone -o "$root/build/half-close" \
     "$root/scripts/fixtures/half_close.goose"
 python3 "$root/scripts/test-half-close.py" "$root/build/half-close"

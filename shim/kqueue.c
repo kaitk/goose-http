@@ -926,6 +926,30 @@ void net_worker_start(void) {
     pthread_sigmask(SIG_BLOCK, &s, NULL);
 }
 
+/* All of data to fd, with SIGPIPE blocked in the calling thread, as the
+   loops' threads have it, so that a closed pipe gives -EPIPE. A write that
+   takes nothing, which write(2) allows, is -EIO rather than a spin. */
+int64_t net_write_fd(int32_t fd, net_bytes data) {
+    sigset_t s;
+    sigemptyset(&s);
+    sigaddset(&s, SIGPIPE);
+    int err = pthread_sigmask(SIG_BLOCK, &s, NULL);
+    if (err) return -net_err(err);
+    int64_t done = 0;
+    while (done < data.len) {
+        /* macOS refuses a write over INT_MAX bytes with EINVAL. */
+        int64_t n = data.len - done < (1 << 30) ? data.len - done : (1 << 30);
+        ssize_t r = write(fd, data.data + done, (size_t)n);
+        if (r < 0) {
+            if (errno == EINTR) continue;
+            return -net_err(errno);
+        }
+        if (r == 0) return -net_err(EIO);
+        done += r;
+    }
+    return done;
+}
+
 /* The performance cores' logical CPUs (8 on an M1 Pro), or 0 where the
    sysctl doesn't exist, as on Intel Macs. */
 int32_t net_default_workers(void) {

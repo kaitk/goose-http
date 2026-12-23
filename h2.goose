@@ -266,7 +266,7 @@ fn h2_release<S, H>(h: H2Conn&, streams: H2Stream<S>[>..]&, spill: u8[>..]&, fd:
     let open = h.streams;
     for k in open {
         let st .= streams[k];
-        h2_abandon(st, fd, H);
+        h2_abandon(st, fd, 0, H);
         h2_free(st, spill);
         streams.free(k);
     }
@@ -361,8 +361,9 @@ fn h2_slot(spill: u8[>..]&, run: u8[:]&, k: i64, size: i64, cap: i64) {
 // handler answers; the retire after it gives back its timer and sockets.
 fn h2_unwait(s: Stream&) { s.waiting = false; }
 
-// Calls H with CLOSED for stream st, if it was owed another call.
-fn h2_abandon<S, H>(st: H2Stream<S>&, fd: i32) {
+// Calls H with CLOSED for stream st, if it was owed another call, with
+// status, the refusal the loop writes in the handler's place, or 0.
+fn h2_abandon<S, H>(st: H2Stream<S>&, fd: i32, status: i32) {
     let x .= st.x;
     let owed = st.called && (x.stream.open || x.stream.waiting || (!st.remote_closed && !x.answered) || st.end_owed);
     h2_unwait(x.stream);
@@ -371,7 +372,7 @@ fn h2_abandon<S, H>(st: H2Stream<S>&, fd: i32) {
     var sink: u8[>..] = [];
     let none = Request { .. };
     x.stream.timer = Handle { slot: OVER, gen: 0 };
-    H(Event { kind: CLOSED, req: none, data: "", whole: false, trailers: "" }, &x.state,
+    H(Event { kind: CLOSED, req: none, data: "", whole: false, trailers: "", status: status }, &x.state,
       Reply { buf: sink, common: "", keep_alive: x.keep_alive, minor: H2_MINOR, head: x.head, stream: x.stream,
               fd: fd });
     x.stream.timer = Handle { .. };
@@ -696,7 +697,7 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
         let st .= streams[k];
         h2_write_rst_stream(wbuf, st.id, code);
         remember_reset(st.id);
-        h2_abandon(st, c.fd, H);
+        h2_abandon(st, c.fd, 0, H);
         close_stream(k);
     }
 
@@ -913,7 +914,7 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
     fn refuse_stream(k: i64, status: i32) {
         let st .= streams[k];
         guard !st.x.answered && !st.x.stream.open && !st.headers_sent else { return; }
-        h2_abandon(st, c.fd, H);
+        h2_abandon(st, c.fd, status, H);
         bout.clear();
         refuse(bout, status, common);
         st.x.answered = true;
@@ -1492,7 +1493,7 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
                 // are STREAM_CLOSED, which §5.1 allows, unless the stream is
                 // at or below the highest this side reset, where they're
                 // ignored as for any closed stream there.
-                h2_abandon(streams[k], c.fd, H);
+                h2_abandon(streams[k], c.fd, 0, H);
                 close_stream(k);
                 // The client knows this one closed (closed_now).
                 closed_now--;

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """STARTED comes once per worker, before any other event, with tag 0 and no bytes, and with
-the worker's address valid: mail to it then comes as WORKER. Two workers have two addresses,
+the worker's address valid: mail to it then comes as WORKER. http::open_connections() is 0 at
+STARTED, the loop's connections at WORKER, and -1 at REQUEST. Two workers have two addresses,
 and a loop without a box gets STARTED too, with an address that takes no mail. Mail to the
 worker's own address, from its thread and another, reaches the handler as WORKER, which wakes
 the waiting exchanges with http::wake: every live one gets WAKE with the message's tag, and one
@@ -24,7 +25,7 @@ def request(port, path):
     return sock
 
 
-def body(sock):
+def body(sock, close=True):
     data = b""
     while True:
         part = sock.recv(4096)
@@ -33,7 +34,8 @@ def body(sock):
         head, _, rest = data.partition(b"\r\n\r\n")
         length = [int(l.split(b":")[1]) for l in head.split(b"\r\n") if l.lower().startswith(b"content-length:")]
         if length and len(rest) >= length[0]:
-            sock.close()
+            if close:
+                sock.close()
             return rest[:length[0]].decode()
 
 
@@ -91,19 +93,26 @@ for loop in ("uring", "emulated", "epoll"):
                 time.sleep(.2)
                 gone.close()
                 time.sleep(.2)
-                assert body(request(port, path)) == "sent", (loop, path)
+                # Held open until the WORKER call has counted it.
+                sender = request(port, path)
+                assert body(sender, close=False) == "sent", (loop, path)
                 for sock in waiting:
                     assert body(sock) == f"woken {tag}", (loop, path)
+                time.sleep(.2)
+                sender.close()
             time.sleep(.2)
             log.seek(0)
             lines = [l for l in log.read().splitlines() if l.startswith(("started ", "tag ", "kind "))]
-            assert lines == ["started 1: sent", "tag 5: woke 0, stale 0", "tag 7: woke 3, stale 1",
-                             "tag 9: woke 3, stale 1"], (loop, lines)
+            # The connections open at /ping's WORKER call: the three waiting and /ping's own.
+            # /far's comes from another thread, after its connection or with it.
+            assert [l.rsplit(", ", 1)[0] for l in lines] == [
+                "started 1: sent", "tag 5: woke 0, stale 0", "tag 7: woke 3, stale 1", "tag 9: woke 3, stale 1"
+            ] and lines[0].endswith(", 0 open") and lines[2].endswith(", 4 open"), (loop, lines)
         finally:
             stop(proc)
     lines = starts(loop, {"WORKERS": "2"}, 2)
-    assert sorted(l for l in lines if l.startswith(("started ", "kind "))) == ["started 1: sent"] * 2, (loop, lines)
+    assert sorted(l for l in lines if l.startswith(("started ", "kind "))) == ["started 1: sent, 0 open"] * 2, (loop, lines)
     assert len({l for l in lines if l.startswith("address ")}) == 2, (loop, lines)
     lines = starts(loop, {"MAIL": "off"}, 1)
-    assert [l for l in lines if l.startswith(("started ", "tag ", "kind "))] == ["started 1: refused"], (loop, lines)
+    assert [l for l in lines if l.startswith(("started ", "tag ", "kind "))] == ["started 1: refused, 0 open"], (loop, lines)
     print(json.dumps({"loop": loop, "worker_mail": "ok"}), flush=True)

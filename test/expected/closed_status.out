@@ -1,0 +1,66 @@
+serve_epoll
+a chunk over max_body
+  HTTP/1.1 413 Content Too Large
+  CLOSED 413
+a chunk size that isn't hex
+  HTTP/1.1 400 Bad Request
+  CLOSED 400
+a body that stops coming
+  HTTP/1.1 408 Request Timeout
+  CLOSED 408
+a client that leaves mid-body
+  nothing
+  CLOSED 0
+h2: DATA past max_body
+  CLOSED 413
+  :status 413
+h2: a dropped body, not answered
+  CLOSED 500
+  :status 500
+h2: a client that leaves mid-body
+  :status 0
+  CLOSED 0
+serve
+a chunk over max_body
+  HTTP/1.1 413 Content Too Large
+  CLOSED 413
+a chunk size that isn't hex
+  HTTP/1.1 400 Bad Request
+  CLOSED 400
+a body that stops coming
+  HTTP/1.1 408 Request Timeout
+  CLOSED 408
+a client that leaves mid-body
+  nothing
+  CLOSED 0
+h2: DATA past max_body
+  CLOSED 413
+  :status 413
+h2: a dropped body, not answered
+  CLOSED 500
+  :status 500
+h2: a client that leaves mid-body
+  :status 0
+  CLOSED 0
+serve, emulated
+a chunk over max_body
+  HTTP/1.1 413 Content Too Large
+  CLOSED 413
+a chunk size that isn't hex
+  HTTP/1.1 400 Bad Request
+  CLOSED 400
+a body that stops coming
+  HTTP/1.1 408 Request Timeout
+  CLOSED 408
+a client that leaves mid-body
+  nothing
+  CLOSED 0
+h2: DATA past max_body
+  CLOSED 413
+  :status 413
+h2: a dropped body, not answered
+  CLOSED 500
+  :status 500
+h2: a client that leaves mid-body
+  :status 0
+  CLOSED 0

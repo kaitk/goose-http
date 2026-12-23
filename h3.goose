@@ -2648,8 +2648,9 @@ fn h3_call<S, H>(q: H3ServerOf<S>&, ci: i64, k: i64, ev: Event, common: const u8
 }
 
 // Calls H with CLOSED for stream k's exchange, if it was owed another call,
-// and gives back what it held.
-fn h3_abandon<S, H>(q: H3ServerOf<S>&, k: i64) {
+// with status, the refusal the loop writes in the handler's place, or 0, and
+// gives back what it held.
+fn h3_abandon<S, H>(q: H3ServerOf<S>&, k: i64, status: i32) {
     let e .= q.ex[k];
     let x .= e.x;
     let owed = e.called && (x.stream.open || (!x.answered));
@@ -2657,7 +2658,7 @@ fn h3_abandon<S, H>(q: H3ServerOf<S>&, k: i64) {
     if owed {
         var sink: u8[>..] = [];
         let none = Request { .. };
-        H(Event { kind: CLOSED, req: none, data: "", whole: false, trailers: "" }, &x.state,
+        H(Event { kind: CLOSED, req: none, data: "", whole: false, trailers: "", status: status }, &x.state,
           Reply { buf: sink, common: "", keep_alive: x.keep_alive, minor: H2_MINOR, head: x.head, stream: x.stream,
                   fd: -1 });
         x.stream.open = false;
@@ -2674,7 +2675,7 @@ fn h3_abandon<S, H>(q: H3ServerOf<S>&, k: i64) {
 fn h3_refuse<S, H>(q: H3ServerOf<S>&, k: i64, status: i32, common: const u8[:]) {
     let e .= q.ex[k];
     guard !e.x.answered && !e.x.stream.open && !e.headers_sent else { return; }
-    h3_abandon(q, k, H);
+    h3_abandon(q, k, status, H);
     let e2 .= q.ex[k];
     e2.called = true;
     e2.x.answered = true;
@@ -2697,7 +2698,7 @@ fn h3_stop_request(k: i64) {
 // Resets stream k with code: a malformed request (RFC 9114, section 4.1.2),
 // or one refused.
 fn h3_reset<S, H>(q: H3ServerOf<S>&, k: i64, code: i64) {
-    h3_abandon(q, k, H);
+    h3_abandon(q, k, 0, H);
     h3_stop_both(k, code);
     q.ex[k].ended = true;
 }
@@ -3559,7 +3560,7 @@ fn h3_count<C, S>(p: H3Pair<C, S>&) -> i64 { h3open }
 fn h3_kill<S, H>(q: H3ServerOf<S>&, ci: i64) {
     let open = h3conns[ci].streams;
     for k in open {
-        if h3strms[k].kind == K_REQUEST && q.ex.len > k { h3_abandon(q, k, H); }
+        if h3strms[k].kind == K_REQUEST && q.ex.len > k { h3_abandon(q, k, 0, H); }
     }
     h3_free(ci);
 }

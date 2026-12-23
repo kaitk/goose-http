@@ -361,7 +361,9 @@ struct Event {
     // finds a field in. A handler that reads one lets the sender know it may
     // send them with its TE field.
     trailers: const u8[:],
-    // DONE's status, as start, begin, or a refusal of the loop's gave it; the
+    // DONE's status, as start, begin, or a refusal of the loop's gave it, and
+    // CLOSED's, that of the refusal the loop wrote in the handler's place for
+    // the exchange (400, 408, 413, 500), or 0 when it wrote none; the
     // bytes of the response, head included, written to the write buffer; and
     // the milliseconds of the loop's clock from the read that brought the
     // head's first byte.
@@ -714,6 +716,12 @@ fn wake_all<F>() {
 // max_waiting 0), it's an address every send finds STALE.
 fn worker_address() -> MailAddress { worker_to }
 
+// The client connections the calling worker's loop holds, HTTP/1.x, h2, and
+// HTTP/3 alike, in its handler at WORKER and STARTED; -1 elsewhere.
+fn open_connections() -> i64 { held_conns }
+
+var held_conns: i64 = -1;
+
 // Wakes the exchange that waits at to with tag and no bytes, as
 // mail_send(to, tag, "") does. From the worker whose box to is, it takes no
 // slot: the loop calls the exchange once the call that asked returns, right
@@ -790,16 +798,19 @@ struct Exchange<S> {
 
 // Calls H with kind, WORKER for mail to the worker's own address
 // (worker_address) or STARTED, with a copy of fresh and a reply that sends
-// nothing. Its own locals, so a loop whose program never mails its worker
-// holds no state or buffer for it.
-fn call_worker<S, H>(fresh: const S&, kind: u8, tag: i32, bytes: const u8[:]) {
+// nothing, and the loop's open connections for open_connections. Its own
+// locals, so a loop whose program never mails its worker holds no state or
+// buffer for it.
+fn call_worker<S, H>(fresh: const S&, kind: u8, tag: i32, bytes: const u8[:], open: i64) {
     var state = fresh;
     var sink: u8[>..] = [];
     var stream = Stream { .. };
     var keep = false;
     let none = Request { .. };
+    held_conns = open;
     H(Event { kind: kind, req: none, data: bytes, whole: false, trailers: "", tag: tag }, &state,
       Reply { buf: sink, common: "", keep_alive: keep, minor: 1, head: false, stream: stream });
+    held_conns = -1;
 }
 
 // Calls H with CLOSED for c's exchange, if it was owed another call. The
@@ -813,8 +824,12 @@ fn abandon<H, C>(c: C&) {
     guard owed else { return; }
     var sink: u8[>..] = [];
     let none = Request { .. };
+    // Owed and answered, with the body not skipped, is a refusal the loop
+    // wrote, which set the status (fail, and the sweep's 408): a handler's
+    // answer skips the rest of the body.
+    let refused = if x.answered && !x.skip { x.stream.status } else { 0 };
     x.stream.timer = Handle { slot: OVER, gen: 0 };
-    H(Event { kind: CLOSED, req: none, data: "", whole: false, trailers: "" }, &x.state,
+    H(Event { kind: CLOSED, req: none, data: "", whole: false, trailers: "", status: refused }, &x.state,
       Reply { buf: sink, common: "", keep_alive: x.keep_alive, minor: x.minor, head: x.head, stream: x.stream,
             fd: c.fd });
     x.stream.timer = Handle { .. };
@@ -891,7 +906,7 @@ fn answer<S, H, DISCARDED, ROOM, C>(c: C&, rbuf: u8[:], rlen: i64, wbuf: u8[>..]
         if !x.answered && !x.stream.open {
             let before = wbuf.len;
             refuse(wbuf, status, common);
-            x.answered = true;
+            refused(x, status);
             if log { log_done(gone, status, x.sent + wbuf.len - before, x.began); }
         }
         close();
@@ -1202,6 +1217,13 @@ fn answer<S, H, DISCARDED, ROOM, C>(c: C&, rbuf: u8[:], rlen: i64, wbuf: u8[>..]
 fn owes_408(c, sending: bool) -> bool {
     return c.state == OPEN && !c.x.stream.open && !c.x.stream.waiting && !sending &&
         (c.held.len > 0 && c.x.body == BodyReader.None || c.x.body != BodyReader.None && !c.x.answered);
+}
+
+// Marks x's exchange answered by the loop's refusal of status, which CLOSED
+// then carries (abandon).
+fn refused<S>(x: Exchange<S>&, status: i32) {
+    x.answered = true;
+    x.stream.status = status;
 }
 
 // How long connection c may wait without progress, in milliseconds, when it

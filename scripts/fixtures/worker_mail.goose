@@ -2,7 +2,8 @@
 // event, mails the worker's address, and any event before it is printed;
 // /wait waits; /ping mails it from its own thread, and /far from another
 // thread, and the WORKER call that follows wakes every exchange that waits,
-// with the message's tag, through http::wake. LOOP picks the loop: epoll,
+// with the message's tag, through http::wake. STARTED and WORKER print
+// http::open_connections(). LOOP picks the loop: epoll,
 // uring (io_uring, required), emulated, or serve's own choice otherwise.
 import std;
 import os;
@@ -27,7 +28,8 @@ fn handle(ev: http::Event, state: State&, out: http::Reply) {
         let to = http::worker_address();
         let sent = http::mail_send(to, 5, "hi");
         print(str("address ", to.box.slot, " ", to.box.gen));
-        print(str("started ", starts, ": ", if sent == http::SENT { "sent" } else { "refused" }));
+        print(str("started ", starts, ": ", if sent == http::SENT { "sent" } else { "refused" }, ", ",
+                  http::open_connections(), " open"));
     } else if starts != 1 {
         print(str("kind ", ev.kind, " before STARTED"));
         if ev.kind == http::REQUEST { http::respond(out, 500, "text/plain", "not started"); }
@@ -40,10 +42,12 @@ fn handle(ev: http::Event, state: State&, out: http::Reply) {
             if sent == http::SENT { woke++; } else { assert(sent == http::STALE); stale++; }
         }
         woken = waiters.len;
-        print(str("tag ", ev.tag, ": woke ", woke, ", stale ", stale));
+        print(str("tag ", ev.tag, ": woke ", woke, ", stale ", stale, ", ", http::open_connections(), " open"));
     } else if ev.kind == http::REQUEST && ev.req.target == "/wait" {
         waiters.push(http::later(out, 5000));
     } else if ev.kind == http::REQUEST && ev.req.target == "/ping" {
+        // Known only at WORKER and STARTED.
+        assert(http::open_connections() == -1);
         let sent = http::mail_send(http::worker_address(), 7, "hi");
         http::respond(out, 200, "text/plain", if sent == http::SENT { "sent" } else { "refused" });
     } else if ev.kind == http::REQUEST && ev.req.target == "/far" {

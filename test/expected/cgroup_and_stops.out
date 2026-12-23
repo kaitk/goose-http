@@ -1,0 +1,2 @@
+stops: one more for each stop, from any thread
+cgroup_limit: -1 or a number of bytes

@@ -733,6 +733,7 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             if owes_408(c, c.out.len > 0 || c.x.stream.file >= 0) && (c.tls < 0 || tls_ready(tls, c.tls)) {
                 wbuf.clear();
                 refuse(wbuf, 408, common);
+                refused(c.x, 408);
                 if bye(c) { continue; }
             }
             close_conn(i);
@@ -860,7 +861,7 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     // the worker.
     fn delivered(key: u64, tag: i32, bytes: const u8[:]) {
         if key == worker_key(cfg) {
-            call_worker(fresh, WORKER, tag, bytes, H);
+            call_worker(fresh, WORKER, tag, bytes, open + h3_count(tls), H);
             return;
         }
         let k = h2_key_index(cfg.max_conns, key);
@@ -924,7 +925,7 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     var hot = false;
     var failed = Error { call: "", code: 0 };
     let handler_must_not_return_out_of_serve = hold_loop();
-    call_worker(fresh, STARTED, 0, "", H);
+    call_worker(fresh, STARTED, 0, "", open + h3_count(tls), H);
     loop {
         // A wait ends within a second, for the sweep and a paused accept's
         // retry, or at the next timer, rounded up to the millisecond that

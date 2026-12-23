@@ -317,7 +317,7 @@ thread_fn worker(cfg: http::Config) {
 | `BODY` | A piece of a longer body, decoded if chunked, up to `Config.max_body`, with chunk size lines of up to `http::MAX_CHUNK_LINE` bytes, as for `body`. |
 | `END` | The body is complete. Request trailers are in `ev.trailers`, here or at a whole body's `REQUEST`; `http::field_in` finds one. |
 | `MORE` | A response is open, the body has ended or was dropped (`drop_input`), and the connection has room to send. |
-| `CLOSED` | The connection closed while the handler was owed a call. Release what `st` holds. |
+| `CLOSED` | The connection closed while the handler was owed a call. Release what `st` holds. `ev.status` is the status of the refusal the loop wrote in the handler's place for the exchange, or 0 when it wrote none, as for a client that left: 413 for a body past `Config.max_body`, 400 for a bad chunk, 408 for a body that stopped coming, and 500 for an h2 or HTTP/3 stream the handler left unanswered, as after `drop_input` on h2, or at `END` on HTTP/3. HTTP/1.x's 500 for a request left unanswered owes no `CLOSED`. On h2 and HTTP/3 `CLOSED` comes as the refusal is written; on HTTP/1.x, as the connection closes after it. |
 | `WAKE` | A message came to the address `later` returned: its bytes in `ev.data`, its tag in `ev.tag`. ([Answers that wait](#answers-that-wait)) |
 | `REPLY` | A message came to the address `later_reply` returned, rather than to the exchange's own: as `WAKE` otherwise. |
 | `TIMEOUT` | `later`'s time limit passed first. |
@@ -815,6 +815,10 @@ for to in st.readers { to.wake(ev.tag); }
   written. A send to a full box fails, as any send does: check it, since a lost
   registration isn't sent again. A handler that blocks at `STARTED` leaves its
   worker's listeners unserved until it returns.
+- `http::open_connections()` is the number of client connections the worker's loop
+  holds, HTTP/1.x, h2, and HTTP/3 alike, closing ones included, in its handler at
+  `WORKER`, and 0 at `STARTED`; elsewhere, -1. A worker can answer a scrape of its
+  counts with it.
 - A handler that ignores kinds it doesn't know, as `serve(cfg)`'s does, ignores
   `STARTED`. One whose `else` takes every kind not named before it gets `STARTED`
   there too.
@@ -876,6 +880,15 @@ fn main() {
   full box can't refuse it.
 - `http::lane_of(box)` is a lane of one box and no thread, for a test that plays the
   lane: the route sends to it, and the test takes the jobs with `mail_take`.
+- `http::write_fd(fd, bytes)` writes all of `bytes` to a descriptor, such as 1 for
+  stdout, with `write(2)`, again after a short write or `EINTR`, and returns the bytes
+  written or `-code`. It blocks while the descriptor does, so it's for a lane's
+  thread, as an access log's writer, never a handler's. It blocks `SIGPIPE` in the
+  calling thread, and leaves it blocked, so a pipe whose reader has gone gives
+  `-EPIPE` rather than ending the process. Goose's `write_stdout` is stdio's, whose
+  lock a thread blocked by a full pipe would hold through the flush at exit, which
+  then never returns. On Windows it takes 0, 1, or 2, and writes the process's
+  standard handle with `WriteFile`, untranslated; another descriptor is `-EBADF`.
 
 A lane thread that does work of its own between jobs, such as `server/backend.goose`'s
 timers, writes the loop that `http::lane` is, with its own time limit on the wait:
@@ -1361,6 +1374,10 @@ bounds the clients the loop hasn't read yet, but limits one upload over a long p
 about 0.4 to 0.8 MB/s at 80 ms, an estimate from window over RTT. Set -1 for
 autotuned receive buffers
 ([decision](decisions.md#blocked-writers-are-charged-to-a-per-worker-memory-budget)).
+`http::cgroup_limit()` returns that limit: the smallest finite cgroup v2 `memory.max`
+from the process's cgroup up to the root, in bytes, or -1 where there's none, as under
+cgroup v1 and outside Linux. A program sizes its own caps from it the same way. It
+reads `/proc` and `/sys` each call, so call it at startup, not per request.
 
 `Config.write_ms` closes an HTTP/1.1 connection whose client takes none of its response
 for that long. The socket taking a send counts as the client taking some, and on Linux
@@ -1402,6 +1419,12 @@ A loop returns:
 - after `http::stop()`, with error code 0. The listener and idle connections close.
   Each other connection gets `Connection: close` on its next response. The loop returns
   when they close, or after `Config.grace_ms`.
+
+`http::stops()` is how many times `http::stop()` has run in the process, from any thread
+or a signal. A loop stops once the count differs from what it was as the loop started,
+so a stop that came before a loop started doesn't stop it: a program that may get a
+signal before its loops start reads the count first, and a worker whose `STARTED`
+finds it changed since calls `http::stop()` again.
 
 `http::stop_on_signals()` makes `SIGTERM` and `SIGINT` stop the loops, and returns an
 `http::Error` whose code is 0 when it can. `http::exit_on_error(e)` prints an error to

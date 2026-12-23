@@ -691,7 +691,7 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     // the worker.
     fn delivered(key: u64, tag: i32, bytes: const u8[:]) {
         if key == worker_key(cfg) {
-            call_worker(fresh, WORKER, tag, bytes, H);
+            call_worker(fresh, WORKER, tag, bytes, open + h3_count(tls), H);
             return;
         }
         let k = h2_key_index(cfg.max_conns, key);
@@ -985,6 +985,7 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             if owes_408(c, c.queued > 0) && shaken {
                 wbuf.clear();
                 refuse(wbuf, 408, common);
+                refused(c.x, 408);
                 // CLOSING first, for TLS's close_notify after the 408.
                 c.state = CLOSING;
                 c.deadline = now + cfg.linger_ms;
@@ -1132,7 +1133,7 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     }
 
     let handler_must_not_return_out_of_serve = hold_loop();
-    call_worker(fresh, STARTED, 0, "", H);
+    call_worker(fresh, STARTED, 0, "", open + h3_count(tls), H);
     let failed = spin();
     let_go(handler_must_not_return_out_of_serve);
     for i in conns.len {

@@ -717,6 +717,28 @@ void net_worker_start(void) {
     pthread_sigmask(SIG_BLOCK, &s, NULL);
 }
 
+/* All of data to fd, with SIGPIPE blocked in the calling thread, as the
+   loops' threads have it, so that a closed pipe gives -EPIPE. A write that
+   takes nothing, which write(2) allows, is -EIO rather than a spin. */
+int64_t net_write_fd(int32_t fd, net_bytes data) {
+    sigset_t s;
+    sigemptyset(&s);
+    sigaddset(&s, SIGPIPE);
+    int err = pthread_sigmask(SIG_BLOCK, &s, NULL);
+    if (err) return -err;
+    int64_t done = 0;
+    while (done < data.len) {
+        ssize_t r = write(fd, data.data + done, (size_t)(data.len - done));
+        if (r < 0) {
+            if (errno == EINTR) continue;
+            return -errno;
+        }
+        if (r == 0) return -EIO;
+        done += r;
+    }
+    return done;
+}
+
 int32_t net_default_workers(void) {
     return 0;
 }
