@@ -27,6 +27,15 @@ things of goose-http, none on a request's path:
   a plain walk from the nearest hop, with `in_network` against a bit-by-bit check, and
   `node`, `network`, and `ipv6_into` round-tripped through `format_address`.
 
+The fuzz target's reference walk took `forwarded_client`'s rule for a `Forwarded`
+element it can't read: stop reading the line. Review found the rule wrong, since the
+hops after the element are nearer the server and a trusted proxy's own: a client could
+write `junk,` and pass for its proxy. `forwarded_client` now goes on after the
+element's comma outside a quoted string, and stops only at a quoted string that doesn't
+end or holds a byte it can't. The reference finds that comma with a scan of its own from
+the element's start; `fuzz/seeds/forwarded/skip` and `skip_quoted`, and
+`test/api/addresses`, have the cases.
+
 ## Acceptance criteria
 
 - [x] `scripts/test-write-fd.py`: a pipe, a file, a closed pipe's `-EPIPE` with the

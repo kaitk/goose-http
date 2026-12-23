@@ -81,14 +81,19 @@ fn forwarded_client(req: const Request&, p: Address, trusted: const Network[:],
         if rfc7239 {
             var at = 0;
             loop {
-                let f, end, ok = forwarded_for(v, at);
-                if !ok {
-                    // An element that can't be read hides the hops before it.
+                let f, e, ok = forwarded_for(v, at);
+                var end = e;
+                if ok {
+                    hop(f);
+                } else {
+                    // An element that can't be read hides the hops before it,
+                    // and the walk goes on after it, from its comma
+                    // (media.goose). A quoted string that doesn't end, or holds
+                    // a byte it can't, runs to the line's end.
                     best = p;
                     from_peer = true;
-                    break;
+                    end = element_end(v, end);
                 }
-                hop(f);
                 if end == v.len { break; }
                 at = end + 1;
             }
@@ -108,8 +113,9 @@ fn forwarded_client(req: const Request&, p: Address, trusted: const Network[:],
 
 // The for parameter of the Forwarded element at value[at..], without its
 // quotes, where the element ends (a comma outside a quoted string, or the
-// end), and whether the element can be read. An element without for gives
-// "", which isn't an address.
+// end), and whether the element can be read; for one that can't, where its
+// reading stopped instead, outside any quoted string or at one's opening
+// quote. An element without for gives "", which isn't an address.
 fn forwarded_for(value: const u8[:], at: i64) -> const u8[:], i64, bool {
     var f = value[at..at];
     var i = at;

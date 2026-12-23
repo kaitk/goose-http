@@ -145,7 +145,15 @@ fn test_forwarded() {
     client_is("Forwarded: for=192.0.2.60, ;;\r\n", "127.0.0.1", "127.0.0.1", "Forwarded");
     client_is("Forwarded: for=192.0.2.60;for\r\n", "127.0.0.1", "127.0.0.1", "Forwarded");
     client_is("Forwarded: for=\"192.0.2.60\r\n", "127.0.0.1", "127.0.0.1", "Forwarded");
-    print("Forwarded: 10 cases");
+    // An element that can't be read hides the hops before it, not after it,
+    // which start after its comma outside a quoted string.
+    client_is("Forwarded: for=192.0.2.1;;, for=203.0.113.7\r\n", "127.0.0.1", "203.0.113.7", "Forwarded");
+    client_is("Forwarded: junk, for=203.0.113.7\r\n", "127.0.0.1", "203.0.113.7", "Forwarded");
+    client_is("Forwarded: for=192.0.2.1;x, for=203.0.113.7\r\n", "127.0.0.1", "203.0.113.7", "Forwarded");
+    client_is("Forwarded: for=192.0.2.1;;, for=10.0.0.5\r\n", "127.0.0.1", "10.0.0.5", "Forwarded");
+    client_is("Forwarded: for=10.0.0.1 \"x, for=198.51.100.9, y\"\r\n", "127.0.0.1", "127.0.0.1", "Forwarded");
+    client_is("Forwarded: junk, for=\"203.0.113.7, for=198.51.100.9\r\n", "127.0.0.1", "127.0.0.1", "Forwarded");
+    print("Forwarded: 16 cases");
     // The field the proxy doesn't write is the client's own, and never read.
     client_is("Forwarded: for=198.51.100.66\r\nX-Forwarded-For: 203.0.113.9\r\n", "127.0.0.1", "203.0.113.9");
     client_is("Forwarded: for=198.51.100.66\r\n", "127.0.0.1", "127.0.0.1");

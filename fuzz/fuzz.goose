@@ -392,6 +392,28 @@ fn round_trip(text: const u8[:]) {
 
 let BAD_HOP = -1;
 
+// The comma that ends the Forwarded element starting at v[i..], outside
+// quoted strings (RFC 9110 §5.6.4), v.len for none, or -1 where a quoted
+// string doesn't end, or holds a byte it can't.
+fn next_element(v: const u8[:], i: i64) -> i64 {
+    var quoted = false;
+    var j = i;
+    while j < v.len {
+        let c = v[j];
+        if !quoted {
+            if c == ',' { return j; }
+            if c == '"' { quoted = true; }
+            j++;
+            continue;
+        }
+        let at = if c == '\\' { j + 1 } else { j };
+        guard at < v.len && (v[at] == '\t' || v[at] >= ' ' && v[at] != 0x7f) else { return -1; }
+        if c == '"' { quoted = false; }
+        j = at + 1;
+    }
+    return if quoted { -1 } else { v.len };
+}
+
 export fn fuzz_forwarded(data: const u8[:]) -> i64 {
     guard data.len >= 1 else { return 0; }
     let field = if data[0] & 1 != 0 { "Forwarded" } else { "X-Forwarded-For" };
@@ -427,8 +449,8 @@ export fn fuzz_forwarded(data: const u8[:]) -> i64 {
     guard status == 200 else { return 0; }
 
     // The hops in order, farthest first: an address, or BAD_HOP for one that
-    // can't be read, after which a Forwarded line's elements can't be told
-    // apart.
+    // can't be read. A Forwarded line goes on after an element it can't read,
+    // unless a quoted string in it doesn't end, or holds a byte it can't.
     var hops:  http::Address[>..] = [];
     var kinds: i64[>..]           = [];
     http::each_field(req) { n, v =>
@@ -440,7 +462,10 @@ export fn fuzz_forwarded(data: const u8[:]) -> i64 {
                 guard ok else {
                     hops.push(http::Address { .. });
                     kinds.push(BAD_HOP);
-                    break;
+                    let c = next_element(v, i);
+                    guard c >= 0 && c < v.len else { break; }
+                    i = c + 1;
+                    continue;
                 }
                 round_trip(f);
                 let a, good = http::node(f);

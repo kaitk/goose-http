@@ -14,5 +14,5 @@
 not addresses: 18
 networks: 12 in_network cases, 5 not networks
 X-Forwarded-For: 16 cases
-Forwarded: 10 cases
+Forwarded: 16 cases
 the other field forged: 4 cases
