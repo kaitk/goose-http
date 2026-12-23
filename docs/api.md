@@ -1359,6 +1359,12 @@ an M1 Pro), and each worker takes the user-interactive QoS class. A CPU quota wi
 mask, such as Docker's `--cpus` or a Kubernetes CPU limit, leaves the count at the
 host's hardware threads, so set `Config.workers` to the quota.
 
+`Config.max_body`, 1 MiB by default, is the longest body a request may have, decoded:
+a longer one gets 413, on HTTP/1.x, h2, and HTTP/3. For no limit, set it to `1 << 62`.
+No body reaches that: a `Content-Length` has at most 18 digits, and a chunked or h2
+body counts only the bytes that have come. A route that wants a limit below it passes
+its own to `http::body_within` or `ev.gather`.
+
 `Config.memory_budget` bounds what clients that don't take their responses hold: each
 such connection keeps the kernel's send and receive buffers, which autotuning grows to
 megabytes unless the budget caps the receive buffer (below). 0, the default, is the

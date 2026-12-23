@@ -98,6 +98,7 @@ struct Config {
     // arrives.
     max_head: i64 = MAX_HEAD,
     // The longest body a request may have; a longer one is refused with 413.
+    // 1 << 62 is no limit: no body reaches it (docs/api.md).
     max_body: i64 = MAX_BODY,
     // The longest request line, past which a request is refused with 414,
     // and the most header fields, past which with 431.
