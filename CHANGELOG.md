@@ -2,6 +2,61 @@
 
 What each tag adds. Each release names the Goose compiler it was built and tested with.
 
+## v0.8.22 (2026-12-23)
+
+What an access log and metrics need, off every request's path: a blocking write that a
+closed pipe can't end, the loop's refusal at `CLOSED`, a worker's open connections, and
+two functions made API; and a cut response over TLS ends without close_notify. Goose
+`v2026.6`, goose-hash `v0.0.8`, goose-tls `v0.0.10`, and goose-compress `v0.1.7`, as in
+v0.8.21.
+
+Added:
+
+- `http::write_fd(fd, bytes)`: all of `bytes` to a descriptor with `write(2)`, again
+  after a short write or `EINTR`; the bytes written, fewer when an error came after
+  some went, or `-code`; it blocks on a blocking descriptor, and on a nonblocking one
+  stops when it fills, with `-EAGAIN` if nothing went. It blocks `SIGPIPE` in the
+  calling thread, and leaves it blocked, so a pipe whose reader has gone gives
+  `-EPIPE`. For a lane's thread: Goose's `write_stdout` is stdio's, whose lock a
+  thread blocked by a full pipe holds through the flush at exit. On Windows,
+  `WriteFile` to the standard handles, descriptors 0 to 2 only.
+- At `CLOSED`, `ev.status` is the status of the refusal the loop wrote in the handler's
+  place for the exchange, 400, 408, 413, or 500, on HTTP/1.x, h2, and HTTP/3, and 0
+  when it wrote none, as for a client that left. Before, a handler couldn't tell a
+  413 from a client that left.
+- `http::open_connections()`: the client connections the worker's loop holds, in its
+  handler at `WORKER`, and 0 at `STARTED`; -1 elsewhere.
+- `http::cgroup_limit()` and `http::stops()`, which `memory_budget` and the loops
+  already used, are documented in `docs/api.md` as API, each with a test.
+- `fuzz_forwarded`: `forwarded_client` over `X-Forwarded-For` and `Forwarded` field
+  lines, checked against a plain walk from the nearest hop, and `node`, `network`, and
+  `ipv6_into` round-tripped through `format_address`. CI fuzzes it with the others.
+
+Fixed:
+
+- TLS: a response cut with `out.cut()` ended its connection with close_notify, on
+  io_uring, the emulated ring, and `serve_epoll`, so a client reading the body to the
+  close took it as whole. The connection now ends without close_notify, by which a
+  client that checks for it can tell a truncation (RFC 8446 §6.1); a whole response
+  whose connection closes still ends with it. A connection closed with its HTTP/1.x
+  response unfinished, after a `MORE` that does nothing, or at the end of a stop's
+  `grace_ms` on `serve_epoll`, sent close_notify too, and now doesn't. A file that
+  ends early under `send_file` is now cut: no close_notify over HTTP/1.x, and on h2 and
+  HTTP/3 a reset rather than the stream's end, with the connection going on rather than
+  sent GOAWAY. h2 resets a cut stream, as before (task 097).
+
+- `forwarded_client` with `Forwarded`: an element it couldn't read, as `junk` or
+  `for=192.0.2.1;;`, ended the reading of its field line, so the hops after it, nearer
+  the server, were never read, and the client was taken to be the peer: a client behind
+  a trusted proxy that appends to the client's line could pass for the proxy. The
+  element now hides the hops before it only, as an unreadable `X-Forwarded-For` hop
+  does, and the walk goes on after its comma outside a quoted string; a quoted string
+  that doesn't end, or holds a byte it can't, still ends the line. `fuzz_forwarded`'s
+  reference walk had the same rule, which is why it didn't find this.
+
+Request costs: user instructions a request unchanged, 884.7 on io_uring and 829.3 on
+`serve_epoll` (task 096).
+
 ## v0.8.21 (2026-12-22)
 
 `http::STARTED` lets a worker tell others its address before its first request. Goose
