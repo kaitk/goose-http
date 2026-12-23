@@ -1,9 +1,9 @@
 #!/bin/sh
 # Builds fuzz.goose's targets as libFuzzer binaries with AddressSanitizer and
 # UndefinedBehaviorSanitizer, into build/fuzz/: fuzz_request, fuzz_hpack,
-# fuzz_h2frame, fuzz_multipart, and fuzz_response. The Goose program's C
-# (goose -o, --standalone, --header) and targets.c are compiled together by CC,
-# a clang with libFuzzer: Apple's has none, so on macOS use Homebrew's llvm
+# fuzz_h2frame, fuzz_multipart, fuzz_response, and fuzz_forwarded. The Goose
+# program's C (goose -o, --standalone, --header) and targets.c are compiled
+# together by CC, a clang with libFuzzer: Apple's has none, so on macOS use Homebrew's llvm
 # (CC=$(brew --prefix llvm)/bin/clang). The parsers call no shim function.
 #
 # Run one with a corpus directory of its own, seeded from fuzz/seeds/, such as
@@ -21,7 +21,7 @@ mkdir -p "$out"
     grep -v '^parsed\|^typechecked\|^bce\|^wrote' || :
 
 flags="-g -O1 -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined -I$out"
-for target in fuzz_request fuzz_hpack fuzz_h2frame fuzz_multipart fuzz_response; do
+for target in fuzz_request fuzz_hpack fuzz_h2frame fuzz_multipart fuzz_response fuzz_forwarded; do
     ${CC:-clang} $flags -DTARGET=$target -o "$out/$target" "$out/fuzz.c" "$here/targets.c" -lm -pthread
 done
-echo "built: $out/fuzz_request $out/fuzz_hpack $out/fuzz_h2frame $out/fuzz_multipart $out/fuzz_response"
+echo "built: $out/fuzz_request $out/fuzz_hpack $out/fuzz_h2frame $out/fuzz_multipart $out/fuzz_response $out/fuzz_forwarded"

@@ -21,6 +21,13 @@
 //                   the same heads, body, trailers, end, and bytes used; the
 //                   first byte also says whether the request was HEAD and
 //                   whether the connection closes after the bytes
+//   fuzz_forwarded  field lines apart at '\n', each first byte picking the
+//                   name X-Forwarded-For or Forwarded (the first byte says
+//                   which, and whether the peer is trusted), its lowercase
+//                   form, or another, through forwarded_client, which must
+//                   agree with a plain walk from the nearest hop; and each
+//                   value and hop through node, network, and ipv6_into,
+//                   whose addresses must read the same once formatted
 //
 // A crash, a sanitizer report, or a failed assert is a finding.
 import std;
@@ -298,4 +305,180 @@ export fn fuzz_response(data: const u8[:]) -> i64 {
     let split = read_response_log(data[2..], head, closed, r, true);
     assert(whole == split);
     return whole.len;
+}
+
+// The networks fuzz_forwarded trusts.
+fn trusted_nets() -> http::Network[>..] {
+    var nets: http::Network[>..] = [];
+    for text in ["127.0.0.0/8", "10.0.0.0/8", "198.51.100.64/26", "2001:db8::/32", "fd00::/7", "::1"] {
+        let n, ok = http::network(text);
+        assert(ok);
+        nets.push(n);
+    }
+    return nets;
+}
+
+fn same_address(a: http::Address, b: http::Address) -> bool {
+    for i in 16 { guard a.ip[i] == b.ip[i] else { return false; } }
+    return a.port == b.port;
+}
+
+// Whether a's first n.bits bits are n's, a bit at a time.
+fn inside(a: http::Address, n: http::Network) -> bool {
+    for i in n.bits as i64 {
+        let m = (0x80 >> (i % 8)) as! u8;
+        guard (a.ip[i / 8] & m) == (n.ip[i / 8] & m) else { return false; }
+    }
+    return true;
+}
+
+fn inside_any(a: http::Address, nets: const http::Network[:]) -> bool {
+    var any = false;
+    for n in nets {
+        let k = inside(a, n);
+        assert(k == http::in_network(a, n));
+        any = any || k;
+    }
+    return any;
+}
+
+fn lower(c: u8) -> u8 { if c >= 'A' && c <= 'Z' { c + 32 } else { c } }
+
+fn same_text(a: const u8[:], b: const u8[:]) -> bool {
+    guard a.len == b.len else { return false; }
+    for i in a.len { guard lower(a[i]) == lower(b[i]) else { return false; } }
+    return true;
+}
+
+// node, network, and ipv6_into on text: what each reads, formatted, reads
+// again as the same address, and formats the same.
+fn round_trip(text: const u8[:]) {
+    var out:   u8[>..] = [];
+    var again: u8[>..] = [];
+    let a, ok = http::node(text);
+    if ok {
+        http::format_address(out, a);
+        let b, good = http::address(out);
+        assert(good);
+        for i in 16 { assert(a.ip[i] == b.ip[i]); }
+        http::format_address(again, b);
+        assert(again == out);
+    }
+    let n, net = http::network(text);
+    if net {
+        assert(n.bits >= 0 && n.bits <= 128);
+        out.clear();
+        http::format_address(out, http::Address { ip: n.ip, .. });
+        // An IPv4-mapped address formats as IPv4, whose bits count 96 fewer.
+        let v4 = position(out, ':') < 0;
+        if !v4 || n.bits >= 96 {
+            format(out, "/", if v4 { n.bits - 96 } else { n.bits });
+            let m, good = http::network(out);
+            assert(good && m.bits == n.bits);
+            for i in 16 { assert(m.ip[i] == n.ip[i]); }
+        }
+    }
+    var ip: u8[16] = [0; 16];
+    if http::ipv6_into(text, ip) {
+        out.clear();
+        http::format_address(out, http::Address { ip: ip, .. });
+        let b, good = http::address(out);
+        assert(good);
+        for i in 16 { assert(ip[i] == b.ip[i]); }
+    }
+}
+
+let BAD_HOP = -1;
+
+export fn fuzz_forwarded(data: const u8[:]) -> i64 {
+    guard data.len >= 1 else { return 0; }
+    let field = if data[0] & 1 != 0 { "Forwarded" } else { "X-Forwarded-For" };
+    let rfc7239 = data[0] & 1 != 0;
+    let peer_text = if data[0] & 2 != 0 { "203.0.113.5" } else { "127.0.0.1" };
+    let p, pok = http::address(peer_text);
+    assert(pok);
+    let nets = trusted_nets();
+
+    // Lines apart at '\n': each one's first byte picks its name, the field's,
+    // the field's in lowercase, or another; the rest is its value.
+    var head: u8[>..] = [];
+    head.append("GET / HTTP/1.1\r\nHost: a\r\n");
+    var at = 1;
+    while at < data.len {
+        let nl = position(data[at..], '\n');
+        let end = if nl < 0 { data.len } else { at + nl };
+        let line = data[at..end];
+        at = end + 1;
+        guard line.len > 0 else { continue; }
+        let pick = line[0] & 3;
+        if pick == 3 { head.append("X-Other"); }
+        else if pick == 2 { for c in field { head.push(lower(c)); } }
+        else { head.append(field); }
+        head.append(": ");
+        head.append(line[1..]);
+        head.append("\r\n");
+        round_trip(line[1..]);
+    }
+    head.append("\r\n");
+    http::fields_memo = http::FieldsMemo { .. };
+    let req, status = http::parse(head);
+    guard status == 200 else { return 0; }
+
+    // The hops in order, farthest first: an address, or BAD_HOP for one that
+    // can't be read, after which a Forwarded line's elements can't be told
+    // apart.
+    var hops:  http::Address[>..] = [];
+    var kinds: i64[>..]           = [];
+    http::each_field(req) { n, v =>
+        let named = same_text(n, field);
+        if named && rfc7239 {
+            var i = 0;
+            loop {
+                let f, e, ok = http::forwarded_for(v, i);
+                guard ok else {
+                    hops.push(http::Address { .. });
+                    kinds.push(BAD_HOP);
+                    break;
+                }
+                round_trip(f);
+                let a, good = http::node(f);
+                hops.push(a);
+                kinds.push(if good { 0 } else { BAD_HOP });
+                if e == v.len { break; }
+                i = e + 1;
+            }
+        } else if named {
+            var i = 0;
+            loop {
+                var e = i;
+                while e < v.len && v[e] != ',' { e++; }
+                var s = i;
+                var t = e;
+                while s < t && (v[s] == ' ' || v[s] == '\t') { s++; }
+                while t > s && (v[t - 1] == ' ' || v[t - 1] == '\t') { t--; }
+                round_trip(v[s..t]);
+                let a, good = http::node(v[s..t]);
+                hops.push(a);
+                kinds.push(if good { 0 } else { BAD_HOP });
+                if e == v.len { break; }
+                i = e + 1;
+            }
+        }
+    };
+
+    // From the nearest: the first hop not trusted is the client, and one that
+    // can't be read ends the walk at the hop nearer than it.
+    var want = p;
+    if inside_any(p, nets) {
+        var k = hops.len;
+        while k > 0 {
+            k--;
+            guard kinds[k] != BAD_HOP else { break; }
+            want = hops[k];
+            guard inside_any(hops[k], nets) else { break; }
+        }
+    }
+    let got = http::forwarded_client(req, p, nets, field);
+    assert(same_address(got, want));
+    return hops.len;
 }

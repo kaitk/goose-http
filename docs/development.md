@@ -596,13 +596,15 @@ and a server port among them fails to bind with `EADDRINUSE`.
 
 ### Fuzz the parsers
 
-`fuzz/build.sh` builds five libFuzzer targets with AddressSanitizer and
+`fuzz/build.sh` builds six libFuzzer targets with AddressSanitizer and
 UndefinedBehaviorSanitizer into `build/fuzz/`, from `fuzz/fuzz.goose`, whose comment
 says what each feeds and checks: the HTTP/1.1 request head and chunked body
 (`fuzz_request`), HPACK (`fuzz_hpack`), h2 frames (`fuzz_h2frame`),
-multipart/form-data (`fuzz_multipart`), and an HTTP/1.1 response through
-`http::ResponseReader` (`fuzz_response`, 2026-12-20). Where two paths read the same
-bytes, as a chunked body whole and in pieces, the target asserts they agree. The
+multipart/form-data (`fuzz_multipart`), an HTTP/1.1 response through
+`http::ResponseReader` (`fuzz_response`, 2026-12-20), and `X-Forwarded-For` and
+`Forwarded` through `http::client`'s walk and the address parsers (`fuzz_forwarded`,
+2026-12-23). Where two paths read the same bytes, as a chunked body whole and in
+pieces, or a walk and a plain reference one, the target asserts they agree. The
 parsers call no shim function, so the targets link only the program's C.
 
 It needs a clang with libFuzzer: on Linux, the distribution's `clang`; on macOS,

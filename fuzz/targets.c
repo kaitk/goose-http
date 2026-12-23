@@ -6,7 +6,7 @@
 #include "fuzz.h"
 
 #ifndef TARGET
-#error "build.sh names the target: -DTARGET=fuzz_request, fuzz_hpack, fuzz_h2frame, fuzz_multipart, or fuzz_response"
+#error "build.sh names the target: -DTARGET=fuzz_request, fuzz_hpack, fuzz_h2frame, fuzz_multipart, fuzz_response, or fuzz_forwarded"
 #endif
 
 int LLVMFuzzerInitialize(int *argc, char ***argv) {
