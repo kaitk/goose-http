@@ -11,6 +11,12 @@ a body that stops coming
 a client that leaves mid-body
   nothing
   CLOSED 0
+a 201, then a client that leaves mid-body
+  HTTP/1.1 201 Created
+  CLOSED 0
+a response begun, then a client that leaves mid-body
+  HTTP/1.1 202 Accepted
+  CLOSED 0
 h2: DATA past max_body
   CLOSED 413
   :status 413
@@ -33,6 +39,12 @@ a body that stops coming
 a client that leaves mid-body
   nothing
   CLOSED 0
+a 201, then a client that leaves mid-body
+  HTTP/1.1 201 Created
+  CLOSED 0
+a response begun, then a client that leaves mid-body
+  HTTP/1.1 202 Accepted
+  CLOSED 0
 h2: DATA past max_body
   CLOSED 413
   :status 413
@@ -54,6 +66,12 @@ a body that stops coming
   CLOSED 408
 a client that leaves mid-body
   nothing
+  CLOSED 0
+a 201, then a client that leaves mid-body
+  HTTP/1.1 201 Created
+  CLOSED 0
+a response begun, then a client that leaves mid-body
+  HTTP/1.1 202 Accepted
   CLOSED 0
 h2: DATA past max_body
   CLOSED 413

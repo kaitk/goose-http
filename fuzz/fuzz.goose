@@ -27,7 +27,9 @@
 //                   form, or another, through forwarded_client, which must
 //                   agree with a plain walk from the nearest hop; and each
 //                   value and hop through node, network, and ipv6_into,
-//                   whose addresses must read the same once formatted
+//                   whose addresses must read the same once formatted. The
+//                   walk splits hops with node and forwarded_for too, so it
+//                   checks the choice of hop, not how a hop is read
 //
 // A crash, a sanitizer report, or a failed assert is a finding.
 import std;

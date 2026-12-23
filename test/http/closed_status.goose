@@ -2,7 +2,8 @@
 // for the exchange, or 0 when it wrote none, on serve's ring (io_uring where
 // there is one), the emulated ring, and serve_epoll, over HTTP/1.1 and h2c:
 // a chunk over max_body (413), a chunk that isn't one (400), a body that
-// stops coming (408), and a client that leaves mid-body (0); on h2, DATA
+// stops coming (408), and a client that leaves mid-body (0), after a 201 on
+// the same connection or a response begun at REQUEST too; on h2, DATA
 // past max_body (413), a dropped body the handler doesn't answer (500), and
 // a client that leaves (0).
 import std;
@@ -17,6 +18,11 @@ fn handle(ev: http::Event, st: St&, out: http::Reply) {
         print("  CLOSED ", ev.status);
     } else if ev.kind == http::REQUEST && ev.req.target == "/drop" {
         http::drop_input(out);
+    } else if ev.kind == http::REQUEST && ev.req.target == "/ok" {
+        http::respond(out, 201, "text/plain", "ok");
+    } else if ev.kind == http::REQUEST && ev.req.target == "/stream" {
+        http::begin(out, 202, -1);
+        http::send(out, "x");
     }
 }
 
@@ -166,6 +172,17 @@ fn run(loop_kind: i64, port: i32, h2_port: i32) {
     slow.append(filler(10));
     h1(port, "a body that stops coming", slow, 4000);
     h1(port, "a client that leaves mid-body", slow, 300);
+
+    // The handler's own status, of this request or the one before on the
+    // connection, isn't a refusal.
+    var after: u8[>..] = [];
+    after.append("GET /ok HTTP/1.1\r\nHost: x\r\n\r\nPOST / HTTP/1.1\r\nHost: x\r\nContent-Length: 30000\r\n\r\n");
+    after.append(filler(10));
+    h1(port, "a 201, then a client that leaves mid-body", after, 300);
+    var streaming: u8[>..] = [];
+    streaming.append("POST /stream HTTP/1.1\r\nHost: x\r\nContent-Length: 30000\r\n\r\n");
+    streaming.append(filler(10));
+    h1(port, "a response begun, then a client that leaves mid-body", streaming, 300);
 
     var head: u8[>..] = [];
     h2_post("/", head);

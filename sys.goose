@@ -214,12 +214,15 @@ extern fn net_stop_on_signals() -> i32;
 extern fn stops() -> i64 = "net_stops";
 
 // Writes all of data to descriptor fd with write(2), again after a short
-// write or EINTR, and returns the bytes written or -code. It blocks while fd
-// does, so it's for a thread without a loop, such as a lane's. It blocks
-// SIGPIPE in the calling thread, and leaves it blocked, so that a pipe whose
-// reader has gone gives -EPIPE rather than ending the process. On Windows,
-// fd is 0, 1, or 2, the process's standard handle written with WriteFile,
-// and another is EBADF.
+// write or EINTR, and returns the bytes written, fewer than data.len when an
+// error came after some went, or -code when none did. On a blocking fd it
+// blocks while fd does, so it's for a thread without a loop, such as a
+// lane's; on a nonblocking one it stops once fd takes no more, with what
+// went, or -EAGAIN if nothing did. It blocks SIGPIPE in the calling thread,
+// and leaves it blocked, so that a pipe whose reader has gone gives -EPIPE
+// rather than ending the process; threads and processes that thread starts
+// afterwards inherit the mask. On Windows, fd is 0, 1, or 2, the process's
+// standard handle written with WriteFile, and another is EBADF.
 extern fn write_fd(fd: i32, data: const u8[:]) -> i64 = "net_write_fd";
 
 // Writes "call: text of the error" to stderr, or "stopped" for a loop that

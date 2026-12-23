@@ -72,6 +72,13 @@ fn test_addresses() {
     assert(!inside("11.0.0.1", "10.0.0.0/8"));
     assert(inside("192.168.1.130", "192.168.1.128/25"));
     assert(!inside("192.168.1.127", "192.168.1.128/25"));
+    // Each bit of a partial byte counts: the 25th, and none after it.
+    assert(inside("192.168.1.192", "192.168.1.128/25"));
+    assert(!inside("192.168.1.64", "192.168.1.128/25"));
+    assert(inside("198.51.100.127", "198.51.100.64/26"));
+    assert(!inside("198.51.100.128", "198.51.100.64/26"));
+    assert(inside("fdff::1", "fc00::/7"));
+    assert(!inside("fe00::1", "fc00::/7"));
     assert(inside("203.0.113.9", "0.0.0.0/0"));
     assert(!inside("::1", "0.0.0.0/0"));
     assert(inside("2001:db8::5", "2001:db8::/32"));

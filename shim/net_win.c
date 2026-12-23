@@ -545,7 +545,8 @@ void net_worker_start(void) {}
    process's standard handle, which _write would translate in text mode.
    Another fd is -EBADF: _get_osfhandle ends the process on one that isn't
    open. A pipe whose reader has gone gives -EPIPE (ERROR_BROKEN_PIPE,
-   ERROR_NO_DATA), and one in nonblocking mode that takes nothing -EAGAIN. */
+   ERROR_NO_DATA), and one in nonblocking mode that takes nothing -EAGAIN;
+   either after some of data went returns how much did. */
 int64_t net_write_fd(int32_t fd, net_bytes data) {
     static const DWORD std[] = { STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE };
     HANDLE h = fd >= 0 && fd <= 2 ? GetStdHandle(std[fd]) : NULL;
@@ -554,8 +555,8 @@ int64_t net_write_fd(int32_t fd, net_bytes data) {
     while (done < data.len) {
         DWORD n = 0;
         DWORD want = (DWORD)(data.len - done < (1 << 30) ? data.len - done : (1 << 30));
-        if (!WriteFile(h, data.data + done, want, &n, NULL)) return -net_win_err((int)GetLastError());
-        if (n == 0) return -11;
+        if (!WriteFile(h, data.data + done, want, &n, NULL)) return done > 0 ? done : -net_win_err((int)GetLastError());
+        if (n == 0) return done > 0 ? done : -11;
         done += n;
     }
     return done;

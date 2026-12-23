@@ -317,7 +317,7 @@ thread_fn worker(cfg: http::Config) {
 | `BODY` | A piece of a longer body, decoded if chunked, up to `Config.max_body`, with chunk size lines of up to `http::MAX_CHUNK_LINE` bytes, as for `body`. |
 | `END` | The body is complete. Request trailers are in `ev.trailers`, here or at a whole body's `REQUEST`; `http::field_in` finds one. |
 | `MORE` | A response is open, the body has ended or was dropped (`drop_input`), and the connection has room to send. |
-| `CLOSED` | The connection closed while the handler was owed a call. Release what `st` holds. `ev.status` is the status of the refusal the loop wrote in the handler's place for the exchange, or 0 when it wrote none, as for a client that left: 413 for a body past `Config.max_body`, 400 for a bad chunk, 408 for a body that stopped coming, and 500 for an h2 or HTTP/3 stream the handler left unanswered, as after `drop_input` on h2, or at `END` on HTTP/3. HTTP/1.x's 500 for a request left unanswered owes no `CLOSED`. On h2 and HTTP/3 `CLOSED` comes as the refusal is written; on HTTP/1.x, as the connection closes after it. |
+| `CLOSED` | The connection closed while the handler was owed a call. Release what `st` holds. `ev.status` is the status of the refusal the loop wrote in the handler's place for the exchange, or 0 when it wrote none, as for a client that left: 413 for a body past `Config.max_body`, 400 for a bad chunk, 408 for a body that stopped coming, and 500 for an h2 or HTTP/3 stream the handler left unanswered, as after `drop_input` on h2, or at `END` on HTTP/3. HTTP/1.x's 500 for a request left unanswered owes no `CLOSED`. On h2 and HTTP/3 `CLOSED` comes just before the refusal is written; on HTTP/1.x, as the connection closes after it. |
 | `WAKE` | A message came to the address `later` returned: its bytes in `ev.data`, its tag in `ev.tag`. ([Answers that wait](#answers-that-wait)) |
 | `REPLY` | A message came to the address `later_reply` returned, rather than to the exchange's own: as `WAKE` otherwise. |
 | `TIMEOUT` | `later`'s time limit passed first. |
@@ -882,13 +882,18 @@ fn main() {
   lane: the route sends to it, and the test takes the jobs with `mail_take`.
 - `http::write_fd(fd, bytes)` writes all of `bytes` to a descriptor, such as 1 for
   stdout, with `write(2)`, again after a short write or `EINTR`, and returns the bytes
-  written or `-code`. It blocks while the descriptor does, so it's for a lane's
-  thread, as an access log's writer, never a handler's. It blocks `SIGPIPE` in the
-  calling thread, and leaves it blocked, so a pipe whose reader has gone gives
-  `-EPIPE` rather than ending the process. Goose's `write_stdout` is stdio's, whose
-  lock a thread blocked by a full pipe would hold through the flush at exit, which
-  then never returns. On Windows it takes 0, 1, or 2, and writes the process's
-  standard handle with `WriteFile`, untranslated; another descriptor is `-EBADF`.
+  written, fewer than all when an error came after some went, or `-code` when none
+  did. On a blocking descriptor, as stdout usually is, it blocks while the descriptor
+  does, so it's for a lane's thread, as an access log's writer, never a handler's. On
+  a nonblocking one it stops once the descriptor takes no more, returning what went,
+  or `-EAGAIN` if nothing did. It blocks `SIGPIPE` in the calling thread, and leaves
+  it blocked, so a pipe whose reader has gone gives `-EPIPE` rather than ending the
+  process. Threads the caller spawns afterwards, and processes it starts,
+  inherit that mask, so call it from the lane's thread, not from `main`. Goose's
+  `write_stdout` is stdio's, whose lock a thread blocked by a full pipe would hold
+  through the flush at exit, which then never returns. On Windows it takes 0, 1, or
+  2, and writes the process's standard handle with `WriteFile`, untranslated; another
+  descriptor is `-EBADF`.
 
 A lane thread that does work of its own between jobs, such as `server/backend.goose`'s
 timers, writes the loop that `http::lane` is, with its own time limit on the wait:

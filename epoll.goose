@@ -733,8 +733,11 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             if owes_408(c, c.out.len > 0 || c.x.stream.file >= 0) && (c.tls < 0 || tls_ready(tls, c.tls)) {
                 wbuf.clear();
                 refuse(wbuf, 408, common);
-                refused(c.x, 408);
-                if bye(c) { continue; }
+                // A 408 the socket didn't take is no refusal for CLOSED.
+                if bye(c) {
+                    refused(c.x, 408);
+                    continue;
+                }
             }
             close_conn(i);
         }

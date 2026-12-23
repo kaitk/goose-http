@@ -827,9 +827,9 @@ fn abandon<H, C>(c: C&) {
     // Owed and answered, with the body not skipped, is a refusal the loop
     // wrote, which set the status (fail, and the sweep's 408): a handler's
     // answer skips the rest of the body.
-    let refused = if x.answered && !x.skip { x.stream.status } else { 0 };
+    let loops = if x.answered && !x.skip { x.stream.status } else { 0 };
     x.stream.timer = Handle { slot: OVER, gen: 0 };
-    H(Event { kind: CLOSED, req: none, data: "", whole: false, trailers: "", status: refused }, &x.state,
+    H(Event { kind: CLOSED, req: none, data: "", whole: false, trailers: "", status: loops }, &x.state,
       Reply { buf: sink, common: "", keep_alive: x.keep_alive, minor: x.minor, head: x.head, stream: x.stream,
             fd: c.fd });
     x.stream.timer = Handle { .. };
