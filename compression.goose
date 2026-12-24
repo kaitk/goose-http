@@ -4,7 +4,7 @@
 // which its root file declares at the tag this file names:
 //
 //   import http from "github.com/kaitk/goose-http@<tag>";
-//   import compress from "github.com/kaitk/goose-compress@v0.1.7";
+//   import compress from "github.com/kaitk/goose-compress@v0.1.8";
 //   import http.compression;
 //
 // A whole response:
@@ -17,10 +17,14 @@
 //   http::send_compressed(out, st.coded, piece);   // flushed: the client can read it whole
 //   http::end_compressed(out, st.coded);
 //   ...and at CLOSED, http::release_compressed(st.coded)
+//
+// And a request's body that the client compressed with gzip, once it's whole:
+//
+//   let data, status = http::decoded_body(req, body, buf, limit);
 namespace http;
 
 import std;
-import compress from "github.com/kaitk/goose-compress@v0.1.7";
+import compress from "github.com/kaitk/goose-compress@v0.1.8";
 import message;
 import media;
 
@@ -88,6 +92,32 @@ fn compress_whole(data: const u8[:], out: u8[>..]&, coding: Coding, c: Compressi
         Zstd => { compress::compress(data, out, compress::ZSTD, c.zstd_level); },
         Identity => { out.append(data); },
     }
+}
+
+// req's body, whole as gather gives it, without its Content-Encoding, and
+// 200: body itself where it has none, or else decoded onto out, which the
+// result then points into. Neither body nor what it decodes to may be longer
+// than limit. Otherwise "", with out as it was, and the status to answer: 413
+// past the limit, 400 for a body that isn't whole, undamaged gzip, and 415
+// for a coding other than gzip, or more than one (RFC 9110 §15.5.16).
+fn decoded_body(req: const Request&, body: const u8[:], out: u8[>..]&, limit: i64) -> const u8[:], i32 {
+    var gzip = false;
+    var other = false;
+    each_field(req) { name, value =>
+        if same_name(name, "content-encoding") && !same_name(value, "identity") {
+            if gzip || !same_name(value, "gzip") && !same_name(value, "x-gzip") { other = true; }
+            gzip = true;
+        }
+    };
+    guard !other else { return "", 415; }
+    guard body.len <= limit else { return "", 413; }
+    guard gzip else { return body, 200; }
+    let at = out.len;
+    let err = compress::gzip_decompress(body, out, limit);
+    guard err == compress::DecodeError.None else {
+        return "", if err == compress::DecodeError.TooLarge { 413 } else { 400 };
+    }
+    return out[at..], 200;
 }
 
 // A whole response, as respond writes one, with its body compressed in the

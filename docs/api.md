@@ -171,6 +171,29 @@ call's result to a reference parameter.
   head, into a run of the worker's gather pool as it arrives, and goes to the block at
   `END`. `CLOSED` frees what it held. Past `limit`, at most `Config.max_body`, it
   answers 413 and closes, as `body_within` does.
+- `req.decoded_body(body, buf, limit)`, in the `http.compression` module, gives a whole
+  body, such as `gather`'s, without its `Content-Encoding`, and a status. At 200 the data
+  is `body` itself where it has no coding, or what its gzip decodes to, appended to
+  `buf`. The other statuses are the ones to answer: 413 where the body or what it decodes
+  to is longer than `limit`, 400 for damaged gzip, and 415 for another coding. The loops
+  hand a body over as it came, and the handler checks the field, so a route that takes
+  bodies without `decoded_body` gets a compressed one compressed. The `limit` bounds what
+  a client can make the server hold: gzip decodes to as much as 1,032 times its size
+  ([decision](decisions.md#a-request-bodys-gzip-is-decoded-whole-in-the-compression-module)).
+
+  ```rust
+  ev.gather(st.body, out, limit) { req, body, o =>
+      var buf: u8[>..] = [];
+      let data, status = req.decoded_body(body, buf, limit);
+      if status != 200 {
+          o.start(status);
+          if status == 415 { o.field("Accept-Encoding", "gzip"); }   // the coding it takes
+          o.finish(http::NO_TYPE, "");
+      } else {
+          o.respond(200, "text/plain", str(data.len));
+      }
+  };
+  ```
 - The gather pool has a budget in each worker: the most bytes it promises its runs at
   once, `http::GATHER_BUDGET`, 64 MiB, unless `http::gather_budget(bytes)` sets another,
   in `main` before `http::run`, for every worker, or in a worker before its loop. A body

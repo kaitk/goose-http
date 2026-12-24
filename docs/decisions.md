@@ -3188,3 +3188,27 @@ batch, spent 93 user instructions and about 860 user cycles a request on it, 6.8
 Rejected: no spin for every wait, which would slow the lanes that answer; a flag at
 `mail_open`, which would fix a box's waits to one kind where the caller of each wait
 knows best; and a separate `mail_sleep`, a second name for the same wait.
+
+## A request body's gzip is decoded whole, in the compression module
+
+Decided 2026-12-24, for servers that take telemetry: the OpenTelemetry Collector
+compresses what it sends with gzip unless told otherwise.
+
+`http::decoded_body(req, body, out, limit)` gives a whole body without its
+`Content-Encoding`, and the status to answer: 200, 413, 400, or 415.
+
+- **A call, not a setting of the loops.** They hand over a body as it came, so a program
+  that takes no compressed bodies pays nothing, and one that passes them on, as a proxy
+  does, still can. The function is in `http.compression`, which already needs
+  goose-compress.
+- **One limit, for the body and for what it decodes to.** The body has been gathered
+  within a limit by then, but the decoder also reads a run of empty members, which decode
+  to nothing, so its input is bounded here too. There is no default, as in goose-compress.
+- **gzip alone.** It's what clients send. Every other coding, and two applied one after
+  the other, get 415, whose answer should name gzip in `Accept-Encoding` (RFC 9110
+  section 15.5.16).
+- **It returns the status and doesn't answer**, as `gather_piece` does, so a framework
+  can answer in its own shape.
+
+Rejected: decoding pieces as they arrive, which needs a decoder that streams, and which
+a route that reads its body whole has no use for.

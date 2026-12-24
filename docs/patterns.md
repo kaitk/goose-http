@@ -81,6 +81,10 @@ server's limit, as the first snippet needs for its 4 MB. `http::gather`'s limit 
 In the plain handler, a body over 8 KB isn't an error: `body` is empty, and the rest of
 it is dropped. A route that can get one needs one of the other two.
 
+A body that the client compressed comes as it was sent. `http::decoded_body` decodes a
+whole one sent with gzip, within a limit
+([API](api.md#helpers-for-apis)).
+
 With Plod: [JSON bodies](https://github.com/kaitk/plod/blob/main/docs/tutorial/04-json.md)
 and [large bodies](https://github.com/kaitk/plod/blob/main/docs/tutorial/10-large-bodies.md).
 

@@ -2,6 +2,19 @@
 
 What each tag adds. Each release names the Goose compiler it was built and tested with.
 
+## Unreleased
+
+goose-compress `v0.1.8`, from `v0.1.7`: a program that imports `http.compression`
+declares the same tag. Its encoders give the same bytes.
+
+Added:
+
+- `http::decoded_body(req, body, out, limit)`, in `http.compression`, gives a whole
+  request body, such as `gather`'s, without its `Content-Encoding`: gzip decoded onto
+  `out`, or the body itself. With it comes the status to answer: 200, 413 where the body
+  or what it decodes to is longer than `limit`, 400 for damaged gzip, or 415 for another
+  coding.
+
 ## v0.8.25 (2026-12-24)
 
 `http::mail_wait` can sleep without its spin, for a thread nobody waits on. Goose

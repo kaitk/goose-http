@@ -262,9 +262,10 @@ changes
 
 Precompressed files need no codec. Dynamic gzip, deflate, and zstd come from the
 optional `http.compression` module, over goose-compress's encoders, which are Goose
-and import nothing of HTTP. Negotiation and response framing stay in `http`, so a
-program that doesn't import the module needs no codec. [TLS](#tls) is goose-tls's, in
-the same way.
+and import nothing of HTTP. `http::decoded_body` there decodes a whole request body sent
+with gzip. Negotiation and response framing stay in `http`, so a program
+that doesn't import the module needs no codec. [TLS](#tls) is goose-tls's, in the same
+way.
 
 ## WebSocket
 

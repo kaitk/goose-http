@@ -1,0 +1,5 @@
+no coding: the body itself, 413 past the limit
+gzip: decoded, 413 when the content is a byte past the limit
+gzip: 413 when the body itself is past the limit
+damaged, cut short, or not gzip: 400
+another coding, or two: 415

@@ -2,7 +2,7 @@
 // otherwise: epoll on Linux, kqueue on macOS. It serves no TLS, so it doesn't
 // map OpenSSL; server_tls.goose adds the TLS listener.
 import http from "../";
-import compress from "github.com/kaitk/goose-compress@v0.1.7";
+import compress from "github.com/kaitk/goose-compress@v0.1.8";
 import hash from "github.com/kaitk/goose-hash@v0.0.10";
 import app;
 
