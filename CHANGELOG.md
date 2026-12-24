@@ -2,6 +2,22 @@
 
 What each tag adds. Each release names the Goose compiler it was built and tested with.
 
+## v0.8.25 (2026-12-24)
+
+`http::mail_wait` can sleep without its spin, for a thread nobody waits on. Goose
+`v2026.6`, goose-hash `v0.0.10`, goose-tls `v0.0.11`, and goose-compress `v0.1.7`, as in
+v0.8.24.
+
+Added:
+
+- `http::mail_wait(box, ms, spin)`: `spin`, true by default, as before; false skips the
+  2,000 `PAUSE`s the wait spins on the box's count before it sleeps in the kernel. The
+  spin answers a sender that waits on the reply a few microseconds sooner; a thread whose
+  mail nobody waits on, such as an access log's writer, gains nothing from it and takes
+  the CPU from the workers that share it. Waddle's log writer spent about 860 user
+  cycles a request on the spin, 6.8% of a 64-byte `GET`'s with its log on, one worker on
+  one CPU.
+
 ## v0.8.24 (2026-12-24)
 
 Newer goose-hash and goose-tls; goose-http's own code is as in v0.8.23. Goose `v2026.6`,
