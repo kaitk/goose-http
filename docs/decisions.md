@@ -3172,3 +3172,19 @@ a descriptor's 20 bytes once in every worker, since each worker's descriptors sp
 over the whole range; and a sparse map per worker, which would hold only its own but
 needs hashing, deletion at each close, and growth, more code than the atomics for the
 same result.
+
+## A lane nobody waits on can wait without spinning
+
+Decided 2026-12-24, for Waddle's access log (its task 010).
+
+`http::mail_wait(box, ms, spin)` takes `spin`, true by default: false skips the 2,000
+`PAUSE`s the wait spins on the box's count before it sleeps in the kernel. The spin
+answers a sender that waits on the reply, such as a handler's `later` on a lane, a few
+microseconds sooner. A thread whose mail nobody waits on, such as a log's writer, gains
+nothing from it, and spins on a CPU the workers need: Waddle's writer, woken once a 64 KiB
+batch, spent 93 user instructions and about 860 user cycles a request on it, 6.8% of a
+64-byte `GET`'s user cycles with its log on, one worker on one CPU (5800X3D, WSL2).
+
+Rejected: no spin for every wait, which would slow the lanes that answer; a flag at
+`mail_open`, which would fix a box's waits to one kind where the caller of each wait
+knows best; and a separate `mail_sleep`, a second name for the same wait.

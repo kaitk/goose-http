@@ -45,6 +45,10 @@ fn test_full_and_stale() {
     // Waiting with nothing sent ends at the time limit.
     let d, err3 = http::mail_open_code(2, 0);
     assert(err3 == 0 && !http::mail_wait(d, 20));
+    // Without the spin too, and a message waiting is found at once.
+    assert(!http::mail_wait(d, 20, false));
+    assert(http::mail_send(http::address(d, 1), 0, "") == http::SENT);
+    assert(http::mail_wait(d, -1, false));
     http::mail_close(d);
     let _, bad = http::mail_open_code(3, 8);
     assert(bad < 0);

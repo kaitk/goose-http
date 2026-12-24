@@ -52,7 +52,7 @@ extern fn mail_size_c(box: u64) -> i32 = "mail_size";
 extern fn mail_slot_size_c(to: u64, key: u64) -> i32 = "mail_slot_size";
 extern fn mail_take_one_c(box: u64, out: u8[:], head: i64[:]) -> i64 = "mail_take_one";
 extern fn mail_settle_c(box: u64, n: i64) -> i32 = "mail_settle";
-extern fn mail_wait_c(box: u64, ms: i32) -> i32 = "mail_wait";
+extern fn mail_wait_c(box: u64, ms: i32, spin: i32) -> i32 = "mail_wait";
 extern fn mail_stop_c(to: u64) = "mail_stop";
 extern fn mail_queued_c(to: u64, key: u64) -> i64 = "mail_queued";
 extern fn mail_stopped_c(box: u64) -> i32 = "mail_stopped";
@@ -133,8 +133,13 @@ fn mail_pending(b: Box) -> bool { mail_pending_c(key_of(b.handle)) > 0 }
 // b has no loop's waker. Returns whether one is pending: false at the time
 // limit, or after a wake whose message was taken already. Once b is stopped,
 // it returns at once on every call, false when nothing is pending, so a loop
-// that waits checks mail_stopped.
-fn mail_wait(b: Box, ms: i32) -> bool { mail_wait_c(key_of(b.handle), ms) > 0 }
+// that waits checks mail_stopped. It first spins for a few microseconds,
+// which a sender waiting on the answer gains; a thread nobody waits on, such
+// as an access log's writer, passes spin false and sleeps at once, leaving
+// the CPU to the threads that share it.
+fn mail_wait(b: Box, ms: i32, spin: bool = true) -> bool {
+    return mail_wait_c(key_of(b.handle), ms, if spin { 1 } else { 0 }) > 0;
+}
 
 // Stops b, from any thread: sends to it return STALE from then on, and a
 // mail_wait in its owner returns. A flag in the box, not a message, so a full

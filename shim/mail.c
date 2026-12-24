@@ -447,15 +447,15 @@ int32_t mail_settle(uint64_t key, int64_t n) {
 }
 
 /* For a box with a waker of its own: waits up to ms (-1: no limit) for a
-   message. Spins on the count for a few microseconds first, then sleeps in
-   the kernel. A wake can find nothing pending, when the spin or an earlier
+   message. Spins on the count for a few microseconds first, unless spin is 0,
+   then sleeps in the kernel. A wake can find nothing pending, when the spin or an earlier
    take got its message first and the wake stayed reported; the wait then goes
    on for the rest of ms. Returns 1 when a message is pending, 0 at the time
    limit or once the box is stopped. */
-int32_t mail_wait(uint64_t key, int32_t ms) {
+int32_t mail_wait(uint64_t key, int32_t ms, int32_t spin) {
     mail_box *b = mail_own(key);
     if (!b) return -MAIL_EINVAL;
-    for (int k = 0; k < 2000; k++) {
+    for (int k = 0; spin && k < 2000; k++) {
         if (LOAD64_ACQUIRE(&b->pending) > 0) return 1;
         if (LOAD32_SEQ(&b->stopped)) return 0;
         PAUSE();

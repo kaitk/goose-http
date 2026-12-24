@@ -733,6 +733,10 @@ if !out.stream.waiting { out.respond(504, "text/plain", "timeout"); return; }
   `STALE` at once, from any thread, and never blocks. `http::mail_slot_size(address)`
   gives a sender the box's slot size, or -1 for a `STALE` address, a stopped box
   included; `mail_live` is false for a stopped box too.
+- `http::mail_wait(box, ms)` spins for a few microseconds before it sleeps, so a
+  thread that answers mail a sender waits on answers sooner. A thread nobody waits on,
+  such as an access log's writer, calls `http::mail_wait(box, ms, false)`, which sleeps
+  at once and leaves the CPU to the workers that share it.
 - `http::mail_stop(box)` stops a box, from any thread. The stop is a flag in the box,
   not a message, so a full box can't refuse it, and it wakes the owner's `mail_wait`.
   From then on, sends return `STALE`, and what the box already holds is still taken.
