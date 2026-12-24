@@ -2,7 +2,10 @@
 
 What each tag adds. Each release names the Goose compiler it was built and tested with.
 
-## Unreleased
+## v0.8.27 (2026-12-24)
+
+Idle connections give way at `Config.max_conns`. Goose `v2026.6`, goose-hash `v0.0.10`,
+goose-tls `v0.0.11`, and goose-compress `v0.1.8`, as in v0.8.26.
 
 Changed:
 
