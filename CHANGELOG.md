@@ -2,10 +2,12 @@
 
 What each tag adds. Each release names the Goose compiler it was built and tested with.
 
-## Unreleased
+## v0.8.26 (2026-12-24)
 
-goose-compress `v0.1.8`, from `v0.1.7`: a program that imports `http.compression`
-declares the same tag. Its encoders give the same bytes.
+`http.compression` decodes request bodies sent with gzip. Goose `v2026.6`, goose-hash
+`v0.0.10`, and goose-tls `v0.0.11`, as in v0.8.25, and goose-compress `v0.1.8`, from
+`v0.1.7`: a program that imports `http.compression` declares the same tag. Its encoders
+give the same bytes.
 
 Added:
 
