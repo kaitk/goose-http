@@ -108,6 +108,9 @@ extern fn net_port(fd: i32) -> i32;
 // The bytes TCP socket fd holds that its peer hasn't acknowledged, on Linux;
 // EBADF for a direct descriptor, and ENOSYS on macOS and Windows.
 extern fn net_unacked(fd: i32) -> i32;
+// The connections that wait in listener fd's accept queue, on Linux; ENOSYS
+// on macOS and Windows, and EINVAL for a socket that doesn't listen.
+extern fn net_backlog(fd: i32) -> i32;
 
 // UDP, for QUIC (h3.goose), on Linux and macOS; ENOSYS on Windows. A
 // datagram's peer: its socket address as the kernel gave it, len bytes of

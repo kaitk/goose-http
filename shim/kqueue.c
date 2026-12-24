@@ -1154,3 +1154,9 @@ int32_t net_unacked(int32_t s) {
     (void)s;
     return -net_err(ENOSYS);
 }
+
+/* macOS doesn't say how long a listener's queue is: the loops poll it. */
+int32_t net_backlog(int32_t fd) {
+    (void)fd;
+    return -net_err(ENOSYS);
+}

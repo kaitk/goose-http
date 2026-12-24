@@ -220,6 +220,12 @@ fn h2_conn(cfg: const Config&, now: i64) -> H2Conn {
     return H2Conn { ours: h2_settings_of(cfg), recv_window: H2_INITIAL_WINDOW, refilled: now, .. };
 }
 
+// Whether a connection holds nothing a client has begun: no stream, and no
+// frame or field block half read. Such a one may give way at max_conns.
+fn h2_calm(h: const H2Conn&) -> bool {
+    return h.streams.len == 0 && h.fb_stream == 0 && h.big.len == 0 && h.data_left == 0;
+}
+
 // A new stream's state, which the loop makes once and h2_answer copies for
 // each stream: a literal made for each stream costs several copies of its
 // bytes, about 5% of a single small response's cycles on h2c.

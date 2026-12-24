@@ -3212,3 +3212,37 @@ compresses what it sends with gzip unless told otherwise.
 
 Rejected: decoding pieces as they arrive, which needs a decoder that streams, and which
 a route that reads its body whole has no use for.
+
+## At max_conns, idle connections give way to waiting clients
+
+Decided 2026-12-24, for Waddle's task 014: HttpArena's keepalive-hoard and window-stall
+hold 32,768 connections, as many as two workers' `max_conns`, and a new client waited in
+the backlog behind them, unanswered, while the worker idled. Plod's entry survived them
+only by a `max_conns` four times as large.
+
+At `max_conns`, each sweep, once a second, closes idle connections for the clients that
+wait in its listeners' backlogs, as many as wait, less those closing already, those
+nearest their time limit first. Idle is between requests with nothing received or to
+send, an h2 connection with no stream open and no frame or field block half read, or a
+connection that has sent nothing yet; a TLS one has finished its handshake. h2 ones get
+GOAWAY, once their preface has come, since it mustn't come before this side's SETTINGS,
+and TLS ones close_notify on `serve`, as at a stop. Linux gives a listener's backlog
+length in `TCP_INFO` (`net_backlog`); where it isn't known, macOS, Windows, and a Unix
+socket, a backlog with any client counts as 32.
+
+- **As nginx does.** When `worker_connections` runs out, nginx closes up to 32 of its
+  reusable connections, idle keep-alive ones and those waiting for a first request, for
+  the one it accepts. HAProxy and Caddy leave new clients in the backlog; Envoy's overload
+  manager can shorten idle timeouts, if configured.
+- **Nearest the time limit first**: those the sweep would close soonest anyway, which
+  puts a silent new connection, at `request_ms`, before a keep-alive one at `idle_ms`.
+- **Only as many as wait**: a server at its cap with nobody waiting keeps every
+  connection, and one client waiting costs one.
+- **Off the request path.** Below `max_conns` nothing runs; at it, a sweep reads each
+  listener's backlog with one `getsockopt` and, if clients wait, scans and sorts the
+  idle connections.
+
+Rejected: a larger `max_conns`, which moves the cap; refusing at the cap, which turns
+away clients that could have waited; an accept kept armed at the cap, which needs the
+idle connections in order, at a cost on every request; and closing every idle
+connection, which a server at its cap for good reason would pay for again and again.

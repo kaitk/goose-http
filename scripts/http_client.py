@@ -21,7 +21,9 @@
     http_client.py PORT slow        slow clients, against the server's timeouts
     http_client.py PORT many N      N connections at once, each pipelining
     http_client.py PORT emfile N    N connections to a server with fewer fds
-    http_client.py PORT max-conns N one worker with MAX_CONNS=N: the next waits
+    http_client.py PORT max-conns N [H2C]
+                                    one worker with MAX_CONNS=N: the next waits,
+                                    or an idle one gives way, h2c ones at H2C
     http_client.py PORT later       answers that wait: /later and /events, for a
                                     server started with MAIL_SLOTS
     http_client.py PORT later-off   /later's 503 and /delay's answer at once, for a
@@ -1559,20 +1561,25 @@ def h2_peers(port, tls=False):
     print("h2 peers over TLS: ok" if tls else "h2 peers: ok")
 
 
-def max_conns(port, n):
-    """Against one worker started with MAX_CONNS=n: n connections are served,
-    the next waits in the backlog unanswered, and is served once one of the n
-    closes."""
+def max_conns(port, n, h2c=None):
+    """Against one worker started with MAX_CONNS=n: n connections in the
+    middle of a request keep their places, and the next waits in the backlog
+    unanswered, past the sweep's second, until one of the n closes. n idle
+    keep-alive connections give way instead: the next is served within a
+    sweep or two, and the one closed for it is the one that has been idle
+    longest. On Linux, which counts the backlog, only that one closes. So do
+    h2c connections with no stream open, on port h2c if given, with GOAWAY."""
     held = [Conn(port) for _ in range(n)]
     for c in held:
         c.send(request(b"/plaintext"))
         if c.response().status != 200:
             fail("a connection within max_conns wasn't served")
-    extra = Conn(port, timeout=1)
+        c.send(b"GET /plaintext HTTP/1.1\r\n")
+    extra = Conn(port, timeout=2.5)
     extra.send(request(b"/plaintext"))
     try:
         extra.response()
-        fail(f"connection {n + 1} was served past max_conns={n}")
+        fail(f"connection {n + 1} was served past max_conns={n} busy ones")
     except (socket.timeout, TimeoutError):
         pass
     held.pop().close()
@@ -1581,6 +1588,95 @@ def max_conns(port, n):
         fail("the waiting connection wasn't served after one closed")
     for c in held + [extra]:
         c.close()
+    # For the server to see the closes, and free their places.
+    time.sleep(0.5)
+    idle = []
+    for _ in range(n):
+        c = Conn(port)
+        c.send(request(b"/plaintext"))
+        if c.response().status != 200:
+            fail("a connection within max_conns wasn't served")
+        idle.append(c)
+        # Idle from distinct milliseconds, so their deadlines order them.
+        time.sleep(0.01)
+    extra = Conn(port, timeout=5)
+    extra.send(request(b"/plaintext"))
+    if extra.response().status != 200:
+        fail("no idle connection gave way at max_conns")
+    idle[0].sock.settimeout(2)
+    try:
+        if idle[0].sock.recv(1) != b"":
+            fail("the connection idle longest sent bytes when it gave way")
+    except ConnectionResetError:
+        pass
+    except (socket.timeout, TimeoutError):
+        fail("the connection idle longest didn't give way")
+    if sys.platform.startswith("linux"):
+        for c in idle[1:]:
+            c.send(request(b"/plaintext"))
+            if c.response().status != 200:
+                fail("an idle connection gave way past the one client waiting")
+    for c in idle + [extra]:
+        c.close()
+    if h2c is None:
+        print("max-conns: ok, without h2c")
+        return
+    time.sleep(0.5)
+    # h2c connections with no stream open give way with GOAWAY: the second,
+    # whose deadline is nearest of those, since the first has begun a
+    # request, a HEADERS still waiting for its CONTINUATION. Each waits for
+    # the server's SETTINGS, so the server has taken it before the next comes.
+    h2, got = [], []
+    for _ in range(n):
+        s = socket.create_connection((HOST, h2c), 5)
+        s.sendall(H2_PREFACE)
+        data = b""
+        while not any(f[0] == 4 for f in h2_frames(data)):
+            part = s.recv(65536)
+            if not part:
+                fail("an h2c connection within max_conns was closed")
+            data += part
+        if not h2:
+            # HEADERS on stream 1, :method GET, without END_HEADERS, before
+            # the others come, so its deadline stays the nearest.
+            s.sendall(bytes([0, 0, 1, 1, 0, 0, 0, 0, 1, 0x82]))
+        h2.append(s)
+        got.append(data)
+        time.sleep(0.01)
+    extra = Conn(port, timeout=5)
+    extra.send(request(b"/plaintext"))
+    h2[1].settimeout(5)
+    data = got[1]
+    try:
+        while not any(f[0] == 7 for f in h2_frames(data)):
+            part = h2[1].recv(65536)
+            if not part:
+                break
+            data += part
+    except ConnectionResetError:
+        pass
+    except (socket.timeout, TimeoutError):
+        fail("the h2c connection nearest its deadline didn't give way")
+    if not any(f[0] == 7 and f[3][4:8] == bytes(4) for f in h2_frames(data)):
+        fail(f"an h2c connection gave way without a GOAWAY of NO_ERROR: {data!r}")
+    # Its close, after the GOAWAY, frees its place.
+    h2[1].close()
+    if extra.response().status != 200:
+        fail("no idle h2c connection gave way at max_conns")
+    h2[0].settimeout(0.5)
+    data = got[0]
+    try:
+        while True:
+            part = h2[0].recv(65536)
+            if not part:
+                fail("an h2c connection was closed in the middle of a field block")
+            data += part
+    except (socket.timeout, TimeoutError):
+        pass
+    if any(f[0] == 7 for f in h2_frames(data)):
+        fail("an h2c connection gave way in the middle of a field block")
+    for s in h2[2:] + [h2[0], extra.sock]:
+        s.close()
     print("max-conns: ok")
 
 
@@ -2229,8 +2325,10 @@ def access_log(port, path):
 def main():
     port = int(sys.argv[1])
     mode = sys.argv[2]
-    if mode in ("many", "emfile", "stop", "max-conns"):
-        {"many": many, "emfile": emfile, "stop": stop, "max-conns": max_conns}[mode](port, int(sys.argv[3]))
+    if mode == "max-conns":
+        max_conns(port, int(sys.argv[3]), int(sys.argv[4]) if len(sys.argv) > 4 else None)
+    elif mode in ("many", "emfile", "stop"):
+        {"many": many, "emfile": emfile, "stop": stop}[mode](port, int(sys.argv[3]))
     elif mode == "files":
         files(port, sys.argv[3])
     elif mode == "dataset":

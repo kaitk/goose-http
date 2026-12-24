@@ -223,12 +223,14 @@ $client requests
 kill -0 "$pid" || fail "the server died"
 stop
 unset MAX_REQUESTS
-# One worker with room for 8 connections: the ninth waits for one to close.
+# One worker with room for 8 connections: the ninth waits for one of 8 busy
+# ones to close, and takes the place of the one idle longest of 8 idle ones,
+# and of an h2c connection with no stream open where this loop serves h2c.
 export MAX_CONNS=8
 saved_workers=$WORKERS
 WORKERS=1
 start
-$client max-conns 8
+$client max-conns 8 $(sed -n 's/.*, h2c on port \([0-9]*\),.*/\1/p' "$log" | head -n 1)
 kill -0 "$pid" || fail "the server died"
 stop
 WORKERS=$saved_workers

@@ -1004,6 +1004,36 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             }
             close_conn(i);
         }
+        if open >= cfg.max_conns && !stopping { make_room(); }
+    }
+
+    // Closes idle connections for the clients in the backlog (ROOM_GUESS):
+    // h2 ones with GOAWAY, and TLS ones with close_notify, as at a stop.
+    fn make_room() {
+        var want = backlogged(lfds);
+        guard want > 0 else { return; }
+        var quiet: Quiet[>..] = [];
+        for i in conns.len {
+            let c .= conns[i];
+            guard c.fd >= 0 else { continue; }
+            if c.state == CLOSING || c.state == DRAINING { want--; }
+            guard c.state == OPEN && c.queued == 0 && c.held.len == 0 else { continue; }
+            let calm = if c.h2 >= 0 { h2_calm(h2conns[c.h2]) } else { idle(c) && (c.tls < 0 || tls_ready(tls, c.tls)) };
+            if calm { quiet.push(Quiet { at: c.deadline, i: i }); }
+        }
+        guard want > 0 else { return; }
+        nearest(quiet, want);
+        for q in quiet {
+            let c .= conns[q.i];
+            // Before the preface nothing is owed a GOAWAY, which mustn't
+            // come before this side's SETTINGS.
+            if c.h2 >= 0 && h2conns[c.h2].started {
+                wbuf.clear();
+                h2_write_goaway(wbuf, h2conns[c.h2].last_stream, H2_NO_ERROR);
+                h2conns[c.h2].goaway = true;
+                notify(c);
+            } else if c.tls >= 0 { notify(c); } else { close_conn(q.i); }
+        }
     }
 
     // Restarts write_ms for connection c, in slot i, whose sends wait for

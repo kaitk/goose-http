@@ -1244,3 +1244,14 @@ int32_t net_unacked(int32_t s) {
     if (NET_DIRECT(s)) return -EBADF;
     return ioctl(s, SIOCOUTQ, &n) < 0 ? -errno : n;
 }
+
+/* The connections that wait in listener fd's accept queue: TCP_INFO's
+   tcpi_unacked, which a listening socket gives as that queue's length, as
+   ss's Recv-Q shows it. -errno, and -EINVAL for a socket that doesn't
+   listen. */
+int32_t net_backlog(int32_t fd) {
+    struct tcp_info t;
+    socklen_t n = sizeof t;
+    if (getsockopt(fd, IPPROTO_TCP, TCP_INFO, &t, &n) < 0) return -errno;
+    return t.tcpi_state == TCP_LISTEN ? (int32_t)t.tcpi_unacked : -EINVAL;
+}

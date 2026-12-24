@@ -85,7 +85,9 @@ struct Config {
     workers: i64 = 0,
     backlog: i32 = 4096,
     // The most connections one worker holds. The default lets one worker take
-    // TechEmpower's largest run, 16,384 connections, alone. From 1 to 2^20,
+    // TechEmpower's largest run, 16,384 connections, alone. Past it, clients
+    // wait in the backlog, and idle connections give way to them (ROOM_GUESS).
+    // From 1 to 2^20,
     // the slots a later key has room for, or 2^20 - 1 with a box
     // (mail_slots and max_waiting), whose worker address takes one more;
     // another value stops the loop with EINVAL. h2 streams take the slots
@@ -1277,6 +1279,37 @@ fn acked_step(base: i32, q: i32) -> i32, bool {
 // Whether c is between requests, with nothing of one received or to send.
 fn idle(c) -> bool {
     return c.held.len == 0 && c.x.body == BodyReader.None && !c.x.stream.open && !c.x.stream.waiting;
+}
+
+// At Config.max_conns, clients that wait in a listener's backlog take the
+// places of idle connections, as nginx's keep-alive connections give way
+// when worker_connections runs out: a loop's sweep closes as many idle ones
+// as wait, less those closing already, those nearest their time limit first.
+// Where the backlog's length isn't known, macOS, Windows, and a Unix
+// socket's listener, a backlog with any client in it counts as ROOM_GUESS,
+// nginx's most a time.
+let ROOM_GUESS = 32;
+
+// A connection a sweep may close for a client in the backlog: its slot, and
+// its deadline.
+struct Quiet { at: i64, i: i64 }
+
+// The clients that wait in the backlogs of lfds.
+fn backlogged(lfds: const i32[:]) -> i64 {
+    var n: i64 = 0;
+    for fd in lfds {
+        guard fd >= 0 else { continue; }
+        let q = net_backlog(fd);
+        n += if q >= 0 { q } else if net_poll(fd, EPOLLIN, 0) > 0 { ROOM_GUESS } else { 0 };
+    }
+    return n;
+}
+
+// Keeps the want of quiet nearest their deadlines, in quiet's order.
+fn nearest(quiet: Quiet[>..]&, want: i64) {
+    guard quiet.len > want else { return; }
+    sort(quiet) { a, b => a.at < b.at };
+    quiet.resize(want);
 }
 
 // The handler of serve(cfg) and serve_epoll(cfg) on an Event: calls H(req,
