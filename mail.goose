@@ -131,12 +131,12 @@ fn mail_pending(b: Box) -> bool { mail_pending_c(key_of(b.handle)) > 0 }
 
 // Waits up to ms milliseconds (-1: no limit) for a message, in b's owner when
 // b has no loop's waker. Returns whether one is pending: false at the time
-// limit, or after a wake whose message was taken already. Once b is stopped,
-// it returns at once on every call, false when nothing is pending, so a loop
-// that waits checks mail_stopped. It first spins for a few microseconds,
-// which a sender waiting on the answer gains; a thread nobody waits on, such
-// as an access log's writer, passes spin false and sleeps at once, leaving
-// the CPU to the threads that share it.
+// limit, or sooner when a signal interrupts it on Linux or macOS. Once b is
+// stopped, it returns at once on every call, false when nothing is pending,
+// so a loop that waits checks mail_stopped. It first spins for a few
+// microseconds, which a sender waiting on the answer gains; a thread nobody
+// waits on, such as an access log's writer, passes spin false and sleeps at
+// once, leaving the CPU to the threads that share it.
 fn mail_wait(b: Box, ms: i32, spin: bool = true) -> bool {
     return mail_wait_c(key_of(b.handle), ms, if spin { 1 } else { 0 }) > 0;
 }
