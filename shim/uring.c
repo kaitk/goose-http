@@ -1302,6 +1302,9 @@ static int ur_accepted(struct ur *u, int32_t li, int32_t k, int32_t res, ur_comp
     if (res >= 0) ur_keep_peer(r, (uint32_t)res, a);
     else if (res != -ECANCELED && res != -EAGAIN) l->wanted = 0;
     ur_fill(u, li);
+    /* One that gave up, as the last after a cancel, ends the accept as
+       ECANCELED: unreported, the loop would never queue it again. */
+    if (res == -EAGAIN && !l->wanted && l->inflight == 0) res = -ECANCELED;
     if (res == -EAGAIN || (res == -ECANCELED && (l->wanted || l->inflight > 0))) return 0;
     *c = (ur_completion){ .tag = l->tag, .buf = -1, .send = 0,
                           .res = res >= 0 ? UR_DIRECT_FD | ri << UR_SLOT_BITS | res : res,

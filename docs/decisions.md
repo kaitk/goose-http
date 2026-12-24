@@ -3220,29 +3220,51 @@ hold 32,768 connections, as many as two workers' `max_conns`, and a new client w
 the backlog behind them, unanswered, while the worker idled. Plod's entry survived them
 only by a `max_conns` four times as large.
 
-At `max_conns`, each sweep, once a second, closes idle connections for the clients that
-wait in its listeners' backlogs, as many as wait, less those closing already, those
-nearest their time limit first. Idle is between requests with nothing received or to
-send, an h2 connection with no stream open and no frame or field block half read, or a
-connection that has sent nothing yet; a TLS one has finished its handshake. h2 ones get
-GOAWAY, once their preface has come, since it mustn't come before this side's SETTINGS,
-and TLS ones close_notify on `serve`, as at a stop. Linux gives a listener's backlog
-length in `TCP_INFO` (`net_backlog`); where it isn't known, macOS, Windows, and a Unix
-socket, a backlog with any client counts as 32.
+At `max_conns`, a worker keeps accepting while a connection is quiet, and each client it
+accepts there takes the place of the one quiet longest, which closes then. Quiet
+is between requests with nothing received, unread, or to send; an h2 connection with no
+stream open and no frame or field block half read; or one that has sent nothing yet,
+which on TLS is one whose handshake hasn't begun, as nginx counts it. One accepted in
+the same pass, not read yet, isn't quiet, and the accepts at the cap wait for the pass's
+other events, which may hold a request from one that seemed quiet. h2 ones get GOAWAY
+once their preface has come, since it mustn't come before this side's SETTINGS, and TLS
+ones close_notify, both sent at once before the close, as nginx sends them: a lingering
+close would hold the slot the client needs. On a direct descriptor, which `send(2)`
+refuses, they go through the ring, whose send is issued before the close cancels it.
+With no connection quiet, epoll leaves clients in the backlog; the ring cancels its
+accept, but a multishot accept, the emulation's accepting until `EAGAIN`, and direct
+descriptors' accepts in flight take every client waiting at once, and those that none
+gives way to are closed, as nginx closes them.
 
-- **As nginx does.** When `worker_connections` runs out, nginx closes up to 32 of its
-  reusable connections, idle keep-alive ones and those waiting for a first request, for
-  the one it accepts. HAProxy and Caddy leave new clients in the backlog; Envoy's overload
-  manager can shorten idle timeouts, if configured.
-- **Nearest the time limit first**: those the sweep would close soonest anyway, which
-  puts a silent new connection, at `request_ms`, before a keep-alive one at `idle_ms`.
-- **Only as many as wait**: a server at its cap with nobody waiting keeps every
-  connection, and one client waiting costs one.
-- **Off the request path.** Below `max_conns` nothing runs; at it, a sweep reads each
-  listener's backlog with one `getsockopt` and, if clients wait, scans and sorts the
-  idle connections.
+- **As nginx does.** When `ngx_get_connection` finds no free connection, nginx closes
+  reusable ones, idle keep-alive connections and those waiting for a first request, from
+  the end of a queue in the order they became reusable, up to 32 at a time, and closes
+  the new one if none is. HAProxy and Caddy leave new clients in the backlog; Envoy's
+  overload manager can shorten idle timeouts, if configured.
+- **Quiet longest first**, nginx's order: when each fell quiet is its deadline less the
+  limit that set it, `request_ms` before a first request or h2 preface and `idle_ms`
+  after. Nearest the deadline first, which puts a new connection before a keep-alive
+  one, let a client accepted past the cap close one accepted a pass before it, its
+  request not yet read, on direct descriptors. The time is a guess where a TLS
+  handshake sent tickets, which moves a new connection to `idle_ms` and puts it later
+  than it is: a field in each connection for the time alone would cost every program.
+- **Per accept, not per sweep.** An earlier form closed, at each sweep, as many as the
+  backlog held, which `TCP_INFO` counts on Linux alone. It left a second's wait, closed
+  32 a sweep where the count was a guess, as where workers share a listener and another
+  might take the client, and never helped the ring, whose accepts had taken the clients
+  from the backlog already, and closed them. Closing for a client the worker has in hand
+  needs no count, and costs where workers share a listener one close per client a full
+  worker takes.
+- **Off the request path.** Below `max_conns` nothing runs. At it, a scan of the
+  connections keeps the 32 quiet longest, sorted; each accept takes the last that's
+  still quiet, with the time it had, and a scan that kept fewer than 32 found them all,
+  so that the next waits for the sweep, or for the next pass, where the scan saw one
+  accepted in its own, not read yet. The ring drops those gone busy at each pass and
+  cancels its accept once none is left, so that it takes no client none gives way to.
 
 Rejected: a larger `max_conns`, which moves the cap; refusing at the cap, which turns
-away clients that could have waited; an accept kept armed at the cap, which needs the
-idle connections in order, at a cost on every request; and closing every idle
-connection, which a server at its cap for good reason would pay for again and again.
+away clients that could have waited; a queue of quiet connections kept in order, as
+nginx keeps one, at a cost on every request; a scan at each accept, which at 16,384
+connections costs more than the accept; and one-shot accepts on the ring at the cap,
+which would leave the clients past those quiet in the backlog, at the price of an accept
+call of their own in each shim.

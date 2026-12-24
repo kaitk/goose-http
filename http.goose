@@ -85,9 +85,9 @@ struct Config {
     workers: i64 = 0,
     backlog: i32 = 4096,
     // The most connections one worker holds. The default lets one worker take
-    // TechEmpower's largest run, 16,384 connections, alone. Past it, clients
-    // wait in the backlog, and idle connections give way to them (ROOM_GUESS).
-    // From 1 to 2^20,
+    // TechEmpower's largest run, 16,384 connections, alone. Past it, an idle
+    // connection gives way to each client accepted (Quiet), and with none
+    // idle, clients wait in the backlog. From 1 to 2^20,
     // the slots a later key has room for, or 2^20 - 1 with a box
     // (mail_slots and max_waiting), whose worker address takes one more;
     // another value stops the loop with EINVAL. h2 streams take the slots
@@ -1281,35 +1281,67 @@ fn idle(c) -> bool {
     return c.held.len == 0 && c.x.body == BodyReader.None && !c.x.stream.open && !c.x.stream.waiting;
 }
 
-// At Config.max_conns, clients that wait in a listener's backlog take the
-// places of idle connections, as nginx's keep-alive connections give way
-// when worker_connections runs out: a loop's sweep closes as many idle ones
-// as wait, less those closing already, those nearest their time limit first.
-// Where the backlog's length isn't known, macOS, Windows, and a Unix
-// socket's listener, a backlog with any client in it counts as ROOM_GUESS,
-// nginx's most a time.
-let ROOM_GUESS = 32;
-
-// A connection a sweep may close for a client in the backlog: its slot, and
-// its deadline.
+// At Config.max_conns, a client accepted takes the place of a quiet
+// connection, as nginx's keep-alive connections give way when
+// worker_connections runs out: the loop closes the one quiet longest, in
+// nginx's order too. Where none is, epoll leaves clients in the backlog, and
+// the ring stops accepting, but closes those it took already. A scan finds
+// them, ROOM at most, nginx's most a time (roomy). Below the cap nothing
+// runs. A connection that may give way: when it fell quiet (quiet_since),
+// and its slot.
+let ROOM = 32;
 struct Quiet { at: i64, i: i64 }
 
-// The clients that wait in the backlogs of lfds.
-fn backlogged(lfds: const i32[:]) -> i64 {
-    var n: i64 = 0;
-    for fd in lfds {
-        guard fd >= 0 else { continue; }
-        let q = net_backlog(fd);
-        n += if q >= 0 { q } else if net_poll(fd, EPOLLIN, 0) > 0 { ROOM_GUESS } else { 0 };
-    }
-    return n;
+// When connection c fell quiet: its deadline less the limit that set it,
+// request_ms for one fresh from its accept, with no request or h2 preface
+// read, and idle_ms after, where the turn that read one moved it. A TLS
+// handshake that sent tickets moved a fresh one to idle_ms, which puts it
+// later than it is. A connection that moves on is no longer the one its
+// Quiet saw.
+fn quiet_since(c, fresh: bool, cfg: const Config&) -> i64 {
+    return c.deadline - (if fresh { cfg.request_ms } else { cfg.idle_ms });
 }
 
-// Keeps the want of quiet nearest their deadlines, in quiet's order.
-fn nearest(quiet: Quiet[>..]&, want: i64) {
-    guard quiet.len > want else { return; }
-    sort(quiet) { a, b => a.at < b.at };
-    quiet.resize(want);
+// roomy's F for a slot that isn't quiet, and for one accepted in this pass,
+// not read yet, which may be quiet once it is.
+let NOT_QUIET: i64 = -0x7FFFFFFFFFFFFFFF;
+let NOT_YET:   i64 = -0x7FFFFFFFFFFFFFFE;
+
+// Whether a quiet connection can give way: spare's last, the one quiet
+// longest, after a scan of the n slots where spare holds none still quiet.
+// F(i) is slot i's quiet_since, NOT_QUIET, or NOT_YET; one whose time moved
+// isn't the one spare holds. A scan that keeps fewer than ROOM keeps every
+// one, and the next waits for the sweep, which clears known; until then,
+// spared does without a scan. One that saw a NOT_YET sets unread, and the
+// loop's next pass clears known, once that one has been read.
+fn roomy<F>(spare: Quiet[>..<]&, known: bool&, unread: bool&, n: i64) -> bool {
+    while spare.len > 0 {
+        let q = spare[spare.len - 1];
+        if q.i < n && F(q.i) == q.at { return true; }
+        spare.pop();
+    }
+    guard !known else { return false; }
+    for i in n {
+        let at = F(i);
+        if at == NOT_YET { unread = true; }
+        guard at > NOT_YET && (spare.len < ROOM || at < spare[0].at) else { continue; }
+        // A heap with the latest first, of the ROOM quiet longest.
+        if spare.len == ROOM { spare.heap_pop() { a, b => a.at > b.at }; }
+        spare.heap_push(Quiet { at: at, i: i }) { a, b => a.at > b.at };
+    }
+    sort(spare) { a, b => a.at > b.at };
+    known = spare.len < ROOM;
+    return spare.len > 0;
+}
+
+// Whether spare's last is still quiet, after dropping those that aren't.
+fn spared<F>(spare: Quiet[>..<]&, n: i64) -> bool {
+    while spare.len > 0 {
+        let q = spare[spare.len - 1];
+        if q.i < n && F(q.i) == q.at { return true; }
+        spare.pop();
+    }
+    return false;
 }
 
 // The handler of serve(cfg) and serve_epoll(cfg) on an Event: calls H(req,

@@ -101,11 +101,12 @@ macOS and Windows workers share a listener.
 
 A connection is a slot in its worker's pool, and the slot is the event tag. Read and
 write buffers belong to the worker; an incomplete request or output not yet sent goes
-to a spill pool, so an idle connection holds no buffer. At `Config.max_conns`, or
-after `EMFILE` or `ENFILE`, a worker pauses accepting and retries after a close or at
-the next sweep; waiting clients stay in the backlog. At `max_conns`, each sweep closes
-idle connections for them, as many as wait, those nearest their time limit first
+to a spill pool, so an idle connection holds no buffer. At `Config.max_conns` a worker
+accepts while a connection is quiet, and closes the one quiet longest for each client it
+takes
 ([decision](decisions.md#at-max_conns-idle-connections-give-way-to-waiting-clients)).
+With none quiet, or after `EMFILE` or `ENFILE`, it pauses accepting and retries after a
+close or at the next sweep; waiting clients stay in the backlog.
 
 The epoll loop reads at most `Config.max_read` bytes, 16 KB by default, from one
 connection per turn, and puts a connection left readable on a deferred list, so a

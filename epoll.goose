@@ -76,6 +76,7 @@ struct NoTls {}
 fn tls_serves(t: NoTls&) -> bool { false }
 fn tls_open(t: NoTls&) -> i32 { -1 }
 fn tls_ready(t: NoTls&, k: i32) -> bool { false }
+fn tls_quiet(t: NoTls&, k: i32) -> bool { false }
 fn tls_h2(t: NoTls&, k: i32) -> bool { false }
 fn tls_recv(t: NoTls&, k: i32, fd: i32, buf: u8[:]) -> i64, bool { return -1, false; }
 fn tls_take(t: NoTls&, k: i32, bytes: const u8[:], out: u8[>..]&) -> bool { false }
@@ -202,6 +203,12 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     var paused_at: bool[..MAX_LISTENERS + 1] = [];
     for fd in lfds { paused_at.push(false); }
     var paused = false;
+    // At cfg.max_conns, the connections that may give way (Quiet), the one
+    // quiet longest last, whether a scan found them all, and whether it saw
+    // one not read yet (roomy).
+    var spare: Quiet[>..<] = [];
+    var known = false;
+    var unread = false;
     // h2c's connections and streams, empty unless a listener serves h2c;
     // the worker's scratch for them; and the stream a WAKE or TIMEOUT is
     // for, while go hands it on.
@@ -248,16 +255,19 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     fn accept_all() {
         paused = false;
         for k in lfds.len {
-            if paused_at[k] { accept_from(k); }
+            if paused_at[k] { accept_from(k, true); }
             paused = paused || paused_at[k];
         }
     }
 
-    fn accept_from(k: i64) {
+    // Past cfg.max_conns, accepts only while a quiet connection can give
+    // way, and only late, after the pass's events, which may hold a request
+    // from one that seemed quiet: the rest wait in the backlog.
+    fn accept_from(k: i64, late: bool) {
         let retry = paused_at[k];
         paused_at[k] = true;
         paused = true;
-        while open < cfg.max_conns {
+        while open < cfg.max_conns || late && room() {
             let fd = net_accept(lfds[k], NONBLOCK);
             if fd == -EAGAIN {
                 paused_at[k] = false;
@@ -269,6 +279,7 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
                 if !retry { report(Error { call: "accept", code: -fd }); }
                 return;
             }
+            if open >= cfg.max_conns { give_way(spare.pop().i); }
             let i = conns.alloc_index(EpollConn<S> { fd: fd, pass: pass, deadline: now + cfg.request_ms, .. });
             conns[i].x.stream.direct = direct;
             let r = net_epoll_ctl(ep, EPOLL_CTL_ADD, fd, EPOLLIN | EPOLLRDHUP | EPOLLET, i as u64);
@@ -747,39 +758,37 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             }
             close_conn(i);
         }
-        if open >= cfg.max_conns && !stopping { make_room(); }
+        known = false;
     }
 
-    // Closes idle connections for the clients in the backlog (ROOM_GUESS):
-    // h2 ones with GOAWAY, as at a stop.
-    fn make_room() {
-        var want = backlogged(lfds);
-        guard want > 0 else { return; }
-        var quiet: Quiet[>..] = [];
-        for i in conns.len {
-            let c .= conns[i];
-            guard c.fd >= 0 else { continue; }
-            if c.state == CLOSING || c.state == DRAINING { want--; }
-            guard c.state == OPEN && c.out.len == 0 && c.held.len == 0 && !c.ready else { continue; }
-            let calm = if c.h2 >= 0 { h2_calm(h2conns[c.h2]) } else {
-                idle(c) && c.x.stream.file < 0 && (c.tls < 0 || tls_ready(tls, c.tls))
-            };
-            if calm { quiet.push(Quiet { at: c.deadline, i: i }); }
-        }
-        guard want > 0 else { return; }
-        nearest(quiet, want);
-        for q in quiet {
-            let c .= conns[q.i];
-            // Before the preface nothing is owed a GOAWAY, which mustn't
-            // come before this side's SETTINGS.
-            if c.h2 >= 0 && h2conns[c.h2].started {
-                wbuf.clear();
-                h2_write_goaway(wbuf, h2conns[c.h2].last_stream, H2_NO_ERROR);
-                h2conns[c.h2].goaway = true;
-                if bye(c) { continue; }
-            }
-            close_conn(q.i);
-        }
+    // When slot i's connection fell quiet (quiet_since), if it may give way
+    // at cfg.max_conns, or NOT_QUIET: OPEN, with nothing received, unread,
+    // or to send, between requests or with no h2 stream begun, and over TLS
+    // before its handshake begins or after it ends. One accepted in this
+    // pass hasn't been read yet.
+    fn quiet_at(i: i64) -> i64 {
+        let c .= conns[i];
+        guard c.fd >= 0 && c.state == OPEN && c.out.len == 0 && c.held.len == 0 && !c.ready else { return NOT_QUIET; }
+        guard c.pass != pass else { return NOT_YET; }
+        if c.h2 >= 0 { return if h2_calm(h2conns[c.h2]) { quiet_since(c, !h2conns[c.h2].started, cfg) } else { NOT_QUIET }; }
+        guard idle(c) && c.x.stream.file < 0 && (c.tls < 0 || tls_quiet(tls, c.tls)) else { return NOT_QUIET; }
+        return quiet_since(c, c.x.served == 0, cfg);
+    }
+
+    fn room() -> bool { roomy(spare, known, unread, conns.len) { i => quiet_at(i) } }
+
+    // Closes quiet connection i for a client accepted past cfg.max_conns,
+    // after GOAWAY on h2 and close_notify on TLS, sent at once, as nginx
+    // does: a lingering close would keep the slot. Nothing waits to go
+    // before them.
+    fn give_way(i: i64) {
+        let c .= conns[i];
+        wbuf.clear();
+        if c.h2 >= 0 && h2conns[c.h2].started { h2_write_goaway(wbuf, h2conns[c.h2].last_stream, H2_NO_ERROR); }
+        if c.tls >= 0 && tls_ready(tls, c.tls) && !tls_seal(tls, c.tls, wbuf, 0, true) { wbuf.clear(); }
+        if wbuf.len > 0 { net_send(c.fd, wbuf); }
+        wbuf.clear();
+        close_conn(i);
     }
 
     // Restarts write_ms for connection c, in slot i, whose output waits for
@@ -983,6 +992,10 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         }
         hot = n > 0;
         file_pass();
+        if unread {
+            known = false;
+            unread = false;
+        }
         now = net_clock_ms();
         let t = net_time_s();
         if t != date_s {
@@ -993,7 +1006,7 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         for ev in events[..n] {
             if ev.tag == EPOLL_LISTENER || (ev.tag < EPOLL_WAKE && ev.tag >= EPOLL_WAKE - MAX_LISTENERS) {
                 let k: i64 = if ev.tag == EPOLL_LISTENER { 0 } else { (EPOLL_WAKE - ev.tag) as i64 };
-                if k < lfds.len && lfds[k] >= 0 { accept_from(k); }
+                if k < lfds.len && lfds[k] >= 0 { accept_from(k, false); }
                 continue;
             }
             if ev.tag == EPOLL_WAKE {

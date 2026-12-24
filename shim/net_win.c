@@ -730,8 +730,3 @@ int32_t net_unacked(int32_t s) {
     (void)s;
     return -NET_ENOSYS;
 }
-
-int32_t net_backlog(int32_t fd) {
-    (void)fd;
-    return -NET_ENOSYS;
-}

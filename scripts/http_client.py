@@ -21,9 +21,10 @@
     http_client.py PORT slow        slow clients, against the server's timeouts
     http_client.py PORT many N      N connections at once, each pipelining
     http_client.py PORT emfile N    N connections to a server with fewer fds
-    http_client.py PORT max-conns N [H2C]
-                                    one worker with MAX_CONNS=N: the next waits,
-                                    or an idle one gives way, h2c ones at H2C
+    http_client.py PORT max-conns N [H2C|-] [TLS]
+                                    one worker with MAX_CONNS=N and MAIL_SLOTS:
+                                    the next waits, or an idle one gives way,
+                                    h2c ones at H2C and TLS ones at TLS
     http_client.py PORT later       answers that wait: /later and /events, for a
                                     server started with MAIL_SLOTS
     http_client.py PORT later-off   /later's 503 and /delay's answer at once, for a
@@ -1561,14 +1562,14 @@ def h2_peers(port, tls=False):
     print("h2 peers over TLS: ok" if tls else "h2 peers: ok")
 
 
-def max_conns(port, n, h2c=None):
-    """Against one worker started with MAX_CONNS=n: n connections in the
-    middle of a request keep their places, and the next waits in the backlog
-    unanswered, past the sweep's second, until one of the n closes. n idle
-    keep-alive connections give way instead: the next is served within a
-    sweep or two, and the one closed for it is the one that has been idle
-    longest. On Linux, which counts the backlog, only that one closes. So do
-    h2c connections with no stream open, on port h2c if given, with GOAWAY."""
+def max_conns(port, n, h2c=None, tls=None):
+    """Against one worker started with MAX_CONNS=n >= 6 and MAIL_SLOTS: n
+    connections in the middle of a request keep their places, and the next
+    waits in the backlog unanswered, past the sweep's second, until one of
+    the n closes. n idle keep-alive connections give way instead: the next
+    is served within a sweep, and the one closed for it, alone, is the one
+    that has been idle longest. Then the busy states (max_conns_busy), and
+    h2c on port h2c and TLS on port tls, if given."""
     held = [Conn(port) for _ in range(n)]
     for c in held:
         c.send(request(b"/plaintext"))
@@ -1611,73 +1612,233 @@ def max_conns(port, n, h2c=None):
         pass
     except (socket.timeout, TimeoutError):
         fail("the connection idle longest didn't give way")
-    if sys.platform.startswith("linux"):
-        for c in idle[1:]:
-            c.send(request(b"/plaintext"))
-            if c.response().status != 200:
-                fail("an idle connection gave way past the one client waiting")
+    for c in idle[1:]:
+        c.send(request(b"/plaintext"))
+        if c.response().status != 200:
+            fail("an idle connection gave way past the one client waiting")
     for c in idle + [extra]:
         c.close()
-    if h2c is None:
-        print("max-conns: ok, without h2c")
-        return
     time.sleep(0.5)
-    # h2c connections with no stream open give way with GOAWAY: the second,
-    # whose deadline is nearest of those, since the first has begun a
-    # request, a HEADERS still waiting for its CONTINUATION. Each waits for
-    # the server's SETTINGS, so the server has taken it before the next comes.
-    h2, got = [], []
-    for _ in range(n):
-        s = socket.create_connection((HOST, h2c), 5)
-        s.sendall(H2_PREFACE)
-        data = b""
-        while not any(f[0] == 4 for f in h2_frames(data)):
-            part = s.recv(65536)
-            if not part:
-                fail("an h2c connection within max_conns was closed")
-            data += part
-        if not h2:
-            # HEADERS on stream 1, :method GET, without END_HEADERS, before
-            # the others come, so its deadline stays the nearest.
-            s.sendall(bytes([0, 0, 1, 1, 0, 0, 0, 0, 1, 0x82]))
-        h2.append(s)
-        got.append(data)
-        time.sleep(0.01)
-    extra = Conn(port, timeout=5)
-    extra.send(request(b"/plaintext"))
-    h2[1].settimeout(5)
-    data = got[1]
+    max_conns_busy(port, n)
+    if h2c is not None:
+        time.sleep(0.5)
+        max_conns_h2c(port, n, h2c)
+    if tls is not None:
+        time.sleep(0.5)
+        max_conns_tls(port, n, tls)
+    print("max-conns: ok" + ("" if h2c else ", without h2c") + ("" if tls else ", without TLS"))
+
+
+def waiters(port, k):
+    """k clients that connect at once, past max_conns, and k connections
+    that may give way: each client is served, and keeps its connection
+    while the others are. More would wait on epoll, but the ring's accepts
+    take every client waiting, and close those that none gives way to."""
+    ws = [Conn(port, timeout=5) for _ in range(k)]
+    for w in ws:
+        w.send(request(b"/plaintext"))
+    for i, w in enumerate(ws):
+        try:
+            if w.response().status != 200:
+                fail(f"waiting client {i + 1} of {k} wasn't served")
+        except (socket.timeout, TimeoutError):
+            fail(f"waiting client {i + 1} of {k} wasn't served: no connection gave way")
+    for w in ws:
+        w.close()
+
+
+def gone(s, what, timeout=2):
+    """Fails unless socket s closes within timeout, and returns what it
+    sent before."""
+    s.settimeout(timeout)
+    data = b""
     try:
-        while not any(f[0] == 7 for f in h2_frames(data)):
-            part = h2[1].recv(65536)
-            if not part:
-                break
+        while part := s.recv(65536):
             data += part
     except ConnectionResetError:
         pass
     except (socket.timeout, TimeoutError):
-        fail("the h2c connection nearest its deadline didn't give way")
-    if not any(f[0] == 7 and f[3][4:8] == bytes(4) for f in h2_frames(data)):
-        fail(f"an h2c connection gave way without a GOAWAY of NO_ERROR: {data!r}")
-    # Its close, after the GOAWAY, frees its place.
-    h2[1].close()
-    if extra.response().status != 200:
-        fail("no idle h2c connection gave way at max_conns")
-    h2[0].settimeout(0.5)
-    data = got[0]
+        fail(f"{what} didn't give way")
+    return data
+
+
+def kept(s, what, timeout=0.5):
+    """Fails if socket s closes, or sends anything, within timeout."""
+    was = s.gettimeout()
+    s.settimeout(timeout)
     try:
-        while True:
-            part = h2[0].recv(65536)
-            if not part:
-                fail("an h2c connection was closed in the middle of a field block")
-            data += part
-    except (socket.timeout, TimeoutError):
+        if s.recv(65536) == b"":
+            fail(f"{what} was closed for a client waiting")
+        fail(f"{what} was sent bytes when a client waited")
+    except ConnectionResetError:
+        fail(f"{what} was reset for a client waiting")
+    except (socket.timeout, TimeoutError, ssl.SSLWantReadError):
         pass
-    if any(f[0] == 7 for f in h2_frames(data)):
-        fail("an h2c connection gave way in the middle of a field block")
-    for s in h2[2:] + [h2[0], extra.sock]:
+    s.settimeout(was)
+
+
+def max_conns_busy(port, n):
+    """Against one worker with MAX_CONNS=n >= 6 and MAIL_SLOTS: of n
+    connections, those busy keep their places while n - 5 idle ones give
+    way to as many clients that wait: one sending a body, one waiting for its
+    handler's mail, one upgraded, one whose response its socket hasn't
+    taken, and one in the middle of a head. Each then finishes."""
+    upload = Conn(port)
+    upload.send(b"POST /upload HTTP/1.1\r\nHost: x\r\nContent-Length: 100\r\n\r\n" + bytes(10))
+    mail = Conn(port)
+    mail.send(request(b"/delay/3000"))
+    upgraded = Conn(port)
+    upgraded.send(b"GET /upgrade HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: echo\r\n\r\n")
+    if upgraded.response().status != 101:
+        fail("max-conns: /upgrade wasn't upgraded")
+    unsent = Conn(port, rcvbuf=4096)
+    unsent.send(request(b"/bytes?n=16000000"))
+    head = Conn(port)
+    head.send(b"GET /plaintext HTTP/1.1\r\n")
+    idle = []
+    for _ in range(n - 5):
+        c = Conn(port)
+        c.send(request(b"/plaintext"))
+        if c.response().status != 200:
+            fail("a connection within max_conns wasn't served")
+        idle.append(c)
+    # For the server to have read the busy ones' bytes.
+    time.sleep(0.2)
+    waiters(port, n - 5)
+    for c in idle:
+        gone(c.sock, "an idle connection")
+    busy = {"a body upload": upload, "a mail wait": mail, "an upgraded connection": upgraded,
+            "an unsent response": unsent, "a head half sent": head}
+    for what, c in busy.items():
+        if what != "an unsent response":
+            kept(c.sock, what, 0.1)
+    upload.send(bytes(90))
+    if upload.response().status != 200:
+        fail("a body upload kept at max_conns didn't finish")
+    if mail.response().status != 200:
+        fail("a mail wait kept at max_conns didn't finish")
+    upgraded.send(b"ping")
+    if upgraded.take(4) != b"ping":
+        fail("an upgraded connection kept at max_conns didn't echo")
+    r = unsent.response()
+    if r.status != 200 or len(r.body) != 16000000:
+        fail(f"an unsent response kept at max_conns didn't finish: {len(r.body)} bytes")
+    head.send(b"Host: x\r\n\r\n")
+    if head.response().status != 200:
+        fail("a head half sent, kept at max_conns, wasn't answered")
+    for c in busy.values():
+        c.close()
+
+
+def h2c_open(port):
+    """An h2c connection whose preface the server has read: its SETTINGS
+    came."""
+    s = socket.create_connection((HOST, port), 5)
+    s.sendall(H2_PREFACE)
+    data = b""
+    while not any(f[0] == 4 for f in h2_frames(data)):
+        part = s.recv(65536)
+        if not part:
+            fail("an h2c connection within max_conns was closed")
+        data += part
+    return s
+
+
+def max_conns_h2c(port, n, h2c):
+    """Against one worker with MAX_CONNS=n >= 6 and MAIL_SLOTS: h2c
+    connections give way with GOAWAY of NO_ERROR, unless they hold what a
+    client has begun (h2_calm): an open stream whose handler runs, a field
+    block waiting for its CONTINUATION, a frame larger than the read buffer
+    half come, or a DATA frame's payload half come, for a stream reset."""
+    stream = h2c_open(h2c)
+    # GET /delay/3000, which ends the stream.
+    block = bytes([0x82, 0x86, 0x01, 1]) + b"x" + bytes([0x04, 11]) + b"/delay/3000"
+    stream.sendall(bytes([0, 0, len(block), 1, 5, 0, 0, 0, 1]) + block)
+    fields = h2c_open(h2c)
+    # HEADERS on stream 1, :method GET, without END_HEADERS.
+    fields.sendall(bytes([0, 0, 1, 1, 0, 0, 0, 0, 1, 0x82]))
+    big = h2c_open(h2c)
+    # 100 bytes of an unknown frame of 16,384, which the read buffer can't
+    # hold with its head.
+    big.sendall(bytes([0, 0x40, 0, 0x20, 0, 0, 0, 0, 0]) + bytes(100))
+    data = h2c_open(h2c)
+    # A field named X, which no field name may be (RFC 9113 §8.2.1): the
+    # server resets the stream, and then ignores its DATA.
+    block = bytes([0x82, 0x84, 0x86, 0, 1]) + b"X" + bytes([1]) + b"y"
+    data.sendall(bytes([0, 0, len(block), 1, 4, 0, 0, 0, 1]) + block)
+    got = b""
+    while not any(f[0] == 3 for f in h2_frames(got)):
+        part = data.recv(65536)
+        if not part:
+            fail("max-conns: an h2c connection closed at a malformed field")
+        got += part
+    data.sendall(bytes([0, 0, 100, 0, 0, 0, 0, 0, 1]) + bytes(10))
+    calm = []
+    for _ in range(n - 4):
+        calm.append(h2c_open(h2c))
+    time.sleep(0.2)
+    waiters(port, n - 4)
+    for s in calm:
+        if not any(f[0] == 7 and f[3][4:8] == bytes(4) for f in h2_frames(gone(s, "an idle h2c connection"))):
+            fail("an h2c connection gave way without a GOAWAY of NO_ERROR")
+    kept(fields, "an h2c connection in the middle of a field block")
+    kept(big, "an h2c connection in the middle of a large frame")
+    kept(data, "an h2c connection in the middle of a DATA frame")
+    stream.settimeout(5)
+    got = b""
+    while not any(f[0] == 1 and f[2] == 1 for f in h2_frames(got)):
+        part = stream.recv(65536)
+        if not part or any(f[0] == 7 for f in h2_frames(got)):
+            fail("an h2c stream whose handler ran gave way at max_conns")
+        got += part
+    for s in (stream, fields, big, data):
         s.close()
-    print("max-conns: ok")
+
+
+def max_conns_tls(port, n, tls):
+    """Against one worker with MAX_CONNS=n: idle TLS connections give way
+    with close_notify, the one idle longest first, as do those that haven't
+    begun a handshake; one in the middle of its handshake keeps its place."""
+    idle = []
+    for _ in range(n):
+        s = tls_context().wrap_socket(socket.create_connection((HOST, tls), 5),
+                                      suppress_ragged_eofs=False)
+        s.sendall(request(b"/plaintext"))
+        r = b""
+        while b"Hello, World!" not in r:
+            part = s.recv(65536)
+            if not part:
+                fail("a TLS connection within max_conns was closed")
+            r += part
+        idle.append(s)
+        time.sleep(0.01)
+    waiters(port, 1)
+    idle[0].settimeout(2)
+    try:
+        if idle[0].recv(1) != b"":
+            fail("an idle TLS connection sent bytes when it gave way")
+    except ssl.SSLEOFError:
+        fail("an idle TLS connection gave way without close_notify")
+    except (socket.timeout, TimeoutError):
+        fail("the TLS connection idle longest didn't give way")
+    for s in idle[1:]:
+        kept(s, "an idle TLS connection past the one client waiting")
+    for s in idle:
+        s.close()
+    time.sleep(0.5)
+    # The first bytes of a ClientHello's record: its handshake has begun.
+    begun = socket.create_connection((HOST, tls), 5)
+    begun.sendall(bytes([0x16, 3, 1, 0, 200, 1, 0, 0, 196]))
+    time.sleep(0.05)
+    silent = [socket.create_connection((HOST, tls), 5) for _ in range(n - 1)]
+    time.sleep(0.2)
+    waiters(port, n - 1)
+    for s in silent:
+        if gone(s, "a TLS connection that sent nothing") != b"":
+            fail("a TLS connection that sent nothing was sent bytes when it gave way")
+    kept(begun, "a TLS connection in the middle of its handshake")
+    for s in silent + [begun]:
+        s.close()
 
 
 def drop(port):
@@ -2326,7 +2487,8 @@ def main():
     port = int(sys.argv[1])
     mode = sys.argv[2]
     if mode == "max-conns":
-        max_conns(port, int(sys.argv[3]), int(sys.argv[4]) if len(sys.argv) > 4 else None)
+        ports = [int(p) if p.isdigit() else None for p in sys.argv[4:6]] + [None, None]
+        max_conns(port, int(sys.argv[3]), ports[0], ports[1])
     elif mode in ("many", "emfile", "stop"):
         {"many": many, "emfile": emfile, "stop": stop}[mode](port, int(sys.argv[3]))
     elif mode == "files":

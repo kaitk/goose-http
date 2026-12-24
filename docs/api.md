@@ -1489,9 +1489,11 @@ Each connection takes a file descriptor, and a proxied one two. `Config.ring_dir
 (below) frees only the client's: the ring has no connect, so an upstream socket is an
 ordinary descriptor. Listeners, the ring's and the wakers' descriptors, and files being
 served count too. At the soft `RLIMIT_NOFILE`, often 1,024 on Linux and 256 on macOS, a
-worker stops accepting (`EMFILE`) and new clients wait in the backlog. So they do at
-`Config.max_conns`, but there each sweep closes idle connections for them, as many as
-wait, those nearest their time limit first: an h2 one with GOAWAY
+worker stops accepting (`EMFILE`) and new clients wait in the backlog. At
+`Config.max_conns`, each client accepted takes the place of the connection quiet
+longest, idle or silent, which closes, an h2 one with GOAWAY and a TLS one with
+close_notify. With none quiet, clients wait in the backlog, but for those
+`serve`'s accepts took already, which are closed
 ([decision](decisions.md#at-max_conns-idle-connections-give-way-to-waiting-clients)).
 `http::raise_open_files(need)` raises the soft limit to `need`, or as far as the hard
 limit lets it (on macOS, also `kern.maxfilesperproc`), and, called from one thread,

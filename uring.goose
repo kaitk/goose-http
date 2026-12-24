@@ -177,8 +177,9 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     let nothing = Request { .. };
     let none = Event { kind: NO_EVENT, req: nothing, data: "", whole: false, trailers: "" };
     // Whether each listener's multishot accept is queued. One ends when the
-    // worker reaches cfg.max_conns, and on an error such as EMFILE. Then it's
-    // queued again once a connection closes, or at the next sweep.
+    // worker reaches cfg.max_conns with no connection quiet (accepted), and
+    // on an error such as EMFILE. Then it's queued again once a connection
+    // closes, or at the next sweep.
     var accepting:     bool[..MAX_LISTENERS + 1] = [];
     var accept_failed: bool[..MAX_LISTENERS + 1] = [];
     for fd, k in lfds {
@@ -206,6 +207,14 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     var charges:  Charge[>..] = [];
     var shedding: u64[>..]    = [];
     var open = 0;
+    // At cfg.max_conns, the connections that may give way (Quiet), the one
+    // quiet longest last, whether a scan found them all, and whether it saw
+    // one not read yet (roomy).
+    var spare: Quiet[>..<] = [];
+    var known = false;
+    var unread = false;
+    // A pass's accepts at the cap, which wait for its other completions.
+    var late: Completion[>..<] = [];
     // The generation of each connection, in its tag.
     var generation: u64 = 0;
     var closed = false;
@@ -255,7 +264,10 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         for k in lfds.len { if accepting[k] { ring_cancel(r, ring_listener_tag(k)); } }
     }
 
-    // A completion of listener k's accept.
+    // A completion of listener k's accept. A multishot accept, the
+    // emulation's, and direct descriptors' accepts in flight all take more
+    // than the room left at cfg.max_conns: past it, a quiet connection gives
+    // way, or with none, the client is closed and the accepts cancelled.
     fn accepted(k: i64, cq: Completion) {
         if !cq.more { accepting[k] = false; }
         let fd = cq.res;
@@ -266,10 +278,12 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             return;
         }
         accept_failed[k] = false;
-        guard open < cfg.max_conns && !stopping else {
+        guard !stopping && (open < cfg.max_conns || room()) else {
             net_close(fd);
+            if !stopping { stop_accepting(); }
             return;
         }
+        if open >= cfg.max_conns { give_way(spare.pop().i); }
         // A tag fits in 56 bits, and a free slot's is 0.
         generation = generation % 0xFFFFFF + 1;
         let i = conns.alloc_index(RingConn<S> { fd: fd, reading: true, deadline: now + cfg.request_ms, .. });
@@ -294,7 +308,40 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         if h2c_at[k] { c.h2 = h2conns.alloc_index(h2_conn(cfg, now)) as i32; }
         ring_recv(r, fd, c.tag);
         open++;
-        if open == cfg.max_conns { stop_accepting(); }
+        if open == cfg.max_conns && !room() { stop_accepting(); }
+    }
+
+    // When slot i's connection fell quiet (quiet_since), if it may give way
+    // at cfg.max_conns, or NOT_QUIET: OPEN, with nothing received, unread,
+    // or to send, between requests or with no h2 stream begun, and over TLS
+    // before its handshake begins or after it ends. A receive parked, not
+    // reading, may have left a request in the kernel, and one accepted in
+    // this pass, whose deadline is now's request_ms, hasn't been read yet.
+    fn quiet_at(i: i64) -> i64 {
+        let c .= conns[i];
+        guard c.fd >= 0 && c.state == OPEN && c.queued == 0 && c.held.len == 0 && c.reading else { return NOT_QUIET; }
+        guard c.deadline != now + cfg.request_ms else { return NOT_YET; }
+        if c.h2 >= 0 { return if h2_calm(h2conns[c.h2]) { quiet_since(c, !h2conns[c.h2].started, cfg) } else { NOT_QUIET }; }
+        guard idle(c) && (c.tls < 0 || tls_quiet(tls, c.tls)) else { return NOT_QUIET; }
+        return quiet_since(c, c.x.served == 0, cfg);
+    }
+
+    fn room() -> bool { roomy(spare, known, unread, conns.len) { i => quiet_at(i) } }
+    fn kept() -> bool { spared(spare, conns.len) { i => quiet_at(i) } }
+
+    // Closes quiet connection i for a client accepted past cfg.max_conns,
+    // after GOAWAY on h2 and close_notify on TLS, sent at once, as nginx
+    // does: a lingering close would keep the slot. Nothing is queued before
+    // them. A direct descriptor, which send(2) refuses, sends through the
+    // ring, whose send goes out as it's issued, before the close's cancel.
+    fn give_way(i: i64) {
+        let c .= conns[i];
+        wbuf.clear();
+        if c.h2 >= 0 && h2conns[c.h2].started { h2_write_goaway(wbuf, h2conns[c.h2].last_stream, H2_NO_ERROR); }
+        if c.tls >= 0 && tls_ready(tls, c.tls) && !tls_seal(tls, c.tls, wbuf, 0, true) { wbuf.clear(); }
+        if wbuf.len > 0 && net_send(c.fd, wbuf) < 0 { ring_send(r, c.fd, c.tag, wbuf); }
+        wbuf.clear();
+        close_conn(i);
     }
 
     fn close_conn(i: i64) {
@@ -1004,36 +1051,7 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             }
             close_conn(i);
         }
-        if open >= cfg.max_conns && !stopping { make_room(); }
-    }
-
-    // Closes idle connections for the clients in the backlog (ROOM_GUESS):
-    // h2 ones with GOAWAY, and TLS ones with close_notify, as at a stop.
-    fn make_room() {
-        var want = backlogged(lfds);
-        guard want > 0 else { return; }
-        var quiet: Quiet[>..] = [];
-        for i in conns.len {
-            let c .= conns[i];
-            guard c.fd >= 0 else { continue; }
-            if c.state == CLOSING || c.state == DRAINING { want--; }
-            guard c.state == OPEN && c.queued == 0 && c.held.len == 0 else { continue; }
-            let calm = if c.h2 >= 0 { h2_calm(h2conns[c.h2]) } else { idle(c) && (c.tls < 0 || tls_ready(tls, c.tls)) };
-            if calm { quiet.push(Quiet { at: c.deadline, i: i }); }
-        }
-        guard want > 0 else { return; }
-        nearest(quiet, want);
-        for q in quiet {
-            let c .= conns[q.i];
-            // Before the preface nothing is owed a GOAWAY, which mustn't
-            // come before this side's SETTINGS.
-            if c.h2 >= 0 && h2conns[c.h2].started {
-                wbuf.clear();
-                h2_write_goaway(wbuf, h2conns[c.h2].last_stream, H2_NO_ERROR);
-                h2conns[c.h2].goaway = true;
-                notify(c);
-            } else if c.tls >= 0 { notify(c); } else { close_conn(q.i); }
-        }
+        known = false;
     }
 
     // Restarts write_ms for connection c, in slot i, whose sends wait for
@@ -1100,6 +1118,10 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             if n == -EINTR { continue; }
             guard n >= 0 else { return Error { call: "wait", code: -n }; }
             file_pass();
+            if unread {
+                known = false;
+                unread = false;
+            }
             now = net_clock_ms();
             let t = net_time_s();
             if t != date_s {
@@ -1111,7 +1133,10 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             for cq in done[..n] {
                 if cq.tag == RING_LISTENER || (cq.tag < RING_WAKE && cq.tag >= RING_WAKE - MAX_LISTENERS) {
                     let k: i64 = if cq.tag == RING_LISTENER { 0 } else { (RING_WAKE - cq.tag) as i64 };
-                    if k < lfds.len { accepted(k, cq); }
+                    // At the cap, after the pass's receives, which may hold
+                    // a request from one that seemed quiet.
+                    if open >= cfg.max_conns { late.push(cq); }
+                    else if k < lfds.len { accepted(k, cq); }
                     continue;
                 }
                 if cq.tag == RING_WAKE {
@@ -1144,6 +1169,13 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
                 let ok = if cq.send { sent(c, cq.res, cq.buf == -2) } else { received(c, cq) };
                 if ok { touch(c); } else { close_conn(i); }
             }
+            if late.len > 0 {
+                for cq in late {
+                    let k: i64 = if cq.tag == RING_LISTENER { 0 } else { (RING_WAKE - cq.tag) as i64 };
+                    if k < lfds.len { accepted(k, cq); }
+                }
+                late.clear();
+            }
             if h3_serves(tls) { h3_tick(tls, cfg, fresh, common, now, H); }
             if waiting && wait_timers.count > 0 { expire_at_most(wait_timers, timer_clock(), TIMERS_A_PASS) { key => timed_out(key); }; }
             wake_all() { key, tag => delivered(key, tag, ""); };
@@ -1155,8 +1187,12 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             for tag in shedding { shed(tag); }
             shedding.clear();
             rearm();
+            // At cfg.max_conns, accepts go on while a quiet connection can
+            // give way: once those found have gone busy, they stop before
+            // they take clients that none gives way to.
+            if open >= cfg.max_conns && !stopping && !kept() { stop_accepting(); }
             for k in lfds.len {
-                if !accepting[k] && !stopping && open < cfg.max_conns && (!accept_failed[k] || closed || tick) {
+                if !accepting[k] && !stopping && (!accept_failed[k] || closed || tick) && (open < cfg.max_conns || room()) {
                     ring_accept(r, lfds[k], ring_listener_tag(k));
                     accepting[k] = true;
                 }

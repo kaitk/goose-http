@@ -224,17 +224,19 @@ kill -0 "$pid" || fail "the server died"
 stop
 unset MAX_REQUESTS
 # One worker with room for 8 connections: the ninth waits for one of 8 busy
-# ones to close, and takes the place of the one idle longest of 8 idle ones,
-# and of an h2c connection with no stream open where this loop serves h2c.
-export MAX_CONNS=8
+# ones to close, and takes the place of the one idle longest of 8 idle ones;
+# several clients take those of idle ones, h2c ones where this loop serves
+# h2c, and TLS ones, while busy ones keep theirs.
+export MAX_CONNS=8 MAIL_SLOTS=64
 saved_workers=$WORKERS
 WORKERS=1
 start
-$client max-conns 8 $(sed -n 's/.*, h2c on port \([0-9]*\),.*/\1/p' "$log" | head -n 1)
+h2c=$(sed -n 's/.*, h2c on port \([0-9]*\),.*/\1/p' "$log" | head -n 1)
+$client max-conns 8 "${h2c:--}" "$tls"
 kill -0 "$pid" || fail "the server died"
 stop
 WORKERS=$saved_workers
-unset MAX_CONNS
+unset MAX_CONNS MAIL_SLOTS
 # The access log, on the server's output.
 export ACCESS_LOG=1
 start

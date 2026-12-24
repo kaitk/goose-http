@@ -3407,6 +3407,7 @@ fn serve<H>(cfg: Config, t: TlsServer&, q: H3Server&) -> Error {
 fn tls_serves<C, S>(p: H3Pair<C, S>&) -> bool { tls_serves(p.t) }
 fn tls_open<C, S>(p: H3Pair<C, S>&) -> i32 { tls_open(p.t) }
 fn tls_ready<C, S>(p: H3Pair<C, S>&, k: i32) -> bool { tls_ready(p.t, k) }
+fn tls_quiet<C, S>(p: H3Pair<C, S>&, k: i32) -> bool { tls_quiet(p.t, k) }
 fn tls_h2<C, S>(p: H3Pair<C, S>&, k: i32) -> bool { tls_h2(p.t, k) }
 fn tls_recv<C, S>(p: H3Pair<C, S>&, k: i32, fd: i32, buf: u8[:]) -> i64, bool {
     let n, empty = tls_recv(p.t, k, fd, buf);

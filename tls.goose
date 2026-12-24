@@ -38,13 +38,15 @@ import tls from "github.com/kaitk/goose-tls@v0.0.11";
 import sys;
 import epoll;
 
-// One connection's TLS: ready once its handshake is done, and notified once
-// close_notify is queued. A free slot holds the next free one.
+// One connection's TLS: begun once its client's first bytes come, ready
+// once its handshake is done, and notified once close_notify is queued. A
+// free slot holds the next free one.
 struct TlsSlot {
     conn:     tls::Conn,
     ready:    bool,
     notified: bool,
-    next:     i32 = -1,
+    begun:    bool = false,
+    next:     i32  = -1,
 }
 
 // A worker's TLS: the context its connections are accepted from, the
@@ -134,6 +136,10 @@ fn tls_open<C>(t: TlsServerOf<C>&) -> i32 {
 
 fn tls_ready<C>(t: TlsServerOf<C>&, k: i32) -> bool { t.slots[k].ready }
 
+// Whether slot k's connection may give way at Config.max_conns, as far as
+// its TLS goes: before its handshake begins, as nginx's may, or after it.
+fn tls_quiet<C>(t: TlsServerOf<C>&, k: i32) -> bool { t.slots[k].ready || !t.slots[k].begun }
+
 // Whether slot k's client chose h2 by ALPN, once its handshake is done: the
 // context lists "h2" (tls::server's protocols), and the client offered it.
 // The loops ask once a connection, and keep the answer.
@@ -146,6 +152,8 @@ fn tls_h2<C>(t: TlsServerOf<C>&, k: i32) -> bool { tls::alpn(t.slots[k].conn) ==
 // server's own, by reference, so what tls_hello changes in it lasts.
 fn tls_plain<C>(s: TlsSlot&, buf: u8[:], chooser: C&) -> i64, bool {
     if !s.ready {
+        // Both loops come here first once the client's bytes do.
+        s.begun = true;
         var h = tls::handshake(s.conn);
         if h == tls::HELLO {
             tls_hello(chooser, s.conn);
