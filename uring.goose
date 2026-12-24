@@ -85,6 +85,9 @@ fn serve<S, H>(cfg: Config, fresh: S) -> Error {
     return ring_loop(cfg, fresh, plain, H);
 }
 
+// A client accepted from listener k that waits for a place (ring_loop).
+struct Held { k: i64, fd: i32 }
+
 // serve(cfg, fresh), with tls, a NoTls or http.tls's TlsServer, the TLS of
 // the listeners that serve it. A TLS connection's received bytes are
 // decrypted before they're answered, and wbuf is sealed in its place before
@@ -177,9 +180,9 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     let nothing = Request { .. };
     let none = Event { kind: NO_EVENT, req: nothing, data: "", whole: false, trailers: "" };
     // Whether each listener's multishot accept is queued. One ends when the
-    // worker reaches cfg.max_conns with no connection quiet (accepted), and
+    // worker reaches cfg.max_conns with no connection quiet (place), and
     // on an error such as EMFILE. Then it's queued again once a connection
-    // closes, or at the next sweep.
+    // closes, or at the next sweep, with no client held.
     var accepting:     bool[..MAX_LISTENERS + 1] = [];
     var accept_failed: bool[..MAX_LISTENERS + 1] = [];
     for fd, k in lfds {
@@ -213,8 +216,13 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     var spare: Quiet[>..<] = [];
     var known = false;
     var unread = false;
-    // A pass's accepts at the cap, which wait for its other completions.
-    var late: Completion[>..<] = [];
+    // Clients accepted at the cap, from held_at, placed after the pass's
+    // other completions, which may hold a request from one that seemed
+    // quiet, and while none gives way, held, as epoll leaves them in the
+    // backlog: an accept in flight takes them all the same.
+    var held: Held[>..<] = [];
+    var held_at = 0;
+    var rescan_at: i64 = 0;
     // The generation of each connection, in its tag.
     var generation: u64 = 0;
     var closed = false;
@@ -266,23 +274,50 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
 
     // A completion of listener k's accept. A multishot accept, the
     // emulation's, and direct descriptors' accepts in flight all take more
-    // than the room left at cfg.max_conns: past it, a quiet connection gives
-    // way, or with none, the client is closed and the accepts cancelled.
+    // than the room left at cfg.max_conns: past it, the client is held.
     fn accepted(k: i64, cq: Completion) {
         if !cq.more { accepting[k] = false; }
         let fd = cq.res;
         if fd < 0 {
-            // EMFILE, ENFILE, or out of memory: try again later.
-            if fd != -ECANCELED && !accept_failed[k] { report(Error { call: "accept", code: -fd }); }
-            accept_failed[k] = fd != -ECANCELED;
+            // EMFILE, ENFILE, or out of memory: try again later. The cancel
+            // that ends a failed accept keeps its backoff.
+            if fd != -ECANCELED {
+                if !accept_failed[k] { report(Error { call: "accept", code: -fd }); }
+                accept_failed[k] = true;
+            }
             return;
         }
         accept_failed[k] = false;
-        guard !stopping && (open < cfg.max_conns || room()) else {
-            net_close(fd);
-            if !stopping { stop_accepting(); }
-            return;
+        if stopping { net_close(fd); }
+        else if open < cfg.max_conns && held_at == held.len { place(k, fd); }
+        else { held.push(Held { k: k, fd: fd }); }
+    }
+
+    // Places the clients held while a quiet connection gives way to each,
+    // and cancels the accepts while any is left. A connection whose
+    // response was still sending at the scan falls quiet a pass later, when
+    // its send completes: held clients look again every 10 ms, not at the
+    // sweep.
+    fn place_held() {
+        if known && now >= rescan_at {
+            known = false;
+            rescan_at = now + 10;
         }
+        while held_at < held.len && (open < cfg.max_conns || room()) {
+            place(held[held_at].k, held[held_at].fd);
+            held_at++;
+        }
+        if held_at == held.len {
+            held.clear();
+            held_at = 0;
+        } else {
+            stop_accepting();
+        }
+    }
+
+    // Gives client fd of listener k a connection, in the place of a quiet
+    // one past cfg.max_conns.
+    fn place(k: i64, fd: i32) {
         if open >= cfg.max_conns { give_way(spare.pop().i); }
         // A tag fits in 56 bits, and a free slot's is 0.
         generation = generation % 0xFFFFFF + 1;
@@ -1091,6 +1126,9 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         stop_accepting();
         close_listeners();
         for k in lfds.len { lfds[k] = -1; }
+        for h in held[held_at..] { net_close(h.fd); }
+        held.clear();
+        held_at = 0;
         if h3_serves(tls) { h3_stop(tls, now); }
         for i in conns.len {
             let c .= conns[i];
@@ -1114,6 +1152,7 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             // mail and a stop.
             var timeout = if woken_n > 0 { 0 } else { wait_for(wait_timers) };
             if h3_serves(tls) { timeout = min(timeout, h3_wait(tls, now, 1000) as i64 * 1000); }
+            if held.len > 0 { timeout = min(timeout, 10000); }
             let n = ring_wait(r, done, timeout as i32, cfg.ring_batch_us);
             if n == -EINTR { continue; }
             guard n >= 0 else { return Error { call: "wait", code: -n }; }
@@ -1133,10 +1172,7 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             for cq in done[..n] {
                 if cq.tag == RING_LISTENER || (cq.tag < RING_WAKE && cq.tag >= RING_WAKE - MAX_LISTENERS) {
                     let k: i64 = if cq.tag == RING_LISTENER { 0 } else { (RING_WAKE - cq.tag) as i64 };
-                    // At the cap, after the pass's receives, which may hold
-                    // a request from one that seemed quiet.
-                    if open >= cfg.max_conns { late.push(cq); }
-                    else if k < lfds.len { accepted(k, cq); }
+                    if k < lfds.len { accepted(k, cq); }
                     continue;
                 }
                 if cq.tag == RING_WAKE {
@@ -1169,13 +1205,7 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
                 let ok = if cq.send { sent(c, cq.res, cq.buf == -2) } else { received(c, cq) };
                 if ok { touch(c); } else { close_conn(i); }
             }
-            if late.len > 0 {
-                for cq in late {
-                    let k: i64 = if cq.tag == RING_LISTENER { 0 } else { (RING_WAKE - cq.tag) as i64 };
-                    if k < lfds.len { accepted(k, cq); }
-                }
-                late.clear();
-            }
+            if held.len > 0 { place_held(); }
             if h3_serves(tls) { h3_tick(tls, cfg, fresh, common, now, H); }
             if waiting && wait_timers.count > 0 { expire_at_most(wait_timers, timer_clock(), TIMERS_A_PASS) { key => timed_out(key); }; }
             wake_all() { key, tag => delivered(key, tag, ""); };
@@ -1188,11 +1218,12 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             shedding.clear();
             rearm();
             // At cfg.max_conns, accepts go on while a quiet connection can
-            // give way: once those found have gone busy, they stop before
-            // they take clients that none gives way to.
+            // give way: once those found have gone busy, they stop, and
+            // those that took clients past them hold them (place_held).
             if open >= cfg.max_conns && !stopping && !kept() { stop_accepting(); }
             for k in lfds.len {
-                if !accepting[k] && !stopping && (!accept_failed[k] || closed || tick) && (open < cfg.max_conns || room()) {
+                if !accepting[k] && !stopping && (!accept_failed[k] || closed || tick) && held.len == 0 &&
+                   (open < cfg.max_conns || room()) {
                     ring_accept(r, lfds[k], ring_listener_tag(k));
                     accepting[k] = true;
                 }
@@ -1222,6 +1253,7 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             net_close(c.fd);
         }
     }
+    for h in held[held_at..] { net_close(h.fd); }
     if h3_serves(tls) { h3_end(tls, H); }
     close_listeners();
     // Submits the closes still queued, then frees the ring, and after it the

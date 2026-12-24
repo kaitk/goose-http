@@ -1568,7 +1568,8 @@ def max_conns(port, n, h2c=None, tls=None):
     waits in the backlog unanswered, past the sweep's second, until one of
     the n closes. n idle keep-alive connections give way instead: the next
     is served within a sweep, and the one closed for it, alone, is the one
-    that has been idle longest. Then the busy states (max_conns_busy), and
+    that has been idle longest. Then more clients than idle connections
+    (churn), the busy states (max_conns_busy), and
     h2c on port h2c and TLS on port tls, if given."""
     held = [Conn(port) for _ in range(n)]
     for c in held:
@@ -1619,6 +1620,8 @@ def max_conns(port, n, h2c=None, tls=None):
     for c in idle + [extra]:
         c.close()
     time.sleep(0.5)
+    churn(port, n)
+    time.sleep(0.5)
     max_conns_busy(port, n)
     if h2c is not None:
         time.sleep(0.5)
@@ -1629,11 +1632,37 @@ def max_conns(port, n, h2c=None, tls=None):
     print("max-conns: ok" + ("" if h2c else ", without h2c") + ("" if tls else ", without TLS"))
 
 
+def churn(port, n):
+    """n idle connections, and 5n clients that connect at once, past them,
+    each with one request and Connection: close: all are served, those past
+    the idle ones as places free, where the ring's accepts took them all."""
+    idle = []
+    for _ in range(n):
+        c = Conn(port)
+        c.send(request(b"/plaintext"))
+        if c.response().status != 200:
+            fail("a connection within max_conns wasn't served")
+        idle.append(c)
+    # Each sends as it connects: one silent since its accept may give way.
+    ws = []
+    for _ in range(5 * n):
+        w = Conn(port, timeout=5)
+        w.send(request(b"/plaintext", extra=b"Connection: close\r\n"))
+        ws.append(w)
+    for i, w in enumerate(ws):
+        try:
+            if w.response().status != 200:
+                fail(f"client {i + 1} of {5 * n} past max_conns wasn't served")
+        except (socket.timeout, TimeoutError, ConnectionResetError):
+            fail(f"client {i + 1} of {5 * n} past max_conns wasn't served, or was reset")
+    for c in idle + ws:
+        c.close()
+
+
 def waiters(port, k):
     """k clients that connect at once, past max_conns, and k connections
     that may give way: each client is served, and keeps its connection
-    while the others are. More would wait on epoll, but the ring's accepts
-    take every client waiting, and close those that none gives way to."""
+    while the others are."""
     ws = [Conn(port, timeout=5) for _ in range(k)]
     for w in ws:
         w.send(request(b"/plaintext"))

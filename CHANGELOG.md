@@ -11,8 +11,8 @@ Changed:
   quiet longest, with GOAWAY on h2 and close_notify on TLS, as nginx reuses its
   keep-alive connections when `worker_connections` runs out
   ([decision](docs/decisions.md#at-max_conns-idle-connections-give-way-to-waiting-clients)).
-  With none quiet, clients wait in the backlog, but for those `serve`'s accepts took
-  already, which are closed, as they were before. Below the cap nothing runs.
+  With none quiet, clients wait in the backlog, and those `serve`'s accepts took already
+  wait, held, where before they were closed. Below the cap nothing runs.
 
 ## v0.8.26 (2026-12-24)
 

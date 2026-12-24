@@ -3233,13 +3233,16 @@ close would hold the slot the client needs. On a direct descriptor, which `send(
 refuses, they go through the ring, whose send is issued before the close cancels it.
 With no connection quiet, epoll leaves clients in the backlog; the ring cancels its
 accept, but a multishot accept, the emulation's accepting until `EAGAIN`, and direct
-descriptors' accepts in flight take every client waiting at once, and those that none
-gives way to are closed, as nginx closes them.
+descriptors' accepts in flight take every client waiting at once. Those that none gives
+way to yet are held, accepted with no connection, and placed as quiet ones give way or
+connections close, first come first; while any is held, the ring doesn't accept again.
+To the client, held is as the backlog is: connected, and waiting for an answer.
 
 - **As nginx does.** When `ngx_get_connection` finds no free connection, nginx closes
   reusable ones, idle keep-alive connections and those waiting for a first request, from
   the end of a queue in the order they became reusable, up to 32 at a time, and closes
-  the new one if none is. HAProxy and Caddy leave new clients in the backlog; Envoy's
+  the new one if none is, which it seldom takes: past its capacity it stops accepting
+  (`ngx_accept_disabled`). HAProxy and Caddy leave new clients in the backlog; Envoy's
   overload manager can shorten idle timeouts, if configured.
 - **Quiet longest first**, nginx's order: when each fell quiet is its deadline less the
   limit that set it, `request_ms` before a first request or h2 preface and `idle_ms`
@@ -3260,11 +3263,18 @@ gives way to are closed, as nginx closes them.
   still quiet, with the time it had, and a scan that kept fewer than 32 found them all,
   so that the next waits for the sweep, or for the next pass, where the scan saw one
   accepted in its own, not read yet. The ring drops those gone busy at each pass and
-  cancels its accept once none is left, so that it takes no client none gives way to.
+  cancels its accept once none is left, so that it holds few clients.
+- **Held, not closed, on the ring.** Closing those its accepts took past the quiet ones
+  reset clients that epoll and nginx serve: with 40 clients at a cap of 8, the ring
+  served 8 and reset 32. Holding them costs a descriptor each, as many as an accept
+  in flight takes once before its cancel, and nothing below the cap. While any is
+  held, the ring wakes and scans again every 10 ms, not at the sweep: its sends
+  complete a pass later, so a connection still sending at a scan falls quiet after it.
 
 Rejected: a larger `max_conns`, which moves the cap; refusing at the cap, which turns
 away clients that could have waited; a queue of quiet connections kept in order, as
 nginx keeps one, at a cost on every request; a scan at each accept, which at 16,384
 connections costs more than the accept; and one-shot accepts on the ring at the cap,
-which would leave the clients past those quiet in the backlog, at the price of an accept
-call of their own in each shim.
+which would leave the clients past those quiet in the backlog, as holding them does to
+the client's eye, at the price of an accept call of their own in each shim, the
+emulation's and the completion port's too.

@@ -1492,8 +1492,8 @@ served count too. At the soft `RLIMIT_NOFILE`, often 1,024 on Linux and 256 on m
 worker stops accepting (`EMFILE`) and new clients wait in the backlog. At
 `Config.max_conns`, each client accepted takes the place of the connection quiet
 longest, idle or silent, which closes, an h2 one with GOAWAY and a TLS one with
-close_notify. With none quiet, clients wait in the backlog, but for those
-`serve`'s accepts took already, which are closed
+close_notify. With none quiet, clients wait in the backlog, or, those `serve`'s
+accepts took already, held by the worker
 ([decision](decisions.md#at-max_conns-idle-connections-give-way-to-waiting-clients)).
 `http::raise_open_files(need)` raises the soft limit to `need`, or as far as the hard
 limit lets it (on macOS, also `kern.maxfilesperproc`), and, called from one thread,
