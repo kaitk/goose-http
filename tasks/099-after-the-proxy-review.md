@@ -52,6 +52,16 @@ Start after Waddle's task 013 is done, so the changes it needs are in.
    - Get a Codex review and an adversarial review. Weigh each finding against how nginx,
      HAProxy, and Envoy handle the same case.
 
+## Notes
+
+- **Cold code in the loop (2026-12-25).** Waddle's small `GET` (its `bench/counts.sh`,
+  get64) rose about 43 user instructions a request from v0.8.25 to v0.8.29: about 27 in
+  v0.8.27, of which 13f1899d about 13 and dbfecedd about 14, and 16 in v0.8.29's
+  in-place answering. goose-http's own `count.sh` barely moved, and putting the cap
+  checks behind a single flag didn't help: gcc inlines the cold cap and replay code into
+  `spin` and `pump`. Revisit it if Goose gains a `noinline` or cold marker, or another way
+  to keep cold code out of the loop.
+
 ## Acceptance criteria
 
 - [ ] A table of v0.8.8 against the latest release, per scenario and loop, with each
