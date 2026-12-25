@@ -1422,6 +1422,10 @@ bounds the clients the loop hasn't read yet, but limits one upload over a long p
 about 0.4 to 0.8 MB/s at 80 ms, an estimate from window over RTT. Set -1 for
 autotuned receive buffers
 ([decision](decisions.md#blocked-writers-are-charged-to-a-per-worker-memory-budget)).
+Each TCP connection also gets a `TCP_NOTSENT_LOWAT` of 16 KiB there: the kernel takes
+what the client's window lets out and about that much more, and the rest of a response
+waits in the loop, where the budget charges it
+([decision](decisions.md#under-a-memory-budget-what-a-client-doesnt-read-waits-in-the-loop)).
 `http::cgroup_limit()` returns that limit: the smallest finite cgroup v2 `memory.max`
 from the process's cgroup up to the root, in bytes, or -1 where there's none, as under
 cgroup v1 and outside Linux. A program sizes its own caps from it the same way. It

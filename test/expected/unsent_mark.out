@@ -1,0 +1,2 @@
+with small buffers under 512 KB: true
+without them over 1 MB: true

@@ -2520,7 +2520,9 @@ input: `anon` reached 1.2 GiB and the box was OOM-killed, where with the mark on
 only it survived at 2,711 MiB. Setting the mark once a connection falls behind is too
 late: a file's first splice finds an empty socket, and the kernel takes the file whole.
 `SO_SNDBUF`, which the decision above rejects, fixes the buffer's size and turns its
-autotuning off; the low-water mark bounds only the bytes not yet sent.
+autotuning off; the low-water mark bounds only the bytes not yet sent. Reversed under a
+memory budget (2026-12-25,
+[decision](#under-a-memory-budget-what-a-client-doesnt-read-waits-in-the-loop)).
 
 ## A client that pipelines without reading waits for the write deadline
 
@@ -3278,3 +3280,37 @@ connections costs more than the accept; and one-shot accepts on the ring at the 
 which would leave the clients past those quiet in the backlog, as holding them does to
 the client's eye, at the price of an accept call of their own in each shim, the
 emulation's and the completion port's too.
+
+## Under a memory budget, what a client doesn't read waits in the loop
+
+Decided 2026-12-25. This reverses, where there's a budget, the rejection of the mark on
+every connection in [the decision on
+files](#a-file-the-loop-sends-waits-in-the-file-while-its-client-doesnt-read).
+
+Under a budget, each Linux TCP listener, TLS ones included, gets a `TCP_NOTSENT_LOWAT` of
+16 KiB beside its small `SO_RCVBUF`, and accepted sockets inherit both. A send then gives
+the kernel what the client's window lets out and about 16 KiB more, where before it took
+up to the socket's send buffer, which autotuning grows to `tcp_wmem`'s 4 MB. The rest of
+the response waits in the loop.
+
+- **Why.** What the kernel had taken counted as sent, so a client that stopped reading was
+  neither charged nor late, and it kept its bytes for `idle_ms`. 63 clients that each read
+  700 KB of a program's files and then nothing took 20 to 27 MB of `sock`. A program in a
+  64 MB box, with one worker, was killed in 4 of 5 runs over HTTP/1.1 with TLS and in 2 of
+  2 without. With the mark none of 7 runs was, and `sock` stayed under 1 MB: the charge
+  comes at once, and the budget sheds the oldest.
+- **Not over h2 by itself.** There a connection's pass is made whole before it's sent, 1
+  MiB at up to 2 workers, so the bytes move to the program: the same box was killed in 1
+  of 2 runs. With `Config.h2_pass` at 64 KiB it wasn't in 4. The default pass stays, since
+  a program in a larger box gains from it.
+- **What it costs.** A 256 KB response took as long at 50 and 200 ms of delay as without,
+  and 1 to 2% longer on loopback. 16 MB at 50 and 200 ms took 4% less and 1% more over
+  HTTP/1.1, and the same over h2. On loopback, 16 MB varied more between runs than between
+  builds.
+- **Only under a budget.** Elsewhere a full send buffer spares the loop some sends, and
+  the memory isn't short.
+
+Measured on x86-64 Linux in WSL2, in Docker with one CPU and `serve`'s epoll emulation,
+since Docker's seccomp profile refuses io_uring; the delays with netem, 5 runs each,
+alternating. io_uring itself wasn't measured, nor HttpArena's rapid-reset, which the mark
+killed on 2026-12-17 and which was mended on its own since (task 081).

@@ -262,9 +262,9 @@ def find_tests(names):
                 "write_progress", "closed_status", "cut_notify"}
         tests = [t for t in tests if t.stem not in skip]
     # Only Linux samples a socket's unacknowledged bytes (net_unacked), which
-    # write_progress tests.
-    if sys.platform == "darwin":
-        tests = [t for t in tests if t.stem != "write_progress"]
+    # write_progress tests, and has the listener's options unsent_mark tests.
+    if not sys.platform.startswith("linux"):
+        tests = [t for t in tests if t.stem not in {"write_progress", "unsent_mark"}]
     stems = {}
     for t in tests:
         if t.stem in stems:

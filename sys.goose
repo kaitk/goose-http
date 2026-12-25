@@ -23,8 +23,9 @@ let REUSEPORT: i32 = 2;   // net_listen only
 let UNIX:      i32 = 4;   // net_listen only: addr is a Unix socket's path
 let V6ONLY:    i32 = 8;   // net_listen only: an IPv6 listener takes no IPv4 clients
 // net_listen only, and Linux only: a TCP listener's 32 KiB SO_RCVBUF, which
-// its accepted sockets inherit, ending their receive autotuning.
-let RCVBUF: i32 = 16;
+// ends receive autotuning, and its 16 KiB TCP_NOTSENT_LOWAT, past which the
+// kernel takes no more to send. Its accepted sockets inherit both.
+let SMALL_BUFFERS: i32 = 16;
 
 // The error codes the loops tell apart, Linux's errno values. shim/net.c
 // asserts each one, shim/kqueue.c translates macOS's errno to them, and
