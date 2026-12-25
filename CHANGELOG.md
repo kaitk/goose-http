@@ -2,7 +2,11 @@
 
 What each tag adds. Each release names the Goose compiler it was built and tested with.
 
-## Unreleased
+## v0.8.29 (2026-12-25)
+
+Pipelined requests on `serve` that wait are answered in place, and a TLS client's
+close_notify waits for requests held behind a send. Goose `v2026.6`, goose-hash `v0.0.10`,
+goose-tls `v0.0.11`, and goose-compress `v0.1.8`, as in v0.8.28.
 
 Changed:
 
