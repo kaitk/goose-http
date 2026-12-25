@@ -3359,3 +3359,29 @@ loop from seeing a client leave until the wait's end, where `serve_epoll` and ng
 it at once, for no gain: holding a read buffer's worth in place costs the same; and the
 held run in a slice-typed loop variable instead of the flag, which cost 340 instructions
 a request, as gcc then kept `answer` out of `pump`.
+
+## Pipelined requests aren't held back past a write buffer
+
+Decided 2026-12-25, for Waddle's task 014, whose pipelining-flood ran through `serve`:
+rejected. The change answered a connection's pipelined requests on `serve` a write
+buffer's worth at a time (`Config.write_buffer`, 8 KiB): past it, `answer`'s callback
+stopped between requests, and the loop held the rest unread until that send's
+completion, a pass later, as nginx answers one pipelined request and posts the
+connection's read event behind the others', and HAProxy bounds the events a poll takes
+(`tune.maxpollevents`). The loop goes on answering until `Config.max_queued`, 64 KiB,
+fills, as before, and `serve_epoll` still turns to other connections once a turn has
+read `Config.max_read`, 16 KiB.
+
+It cost deep pipelines a third of their rate and bought nothing measurable. On Tiamat
+(Ryzen 7 5800X3D, WSL2 6.18), the bench server's `/plaintext` on one worker pinned to one
+CPU, under `wrk -t 8 -c 2048 -d 12 -s scripts/pipeline.lua ... -- 256` (pipelining 256
+deep on 2,048 connections), one run each, took 3.6 million requests a second with it,
+5.5 without it, and 5.3 on v0.8.27, as each batch's 33 KB of responses went in four
+sends; 40 requests from a new client beside that flood took 2.6 ms at the median with
+it, against 1.8. Through Waddle, three runs each of its task 014's pipelining-flood on
+the same machine, the new-client probes failed about as often with it as without: 3 of 20,
+3 of 16, and 2 of 20 on v0.8.27; 3 of 19, 2 of 19, and 2 of 19 with held input answered
+in place ([decision](#held-input-is-answered-in-place)); 2 of 25, 3 of 17, and 2 of 20
+with the bound as well; and the container's verdict was 66.7 to 75% for all three. What
+cut the flood's cost there was answering held input in place, which removed about 20%
+of the worker's CPU and about 40% of its 503s.
