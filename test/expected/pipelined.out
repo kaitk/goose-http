@@ -1,0 +1,9 @@
+serve
+  1,500 waits, a 20,000-byte body, and a request in two writes, answered in order: true
+  a client that leaves behind a wait, with a byte held, is let go at once: true
+serve, emulated
+  1,500 waits, a 20,000-byte body, and a request in two writes, answered in order: true
+  a client that leaves behind a wait, with a byte held, is let go at once: true
+serve, direct descriptors
+  1,500 waits, a 20,000-byte body, and a request in two writes, answered in order: true
+  a client that leaves behind a wait, with a byte held, is let go at once: true

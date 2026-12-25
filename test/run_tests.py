@@ -253,6 +253,9 @@ def find_tests(names):
     # timers/never_early serves on both loops on Unix sockets, and
     # IOCP's clock, which advances every 15.6 ms, can end a wait early.
     # outbound/ring_arms and waits_closed arm sockets, which IOCP can't.
+    # http/pipelined's runs are io_uring's, its emulation's, and direct
+    # descriptors', and its golden output names them; tls/pipelined_notify
+    # serves TLS on both loops.
     if WINDOWS:
         skip = {"outbound_loop", "proxy_loop", "later_waits_epoll", "client",
                 "ws_client", "choose", "tls_config", "send_stall",
@@ -261,7 +264,7 @@ def find_tests(names):
                 "budget_shed", "file_wait_lost",
                 "paused_readers", "slow_readers", "malformed_heads",
                 "h2_paused_output", "h2_stream_stall", "notify_waiting", "ring_arms", "waits_closed",
-                "write_progress", "closed_status", "cut_notify"}
+                "write_progress", "closed_status", "cut_notify", "pipelined", "pipelined_notify"}
         tests = [t for t in tests if t.stem not in skip]
     # Only Linux samples a socket's unacknowledged bytes (net_unacked), which
     # write_progress tests, and has the listener's options unsent_mark tests.

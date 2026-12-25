@@ -63,7 +63,7 @@ struct RingConn<S> {
     tls:     i32 = -1,  // a TLS connection's slot in the TlsServer (http.tls); -1 for none
     queued:  i64,       // bytes given to ring_send and not yet sent
     reading: bool,      // its multishot receive is queued
-    stalled: bool,      // stopped reading at cfg.max_queued, with held to answer
+    stalled: bool,      // stopped reading, with held to answer (pump)
     h2:      i32 = -1,  // an h2 connection's H2Conn, in the worker's pool; -1 for HTTP/1.1,
     // and -2 for HTTP/1.1 that a TLS handshake's ALPN chose
     deadline: i64,         // the time after which the sweep closes it
@@ -253,6 +253,9 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     var rbuf: u8[>..] = [];
     rbuf.resize(read_buffer(cfg), 0);
     var rlen = 0;
+    // Whether pump answers the connection's held input, which is its src
+    // (replay).
+    var replaying = false;
     var wbuf: u8[>..] = [];
     shared_name(wbuf);
     // A TLS connection's received records, and the plaintext they gave; and
@@ -559,6 +562,19 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     // src, after rbuf[..rlen].
     fn hold(c: RingConn<S>&, buf: i32, src: const u8[:], off: i64, n: i64) {
         guard rlen + n - off > 0 else { return; }
+        // The held input replay answers is src, all of c.held, and rbuf's
+        // rest came from just before off: it goes back there, and the run
+        // stays where it is, so that a request answered from it copies about
+        // rbuf's bytes, not all that's held.
+        if replaying {
+            let b = off - rlen;
+            c.held[b..off].move_from(rbuf[..rlen]);
+            if b > 0 { spill.free_slice(c.held[..b]); }
+            c.held = c.held[b..];
+            replaying = false;
+            rlen = 0;
+            return;
+        }
         c.held = spill.alloc_slice(rlen + n - off);
         c.held[..rlen].move_from(rbuf[..rlen]);
         if buf >= 0 { ring_take(r, buf, off, c.held[rlen..]); }
@@ -637,7 +653,8 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             // A dropped body's bytes go on to answer, which throws them away.
             if (blocked(c) || holds_input(&c.x)) && c.x.body != BodyReader.Discard {
                 hold(c, buf, src, off, n);
-                if blocked(c) || c.held.len >= rbuf.len {
+                // A replay that's still on held nothing: replay frees the run.
+                if blocked(c) || c.held.len >= rbuf.len && !replaying {
                     c.stalled = true;
                     if c.reading { ring_cancel(r, c.tag); }
                 }
@@ -645,7 +662,8 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             }
             if off >= n { break; }
         }
-        if rlen > 0 {
+        if rlen > 0 && replaying { hold(c, buf, src, off, n); }
+        else if rlen > 0 {
             c.held = spill.alloc_slice(rlen);
             c.held.move_from(rbuf[..rlen]);
         }
@@ -717,7 +735,8 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             }
             if off >= n { break; }
         }
-        if rlen > 0 {
+        if rlen > 0 && replaying { hold(c, buf, src, off, n); }
+        else if rlen > 0 {
             c.held = spill.alloc_slice(rlen);
             c.held.move_from(rbuf[..rlen]);
         }
@@ -744,6 +763,30 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         }
     }
 
+    // Answers what c holds, after ev, which goes to answer first. c.held
+    // stays the run it answers from until hold keeps what's left of it,
+    // or else this frees it.
+    fn replay(c: RingConn<S>&, ev: const Event&) {
+        replaying = c.held.len > 0;
+        rlen = 0;
+        feed(c, -1, c.held, c.held.len, ev);
+        if replaying {
+            spill.free_slice(c.held);
+            c.held = c.held[..0];
+            replaying = false;
+        }
+    }
+
+    // Closes TLS connection c once it has answered what it held, if its
+    // client's close_notify came behind them (received): OpenSSL reports it
+    // again. One of them that waits then ends with CLOSED, as at a
+    // close_notify during a wait.
+    fn ended(c: RingConn<S>&) {
+        guard c.tls >= 0 && c.h2 < 0 && c.state == OPEN && (!c.stalled || c.x.stream.waiting) else { return; }
+        plain.clear();
+        if !tls_take(tls, c.tls, "", plain) { notify(c); }
+    }
+
     // Goes on with c's exchange, which waited, with ev, its WAKE or TIMEOUT,
     // and then with what c holds.
     fn resume(c: RingConn<S>&, ev: const Event&) {
@@ -756,16 +799,12 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         }
         progress = false;
         if c.x.body != BodyReader.Discard { c.stalled = false; }
-        let src = c.held;
-        c.held = c.held[..0];
-        rlen = 0;
         // The handler's call isn't progress while a send is unfinished, or a
         // handler that pauses its response would keep a client that doesn't
         // read: only its sends are (sent).
         let stuck = c.queued > 0;
-        feed(c, -1, src, src.len, ev);
+        replay(c, ev);
         if stuck { progress = false; }
-        if src.len > 0 { spill.free_slice(src); }
         if c.state != DRAINING && !c.reading && !c.stalled {
             ring_recv(r, c.fd, c.tag);
             c.reading = true;
@@ -905,7 +944,12 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
                 }
                 take(c, -1, plain, plain.len);
             }
-            if !going && c.state == OPEN { notify(c); } else {
+            // A close_notify behind requests held for a send's completion
+            // closes after their responses (ended), as a plain client's FIN
+            // does, and nginx's close_notify. Behind a wait, it's the client
+            // gone, as a FIN is.
+            let later = c.h2 < 0 && c.stalled && c.held.len > 0 && !c.x.stream.waiting;
+            if !going && c.state == OPEN && !later { notify(c); } else {
                 let had = c.queued;
                 flush(c);
                 if c.h2 >= 0 && h2_queued(c, h2conns[c.h2], h2streams, had, c.queued) { streamed = true; }
@@ -990,14 +1034,16 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             let ev = Event { kind: DRAINED, req: nothing, data: "", whole: false, trailers: "" };
             resume(c, ev);
         }
-        // A dropped body's stall is its pause, which lasts until the linger.
-        if c.stalled && !blocked(c) && c.x.body != BodyReader.Discard {
+        // A dropped body's stall is its pause, which lasts until the linger,
+        // and a wait's with rbuf's worth held lasts until it ends (resume).
+        // A closing connection reads for its linger, and answers nothing
+        // more.
+        if c.stalled && !blocked(c) && c.x.body != BodyReader.Discard && (c.state != OPEN || c.held.len < rbuf.len || !holds_input(&c.x)) {
             c.stalled = false;
-            let src = c.held;
-            c.held = c.held[..0];
-            rlen = 0;
-            feed(c, -1, src, src.len, none);
-            if src.len > 0 { spill.free_slice(src); }
+            if c.state == OPEN {
+                replay(c, none);
+                ended(c);
+            }
         }
         if !c.reading && !c.stalled {
             ring_recv(r, c.fd, c.tag);

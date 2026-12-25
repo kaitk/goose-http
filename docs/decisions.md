@@ -3314,3 +3314,48 @@ Measured on x86-64 Linux in WSL2, in Docker with one CPU and `serve`'s epoll emu
 since Docker's seccomp profile refuses io_uring; the delays with netem, 5 runs each,
 alternating. io_uring itself wasn't measured, nor HttpArena's rapid-reset, which the mark
 killed on 2026-12-17 and which was mended on its own since (task 081).
+
+## Held input is answered in place
+
+Decided 2026-12-25, for Waddle's task 014. On `serve`'s loop, requests pipelined
+behind an exchange that waits are held in a run from the spill pool, as before, and
+reading stops once a read buffer's worth is held, as on `serve_epoll`. When the wait
+ends, the loop answers them from that run in place: rbuf's unanswered rest goes back
+just before what's still unread, and the answered front is freed, so that a request
+answered from held input copies about a read buffer's bytes. Before, it copied all it
+held into a new run for each request that waited, and a multishot receive's completions
+already in the ring hold far past the read buffer, so that CPU grew with the square of
+the input. Measured on Tiamat (Ryzen 7 5800X3D, WSL2, Linux 6.18), one run each: one
+worker on CPU 0, whose handler calls `later` and then `wake` at once, as a proxy's
+exchange waits for its upstream, and one connection that sends the GETs in one write;
+the server's CPU seconds until all are answered, the same within 0.03 s on the emulated
+ring and direct descriptors:
+
+| Requests in the write | v0.8.27 `serve` | `serve` | `serve_epoll` |
+|---:|---:|---:|---:|
+| 1,000 (45 KB) | 0.01 | 0.00 | 0.00 |
+| 5,800 (261 KB) | 0.45 | 0.05 | 0.03 |
+| 20,000 (900 KB) | 1.48 | 0.19 | 0.14 |
+
+`bench/count.sh` on the same machine, one worker, three runs, user instructions a
+request against v0.8.27: 885.2 against 884.7 on io_uring and 921.3 against 920.9 on the
+emulated ring with 16 requests in flight, and 1,901.9 against 1,893.7, and 2,485.8
+against 2,479.6, with one in flight (2 million requests), at the same cycles. The code
+that runs only with held input moved gcc's layout of `pump`; the `replaying` flag is
+tested where a request's input ends. Waddle's `bench/counts.sh` `get64` (one worker on
+one CPU, 64 connections, wrk for 5 s, two runs) took 15,487 to 15,491 user instructions a
+request on io_uring against v0.8.27's 15,470 to 15,475, and 15,881 to 15,883 against
+15,858 to 15,866 on the emulated ring, 0.1% more, with the same system calls: the same
+layout, in a loop that also proxies.
+
+A TLS client's close_notify that arrives while the connection holds requests behind a
+send, past `Config.max_queued`, waits for them: the send's completion answers them, and
+then OpenSSL, asked again, reports the close, as a plain client's FIN after its requests
+leaves their responses to go. Behind a wait,
+close_notify is the client gone, as a FIN is, on both loops.
+
+Rejected: stopping reading as soon as anything is held behind a wait, which kept the
+loop from seeing a client leave until the wait's end, where `serve_epoll` and nginx see
+it at once, for no gain: holding a read buffer's worth in place costs the same; and the
+held run in a slice-typed loop variable instead of the flag, which cost 340 instructions
+a request, as gcc then kept `answer` out of `pump`.

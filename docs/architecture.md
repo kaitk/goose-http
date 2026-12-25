@@ -159,6 +159,9 @@ order and batches pipelined responses. Past `Config.max_queued` bytes queued, th
 stops receiving until the client reads, and `Config.write_ms` closes a client that
 takes nothing
 ([decisions](decisions.md#a-client-that-pipelines-without-reading-waits-for-the-write-deadline)).
+Behind an exchange that waits, the loop holds what it receives, up to a read buffer's
+worth, and when the wait ends answers what it holds in place
+([decisions](decisions.md#held-input-is-answered-in-place)).
 A file's splice into a full socket waits on a poll of it: accepted sockets don't block,
 so a splice doesn't hold one of io_uring's worker threads until the client reads
 ([decisions](decisions.md#a-file-the-loop-sends-waits-in-the-file-while-its-client-doesnt-read)).

@@ -2,6 +2,22 @@
 
 What each tag adds. Each release names the Goose compiler it was built and tested with.
 
+## Unreleased
+
+Changed:
+
+- On `serve`, requests pipelined behind an exchange that waits cost CPU in step with
+  their number: when the wait ends, the loop answers what it holds in place, where it
+  copied all of it again for each request that waited. One write of 5,800 pipelined
+  GETs, each waiting, cost 0.45 s of CPU and now costs 0.05 s, where `serve_epoll`
+  takes 0.03 s ([decision](docs/decisions.md#held-input-is-answered-in-place)).
+
+Fixed:
+
+- On `serve`, a TLS client that pipelines requests and then sends close_notify gets
+  every response, as a plain client that shuts its side does: those past
+  `Config.max_queued` were lost. Behind a wait, close_notify is still the client gone.
+
 ## v0.8.28 (2026-12-25)
 
 Less memory for clients that don't read, and for boxes with large slots. Goose `v2026.6`,
