@@ -2,6 +2,22 @@
 
 What each tag adds. Each release names the Goose compiler it was built and tested with.
 
+## v0.8.28 (2026-12-25)
+
+Less memory for clients that don't read, and for boxes with large slots. Goose `v2026.6`,
+goose-hash `v0.0.10`, goose-tls `v0.0.11`, and goose-compress `v0.1.8`, as in v0.8.27.
+
+Changed:
+
+- Under a memory budget (`Config.memory_budget`, by default a container's limit), Linux
+  takes little more of a response than the client's window lets out. The rest waits in the
+  loop, where the budget charges it and `write_ms` applies
+  ([decision](docs/decisions.md#under-a-memory-budget-what-a-client-doesnt-read-waits-in-the-loop)).
+  An h2 connection on `serve` still makes up to `Config.h2_pass` ahead, so a program in a
+  small container sets that lower too. Without a budget nothing changes.
+- `http::mail_take` takes memory for the longest message it finds, where it took a whole
+  slot's at each call.
+
 ## v0.8.27 (2026-12-24)
 
 Idle connections give way at `Config.max_conns`. Goose `v2026.6`, goose-hash `v0.0.10`,
