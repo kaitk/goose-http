@@ -243,7 +243,8 @@ def find_tests(names):
     # client/ws_client, and tls/choose, whose TLS listener IOCP doesn't take
     # either. tls_config's golden output is the other loops': IOCP has no TLS
     # and one listener.
-    # h3/send_stall's net_udp_open fails on Windows. h2_stream_idle_epoll and
+    # h3/send_stall's net_udp_open fails on Windows. h2_stream_idle_epoll,
+    # h2_continuation_cap_epoll, h2_negative_window_epoll, and
     # h2/prior_knowledge serve on serve_epoll, and http/budget_shed,
     # http/file_wait_lost, http/paused_readers, http/slow_readers, h2/malformed_heads,
     # h2/h2_paused_output, h2/h2_stream_stall, tls/notify_waiting, and
@@ -255,7 +256,8 @@ def find_tests(names):
     if WINDOWS:
         skip = {"outbound_loop", "proxy_loop", "later_waits_epoll", "client",
                 "ws_client", "choose", "tls_config", "send_stall",
-                "h2_stream_idle_epoll", "prior_knowledge", "never_early",
+                "h2_stream_idle_epoll", "h2_continuation_cap_epoll",
+                "h2_negative_window_epoll", "prior_knowledge", "never_early",
                 "budget_shed", "file_wait_lost",
                 "paused_readers", "slow_readers", "malformed_heads",
                 "h2_paused_output", "h2_stream_stall", "notify_waiting", "ring_arms", "waits_closed",

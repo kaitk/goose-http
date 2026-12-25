@@ -7,7 +7,7 @@
 // trailers at and past the cap, a single-frame HEADERS after a fragmented
 // block, the empty-fragment control budget still tripping across blocks, and
 // a large-fragment control. Every scenario runs on a fresh connection, over
-// serve and serve_epoll.
+// serve, so on IOCP on Windows too; h2_continuation_cap_epoll checks serve_epoll.
 import std;
 import http from "../../";
 import http.hpack;
@@ -25,11 +25,6 @@ fn handle(ev: http::Event, st: St&, out: http::Reply) {
 
 thread_fn on_ring(cfg: http::Config) {
     let e = http::serve(cfg, St { .. }) { ev, st, out => handle(ev, st, out); };
-    if e.code != 0 { http::report(e); }
-}
-
-thread_fn on_epoll(cfg: http::Config) {
-    let e = http::serve_epoll(cfg, St { .. }) { ev, st, out => handle(ev, st, out); };
     if e.code != 0 { http::report(e); }
 }
 
@@ -227,14 +222,9 @@ fn check(port: i32) {
 fn main() {
     // Below the ephemeral ports (32768 up), where another test's client blocks the bind.
     let port = 20000 + (random_seed() % 9000) as i32;
-    let w = [
-        thread_spawn(on_ring, http::Config { address: "127.0.0.1", port: port, workers: 1, h2c: true, .. }),
-        thread_spawn(on_epoll, http::Config { address: "127.0.0.1", port: port + 1, workers: 1, h2c: true, .. }),
-    ];
+    let w = thread_spawn(on_ring, http::Config { address: "127.0.0.1", port: port, workers: 1, h2c: true, .. });
     print("serve:");
     check(port);
-    print("serve_epoll:");
-    check(port + 1);
     http::stop();
-    for t in w { thread_wait(t); }
+    thread_wait(w);
 }

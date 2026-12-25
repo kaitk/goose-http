@@ -8,13 +8,3 @@ serve:
   single-frame HEADERS after a fragmented block: s1=200 s3=200 ended:s1 s3  goaway=none
   empty-fragment control across two blocks: s1=200 ended:s1  goaway=11
   one large CONTINUATION (control): s1=200 ended:s1  goaway=none
-serve_epoll:
-  63 CONTINUATIONs: s1=200 ended:s1  goaway=none
-  64 CONTINUATIONs (the cap): s1=200 ended:s1  goaway=none
-  65 CONTINUATIONs, the last final: ended: goaway=11
-  two capped blocks on one connection: s1=200 s3=200 ended:s1 s3  goaway=none
-  fragmented trailers at the cap: s1=200 ended:s1  goaway=none
-  fragmented trailers past the cap: ended: goaway=11
-  single-frame HEADERS after a fragmented block: s1=200 s3=200 ended:s1 s3  goaway=none
-  empty-fragment control across two blocks: s1=200 ended:s1  goaway=11
-  one large CONTINUATION (control): s1=200 ended:s1  goaway=none
