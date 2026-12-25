@@ -159,14 +159,19 @@ fn mail_stopped(b: Box) -> bool { mail_stopped_c(key_of(b.handle)) != 0 }
 fn mail_take<F>(b: Box) -> i64 {
     let k = key_of(b.handle);
     var buf: u8[>..] = [];
-    buf.resize(mail_size_c(k), 0);
+    // Grows to the longest message there is, since a slot may be far longer.
+    buf.resize(min(mail_size_c(k), 1024), 0);
     var head: i64[2] = [0; 2];
     var total = 0;
     loop {
         var n = 0;
         loop {
             let len = mail_take_one_c(k, buf, head);
-            guard len >= 0 else { break; }
+            guard len >= 0 else {
+                guard len < -1 else { break; }
+                buf.resize(-len, 0);
+                continue;
+            }
             F(head[0] as! u64, head[1] as! i32, buf[..len]);
             n++;
         }

@@ -400,7 +400,7 @@ int64_t mail_queued(uint64_t to, uint64_t key) {
     return n;
 }
 
-/* The box's slot size, for the buffer mail_take_one copies into. */
+/* The box's slot size, the most bytes mail_take_one can write. */
 int32_t mail_size(uint64_t key) {
     mail_box *b = mail_own(key);
     return b ? (int32_t)b->size : 0;
@@ -421,14 +421,15 @@ int32_t mail_slot_size(uint64_t to, uint64_t key) {
 
 /* Takes the box's next message: writes its bytes into out[..n], its key to
    head[0], and its tag to head[1], and returns n, or -1 when no message is
-   there. out holds at least the box's slot size; head 2. */
+   there. One longer than out stays, and it returns -n: out has room for a
+   byte at least, so that n is 2 or more. head holds 2. */
 int64_t mail_take_one(uint64_t key, mail_bytes out, mail_i64s head) {
     mail_box *b = mail_own(key);
     if (!b || head.len < 2) return -1;
     mail_slot *s = mail_at(b, b->deq);
     if ((int32_t)(LOAD32_ACQUIRE(&s->seq) - (b->deq + 1)) < 0) return -1;
     int64_t n = s->len;
-    if (n > out.len) n = out.len;
+    if (n > out.len) return -n;
     if (n) memcpy(out.data, s + 1, (size_t)n);
     head.data[0] = (int64_t)s->key;
     head.data[1] = s->tag;
