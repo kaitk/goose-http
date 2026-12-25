@@ -12,6 +12,7 @@
 // write_ms. Only Linux samples: the runner skips this on macOS and Windows.
 import std;
 import http from "../../";
+import check from "../";
 import http.shared;
 
 extern fn test_dial_small(port: i32, rcvbuf: i32, mss: i32) -> i32;
@@ -253,8 +254,7 @@ fn main() {
     shared.resize(BIG, 's');
     let blob, e = http::shared_put(shared, 1);
     assert(e == 0);
-    // Below the ephemeral ports (32768 up), where another test's client blocks the bind.
-    let port = 20000 + (random_seed() % 9000) as i32;
+    let port = check::ports(3);
     let w = [
         thread_spawn(on_ring, config(port, 0), blob),
         thread_spawn(on_ring, config(port, 1), blob),

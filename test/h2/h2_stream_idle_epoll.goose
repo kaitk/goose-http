@@ -1,6 +1,7 @@
 // h2_stream_idle's checks on serve_epoll, which Windows lacks.
 import std;
 import http from "../../";
+import check from "../";
 import http.hpack;
 import http.h2frame;
 
@@ -171,8 +172,7 @@ fn upload(port: i32, n: i64) -> i64 {
 }
 
 fn main() {
-    // Below the ephemeral ports (32768 up), where another test's client blocks the bind.
-    let port = 20000 + (random_seed() % 9000) as i32;
+    let port = check::ports(1);
     let w = thread_spawn(on_epoll, config(port));
     var clients: Client[>..] = [];
     for kind in [STALL, ZERO_WINDOW, TRICKLE, MOVING] { clients.push(open(port, kind)); }

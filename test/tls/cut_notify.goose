@@ -11,6 +11,7 @@
 // Windows lacks serve_epoll, and IOCP has no TLS.
 import std;
 import http from "../../";
+import check from "../";
 import http.hpack;
 import http.h2frame;
 import tls from "github.com/kaitk/goose-tls@v0.0.11";
@@ -291,8 +292,7 @@ fn main() {
     assert(ok);
     assert(write_file(NAME, "0123456789"));
     defer assert(delete_file(NAME));
-    // Below the ephemeral ports (32768 up), where another test's client blocks the bind.
-    let port = 20000 + (random_seed() % 9000) as i32;
+    let port = check::ports(3);
     run(EPOLL, port, ctx, chain);
     run(RING, port + 1, ctx, chain);
     run(EMULATED, port + 2, ctx, chain);

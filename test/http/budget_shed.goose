@@ -5,6 +5,7 @@
 // Windows lacks serve_epoll.
 import std;
 import http from "../../";
+import check from "../";
 
 let MIB:      i64 = 1048576;
 let REQUESTS: i64 = 32;
@@ -128,8 +129,7 @@ fn blocked_writers(name: const u8[:], port: i32, what: const u8[:], request: con
 }
 
 fn run(name: const u8[:], epoll: bool) {
-    // Below the ephemeral ports (32768 up), where another test's client blocks the bind.
-    let port = 20000 + (random_seed() % 9000) as i32;
+    let port = check::ports(1);
     let cfg = http::Config { address: "127.0.0.1", port: port, workers: 1, .. };
     let w = if epoll { thread_spawn(on_epoll, cfg) } else { thread_spawn(on_ring, cfg) };
     let size = size_of(port, FILE_GET);

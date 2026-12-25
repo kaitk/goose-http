@@ -8,6 +8,7 @@
 // serve_epoll. The loops listen on TCP loopback, so this runs on IOCP.
 import std;
 import http from "../../";
+import check from "../";
 
 // /again waits twice, the second time from its first TIMEOUT; /long waits
 // 300 ms, holding a worker's one waiting exchange. /ignore and /ignore-open
@@ -180,9 +181,7 @@ fn after_upload(name: const u8[:], port: i32) {
 }
 
 fn main() {
-    // Ports of its own, as the runner runs tests in parallel, below the ephemeral
-    // ports (32768 up), where another test's client blocks the bind.
-    let p = 20000 + (random_seed() % 9000) as i32;
+    let p = check::ports(3);
     let w = [
         thread_spawn(ring_worker, http::Config { address: "127.0.0.1", port: p, workers: 1, .. }),
         thread_spawn(ring_worker, http::Config { address: "127.0.0.1", port: p + 1, workers: 1, mail_slots: 16, max_waiting: 16, .. }),

@@ -4,6 +4,7 @@
 // Where the ring is emulated, the same holds.
 import std;
 import http from "../../";
+import check from "../";
 
 let CONNS = 64;
 
@@ -37,9 +38,7 @@ fn round(socks: http::Socket[:]) -> i64 {
 
 fn main() {
     for direct in 2 {
-        // A port of its own, as the runner runs each build of a test at once, below
-        // the ephemeral ports (32768 up), where another test's client blocks the bind.
-        let port = 20000 + (random_seed() % 9000) as i32;
+        let port = check::ports(1);
         let w = thread_spawn(worker, http::Config { address: "127.0.0.1", port: port, workers: 1,
                                                     ring_buffers: 2, ring_direct: direct == 1, .. });
         var socks: http::Socket[>..] = [];

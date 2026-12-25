@@ -16,6 +16,31 @@ fn same(got: const u8[:], want: const u8[:]) {
     }
 }
 
+// The first of n ports in a row that nothing listens on, for a test's server,
+// below the ephemeral ports (32768 up), where another test's client blocks the
+// bind. A server listens with SO_REUSEPORT, so two tests that the runner runs
+// at once, or two runs, could each listen on one port and answer the other's
+// clients: a listener without it fails to bind where one is.
+fn ports(n: i32) -> i32 {
+    let a, ok = http::address("127.0.0.1");
+    assert(ok);
+    for tries in 1000 {
+        let p = 20000 + (random_seed() % 9000) as i32;
+        var free = true;
+        for i in n {
+            let fd = http::net_listen(a.ip, p + i, 1, 0);
+            if fd < 0 {
+                free = false;
+                break;
+            }
+            http::net_close(fd);
+        }
+        if free { return p; }
+    }
+    assert(false);
+    return 0;
+}
+
 // The status parse gives text.
 fn status(text: const u8[:]) -> i32 {
     let r, s = http::parse(text);

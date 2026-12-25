@@ -8,6 +8,7 @@
 // a client that leaves (0).
 import std;
 import http from "../../";
+import check from "../";
 import http.hpack;
 import http.h2frame;
 
@@ -203,8 +204,7 @@ fn run(loop_kind: i64, port: i32, h2_port: i32) {
 }
 
 fn main() {
-    // Below the ephemeral ports (32768 up), where another test's client blocks the bind.
-    let port = 20000 + (random_seed() % 9000) as i32;
+    let port = check::ports(6);
     run(EPOLL, port, port + 3);
     run(RING, port + 1, port + 4);
     run(EMULATED, port + 2, port + 5);

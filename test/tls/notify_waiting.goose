@@ -5,6 +5,7 @@
 // Windows lacks serve_epoll.
 import std;
 import http from "../../";
+import check from "../";
 import http.hpack;
 import http.h2frame;
 import tls from "github.com/kaitk/goose-tls@v0.0.11";
@@ -120,8 +121,7 @@ fn main() {
     assert(failed.len == 0);
     let ctx, ok = tls::server(chain, key, ["h2", "http/1.1"]);
     assert(ok);
-    // Below the ephemeral ports (32768 up), where another test's client blocks the bind.
-    let port = 20000 + (random_seed() % 9000) as i32;
+    let port = check::ports(4);
     var cfg = http::Config { address: "127.0.0.1", port: port, workers: 1, linger_ms: LINGER_MS, mail_slots: 64,
                              max_waiting: 64, .. };
     cfg.listeners.push(http::Listener { port: port + 1, tls: true, .. });

@@ -4,6 +4,7 @@
 // ring is emulated the setting does nothing, and the same holds.
 import std;
 import http from "../../";
+import check from "../";
 import tls from "github.com/kaitk/goose-tls@v0.0.11";
 import http.client;
 
@@ -13,9 +14,7 @@ thread_fn worker(cfg: http::Config) {
 }
 
 fn main() {
-    // A port of its own, as the runner runs each build of a test at once, below
-    // the ephemeral ports (32768 up), where another test's client blocks the bind.
-    let port = 20000 + (random_seed() % 9000) as i32;
+    let port = check::ports(1);
     let url = str("http://127.0.0.1:", port, "/");
     let w = thread_spawn(worker, http::Config { address: "127.0.0.1", port: port, workers: 1, ring_batch_us: 5000000, .. });
     var up = false;

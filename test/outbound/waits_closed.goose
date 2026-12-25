@@ -6,6 +6,7 @@
 // so its readiness still comes. On io_uring, then on its emulation.
 import std;
 import http from "../../";
+import check from "../";
 
 let M = 60;
 
@@ -155,11 +156,9 @@ fn main() {
         assert(fds[k] >= 0 && fds[k + 2] >= 0);
         ups[k] = http::net_port(fds[k]);
         ctls[k] = http::net_port(fds[k + 2]);
-        // A port of its own, below the ephemeral ports, as ring_buffers picks
-        // one.
-        ports[k] = 20000 + (random_seed() % 9000) as i32;
     }
-    if ports[1] == ports[0] { ports[1]++; }
+    ports[0] = check::ports(2);
+    ports[1] = ports[0] + 1;
     let b1 = thread_spawn(backend, fds[0], fds[2]);
     let b2 = thread_spawn(backend, fds[1], fds[3]);
     let w1 = thread_spawn(ring_worker, http::Config { address: "127.0.0.1", port: ports[0], workers: 1,

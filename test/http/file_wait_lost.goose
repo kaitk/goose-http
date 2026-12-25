@@ -7,6 +7,7 @@
 // with no BODY or END. Windows lacks serve_epoll.
 import std;
 import http from "../../";
+import check from "../";
 
 let MIB: i64 = 1048576;
 let NAME = "test_file_wait_lost.tmp";
@@ -94,8 +95,7 @@ fn read(s: http::Socket&, size: i64) -> u8[>..] {
 }
 
 fn run(target: const u8[:], size: i64) {
-    // Below the ephemeral ports (32768 up), where another test's client blocks the bind.
-    let port = 20000 + (random_seed() % 9000) as i32;
+    let port = check::ports(1);
     let cfg = http::Config { address: "127.0.0.1", port: port, workers: 1, mail_slots: 8, max_waiting: 1, .. };
     let w = thread_spawn(on_epoll, cfg);
     old_reply = http::MailAddress { .. };
