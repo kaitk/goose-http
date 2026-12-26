@@ -1,17 +1,16 @@
 # 101: io_uring without liburing
 
-Status: in-progress; the check on real arm64 remains, and nothing is on `main` or tagged
-until it passes
+Status: done (2026-12-26), released in `v0.8.31`
 
 Every Linux program linked liburing, also one that serves only with epoll. `shim/uring.c`
 now makes the system calls itself, so Linux programs build without `liburing-dev` and run
 without `liburing.so.2`
-([decision](../docs/decisions.md#the-shim-calls-io_uring-itself-without-liburing)).
+([decision](../../docs/decisions.md#the-shim-calls-io_uring-itself-without-liburing)).
 
 ## Acceptance criteria
 
 - [x] `http.build` names no library on Linux, and no use of liburing is left but what V's
-      vanilla needs in `bench/`, and `bench/gate.sh`'s image, for a BASE up to v0.8.29
+      vanilla needs in `bench/`, and `bench/gate.sh`'s image, for a BASE up to v0.8.30
 - [x] `scripts/test.sh`'s stages pass, with `LOOP=uring`, `uring-epoll`, and
       `uring-direct`
 - [x] An example builds and serves in a clean `ubuntu:24.04` container with no liburing
@@ -22,8 +21,8 @@ without `liburing.so.2`
 - [x] Setup without `IORING_SETUP_NO_SQARRAY`, by refusing the flag in a test
 - [x] Each shared load and store checked against the kernel's contract, below
 - [x] No regression in instructions, system calls, or throughput on x86-64, below
-- [ ] The real ring on real arm64 cores: the io_uring tests and a load run
-      ([below](#still-open-real-arm64))
+- [x] The real ring on real arm64 cores: the io_uring tests and a load run
+      ([below](#on-real-arm64))
 
 ## Memory ordering
 
@@ -74,7 +73,7 @@ Tiamat (Ryzen 7 5800X3D, 16 logical CPUs), WSL2 kernel 6.18.58.1, Ubuntu 26.04, 
   emulation, since Docker's seccomp blocks io_uring.
 - **`ubuntu:22.04`**, gcc 11.4: neither the baseline, with the distribution's liburing
   2.1, nor the branch builds as is. With two headers from the distribution's 6.8 kernel
-  package ([how](../docs/development.md#linux)) the branch builds, and the server answers
+  package ([how](../../docs/development.md#linux)) the branch builds, and the server answers
   on the ring, on its emulation, and with epoll. Containers run the host's kernel, so
   22.04's own 5.15 wasn't tried.
 - **Kernel headers**: 6.1's, 6.6's, and 6.8's compile, 5.19's and 6.0's don't.
@@ -114,34 +113,27 @@ on the same port.
 
 ## Not tested
 
-- The real ring on arm64, below.
 - Linux 6.1 to 6.5, whose kernels refuse `NO_SQARRAY`: the refusal was forced on 6.18.
 - `IORING_FEAT_SINGLE_MMAP` missing, which no kernel the ring runs on lacks.
 - 32-bit ARM, beyond compiling `shim/uring.c` without a warning.
 
-## Still open: real arm64
+## On real arm64
 
-In an arm64 `ubuntu:26.04` container with io_uring allowed, from a clone of the branch.
-The same commands passed on x86-64 on 2026-12-26. No line may say `no io_uring here`, and
-the server's first line must end in `uring loop`, without `emulated`.
+Run on 2026-12-26 on an Apple M1 Pro, in Docker Desktop's arm64 VM (Linux
+7.0.14-linuxkit, 10 CPUs, 8 GB), in `ubuntu:26.04` with seccomp unconfined, so on the
+real ring, with Goose `v2026.6` built from source.
 
-```sh
-docker run --rm -it --security-opt seccomp=unconfined --ulimit nofile=65536:1048576 \
-    -v "$PWD:/s" -w /s ubuntu:26.04 bash
+- **The branch as measured above**, `d207bdb6`: `scripts/test-drain.sh` passes, and 10 of
+  10 more times; `scripts/test-http.sh` passes with `LOOP=uring` and `uring-direct`; and
+  h2load ran 60 s at 256 connections, 4 workers: 44,540,081 requests with one in flight
+  and 318,299,104 with 16 pipelined, every one 2xx, with none failed, errored, or timed
+  out.
+- **Rebased onto v0.8.30**, `793aae66`, whose fix changes `shim/uring.c` too: the same
+  drain, HTTP, and 60 s load runs pass, and so does `scripts/test.sh`, with no liburing
+  package installed. CI's `scripts/test.sh` passes on x86-64 Linux, macOS, and Windows.
+- **Throughput**, v0.8.30, `d207bdb6`, and `793aae66` in turns, 6 s each: 713,000 to
+  744,000 requests per second with one in flight and 5,287,000 to 5,346,000 with 16, with
+  no difference between them. The load client shared the CPUs, so these compare only with
+  each other.
 
-export DEBIAN_FRONTEND=noninteractive
-apt-get update && apt-get install -y gcc g++ cmake ninja-build libc6-dev libssl-dev \
-    openssl git curl ca-certificates python3 wrk nghttp2-client netcat-openbsd procps
-git config --global --add safe.directory '*'
-
-sh scripts/test-drain.sh
-TLS=1 LOOP=epoll scripts/build.sh
-LOOP=uring scripts/test-http.sh
-LOOP=uring-direct scripts/test-http.sh
-
-LOOP=uring WORKERS=4 build/server http 9080 &
-h2load --h1 -D 60 -c 256 -m 1 -t 4 http://127.0.0.1:9080/plaintext
-h2load --h1 -D 60 -c 256 -m 16 -t 4 http://127.0.0.1:9080/plaintext
-```
-
-Every response of the load runs must be 2xx, with none failed, errored, or timed out.
+Clean runs make an ordering bug unlikely on this core; they don't prove there is none.
