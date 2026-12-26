@@ -2,7 +2,11 @@
 
 What each tag adds. Each release names the Goose compiler it was built and tested with.
 
-## Unreleased
+## v0.8.30 (2026-12-26)
+
+With `Config.ring_direct`, a listener whose clients fill every ring's file table takes
+clients again as connections close. Goose `v2026.6`, goose-hash `v0.0.10`, goose-tls
+`v0.0.11`, and goose-compress `v0.1.8`, as in v0.8.29.
 
 Fixed:
 
