@@ -113,7 +113,7 @@ response behind them. `scripts/test-http.sh` ignores wrk's timeouts for that rea
   (`~/.goose/build/prog/server-*/server.c`, the newest with the change: a build in
   another checkout writes its own there) with the shims `http.build` lists, `-I` the
   Goose checkout's `src/runtime`, `-O2 -g -fno-omit-frame-pointer -no-pie`, and
-  `-luring -lm -pthread`, then resolve `perf script`'s addresses with `addr2line -f -i`.
+  `-lm -pthread`, then resolve `perf script`'s addresses with `addr2line -f -i`.
 - A Unix socket can't listen on `/mnt/c`: `listen` fails with `Operation not
   supported`. `test/run_tests.py` gives each test program a `TMPDIR` of its own in the
   system's temporary directory, and a test that listens on a Unix socket puts it there,

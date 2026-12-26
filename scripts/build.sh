@@ -5,8 +5,8 @@
 # (default gcc, which builds a faster server than clang: task 008). The
 # server has both of the package's loops, and LOOP picks the one it serves
 # with when its own LOOP isn't set at run time: uring (server/server.goose,
-# http::serve, the default on Linux), which needs liburing (apt liburing-dev)
-# on Linux and runs over an emulation on kqueue on macOS, or epoll
+# http::serve, the default on Linux), which runs over an emulation on kqueue
+# on macOS, or epoll
 # (server/server_epoll.goose, http::serve_epoll, the default on macOS, over
 # kqueue). TLS=1 builds the epoll server with its TLS listener instead
 # (server/server_tls.goose), which serves it on either loop, with LOOP=uring

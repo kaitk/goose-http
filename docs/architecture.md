@@ -23,7 +23,7 @@ compilation:
 | `shim/net.c` | Linux | Sockets, outbound ones included, epoll, clocks, file reads, the stop counter, and the loops' waker, an `eventfd` |
 | `shim/kqueue.c` | macOS | `shim/net.c`'s functions over kqueue, with the same Linux error codes; the waker is `EVFILT_USER` |
 | `shim/net_win.c` | Windows | `shim/net.c`'s functions over Winsock |
-| `shim/uring.c` | Linux | The io_uring ring, over liburing |
+| `shim/uring.c` | Linux | The io_uring ring, over the kernel's system calls |
 | `shim/iocp.c` | Windows | The same ring over a completion port, and the waker, a completion packet |
 | `shim/ring_epoll.c` | Linux, macOS | The ring emulated over epoll or kqueue, where io_uring is blocked, and always on macOS |
 | `shim/mail.c` | all | The boxes' bounded queue, and the list of loop wakers that `http::stop` wakes |

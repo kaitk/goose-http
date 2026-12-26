@@ -5,7 +5,7 @@
 FROM ubuntu:26.04 AS build
 RUN apt-get update -qq && \
     apt-get install -y -qq --no-install-recommends ca-certificates curl git cmake ninja-build gcc g++ \
-        liburing-dev libssl-dev && \
+        libssl-dev && \
     rm -rf /var/lib/apt/lists/*
 
 # The Goose pin in README.md, the release scripts/goose.sh names, or with
@@ -29,10 +29,9 @@ RUN GOOSE=$(cat /goose-path) LOOP=uring /server/scripts/build.sh && \
     GOOSE=$(cat /goose-path) TLS=1 LOOP=epoll /server/scripts/build.sh
 
 FROM ubuntu:26.04
-# The package links liburing on Linux, whichever loop the server runs, and
-# the TLS build links OpenSSL.
+# The TLS build links OpenSSL.
 RUN apt-get update -qq && \
-    apt-get install -y -qq --no-install-recommends liburing2 libssl3t64 && \
+    apt-get install -y -qq --no-install-recommends libssl3t64 && \
     rm -rf /var/lib/apt/lists/*
 COPY --from=build /server/build/server-plain /server
 COPY --from=build /server/build/server /server-tls

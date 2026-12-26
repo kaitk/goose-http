@@ -1,7 +1,7 @@
 /* An inline send on a native io_uring ring reserves its completion before
    any byte goes out: a failed reservation sends nothing, and a successful
    one completes once. Built with shim/ring_epoll.c, shim/net.c, and
-   shim/mail.c, and liburing. */
+   shim/mail.c. */
 #define _GNU_SOURCE
 #include <assert.h>
 #include <errno.h>

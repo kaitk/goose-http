@@ -1,8 +1,7 @@
-/* The io_uring calls of the server's io_uring loop, for src/ring.goose, over
-   liburing 2.14. liburing's helpers are static inline functions, which an
-   extern fn can't bind, so these wrap the ones the loop uses. goose build
-   compiles this beside the program (src/main_uring.build), so it spells out
-   the layouts it shares with Goose, per spec C.2.
+/* The io_uring calls of the server's io_uring loop, for ring.goose, over
+   the kernel's system calls. goose build compiles this beside the program
+   (http.build), so it spells out the layouts it shares with Goose, per spec
+   C.2.
 
    Needs Linux 6.1: multishot accept (5.19), multishot receive into a provided
    buffer ring (6.0), and IORING_SETUP_DEFER_TASKRUN (6.1).
@@ -39,14 +38,17 @@
 #endif
 #include <errno.h>
 #include <fcntl.h>
-#include <liburing.h>
+#include <linux/io_uring.h>
+#include <linux/time_types.h>
 #include <poll.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/eventfd.h>
+#include <sys/mman.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
+#include <sys/syscall.h>
 #include <sys/uio.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
@@ -69,6 +71,316 @@ typedef struct { ur_completion *data; int64_t len; } ur_completions;
 _Static_assert(sizeof(ur_bytes) == sizeof(void *) + 8 && sizeof(ur_completion) == 18 &&
                sizeof(ur_completions) == sizeof(void *) + 8,
                "not packed as Goose packs them");
+
+/* io_uring over the system calls and <linux/io_uring.h>: what the ring below
+   needs, and no more. A function named as one of liburing's takes the same
+   arguments unless it says otherwise, and returns the same results: a count
+   or 0, or -errno, so liburing's man pages describe it.
+
+   It serves only rings set up as ur_ring_init's are, with
+   IORING_SETUP_DEFER_TASKRUN and without SQPOLL, IOPOLL, or bigger entries.
+   The kernel then reads the submission queue only inside the owning thread's
+   io_uring_enter, but posts completions, sets flags, and takes provided
+   buffers on other CPUs too. The barriers are those the comment at the top
+   of the kernel's io_uring/io_uring.c asks of an application.
+
+   Compiles against the headers of Linux 6.1, the oldest kernel the ring runs
+   on; what later ones added is defined here. It isn't a header of its own,
+   as goose build rebuilds a C file only when that file changes. */
+#ifndef IORING_SETUP_NO_SQARRAY
+#define IORING_SETUP_NO_SQARRAY (1U << 16)      /* Linux 6.6 */
+#endif
+
+struct io_uring {
+    int fd;
+    unsigned sq_entries, sq_mask, cq_mask;
+    unsigned sq_tail;           /* the next SQE to hand out, published by a submit */
+    unsigned *sq_khead, *sq_ktail, *sq_kflags;
+    unsigned *cq_khead, *cq_ktail;
+    struct io_uring_sqe *sqes;
+    struct io_uring_cqe *cqes;
+    void *sq_map, *cq_map;      /* the same mapping with IORING_FEAT_SINGLE_MMAP */
+    size_t sq_len, cq_len, sqes_len;
+};
+
+static inline int io_uring_result(long r) { return r < 0 ? -errno : (int)r; }
+
+/* Setup. */
+
+static inline int io_uring_register(struct io_uring *r, unsigned op, const void *arg, unsigned n) {
+    return io_uring_result(syscall(__NR_io_uring_register, r->fd, op, arg, n));
+}
+
+static inline void io_uring_queue_exit(struct io_uring *r) {
+    if (r->sqes) munmap(r->sqes, r->sqes_len);
+    if (r->cq_map && r->cq_map != r->sq_map) munmap(r->cq_map, r->cq_len);
+    if (r->sq_map) munmap(r->sq_map, r->sq_len);
+    close(r->fd);
+}
+
+/* Maps len bytes of ring fd's region at off into *p, which stays NULL when
+   it fails. */
+static inline int io_uring_map(int fd, size_t len, off_t off, void **p) {
+    void *m = mmap(NULL, len, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_POPULATE, fd, off);
+    if (m == MAP_FAILED) return -errno;
+    *p = m;
+    return 0;
+}
+
+/* Sets up without the submission queue's index array where the kernel can,
+   and with one that maps each index to itself on those before 6.6. */
+static inline int io_uring_queue_init_params(unsigned entries, struct io_uring *r, struct io_uring_params *p) {
+    memset(r, 0, sizeof *r);
+    p->flags |= IORING_SETUP_NO_SQARRAY;
+    int fd = io_uring_result(syscall(__NR_io_uring_setup, entries, p));
+    if (fd == -EINVAL) {
+        p->flags &= ~IORING_SETUP_NO_SQARRAY;
+        fd = io_uring_result(syscall(__NR_io_uring_setup, entries, p));
+    }
+    if (fd < 0) return fd;
+    r->fd = fd;
+    r->sq_len = p->sq_off.array + (size_t)p->sq_entries * sizeof(unsigned);
+    r->cq_len = p->cq_off.cqes + (size_t)p->cq_entries * sizeof(struct io_uring_cqe);
+    r->sqes_len = (size_t)p->sq_entries * sizeof(struct io_uring_sqe);
+    int single = (p->features & IORING_FEAT_SINGLE_MMAP) != 0;
+    if (single && r->cq_len > r->sq_len) r->sq_len = r->cq_len;
+    int e = io_uring_map(fd, r->sq_len, IORING_OFF_SQ_RING, &r->sq_map);
+    if (e == 0 && single) r->cq_map = r->sq_map;
+    else if (e == 0) e = io_uring_map(fd, r->cq_len, IORING_OFF_CQ_RING, &r->cq_map);
+    void *sqes = NULL;
+    if (e == 0) e = io_uring_map(fd, r->sqes_len, IORING_OFF_SQES, &sqes);
+    if (e < 0) {
+        io_uring_queue_exit(r);
+        return e;
+    }
+    char *sq = r->sq_map, *cq = r->cq_map;
+    r->sqes = sqes;
+    r->sq_khead = (unsigned *)(sq + p->sq_off.head);
+    r->sq_ktail = (unsigned *)(sq + p->sq_off.tail);
+    r->sq_kflags = (unsigned *)(sq + p->sq_off.flags);
+    r->sq_mask = *(unsigned *)(sq + p->sq_off.ring_mask);
+    r->sq_entries = p->sq_entries;
+    r->cq_khead = (unsigned *)(cq + p->cq_off.head);
+    r->cq_ktail = (unsigned *)(cq + p->cq_off.tail);
+    r->cq_mask = *(unsigned *)(cq + p->cq_off.ring_mask);
+    r->cqes = (struct io_uring_cqe *)(cq + p->cq_off.cqes);
+    if (!(p->flags & IORING_SETUP_NO_SQARRAY)) {
+        unsigned *array = (unsigned *)(sq + p->sq_off.array);
+        for (unsigned i = 0; i < r->sq_entries; i++) array[i] = i;
+    }
+    return 0;
+}
+
+static inline int io_uring_register_files_sparse(struct io_uring *r, unsigned n) {
+    struct io_uring_rsrc_register reg = { .nr = n, .flags = IORING_RSRC_REGISTER_SPARSE };
+    return io_uring_register(r, IORING_REGISTER_FILES2, &reg, sizeof reg);
+}
+
+static inline int io_uring_register_eventfd(struct io_uring *r, int fd) {
+    return io_uring_register(r, IORING_REGISTER_EVENTFD, &fd, 1);
+}
+
+/* Provided buffers: a ring of n entries, a power of two, for buffer group
+   bgid, or NULL with the error in *err. */
+static inline struct io_uring_buf_ring *io_uring_setup_buf_ring(struct io_uring *r, unsigned n, int bgid, int *err) {
+    size_t len = n * sizeof(struct io_uring_buf);
+    void *br = mmap(NULL, len, PROT_READ | PROT_WRITE, MAP_ANONYMOUS | MAP_PRIVATE, -1, 0);
+    if (br == MAP_FAILED) {
+        *err = -errno;
+        return NULL;
+    }
+    struct io_uring_buf_reg reg = { .ring_addr = (uintptr_t)br, .ring_entries = n, .bgid = (uint16_t)bgid };
+    *err = io_uring_register(r, IORING_REGISTER_PBUF_RING, &reg, 1);
+    if (*err < 0) {
+        munmap(br, len);
+        return NULL;
+    }
+    return br;
+}
+
+static inline void io_uring_free_buf_ring(struct io_uring *r, struct io_uring_buf_ring *br, unsigned n, int bgid) {
+    struct io_uring_buf_reg reg = { .bgid = (uint16_t)bgid };
+    /* Still registered, the kernel may yet read it. */
+    if (io_uring_register(r, IORING_UNREGISTER_PBUF_RING, &reg, 1) < 0) return;
+    munmap(br, n * sizeof(struct io_uring_buf));
+}
+
+/* Writes a buffer at entries past the tail, for io_uring_buf_ring_advance to
+   publish. The ring's tail lies in the first entry's resv, which this leaves
+   alone. */
+static inline void io_uring_buf_ring_add(struct io_uring_buf_ring *br, void *addr, unsigned len, uint16_t bid,
+                                         unsigned mask, unsigned at) {
+    struct io_uring_buf *b = (struct io_uring_buf *)br + ((br->tail + at) & mask);
+    b->addr = (uintptr_t)addr;
+    b->len = len;
+    b->bid = bid;
+}
+
+static inline void io_uring_buf_ring_advance(struct io_uring_buf_ring *br, unsigned n) {
+    __atomic_store_n(&br->tail, (uint16_t)(br->tail + n), __ATOMIC_RELEASE);
+}
+
+/* Submission. */
+
+/* A cleared SQE, or NULL when the queue is full. The head's load is acquire,
+   so that the entry is written only once the kernel is done with it. */
+static inline struct io_uring_sqe *io_uring_get_sqe(struct io_uring *r) {
+    if (r->sq_tail - __atomic_load_n(r->sq_khead, __ATOMIC_ACQUIRE) >= r->sq_entries) return NULL;
+    struct io_uring_sqe *sqe = &r->sqes[r->sq_tail++ & r->sq_mask];
+    memset(sqe, 0, sizeof *sqe);
+    return sqe;
+}
+
+static inline int io_uring_enter(struct io_uring *r, unsigned submit, unsigned wait, unsigned flags,
+                                 const void *arg, size_t len) {
+    return io_uring_result(syscall(__NR_io_uring_enter, r->fd, submit, wait, flags, arg, len));
+}
+
+/* Publishes the SQEs handed out, and returns how many the kernel hasn't
+   taken, those a short submit left among them. */
+static inline unsigned io_uring_flush(struct io_uring *r) {
+    __atomic_store_n(r->sq_ktail, r->sq_tail, __ATOMIC_RELEASE);
+    return r->sq_tail - __atomic_load_n(r->sq_khead, __ATOMIC_RELAXED);
+}
+
+static inline unsigned io_uring_sq_flags(const struct io_uring *r) {
+    return __atomic_load_n(r->sq_kflags, __ATOMIC_RELAXED);
+}
+
+/* Runs the kernel's deferred work, which with DEFER_TASKRUN is what posts
+   completions: only an enter with GETEVENTS does. */
+static inline int io_uring_get_events(struct io_uring *r) {
+    return io_uring_enter(r, 0, 0, IORING_ENTER_GETEVENTS, NULL, 0);
+}
+
+/* Enters with nothing to submit too, when the kernel has work deferred or
+   completions that overflowed the queue. */
+static inline int io_uring_submit(struct io_uring *r) {
+    unsigned n = io_uring_flush(r);
+    int get = (io_uring_sq_flags(r) & (IORING_SQ_CQ_OVERFLOW | IORING_SQ_TASKRUN)) != 0;
+    if (!n && !get) return 0;
+    return io_uring_enter(r, n, 0, get ? IORING_ENTER_GETEVENTS : 0, NULL, 0);
+}
+
+static inline int io_uring_submit_and_wait(struct io_uring *r, unsigned wait) {
+    return io_uring_enter(r, io_uring_flush(r), wait, IORING_ENTER_GETEVENTS, NULL, 0);
+}
+
+static inline int io_uring_submit_and_get_events(struct io_uring *r) { return io_uring_submit_and_wait(r, 0); }
+
+/* Completion. */
+
+static inline unsigned io_uring_cq_ready(const struct io_uring *r) {
+    return __atomic_load_n(r->cq_ktail, __ATOMIC_ACQUIRE) - *r->cq_khead;
+}
+
+/* Gives the oldest n completions' entries back to the kernel, once they're
+   read. */
+static inline void io_uring_cq_advance(struct io_uring *r, unsigned n) {
+    if (n) __atomic_store_n(r->cq_khead, *r->cq_khead + n, __ATOMIC_RELEASE);
+}
+
+/* Submits, and waits for wait completions or until ts. With that many ready
+   it only submits, and with nothing to submit either, it doesn't enter.
+   Unlike liburing's it returns no completion, and 0 where that returns
+   -ETIME for a wait that the kernel ended early with neither. */
+static inline int io_uring_submit_and_wait_timeout(struct io_uring *r, unsigned wait, struct __kernel_timespec *ts) {
+    unsigned n = io_uring_flush(r);
+    if (io_uring_cq_ready(r) >= wait) return n ? io_uring_enter(r, n, 0, 0, NULL, 0) : 0;
+    struct io_uring_getevents_arg arg = { .ts = (uintptr_t)ts };
+    return io_uring_enter(r, n, wait, IORING_ENTER_GETEVENTS | IORING_ENTER_EXT_ARG, &arg, sizeof arg);
+}
+
+/* Requests, each into an SQE from io_uring_get_sqe, which is clear: these
+   write only what isn't 0. */
+
+static inline void io_uring_prep(struct io_uring_sqe *sqe, int op, int fd, const void *addr, unsigned len) {
+    sqe->opcode = (uint8_t)op;
+    sqe->fd = fd;
+    sqe->addr = (uintptr_t)addr;
+    sqe->len = len;
+}
+
+static inline void io_uring_sqe_set_data64(struct io_uring_sqe *sqe, uint64_t data) { sqe->user_data = data; }
+
+static inline void io_uring_prep_nop(struct io_uring_sqe *sqe) { io_uring_prep(sqe, IORING_OP_NOP, -1, NULL, 0); }
+
+static inline void io_uring_prep_send(struct io_uring_sqe *sqe, int fd, const void *data, size_t len, int flags) {
+    io_uring_prep(sqe, IORING_OP_SEND, fd, data, (unsigned)len);
+    sqe->msg_flags = (unsigned)flags;
+}
+
+static inline void io_uring_prep_sendmsg(struct io_uring_sqe *sqe, int fd, const struct msghdr *m, unsigned flags) {
+    io_uring_prep(sqe, IORING_OP_SENDMSG, fd, m, 1);
+    sqe->msg_flags = flags;
+}
+
+/* Into buffer group bgid's buffers, where liburing's takes a buffer and
+   leaves the group to its caller. */
+static inline void io_uring_prep_recv_multishot(struct io_uring_sqe *sqe, int fd, int bgid) {
+    io_uring_prep(sqe, IORING_OP_RECV, fd, NULL, 0);
+    sqe->ioprio = IORING_RECV_MULTISHOT;
+    sqe->flags = IOSQE_BUFFER_SELECT;
+    sqe->buf_group = (uint16_t)bgid;
+}
+
+/* liburing's without an address, which many accepts would overwrite. */
+static inline void io_uring_prep_multishot_accept(struct io_uring_sqe *sqe, int fd, int flags) {
+    io_uring_prep(sqe, IORING_OP_ACCEPT, fd, NULL, 0);
+    sqe->accept_flags = (unsigned)flags;
+    sqe->ioprio = IORING_ACCEPT_MULTISHOT;
+}
+
+/* Into a free slot of the file table, which the completion's res names, as
+   liburing's does given IORING_FILE_INDEX_ALLOC. */
+static inline void io_uring_prep_accept_direct(struct io_uring_sqe *sqe, int fd, struct sockaddr *addr,
+                                               socklen_t *len, int flags) {
+    io_uring_prep(sqe, IORING_OP_ACCEPT, fd, addr, 0);
+    sqe->addr2 = (uintptr_t)len;
+    sqe->accept_flags = (unsigned)flags;
+    sqe->file_index = IORING_FILE_INDEX_ALLOC;
+}
+
+static inline void io_uring_prep_close(struct io_uring_sqe *sqe, int fd) {
+    io_uring_prep(sqe, IORING_OP_CLOSE, fd, NULL, 0);
+}
+
+static inline void io_uring_prep_close_direct(struct io_uring_sqe *sqe, unsigned slot) {
+    io_uring_prep_close(sqe, 0);
+    sqe->file_index = slot + 1;         /* 0 is no slot */
+}
+
+static inline void io_uring_prep_shutdown(struct io_uring_sqe *sqe, int fd, int how) {
+    io_uring_prep(sqe, IORING_OP_SHUTDOWN, fd, NULL, (unsigned)how);
+}
+
+static inline void io_uring_prep_cancel64(struct io_uring_sqe *sqe, uint64_t data) {
+    io_uring_prep(sqe, IORING_OP_ASYNC_CANCEL, -1, NULL, 0);
+    sqe->addr = data;
+}
+
+static inline void io_uring_prep_poll_add(struct io_uring_sqe *sqe, int fd, unsigned events) {
+    io_uring_prep(sqe, IORING_OP_POLL_ADD, fd, NULL, 0);
+#if __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+    events = events << 16 | events >> 16;
+#endif
+    sqe->poll32_events = events;
+}
+
+static inline void io_uring_prep_poll_multishot(struct io_uring_sqe *sqe, int fd, unsigned events) {
+    io_uring_prep_poll_add(sqe, fd, events);
+    sqe->len = IORING_POLL_ADD_MULTI;
+}
+
+/* An offset is -1 for a pipe. */
+static inline void io_uring_prep_splice(struct io_uring_sqe *sqe, int in, int64_t in_off, int out, int64_t out_off,
+                                        unsigned len, unsigned flags) {
+    io_uring_prep(sqe, IORING_OP_SPLICE, out, NULL, len);
+    sqe->off = (uint64_t)out_off;
+    sqe->splice_off_in = (uint64_t)in_off;
+    sqe->splice_fd_in = in;
+    sqe->splice_flags = flags;
+}
 
 /* A request's user_data: a Goose tag shifted left 2 (UR_TAGGED), a send
    record's address (UR_SEND), UR_QUIET for cancels and closes, whose
@@ -346,7 +658,7 @@ int32_t ur_probe(void) {
     p.flags = IORING_SETUP_SINGLE_ISSUER | IORING_SETUP_DEFER_TASKRUN | IORING_SETUP_SUBMIT_ALL;
     int r = io_uring_queue_init_params(2, &ring, &p);
     if (r < 0) return r;
-    struct io_uring_buf_ring *br = io_uring_setup_buf_ring(&ring, 1, 0, 0, &r);
+    struct io_uring_buf_ring *br = io_uring_setup_buf_ring(&ring, 1, 0, &r);
     if (br) io_uring_free_buf_ring(&ring, br, 1, 0);
     io_uring_queue_exit(&ring);
     return br ? 0 : r;
@@ -404,17 +716,16 @@ static int ur_ring_init(struct ur_ring *r, int32_t entries, uint32_t nbufs, uint
     }
     r->bufs = aligned_alloc(4096, (size_t)nbufs * (size_t)buflen);
     if (!r->bufs) e = -ENOMEM;
-    else r->br = io_uring_setup_buf_ring(&r->ring, nbufs, 0, 0, &e);
+    else r->br = io_uring_setup_buf_ring(&r->ring, nbufs, 0, &e);
     if (!r->br) {
         io_uring_queue_exit(&r->ring);
         free(r->bufs);
         free(r->peers);
         return e;
     }
-    int mask = io_uring_buf_ring_mask(nbufs);
     for (uint32_t i = 0; i < nbufs; i++)
-        io_uring_buf_ring_add(r->br, r->bufs + (size_t)i * buflen, buflen, (unsigned short)i, mask, (int)i);
-    io_uring_buf_ring_advance(r->br, (int)nbufs);
+        io_uring_buf_ring_add(r->br, r->bufs + (size_t)i * buflen, buflen, (uint16_t)i, nbufs - 1, i);
+    io_uring_buf_ring_advance(r->br, nbufs);
     return 0;
 }
 
@@ -466,7 +777,7 @@ static int32_t ur_add_ring(struct ur *u) {
     }
     struct ur_ring *r = &u->rs[u->nrs];
     memset(r, 0, sizeof *r);
-    if (ur_ring_init(r, (int32_t)u->rs[0].ring.sq.ring_entries, u->nbufs, u->buflen, u->slots) < 0) return -1;
+    if (ur_ring_init(r, (int32_t)u->rs[0].ring.sq_entries, u->nbufs, u->buflen, u->slots) < 0) return -1;
     if (io_uring_register_eventfd(&r->ring, u->xfd) < 0) {
         io_uring_free_buf_ring(&r->ring, r->br, u->nbufs, 0);
         io_uring_queue_exit(&r->ring);
@@ -509,8 +820,7 @@ static void ur_fill(struct ur *u, int32_t li) {
         struct io_uring_sqe *sqe = ur_sqe_on(r);
         /* No SOCK_CLOEXEC: a direct descriptor has nothing to close at exec,
            and the kernel refuses the flag for one. */
-        io_uring_prep_accept_direct(sqe, l->fd, (struct sockaddr *)&a->ss, &a->len, SOCK_NONBLOCK,
-                                    IORING_FILE_INDEX_ALLOC);
+        io_uring_prep_accept_direct(sqe, l->fd, (struct sockaddr *)&a->ss, &a->len, SOCK_NONBLOCK);
         io_uring_sqe_set_data64(sqe, (UR_ACCEPTED | (uint64_t)li << 8 | (uint64_t)k) << 2 | UR_ARMED);
     }
 }
@@ -544,7 +854,7 @@ void ur_accept(int64_t h, int32_t fd, uint64_t tag) {
         return;
     }
     struct io_uring_sqe *sqe = ur_sqe(u);
-    io_uring_prep_multishot_accept(sqe, fd, NULL, NULL, SOCK_CLOEXEC | SOCK_NONBLOCK);
+    io_uring_prep_multishot_accept(sqe, fd, SOCK_CLOEXEC | SOCK_NONBLOCK);
     io_uring_sqe_set_data64(sqe, tag << 2 | UR_TAGGED);
 }
 
@@ -558,10 +868,8 @@ void ur_recv(int64_t h, int32_t fd, uint64_t tag) {
     struct ur_ring *r = ur_ring_of(u, fd);
     r->recvs++;
     struct io_uring_sqe *sqe = ur_sqe_on(r);
-    io_uring_prep_recv_multishot(sqe, fd, NULL, 0, 0);
+    io_uring_prep_recv_multishot(sqe, fd, 0);
     ur_target(sqe, fd);
-    sqe->flags |= IOSQE_BUFFER_SELECT;
-    sqe->buf_group = 0;
     io_uring_sqe_set_data64(sqe, tag << 2 | UR_TAGGED);
 }
 
@@ -949,7 +1257,7 @@ static void ur_send_free(struct ur *u, struct ur_send *s) {
 /* Queues a cancel on r of the request with user_data ud. */
 static void ur_cancel_on(struct ur_ring *r, uint64_t ud) {
     struct io_uring_sqe *sqe = ur_sqe_on(r);
-    io_uring_prep_cancel64(sqe, ud, 0);
+    io_uring_prep_cancel64(sqe, ud);
     io_uring_sqe_set_data64(sqe, UR_QUIET);
     sqe->flags |= IOSQE_CQE_SKIP_SUCCESS;
 }
@@ -1222,7 +1530,7 @@ static void ur_arm_stale(struct ur *u, int32_t k) {
     struct ur_arm *a = &u->arms[k];
     if (a->state == UR_ARM_POLLING) {
         struct io_uring_sqe *sqe = ur_sqe(u);
-        io_uring_prep_cancel64(sqe, (uint64_t)k << 2 | UR_ARMED, 0);
+        io_uring_prep_cancel64(sqe, (uint64_t)k << 2 | UR_ARMED);
         io_uring_sqe_set_data64(sqe, UR_QUIET);
         sqe->flags |= IOSQE_CQE_SKIP_SUCCESS;
     }
@@ -1312,7 +1620,7 @@ void ur_give(int64_t h, int32_t buf) {
     struct ur_ring *r = &u->rs[(uint32_t)buf / u->nbufs];
     uint32_t b = (uint32_t)buf % u->nbufs;
     io_uring_buf_ring_add(r->br, r->bufs + (size_t)b * u->buflen, u->buflen,
-                          (unsigned short)b, io_uring_buf_ring_mask(u->nbufs), r->given++);
+                          (uint16_t)b, u->nbufs - 1, r->given++);
 }
 
 /* A direct accept's completion on ring ri, for accept record k of listener
@@ -1347,11 +1655,11 @@ static int ur_accepted(struct ur *u, int32_t li, int32_t k, int32_t res, ur_comp
    the new count. */
 static int32_t ur_reap(struct ur *u, int32_t ri, ur_completions out, int32_t n) {
     struct ur_ring *r = &u->rs[ri];
-    struct io_uring_cqe *cqe;
-    unsigned head, seen = 0;
-    io_uring_for_each_cqe(&r->ring, head, cqe) {
-        if (n == out.len) break;
-        seen++;
+    const struct io_uring_cqe *cqes = r->ring.cqes;
+    unsigned head = *r->ring.cq_khead, mask = r->ring.cq_mask;
+    unsigned ready = io_uring_cq_ready(&r->ring), seen = 0;
+    while (seen < ready && n < out.len) {
+        const struct io_uring_cqe *cqe = &cqes[(head + seen++) & mask];
         uint64_t ud = cqe->user_data;
         ur_completion *c = &out.data[n];
         /* UR_QUIET and UR_ARMED in one test, which receives and sends don't
@@ -1461,13 +1769,12 @@ int32_t ur_wait(int64_t h, ur_completions out, int32_t timeout_us, int32_t batch
         if (io_uring_cq_ready(&x->ring) > 0) busy = 1;
     }
     struct io_uring *ring = &u->rs[0].ring;
-    struct io_uring_cqe *cqe;
     int r;
     long long left_us = timeout_us;
     if (!busy && batch_us > 0 && left_us != 0) {
         long long us = left_us > 0 && left_us < batch_us ? left_us : batch_us;
         struct __kernel_timespec ts = { us / 1000000, (us % 1000000) * 1000 };
-        r = io_uring_submit_and_wait_timeout(ring, &cqe, (unsigned)out.len, &ts, NULL);
+        r = io_uring_submit_and_wait_timeout(ring, (unsigned)out.len, &ts);
         if (r < 0 && r != -ETIME) return r;
         if (io_uring_cq_ready(ring) > 0) goto take;
         if (left_us > 0) {
@@ -1481,7 +1788,7 @@ int32_t ur_wait(int64_t h, ur_completions out, int32_t timeout_us, int32_t batch
         r = io_uring_submit_and_wait(ring, 1);
     } else {
         struct __kernel_timespec ts = { left_us / 1000000, (left_us % 1000000) * 1000 };
-        r = io_uring_submit_and_wait_timeout(ring, &cqe, 1, &ts, NULL);
+        r = io_uring_submit_and_wait_timeout(ring, 1, &ts);
     }
     if (r < 0 && r != -ETIME) return r;
 take:;
@@ -1506,7 +1813,7 @@ take:;
            ring's receives use up its provided buffers. */
         for (unsigned had = 0, now = io_uring_cq_ready(ri);
              now - had >= 20 && now < u->nbufs && now < out.len - (uint32_t)n &&
-             (IO_URING_READ_ONCE(*ri->sq.kflags) & IORING_SQ_TASKRUN);
+             (io_uring_sq_flags(ri) & IORING_SQ_TASKRUN);
              now = io_uring_cq_ready(ri)) {
             had = now;
             if (io_uring_get_events(ri) < 0) break;

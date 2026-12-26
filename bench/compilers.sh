@@ -24,7 +24,7 @@ trap 'rm -rf "$tmp"' EXIT
 build() {
     # shellcheck disable=SC2086 # $3 is a list of flags
     $2 $3 "$tmp/server.c" "$root/shim/net.c" "$root/shim/uring.c" -o "$out/goose-$1$suffix" \
-        -luring -lm -pthread
+        -lm -pthread
     echo "goose-$1$suffix: $($2 --version | head -1), $3"
 }
 build gcc gcc -O2

@@ -43,6 +43,7 @@ dataset=${DATASET:-$HOME/.cache/goose-http-bench/httparena/data/dataset.json}
 base=$(git -C "$root" rev-parse --short "$1^{commit}")
 head=$(git -C "$root" rev-parse --short "$2^{commit}")
 
+# liburing-dev is for a BASE up to v0.8.29, which linked it.
 docker build -q -t goose-http-gate - >/dev/null <<'EOF'
 FROM ubuntu:26.04
 RUN apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \

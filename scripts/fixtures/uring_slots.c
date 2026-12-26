@@ -2,8 +2,7 @@
    bits of its tag: a high fd number doesn't grow the table, a send left
    from a closed connection touches nothing of the next one in its slot, and
    a direct connection's close waits for its shutdown in flight. Built with
-   shim/ring_epoll.c, shim/net.c, shim/mail.c, and shim/shared.c, and
-   liburing. */
+   shim/ring_epoll.c, shim/net.c, shim/mail.c, and shim/shared.c. */
 #define _GNU_SOURCE
 #include <assert.h>
 #include <errno.h>

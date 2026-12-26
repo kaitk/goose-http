@@ -81,9 +81,9 @@ any directory:
 clang; `CC` picks another. `--standalone` puts the runtime in the program's C file, so
 gcc can inline the runtime's functions into the server. The server imports the package
 from `../`, whose sidecar, `http.build`, names the C in `shim/` to compile and link for
-each platform (`shim/net.c` and `shim/uring.c` on Linux, `shim/kqueue.c` on macOS), and
-liburing on Linux, for the io_uring loop, which needs Linux 6.1
-([architecture](architecture.md#completion-loop)). `goose build`
+each platform (`shim/net.c` and `shim/uring.c` on Linux, `shim/kqueue.c` on macOS). The
+io_uring loop needs Linux 6.1 ([architecture](architecture.md#completion-loop)), and
+every Linux build needs kernel headers that new ([Linux](#linux)). `goose build`
 keeps the generated C under `~/.goose/build/prog/`, and the package's compiled C under
 `~/.goose/build/pkg/local/`; `goose build -v` prints the commands with their paths.
 
@@ -201,11 +201,28 @@ scripts, and `CC` the C compiler, as for `goose build --cc`. In Git Bash, run it
 
 **OS:** tested only on Ubuntu 26.04.1 LTS so far (2026-10-10).
 
-Install the C compilers, liburing, and the test tools, then run `scripts/test.sh`:
+Install the C compilers and the test tools, then run `scripts/test.sh`:
 
 ```sh
-sudo apt-get install -y gcc clang libc6-dev liburing-dev git curl python3 \
+sudo apt-get install -y gcc clang libc6-dev git curl python3 \
     wrk nghttp2-client netcat-openbsd strace linux-perf
+```
+
+`shim/uring.c` compiles against `<linux/io_uring.h>` from Linux 6.1 or later, which
+`libc6-dev` brings through `linux-libc-dev`. The headers of 5.19 and 6.0 lack
+`IORING_SETUP_DEFER_TASKRUN`, and those of 6.1, 6.6, and 6.8 compile (2026-12-26).
+
+Ubuntu 22.04's `libc6-dev` brings 5.15's, and every build fails with errors such as
+`'IORING_SETUP_DEFER_TASKRUN' undeclared`. Its package of the 6.8 kernel's headers has
+the two files the shim needs. Copy only those, since gcc fails with the package's whole
+directory on its path (tried in an `ubuntu:22.04` container, gcc 11.4, 2026-12-26):
+
+```sh
+sudo apt-get install -y --no-install-recommends linux-hwe-6.8-headers-6.8.0-163
+mkdir -p ~/uapi/linux
+cp /usr/src/linux-hwe-6.8-headers-6.8.0-163/include/uapi/linux/{io_uring,time_types}.h \
+    ~/uapi/linux/
+export C_INCLUDE_PATH=~/uapi    # for each goose build
 ```
 
 `GOOSE_COMMIT` and Linux on arm64, which has no Goose release archive, build Goose from
@@ -234,7 +251,7 @@ Bazzite 43 (2026-10-20):
 ```sh
 distrobox create -n goose -i registry.fedoraproject.org/fedora-toolbox:43
 distrobox enter goose -- sudo dnf install -y gcc clang cmake ninja-build \
-    liburing-devel openssl-devel openssl perl git curl nghttp2 perf nmap-ncat \
+    openssl-devel openssl perl git curl nghttp2 perf nmap-ncat \
     strace binutils
 ```
 
@@ -246,7 +263,6 @@ distrobox enter goose -- sudo dnf install -y gcc clang cmake ninja-build \
 | curl | apt | 8.18.0 |
 | wrk | apt | 4.1.0 (`4.1.0-4build3`) |
 | h2load | apt `nghttp2-client` | 1.68.0 |
-| liburing | apt `liburing-dev` | 2.14, for the io_uring loop (`LOOP=uring`) |
 
 ### macOS
 
@@ -446,7 +462,7 @@ traps of its own ([known issues](known-issues.md#wsl-from-a-windows-shell)).
 To build and test the Linux loops on a Mac, use an arm64 Linux image with the Linux
 toolchain and test tools, plus CMake, Ninja, and g++: Goose has no arm64 Linux release,
 so `scripts/goose.sh` builds the pinned release's source there. Build the image fresh
-rather than reusing a named image from a previous session. The test tools are liburing,
+rather than reusing a named image from a previous session. The test tools are
 curl, wrk, nghttp2-client, netcat-openbsd, and python3, with libssl-dev and openssl
 for TLS. Benchmark builds also need
 the Rust, Zig, Odin, and autotools versions of the
@@ -510,8 +526,6 @@ container, which works because WSL's Ubuntu is 26.04 too, with the same glibc. W
 Linux x86-64 build that runs on Ubuntu 26.04; for one copied away from its stdlib,
 `GOOSE_STDLIB` names the stdlib.
 
-Every Linux program needs `liburing.so.2` at run time, the epoll-only ones included,
-since the package links liburing on Linux; the script's run image installs `liburing2`.
 Docker's seccomp profile blocks io_uring, so `LOOP=uring` runs over the emulation in
 the arm64 container. Run `scripts/test-examples.sh` in WSL itself for real io_uring.
 
@@ -521,7 +535,7 @@ where qemu adds its own ([embedded Linux](embedded.md#without-the-board-emulated
 
 | Tool | Source | Version used (2026-10-14) |
 |---|---|---|
-| ARM cross compiler | `ubuntu:26.04` in Docker, apt | `aarch64-linux-gnu-gcc` 15.2.0 (`15.2.0-16ubuntu1`), with `liburing-dev` 2.14 |
+| ARM cross compiler | `ubuntu:26.04` in Docker, apt | `aarch64-linux-gnu-gcc` 15.2.0 (`15.2.0-16ubuntu1`) |
 | glibc | `ubuntu:26.04`, as in WSL | 2.43 |
 
 `test-aarch64.sh` took 53 s in WSL2 and 63 s on the Mac (2026-10-14).
@@ -556,12 +570,10 @@ no file open, and streaming checks bound peak memory on Linux and Windows.
 io_uring loop over its emulation on epoll, which it falls back to where io_uring is
 blocked ([architecture](architecture.md#completion-loop)). The
 fallback itself was tested (2026-10-11) by running the uring build under Docker's
-default seccomp profile, with WSL's liburing mounted, and `http_client.py`'s modes from
-WSL against it:
+default seccomp profile, and `http_client.py`'s modes from WSL against it:
 
 ```sh
 docker run -d --name ghttp -p 29097:29097 -v "$PWD/build/server:/server:ro" \
-    -v /usr/lib/x86_64-linux-gnu/liburing.so.2.14:/usr/lib/x86_64-linux-gnu/liburing.so.2:ro \
     -e WORKERS=2 ubuntu:26.04 /server http 29097
 python3 scripts/http_client.py 29097 pipeline
 ```

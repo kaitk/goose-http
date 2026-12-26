@@ -36,7 +36,7 @@ jobs:
           key: goose-${{ runner.os }}-${{ hashFiles('scripts/goose.sh') }}
       - run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq liburing-dev libssl-dev wrk nghttp2-client netcat-openbsd
+          sudo apt-get install -y -qq libssl-dev wrk nghttp2-client netcat-openbsd
       # A pull request gets only the tests in test/; the rest runs on main.
       - if: github.event_name == 'pull_request'
         run: python3 test/run_tests.py

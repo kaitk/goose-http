@@ -2,6 +2,16 @@
 
 What each tag adds. Each release names the Goose compiler it was built and tested with.
 
+## Unreleased
+
+Changed:
+
+- Linux programs no longer need liburing: not `liburing-dev` to build, nor
+  `liburing.so.2` to run. The io_uring loop calls the kernel itself. Building needs
+  kernel headers from Linux 6.1 or later, which `libc6-dev` brings on Debian 12,
+  Ubuntu 24.04, and later
+  ([decision](docs/decisions.md#the-shim-calls-io_uring-itself-without-liburing)).
+
 ## v0.8.30 (2026-12-26)
 
 With `Config.ring_direct`, a listener whose clients fill every ring's file table takes

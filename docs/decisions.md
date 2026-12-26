@@ -3391,3 +3391,33 @@ in place ([decision](#held-input-is-answered-in-place)); 2 of 25, 3 of 17, and 2
 with the bound as well; and the container's verdict was 66.7 to 75% for all three. What
 cut the flood's cost there was answering held input in place, which removed about 20%
 of the worker's CPU and about 40% of its 503s.
+
+## The shim calls io_uring itself, without liburing
+
+Decided 2026-12-26, in task 101. `shim/uring.c` holds the part of liburing the ring uses,
+about 300 lines over `io_uring_setup`, `io_uring_enter`, `io_uring_register`, and `mmap`,
+with the structs and constants of the system's `<linux/io_uring.h>`. The package linked
+liburing into every Linux program, also one that serves only with epoll. Ubuntu doesn't
+install it by default, so a program needed `liburing-dev` to build and `liburing.so.2` to
+run, from the build machine's version or newer.
+
+The cost is that this code is now ours to maintain: its memory barriers, its rules for
+when a submit enters the kernel, and what a later kernel's features need. What keeps it
+small is that it serves one kind of ring, with `IORING_SETUP_DEFER_TASKRUN` and no
+submission thread, on Linux 6.1 or later, so liburing's paths for older kernels and other
+rings aren't there. Its functions keep liburing's names, whose man pages describe them.
+
+- **Building needs kernel headers from Linux 6.1 or later**, where liburing brought its
+  own. Ubuntu 22.04's are 5.15's, so a build there needs two newer headers
+  ([Linux](development.md#linux)). With liburing nothing built there either, as its
+  liburing 2.1 is too old.
+- **A second ring never raises `RLIMIT_NOFILE`.** liburing raised the soft limit when the
+  kernel refused a file table larger than it. The ring sizes its table from that limit, so
+  this mattered only to a program that lowered the limit while it served with
+  `Config.ring_direct`; its next ring now fails.
+- **It isn't a header of its own**, since `goose build` doesn't rebuild a C file when a
+  header it includes changes ([C interop](c-interop.md#where-the-shim-goes)).
+
+Rejected: vendoring liburing, which is far more code than the ring uses; loading it with
+`dlopen`, which keeps the dependency and hides it; and a build option, which leaves two
+rings to test.

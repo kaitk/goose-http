@@ -12,7 +12,7 @@
 # tonistiigi/binfmt installs it.
 set -eu
 
-arch=aarch64 deb=arm64 gcc=aarch64-linux-gnu-gcc platform=linux/arm64
+arch=aarch64 gcc=aarch64-linux-gnu-gcc platform=linux/arm64
 root=$(cd "$(dirname "$0")/.." && pwd)
 if [ -z "${GOOSE:-}" ]; then
     # GOOSE_COMMIT, or a commit goose.sh pins, builds for the host, and the
@@ -36,25 +36,19 @@ stdlib=$(cd "$stdlib" && pwd)
 out=$root/build/$arch
 mkdir -p "$out/examples" "$out/goose-home"
 
-docker build -q --platform linux/amd64 --build-arg DEB="$deb" --build-arg GCC="$gcc" \
+docker build -q --platform linux/amd64 --build-arg GCC="$gcc" \
     -t "goose-http-cross-$arch" - >/dev/null <<'EOF'
 FROM ubuntu:26.04
-ARG DEB
 ARG GCC
-# ARM packages come from Ubuntu's ports archive, for the board's liburing-dev.
 # git fetches the packages examples import, such as examples/compress's. Where
 # the mount shows another owner, as Docker Desktop's file sharing can, git
 # refuses the fetch's directory unless safe.directory allows it.
-RUN sed -i 's/^Types: deb$/Types: deb\nArchitectures: amd64/' /etc/apt/sources.list.d/ubuntu.sources && \
-    . /etc/os-release && \
-    printf 'Types: deb\nURIs: http://ports.ubuntu.com/ubuntu-ports\nSuites: %s %s-updates\nComponents: main universe\nArchitectures: %s\nSigned-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n' \
-        "$VERSION_CODENAME" "$VERSION_CODENAME" "$DEB" >/etc/apt/sources.list.d/ports.sources && \
-    dpkg --add-architecture "$DEB" && apt-get update -qq && \
-    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "gcc-${GCC%-gcc}" "liburing-dev:$DEB" git ca-certificates >/dev/null
+RUN apt-get update -qq && \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "gcc-${GCC%-gcc}" git ca-certificates >/dev/null
 EOF
 docker build -q --platform "$platform" -t "goose-http-run-$arch" - >/dev/null <<'EOF'
 FROM ubuntu:26.04
-RUN apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq liburing2 curl >/dev/null
+RUN apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq curl >/dev/null
 EOF
 
 echo "cross-building the examples into $out/examples"
@@ -68,7 +62,7 @@ set -eu
 for dir in examples/*/; do
     name=$(basename "$dir")
     # goose-tls builds with OpenSSL through CMake, not set up for cross builds.
-    [ "$name" != tls ] || continue
+    case $name in tls | h3) continue ;; esac
     src=$dir$name.goose
     [ -f "$src" ] || src=${dir}app.goose
     "$GOOSE" build --cc "$CC" --standalone -o "$BIN/$name" "$src" \

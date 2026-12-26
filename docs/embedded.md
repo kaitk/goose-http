@@ -30,10 +30,9 @@ compiler as the program.
 ## What the board needs
 
 - Linux on aarch64 with glibc. musl is untested.
-- `liburing.so.2`. The package compiles its io_uring shim on every Linux build, so a
-  program links liburing even when it serves with the epoll loop only. On Yocto, add
-  liburing to the image (`IMAGE_INSTALL:append = " liburing"`) and to the SDK, from a
-  layer that has its recipe.
+- Kernel headers from Linux 6.1 or later in the toolchain or SDK, not on the board: the
+  package compiles its io_uring shim on every Linux build, also for a program that serves
+  with the epoll loop only.
 - Any kernel the board runs. The io_uring loop needs 6.1. On an older kernel,
   `io_uring_setup` refuses the loop's flags, and `http::serve` runs the same loop over an
   emulation on epoll ([Which loop](#which-loop)).
@@ -47,12 +46,10 @@ so host and board builds share `GOOSE_HOME` without mixing objects.
 
 ### With a distribution's cross compiler
 
-On Debian or Ubuntu, install the cross compiler and arm64 liburing (on Ubuntu, the arm64
-packages come from the ports archive; `scripts/test-aarch64.sh` shows the sources), then
-build:
+On Debian or Ubuntu, install the cross compiler, then build:
 
 ```sh
-sudo apt-get install gcc-aarch64-linux-gnu liburing-dev:arm64
+sudo apt-get install gcc-aarch64-linux-gnu
 goose build --cc /usr/bin/aarch64-linux-gnu-gcc -o build/device examples/device/device.goose
 file build/device   # ELF 64-bit LSB pie executable, ARM aarch64
 ```

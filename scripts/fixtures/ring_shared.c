@@ -3,8 +3,7 @@
    order through short sends, the completion counts them all, and the ring
    releases the ranges' references once the send ends, or once a close drops
    the sends queued and cancels the one in flight. Built with shim/uring.c,
-   shim/shared.c, shim/ring_epoll.c, shim/net.c, and shim/mail.c, and
-   liburing. */
+   shim/shared.c, shim/ring_epoll.c, shim/net.c, and shim/mail.c. */
 #define _GNU_SOURCE
 #include <assert.h>
 #include <errno.h>

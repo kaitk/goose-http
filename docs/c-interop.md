@@ -24,6 +24,8 @@ A shim file is its own translation unit, so:
   `net_strerror` writes into a `u8[:]` and returns the length instead.
 - It sets its own feature-test macros: `shim/net.c` starts with `#define _GNU_SOURCE`.
 - The C compiler doesn't inline its functions into the program's C.
+- `goose build` rebuilds it when the file itself changes, not when a header it includes
+  does (`v2026.6`, 2026-12-26). So the shim has no headers of its own.
 - MSVC compiles C as C89 with extensions unless asked for more, and the shim uses C11's
   `_Static_assert`, so `http.build` passes `c_flags_msvc = ["/std:c11"]`.
   MSVC has no `__attribute__((packed))`, so every shim packs with `#pragma pack(push,

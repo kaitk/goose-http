@@ -1,5 +1,5 @@
 // The io_uring calls of http::serve's loop, implemented in shim/uring.c over
-// liburing, on Windows in shim/iocp.c over a completion port, and on macOS in
+// syscalls, on Windows in shim/iocp.c over a completion port, and on macOS in
 // shim/ring_epoll.c over kqueue. A ring is the shim's, and owns every buffer
 // the kernel reads or writes after a call returns: receives land in its
 // provided buffers, and a send copies what of its bytes the socket didn't take
