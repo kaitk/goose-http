@@ -608,14 +608,15 @@ and a server port among them fails to bind with `EADDRINUSE`.
 
 ### Fuzz the parsers
 
-`fuzz/build.sh` builds six libFuzzer targets with AddressSanitizer and
+`fuzz/build.sh` builds seven libFuzzer targets with AddressSanitizer and
 UndefinedBehaviorSanitizer into `build/fuzz/`, from `fuzz/fuzz.goose`, whose comment
 says what each feeds and checks: the HTTP/1.1 request head and chunked body
 (`fuzz_request`), HPACK (`fuzz_hpack`), h2 frames (`fuzz_h2frame`),
 multipart/form-data (`fuzz_multipart`), an HTTP/1.1 response through
-`http::ResponseReader` (`fuzz_response`, 2026-12-20), and `X-Forwarded-For` and
+`http::ResponseReader` (`fuzz_response`, 2026-12-20), `X-Forwarded-For` and
 `Forwarded` through `http::client`'s walk and the address parsers (`fuzz_forwarded`,
-2026-12-23). Where two paths read the same bytes, as a chunked body whole and in
+2026-12-23), and `Authorization` and `Accept-Encoding` through `http::basic_auth`,
+`http::bearer`, and `http::coding_q` (`fuzz_fields`, 2026-12-26). Where two paths read the same bytes, as a chunked body whole and in
 pieces, or a walk and a plain reference one, the target asserts they agree. The
 parsers call no shim function, so the targets link only the program's C.
 
@@ -635,7 +636,9 @@ repeats it.
 The first campaign, at `df12a627` on an M1 Pro with Homebrew's LLVM 22, ran each
 target for an hour from `fuzz/seeds/` (2026-10-23): 351 M executions of
 `fuzz_request`, 39 M of `fuzz_hpack`, 755 M of `fuzz_h2frame`, and 65 M of
-`fuzz_multipart`, with no finding. What isn't fuzzed: the loops' connection state, h2
+`fuzz_multipart`, with no finding. `fuzz_fields` found no new coverage after its first
+two minutes, in 7 minutes and 13 M executions on four cores of a Ryzen 7 5800X3D
+(clang on Linux, 2026-12-26), and has no finding either. What isn't fuzzed: the loops' connection state, h2
 streams and flow control among it, which h2spec covers
 ([Run every test](#run-every-test)), and WebSocket frames, which Autobahn's fuzzing
 client covers.

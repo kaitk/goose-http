@@ -30,6 +30,10 @@
 //                   whose addresses must read the same once formatted. The
 //                   walk splits hops with node and forwarded_for too, so it
 //                   checks the choice of hop, not how a hop is read
+//   fuzz_fields     field lines apart at '\n', each first byte picking
+//                   Authorization or Accept-Encoding, or its lowercase form,
+//                   through authorization, basic_auth, bearer, and coding_q,
+//                   which must agree with plain readers of the same values
 //
 // A crash, a sanitizer report, or a failed assert is a finding.
 import std;
@@ -508,4 +512,159 @@ export fn fuzz_forwarded(data: const u8[:]) -> i64 {
     let got = http::forwarded_client(req, p, nets, field);
     assert(same_address(got, want));
     return hops.len;
+}
+
+// RFC 9110 Ā§5.6.2's token characters, spelled out.
+fn token_char(c: u8) -> bool {
+    let l = lower(c);
+    return l >= 'a' && l <= 'z' || c >= '0' && c <= '9' || position("!#$%&'*+-.^_`|~", c) >= 0;
+}
+
+fn all_token(s: const u8[:]) -> bool {
+    for c in s { guard token_char(c) else { return false; } }
+    return s.len > 0;
+}
+
+fn trimmed(s: const u8[:]) -> const u8[:] {
+    var a = 0;
+    var b = s.len;
+    while a < b && (s[a] == ' ' || s[a] == '\t') { a++; }
+    while b > a && (s[b - 1] == ' ' || s[b - 1] == '\t') { b--; }
+    return s[a..b];
+}
+
+// Whether text is base64 (RFC 4648 Ā§4), and its bytes, six bits at a time.
+fn plain_base64(text: const u8[:], out: u8[>..]&) -> bool {
+    guard text.len % 4 == 0 else { return false; }
+    var n = text.len;
+    while n > 0 && text.len - n < 2 && text[n - 1] == '=' { n--; }
+    var bits: i64 = 0;
+    var have = 0;
+    for c in text[..n] {
+        let v = position("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/", c);
+        guard v >= 0 else { return false; }
+        bits = (bits << 6 | v) & 0xffff;
+        have += 6;
+        if have >= 8 {
+            have -= 8;
+            out.push((bits >> have & 0xff) as! u8);
+        }
+    }
+    return true;
+}
+
+// A qvalue in thousandths, or -1: a digit, then a '.' and up to three more.
+fn plain_qvalue(text: const u8[:]) -> i64 {
+    guard text.len >= 1 && text.len <= 5 && (text.len == 1 || text[1] == '.') else { return -1; }
+    var w = 0;
+    for k in 4 {
+        let at = if k == 0 { 0 } else { k + 1 };
+        let c: u8 = if at < text.len { text[at] } else { '0' };
+        guard c >= '0' && c <= '9' else { return -1; }
+        w = w * 10 + (c - '0');
+    }
+    return if w <= 1000 { w } else { -1 };
+}
+
+// The weight of one Accept-Encoding element, whose parameters may only be q,
+// or -1 for one that can't be read, and its coding.
+fn plain_element(e: const u8[:]) -> const u8[:], i64 {
+    let semi = position(e, ';');
+    let coding = trimmed(if semi < 0 { e } else { e[..semi] });
+    guard all_token(coding) else { return coding, -1; }
+    var q = 1000;
+    var at = if semi < 0 { e.len + 1 } else { semi + 1 };
+    while at <= e.len {
+        let next = position(e[at..], ';');
+        let end = if next < 0 { e.len } else { at + next };
+        let p = trimmed(e[at..end]);
+        at = end + 1;
+        guard p.len > 0 else { continue; }
+        guard p.len > 2 && lower(p[0]) == 'q' && p[1] == '=' else { return coding, -1; }
+        let v = p[2..];
+        q = plain_qvalue(if v.len > 2 && v[0] == '"' && v[v.len - 1] == '"' { v[1..v.len - 1] } else { v });
+        guard q >= 0 else { return coding, -1; }
+    }
+    return coding, q;
+}
+
+fn plain_coding_q(req: const http::Request&, coding: const u8[:]) -> i64 {
+    var own = -1;
+    var any = -1;
+    http::each_field(req) { n, v =>
+        var i = if same_text(n, "Accept-Encoding") { 0 } else { v.len };
+        while i < v.len {
+            let end = next_element(v, i);
+            guard end >= 0 else { break; }
+            let name, q = plain_element(v[i..end]);
+            i = end + 1;
+            if same_text(name, coding) || same_text(coding, "gzip") && same_text(name, "x-gzip") { own = max(own, q); }
+            else if name == "*" { any = max(any, q); }
+        }
+    };
+    return if own >= 0 { own } else { max(any, 0) };
+}
+
+export fn fuzz_fields(data: const u8[:]) -> i64 {
+    var head: u8[>..] = [];
+    head.append("GET / HTTP/1.1\r\nHost: a\r\n");
+    var at = 0;
+    while at < data.len {
+        let nl = position(data[at..], '\n');
+        let end = if nl < 0 { data.len } else { at + nl };
+        let line = data[at..end];
+        at = end + 1;
+        guard line.len > 0 else { continue; }
+        let field = if line[0] & 1 != 0 { "Accept-Encoding" } else { "Authorization" };
+        if line[0] & 2 != 0 { for c in field { head.push(lower(c)); } } else { head.append(field); }
+        head.append(": ");
+        head.append(line[1..]);
+        head.append("\r\n");
+    }
+    head.append("\r\n");
+    http::fields_memo = http::FieldsMemo { .. };
+    let req, status = http::parse(head);
+    guard status == 200 else { return 0; }
+
+    for coding in ["gzip", "zstd", "br"] {
+        assert(http::coding_q(req, coding) == plain_coding_q(req, coding));
+    }
+
+    // The first Authorization: its scheme up to the first space, a token.
+    var value: u8[>..] = [];
+    var seen = false;
+    http::each_field(req) { n, v =>
+        if !seen && same_text(n, "Authorization") { value.append(v); seen = true; }
+    };
+    var space = position(value, ' ');
+    if space < 0 { space = value.len; }
+    var rest = space;
+    while rest < value.len && value[rest] == ' ' { rest++; }
+    let good = all_token(value[..space]);
+    let scheme, credentials, ok = http::authorization(req);
+    assert(ok == good);
+    assert(!ok || scheme == value[..space] && credentials == value[rest..]);
+
+    // The bytes already in decoded stay.
+    var plain:   u8[>..] = [];
+    var decoded: u8[>..] = [];
+    decoded.append("kept");
+    let basic = good && same_text(value[..space], "Basic") && plain_base64(value[rest..], plain);
+    let colon = if basic { position(plain, ':') } else { -1 };
+    let user, pass, has = http::basic_auth(req, decoded);
+    assert(has == (colon >= 0));
+    assert(!has || user == plain[..colon] && pass == plain[colon + 1..]);
+    assert(starts_with(decoded, "kept"));
+
+    var tail = value.len;
+    while tail > rest && value[tail - 1] == '=' { tail--; }
+    var token68 = tail > rest;
+    for c in value[rest..tail] {
+        let l = lower(c);
+        if !(l >= 'a' && l <= 'z' || c >= '0' && c <= '9' || position("-._~+/", c) >= 0) { token68 = false; }
+    }
+    let token, bears = http::bearer(req);
+    assert(bears == (good && same_text(value[..space], "Bearer") && token68));
+    assert(!bears || token == value[rest..]);
+    return 1;
 }
