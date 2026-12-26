@@ -1790,15 +1790,21 @@ With `ring_direct`, the io_uring loop accepts each connection into a slot of its
 file table and receives, sends, splices, shuts down, and closes it there as a fixed
 file. A table holds `RLIMIT_NOFILE` slots, so when the accepting ring's slots are
 taken, accepts move to a ring with a quarter of its slots free, or to a new one, up to
-16 a worker. Ring 0 waits; the others submit and collect in the same `ur_wait` without
-waiting, and share one eventfd that ring 0 polls, which the kernel signals when work
-reaches a ring that had none queued. All of it is in `shim/uring.c`: Goose sees a
-connection's fd as a flag bit, its ring, and its slot, and `net_close`, `net_peer`, and
-`net_shutdown` route such an fd to the thread's ring.
+16 a worker, and past that to any with a slot free. Ring 0 waits; the others submit
+and collect in the same `ur_wait` without waiting, and share one eventfd that ring 0
+polls, which the kernel signals when work reaches a ring that had none queued. All of
+it is in `shim/uring.c`: Goose sees a connection's fd as a flag bit, its ring, and its
+slot, and `net_close`, `net_peer`, and `net_shutdown` route such an fd to the thread's
+ring.
 
 - Accepts are single-shot, 32 a listener in flight, as only they give the peer's
   address, which the slot keeps for `http::peer`. Each accept counts against its
   ring's slots from when it's queued, so a table never fills under an accept.
+- At full tables a listener's accepts stop with none in flight, as only an accept's
+  completion queued the next. A direct close queues them again, starting at the next
+  listener each time, so that one listener's clients don't take every slot that frees,
+  and a cancel at `max_conns` that finds none in flight ends the accept itself: without
+  either, the listener took no client again (2026-12-26).
 - `send(2)` can't reach a direct descriptor, so a send of 64 KB or more queues as a
   smaller one does.
 - A cancel of a connection's tag goes to every ring, as the tag doesn't say which.

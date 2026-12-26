@@ -505,9 +505,27 @@ echo "restart: ok"
 
 # One worker with 40 fds: accepting pauses at the limit, and resumes as
 # connections close. Direct descriptors aren't held to the fd limit, which is
-# their point, so uring-direct has no such limit to reach.
+# their point, but the fd limit sizes their table, 16 rings of 40 slots here:
+# accepting pauses when it's full and resumes as connections close. Then with
+# max_conns at the table's 640, where the cancel at max_conns finds no accept
+# in flight. With no listener but the port's, as another's accepts would hold
+# slots.
 if [ "${LOOP:-}" = uring-direct ]; then
-    echo "test-http passed. The fd limit's test skipped: direct descriptors pass it"
+    WORKERS=1
+    export H2C_PORT=0 TLS_PORT=0 H2_PORT=0
+    start 40
+    $client emfile 700 >"$out"
+    cat "$out"
+    grep -q '^emfile: 640 served' "$out" || fail "the table took other than 640"
+    kill -0 "$pid" || fail "the server died"
+    stop
+    export MAX_CONNS=640
+    start 40
+    $client full-busy 700
+    kill -0 "$pid" || fail "the server died"
+    stop
+    unset MAX_CONNS
+    echo "test-http passed"
     exit 0
 fi
 WORKERS=1

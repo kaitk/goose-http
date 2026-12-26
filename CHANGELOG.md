@@ -2,6 +2,17 @@
 
 What each tag adds. Each release names the Goose compiler it was built and tested with.
 
+## Unreleased
+
+Fixed:
+
+- With `Config.ring_direct`, a listener whose clients filled every ring's file table
+  takes clients again as connections close. It took none until the process restarted,
+  after its last accept found no free slot, or after a cancel at `Config.max_conns`
+  found no accept in flight. Past 16 rings, accepts also take a ring with any slot
+  free, not only one with a quarter free
+  ([decision](docs/decisions.md#direct-descriptors-and-rings-past-the-first-behind-configring_direct)).
+
 ## v0.8.29 (2026-12-25)
 
 Pipelined requests on `serve` that wait are answered in place, and a TLS client's

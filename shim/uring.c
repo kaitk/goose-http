@@ -238,12 +238,14 @@ struct ur {
     uint32_t reaps;         /* ur_wait's calls, which pick the ring it reaps first */
     uint32_t nbufs, buflen;
     /* Direct descriptors: each table's slots, the ring accepts go to, the
-       listeners, and the eventfd the extra rings signal, or -1. */
+       listeners, the one a freed slot goes to first, and the eventfd the
+       extra rings signal, or -1. */
     int direct;
     uint32_t slots;
     int32_t acc;
     struct ur_listen **ls;
     int32_t nls;
+    int32_t refill;
     int32_t xfd;
     struct ur_send *free[UR_CLASSES];
     struct ur_send *big;
@@ -477,13 +479,17 @@ static int32_t ur_add_ring(struct ur *u) {
 
 /* The ring to accept into, with a slot free for one more accept: the one
    accepts go to while it has room, else the first with a quarter of its
-   slots free, else a new one. -1 when no ring can take one. */
+   slots free, else a new one, else any with a slot free. -1 when no ring can
+   take one. */
 static int32_t ur_accepting(struct ur *u) {
     if (u->rs[u->acc].open < u->slots) return u->acc;
+    int32_t any = -1;
     for (int32_t i = 0; i < u->nrs; i++) {
         if (u->rs[i].open <= u->slots - u->slots / 4) return u->acc = i;
+        if (any < 0 && u->rs[i].open < u->slots) any = i;
     }
     int32_t i = ur_add_ring(u);
+    if (i < 0) i = any;
     return i < 0 ? -1 : (u->acc = i);
 }
 
@@ -645,6 +651,18 @@ static void ur_enqueue(struct ur *u, struct ur_fd *f, struct ur_send *s) {
    reports 0 bytes, as the caller has nothing of it waiting. */
 static int32_t ur_send_at(struct ur *u, int32_t fd, uint64_t tag, ur_bytes data, int64_t at_once, int flags);
 
+/* Room in u->sent, the completions ur_wait reports before the rings', for
+   one more: 0, or -ENOMEM. */
+static int32_t ur_sent_room(struct ur *u) {
+    if (u->nsent < u->capsent) return 0;
+    int32_t cap = u->capsent ? u->capsent * 2 : 64;
+    ur_completion *g = realloc(u->sent, (size_t)cap * sizeof *g);
+    if (!g) return -ENOMEM;
+    u->sent = g;
+    u->capsent = cap;
+    return 0;
+}
+
 int32_t ur_send(int64_t h, int32_t fd, uint64_t tag, ur_bytes data) {
     if (UR_EMULATED(h)) return urp_send(UR_POLL(h), fd, tag, data);
     return ur_send_at((struct ur *)(intptr_t)h, fd, tag, data, UR_INLINE, 0);
@@ -683,13 +701,7 @@ static int32_t ur_send_at(struct ur *u, int32_t fd, uint64_t tag, ur_bytes data,
     if (!f->head && data.len >= at_once && !UR_FD_DIRECT(fd)) {
         /* The completion's slot comes first: once every byte has gone out,
            the send can't fail. */
-        if (u->nsent == u->capsent) {
-            int32_t cap = u->capsent ? u->capsent * 2 : 64;
-            ur_completion *g = realloc(u->sent, (size_t)cap * sizeof *g);
-            if (!g) return -ENOMEM;
-            u->sent = g;
-            u->capsent = cap;
-        }
+        if (ur_sent_room(u) < 0) return -ENOMEM;
         ssize_t w = send(fd, data.data, (size_t)data.len, MSG_NOSIGNAL | MSG_DONTWAIT | flags);
         if (w == data.len) {
             u->sent[u->nsent++] = (ur_completion){ .tag = tag, .res = 0, .buf = -1, .more = 0, .send = 1 };
@@ -953,6 +965,14 @@ void ur_cancel(int64_t h, uint64_t tag) {
     for (int32_t li = 0; li < u->nls; li++) {
         struct ur_listen *l = u->ls[li];
         if (l->tag != tag || !l->wanted) continue;
+        /* With none in flight, which a full table leaves, no completion
+           would end the accept: this one does, through ur_wait. Without
+           room for it the accept goes on, and the loop holds what it
+           takes. */
+        if (l->inflight == 0) {
+            if (ur_sent_room(u) < 0) return;
+            u->sent[u->nsent++] = (ur_completion){ .tag = tag, .res = -ECANCELED, .buf = -1, .more = 0, .send = 0 };
+        }
         l->wanted = 0;
         for (int32_t k = 0; k < UR_ACCEPTS; k++) {
             if (l->acc[k].ring >= 0)
@@ -968,7 +988,7 @@ void ur_cancel(int64_t h, uint64_t tag) {
    request holds a reference to the socket, so closing fd alone would leave
    the connection open until the request ended. The sends waiting behind the
    one in flight are dropped, with no completion. */
-static void ur_close_now(struct ur_ring *r, int32_t fd);
+static void ur_close_now(struct ur *u, struct ur_ring *r, int32_t fd);
 void ur_close(int64_t h, int32_t fd, uint64_t tag, uint8_t reading) {
     if (UR_EMULATED(h)) {
         urp_close(UR_POLL(h), fd, tag, reading);
@@ -996,12 +1016,15 @@ void ur_close(int64_t h, int32_t fd, uint64_t tag, uint8_t reading) {
         f->head = f->last = NULL;
         f->gen++;
     }
-    ur_close_now(r, fd);
+    ur_close_now(u, r, fd);
 }
 
 /* Queues fd's close on its ring r, or, while a direct fd's shutdowns are in
-   flight, leaves it to the last one's completion. */
-static void ur_close_now(struct ur_ring *r, int32_t fd) {
+   flight, leaves it to the last one's completion. A direct close frees a
+   slot, which a listener whose accepts stopped at a full table takes: only
+   an accept's completion queues another, and such a listener has none in
+   flight. */
+static void ur_close_now(struct ur *u, struct ur_ring *r, int32_t fd) {
     if (UR_FD_DIRECT(fd) && r->peers[UR_FD_SLOT(fd)].shut) {
         r->peers[UR_FD_SLOT(fd)].closing = 1;
         return;
@@ -1016,6 +1039,14 @@ static void ur_close_now(struct ur_ring *r, int32_t fd) {
     }
     io_uring_sqe_set_data64(sqe, UR_QUIET);
     sqe->flags |= IOSQE_CQE_SKIP_SUCCESS;
+    if (!UR_FD_DIRECT(fd) || u->nls == 0) return;
+    /* Starting at the next listener each time, so that one whose clients
+       take each slot as it frees doesn't keep it from the others. */
+    u->refill = (u->refill + 1) % u->nls;
+    for (int32_t k = 0; k < u->nls; k++) {
+        int32_t li = (u->refill + k) % u->nls;
+        if (u->ls[li]->wanted && u->ls[li]->inflight == 0) ur_fill(u, li);
+    }
 }
 
 /* A direct shutdown's completion, for ring x / slots's slot x % slots: the
@@ -1025,14 +1056,14 @@ static void ur_shut_done(struct ur *u, uint32_t x) {
     struct ur_peer *p = &u->rs[ri].peers[x % u->slots];
     if (--p->shut > 0 || !p->closing) return;
     p->closing = 0;
-    ur_close_now(&u->rs[ri], UR_DIRECT_FD | (int32_t)(ri << UR_SLOT_BITS) | (int32_t)(x % u->slots));
+    ur_close_now(u, &u->rs[ri], UR_DIRECT_FD | (int32_t)(ri << UR_SLOT_BITS) | (int32_t)(x % u->slots));
 }
 
 /* net_close, net_peer, and net_shutdown on a direct fd of the calling
    thread's ring (shim/net.c's net_direct_ring). net_close has no tag to
    find the connection's sends by: they end with the ring. */
 static int32_t ur_direct_close(int32_t fd) {
-    ur_close_now(ur_ring_of(ur_direct, fd), fd);
+    ur_close_now(ur_direct, ur_ring_of(ur_direct, fd), fd);
     return 0;
 }
 
@@ -1455,9 +1486,13 @@ int32_t ur_wait(int64_t h, ur_completions out, int32_t timeout_us, int32_t batch
     if (r < 0 && r != -ETIME) return r;
 take:;
     int32_t n = u->nsent < out.len ? u->nsent : (int32_t)out.len;
-    memcpy(out.data, u->sent, (size_t)n * sizeof *u->sent);
-    u->nsent -= n;
-    memmove(u->sent, u->sent + n, (size_t)u->nsent * sizeof *u->sent);
+    /* u->sent stays NULL until a completion needs it, and the C library's
+       memcpy may not take NULL even for no bytes. */
+    if (n > 0) {
+        memcpy(out.data, u->sent, (size_t)n * sizeof *u->sent);
+        u->nsent -= n;
+        memmove(u->sent, u->sent + n, (size_t)u->nsent * sizeof *u->sent);
+    }
     /* Each call starts at the next ring, so that one whose completions fill
        out doesn't keep the others' waiting. */
     int32_t first = (int32_t)(u->reaps++ % (uint32_t)u->nrs);

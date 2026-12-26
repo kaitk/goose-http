@@ -21,6 +21,8 @@
     http_client.py PORT slow        slow clients, against the server's timeouts
     http_client.py PORT many N      N connections at once, each pipelining
     http_client.py PORT emfile N    N connections to a server with fewer fds
+    http_client.py PORT full-busy N N busy connections to a server with direct
+                                    descriptors, at a MAX_CONNS its table takes
     http_client.py PORT max-conns N [H2C|-] [TLS]
                                     one worker with MAX_CONNS=N and MAIL_SLOTS:
                                     the next waits, or an idle one gives way,
@@ -1381,7 +1383,11 @@ def files(port, root):
 
 def emfile(port, n):
     """For a server with a low fd limit: n clients, more than it can hold.
-    Those past the limit wait in the listen backlog until others close."""
+    Those past the limit wait in the listen backlog until others close. Where
+    no more wait than were served, as many close, spread over those served,
+    which with direct descriptors frees a few slots of each ring rather than
+    whole rings, and each place freed must take one of those waiting. Else
+    all close, and those waiting close as they're answered."""
     conns = [Conn(port, timeout=1) for _ in range(n)]
     for c in conns:
         c.send(request(b"/plaintext"))
@@ -1394,14 +1400,45 @@ def emfile(port, n):
         pass
     if not 0 < served < n:
         fail(f"{served} of {n} served before any closed")
-    for c in conns[:served]:
-        c.close()
+    waiting = n - served
+    spread = waiting <= served
+    closing = {i * served // waiting for i in range(waiting)} if spread else set(range(served))
+    for i in closing:
+        conns[i].close()
     for c in conns[served:]:
         c.sock.settimeout(5)
-        if c.response().status != 200:
-            fail("a client from the backlog")
+        try:
+            if c.response().status != 200:
+                fail("a client from the backlog")
+        except (socket.timeout, TimeoutError):
+            fail("a client from the backlog wasn't answered")
+        if not spread:
+            c.close()
+    for c in conns:
         c.close()
     print(f"emfile: {served} served at the fd limit, then the other {n - served}")
+
+
+def full_busy(port, n):
+    """For a server with direct descriptors whose MAX_CONNS is what its table
+    takes: n busy clients, each half a head, fill it, and those past
+    max_conns are held. Once all close, a new client is served."""
+    conns = [Conn(port) for _ in range(n)]
+    for c in conns:
+        c.send(b"GET /plaintext HTTP/1.1\r\nHost: localhost\r\n")
+    time.sleep(2)
+    for c in conns:
+        c.close()
+    time.sleep(1)
+    c = Conn(port)
+    c.send(request(b"/plaintext", extra=b"Connection: close\r\n"))
+    try:
+        if c.response().status != 200:
+            fail("full-busy: a client after the table emptied wasn't served")
+    except (socket.timeout, TimeoutError):
+        fail("full-busy: a client after the table emptied wasn't answered")
+    c.close()
+    print("full-busy: ok")
 
 
 def many(port, n):
@@ -2518,8 +2555,8 @@ def main():
     if mode == "max-conns":
         ports = [int(p) if p.isdigit() else None for p in sys.argv[4:6]] + [None, None]
         max_conns(port, int(sys.argv[3]), ports[0], ports[1])
-    elif mode in ("many", "emfile", "stop"):
-        {"many": many, "emfile": emfile, "stop": stop}[mode](port, int(sys.argv[3]))
+    elif mode in ("many", "emfile", "full-busy", "stop"):
+        {"many": many, "emfile": emfile, "full-busy": full_busy, "stop": stop}[mode](port, int(sys.argv[3]))
     elif mode == "files":
         files(port, sys.argv[3])
     elif mode == "dataset":
