@@ -160,18 +160,20 @@ fn pair(ctx: tls::Context, port: i32, w: http::MailAddress) {
         for l in left { while http::mail_live(l) { sleep_ms(1); } }
     }
     // b's connection goes with an exchange waiting, and c takes its place.
-    h3client::request(b, 400, "GET", path(b, "/wait"));
+    h3client::request(b, 96, "GET", path(b, "/wait"));
     let gone = qget<Waits>().to;
     h3client::leave(b);
     while http::mail_live(gone) { sleep_ms(1); }
     sleep_ms(500);
     var c = h3client::connected(ctx, port, h3client::Hello { .. });
     h3client::request(c, 0, "GET", path(c, "/late"));
-    h3client::request(a, 400, "GET", path(a, "/late"));
-    assert(answered(c, 0) == "200 late" && answered(a, 400) == "200 late");
+    h3client::request(a, 96, "GET", path(a, "/late"));
+    assert(answered(c, 0) == "200 late" && answered(a, 96) == "200 late");
     http::mail_send(w, SHOW, "");
     let s = qget<Seen>();
     print("  calls over 100 ", s.calls > 100, ", with a wrong peer ", s.wrong, ", in", s.kinds);
+    h3client::leave(a);
+    h3client::leave(c);
     h3client::close(a);
     h3client::close(b);
     h3client::close(c);
