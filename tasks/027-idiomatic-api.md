@@ -682,7 +682,7 @@ Writing them turned up rough edges in the API, each a candidate for this task's 
   through the loop's frames with none of the loop's code run (spec §7.6), Goose has no
   `finally` or `defer`, and a function can't refuse a block that returns past it. A
   finding recorded it until the compiler could refuse it (2026-12-20,
-  [decision](../docs/decisions.md#a-block-that-returns-out-of-a-loop-doesnt-compile)),
+  [decision](../docs/decision-history.md#a-block-that-returns-out-of-a-loop-doesnt-compile)),
   and the README's concepts and `examples/README.md` state the rule.
 - No bearer helper: `http::authorization`, then `http::eq_fold(scheme, "bearer")`,
   whose second argument must be lowercase.

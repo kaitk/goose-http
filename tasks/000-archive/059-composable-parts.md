@@ -3,7 +3,7 @@
 Status: done (2026-10-22).
 
 Every convenience is a composition of public parts
-([decision](../docs/decisions.md#every-convenience-is-a-composition-of-public-parts)):
+([decision](../../docs/decision-history.md#every-convenience-is-a-composition-of-public-parts)):
 a check returns its verdict and a separate function writes the response, a protocol
 function takes bytes rather than an `http::Event`, and a resource a worker keeps is one
 a program can reach. Breaking changes cost least before v0.5.0 is tagged, so this task
@@ -194,7 +194,7 @@ Checked on macOS, at Goose v2026.3:
 ## The gather pool
 
 Item 4, built on the branch `gather-pool` (2026-10-22), as the
-[decision](../docs/decisions.md#the-gather-budget-counts-bytes-promised-and-refuses-at-admission)
+[decision](../../docs/decision-history.md#the-gather-budget-counts-bytes-promised-and-refuses-at-admission)
 records.
 
 ### What each side had

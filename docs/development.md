@@ -163,7 +163,7 @@ formatting commit listed there (GitHub reads the file by itself).
 ### Run the tests in test/
 
 `test/run_tests.py` runs the tests in `test/`, which follow Goose's own convention
-([decisions](decisions.md#tests-follow-gooses-convention)). It needs Python 3 and the C
+([decisions](decision-history.md#tests-follow-gooses-convention)). It needs Python 3 and the C
 compiler `goose build` uses.
 
 - Each test is a program `test/<area>/<name>.goose`, such as `test/http/parse.goose`,

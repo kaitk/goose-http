@@ -1,10 +1,10 @@
 # Benchmarks
 
-- Every number comes with how it was measured: machine, kernel, command, worker and
-  connection counts, and run count. A result without them doesn't go in a doc.
-- The competing servers run in their fastest documented configuration, built in release
-  mode, with the same worker count as the Goose server. Losses are recorded as plainly as
-  wins.
-- A change made only for speed that shows no gain beyond the runs' spread is dropped, and
-  its task records what it was, what it cost, and why it went, so it isn't proposed again
-  (2026-10-14).
+Record the machine, kernel, command, workers, connections and run count with each
+result. Compare release builds at the same worker count, using each server's
+fastest documented configuration. Report losses as clearly as wins.
+
+Drop speed-only changes whose gains fall within run variation. Record the attempt,
+cost and conditions in its task so a future comparison can tell what changed.
+Evaluate correctness fixes against the intended behavior. Report any performance
+cost separately.

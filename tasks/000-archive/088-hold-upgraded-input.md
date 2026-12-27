@@ -3,7 +3,7 @@
 Status: done (asked for 2026-12-19, Waddle's change D; done 2026-12-20).
 
 An upgraded exchange gets its client's bytes as `BODY` while it waits
-([decision](../docs/decisions.md#an-upgraded-connection-is-read-while-it-waits)). A
+([decision](../../docs/decision-history.md#an-upgraded-connection-is-read-while-it-waits)). A
 proxy relaying a WebSocket waits for its upstream to take more with
 `wait_socket(out, up, WRITABLE, ms)`, and meanwhile the client's bytes keep coming:
 it had to hold them without a bound, or close.
@@ -15,7 +15,7 @@ client's bytes back, as a wait holds them for any exchange that isn't upgraded, 
 its `WAKE` or `TIMEOUT`. The loops' path for held input is unchanged: `serve_epoll`
 stops reading at a full read buffer, and `serve` stops receiving once it holds a read
 buffer's worth, past it by the receives already completed, as for any held input. The hold lives in the sign of `Stream.wait_ms`, which each `later` sets
-again ([decision](../docs/decisions.md#an-upgraded-connection-is-read-while-it-waits)):
+again ([decision](../../docs/decision-history.md#an-upgraded-connection-is-read-while-it-waits)):
 no field, and no code on a path that doesn't wait. HTTP/1.1 only, as upgrades are.
 
 ## Acceptance criteria

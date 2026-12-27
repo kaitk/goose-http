@@ -4,7 +4,7 @@ Status: done
 
 `write_ms`, and `idle_ms` on h2, close a client that takes none of its response. Two
 places still judge that wrongly. Both came up with [a wait doesn't keep a client that
-takes nothing](../../docs/decisions.md#a-wait-doesnt-keep-a-client-that-takes-nothing)
+takes nothing](../../docs/decision-history.md#a-wait-doesnt-keep-a-client-that-takes-nothing)
 (2026-12-19).
 
 ## Acceptance criteria
@@ -37,7 +37,7 @@ takes nothing](../../docs/decisions.md#a-wait-doesnt-keep-a-client-that-takes-no
   loops, and record the rule in a decision. A connection is still skipped by the sweep
   while any stream waits with no DATA held.
   Done 2026-12-19: [an h2 response has `idle_ms` for the socket to take some of
-  it](../../docs/decisions.md#an-h2-response-has-idle_ms-for-the-socket-to-take-some-of-it).
+  it](../../docs/decision-history.md#an-h2-response-has-idle_ms-for-the-socket-to-take-some-of-it).
   `test/h2/h2_paused_output.goose` runs the closed and the kept connections on both loops,
   over h2c and TLS, `test/h2/h2_moves.goose` the rule alone, and
   `test/tls/notify_waiting.goose` a close_notify during a wait. The first and the last

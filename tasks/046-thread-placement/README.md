@@ -2,7 +2,7 @@
 
 Status: placement parked on 2026-10-19, after an independent review, on the branch
 `placement`; task 045 measured no gain on bare-metal Linux, so it stays there
-([decision](../../docs/decisions.md#placement-stays-off-main-after-bare-metal-linux),
+([decision](../../docs/decision-history.md#placement-stays-off-main-after-bare-metal-linux),
 2026-10-21).
 Lanes of N moved into goose-http as `http::Lane`, without seats or roles. Group commit
 is open. "As built", below, describes the branch.

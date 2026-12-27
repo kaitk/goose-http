@@ -20,7 +20,7 @@ WSL2 loopback runs through a VM; its kernel cost differs from bare metal. Runs t
 ## 2026-12-11: the router's literal segments, on HttpArena's unary-grpc
 
 Whether comparing a route's literal segment while reading the path
-([decision](decisions.md#a-routes-literal-segment-is-compared-as-the-path-is-read))
+([decision](decision-history.md#a-routes-literal-segment-is-compared-as-the-path-is-read))
 pays where a program tries many routes before the one that matches. Plod's HttpArena
 entry (Plod `38798f98`, v0.5.17) answers `GetSum` from its 19th route, whose first
 segment is the 26-byte `benchmark.BenchmarkService`; every request scanned about 500
@@ -51,7 +51,7 @@ router is 9% of the cycles.
 ## 2026-11-14: the re-arm against v0.5.19, below capacity
 
 Whether queueing a receive that found no buffer only once its ring has one
-([decision](decisions.md#a-receive-that-found-no-buffer-waits-for-one)) costs anything
+([decision](decision-history.md#a-receive-that-found-no-buffer-waits-for-one)) costs anything
 where the buffers rarely run out. `bc41591` against `75ac94f` (`v0.5.19`), both at the
 default 64 `ring_buffers`, Goose `v2026.3`, on the desktop described above, kernel
 6.18.58.1-microsoft-standard-WSL2. Level everywhere: no profile moved beyond its runs'

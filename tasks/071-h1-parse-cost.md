@@ -71,7 +71,7 @@ rate on this path isn't behind, so the profile the criteria ask for has no gap t
 ## The field block memo (2026-12-10)
 
 `parse` keeps the last field block of up to 256 bytes it accepted, per worker, with its
-minor version and what it found ([decision](../docs/decisions.md#a-worker-remembers-the-last-field-block-it-accepted)).
+minor version and what it found ([decision](../docs/decision-history.md#a-worker-remembers-the-last-field-block-it-accepted)).
 A block of the same bytes takes those results, re-checked against the caller's body and
 field limits, with no field parsed. `test/http/parse.goose` (`test_memo`) checks a
 repeat that hits, a block that misses by a byte, by its version, or by a field more,

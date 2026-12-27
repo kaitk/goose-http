@@ -226,7 +226,7 @@ in `bench/results/httparena-2026-10-20-tls-v0.0.2-Tiamat/`.
    (`docs/known-issues.md`), and goose-tls's kernel side passes there (its task 002,
    2026-10-20).
 
-   **Built**, on the epoll loop ([decisions](../../docs/decisions.md#ktls-is-the-contexts-choice-made-by-the-program),
+   **Retired** after the epoll implementation ([decision](../../docs/decision-history.md#no-ktls),
    [architecture](../../docs/architecture.md#tls)): the program asks with
    `tls::use_kernel(ctx)`, and the benchmark server does with `KTLS=1` ("TLS on port
    8081 (kTLS)" in its first line). `TlsSlot.kernel`, `tls_recv`'s switch before it
@@ -501,7 +501,7 @@ PORT=29780 scripts/test.sh
 ### Answers
 
 Agreed 2026-10-19, and recorded in
-[decisions](../../docs/decisions.md#tls-is-a-listeners-mode):
+[decisions](../../docs/decision-history.md#tls-is-a-listeners-mode):
 
 1. The names stay as built: `Config.tls` and `Listener.tls`; `http::TlsServer`,
    `http::tls_server(ctx)`, and `http::release(server)`; and

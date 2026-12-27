@@ -3,7 +3,7 @@
 Status: done, with nothing taken (2026-10-21). On bare-metal Linux no layout beat
 floating on /fast's p99 beyond the runs' spread, so placement stays off `main`, on the
 branch `placement`
-([decision](../docs/decisions.md#placement-stays-off-main-after-bare-metal-linux)).
+([decision](../../docs/decision-history.md#placement-stays-off-main-after-bare-metal-linux)).
 
 Tina pins each shard to a core of its own (its `docs/concepts/thread_per_core.md`, at
 `d129f67`). goose-http pins nothing. A worker runs on every hardware thread by default,

@@ -75,7 +75,7 @@ the connection keeps them, and goes back as it closes. The last head and the las
 request stay inline, as do the slots' lengths. `H2Conn` falls to 20,620 bytes: a
 connection whose heads don't vary, as on baseline-h2c, keeps no older heads, and an
 idle one none at all. A connection that keeps 20 files' heads holds about what it
-held before ([decision](../docs/decisions.md#h2s-older-heads-and-requests-take-a-run-that-grows)).
+held before ([decision](../docs/decision-history.md#h2s-older-heads-and-requests-take-a-run-that-grows)).
 
 goose-http's server, as above, `a921f2fc` against the change, `Private_Dirty` in MB:
 
@@ -164,7 +164,7 @@ entries or bytes need, up to 128 entries and 8,192 bytes. The live bytes move to
 front only while they then fill half the run or less, so each byte added still moves
 at most once on average. `hpack_free` gives the run back as the connection closes
 (`h2_release`). `HpackTable` falls to 105 bytes and `H2Conn` from 20,620 to 2,764
-([decision](../docs/decisions.md#hpack-tables-take-a-run-that-grows)).
+([decision](../docs/decision-history.md#hpack-tables-take-a-run-that-grows)).
 
 goose-http's own server, as in "Where the memory goes" (`server/server_tls.goose`,
 `TLS=1 LOOP=epoll` build, run with `LOOP=uring`, 4 workers on CPUs 0-3, h2load 1.68 on

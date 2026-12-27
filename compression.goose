@@ -34,11 +34,11 @@ enum Coding { Identity, Gzip, Deflate, Zstd }
 // Config, so that a program without compression builds the loops as before.
 struct Compression {
     // A body shorter than this goes uncompressed: its coding's header and
-    // trailer would outweigh what it saves (docs/decisions.md, "Bodies from
+    // trailer would outweigh what it saves (docs/decision-history.md, "Bodies from
     // 256 bytes are compressed").
     min_size: i64 = 256,
     // gzip's and deflate's level, 1 to 9, and zstd's, 1 to 22. Level 1 is
-    // nginx's default, and the fastest of each (docs/decisions.md, "gzip
+    // nginx's default, and the fastest of each (docs/decision-history.md, "gzip
     // level 2 by default", for why not 2).
     level:      i64 = 1,
     zstd_level: i64 = 1,

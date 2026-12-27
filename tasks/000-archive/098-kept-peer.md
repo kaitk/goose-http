@@ -10,7 +10,7 @@ request (Waddle's tasks 008, 009, and 013) asked of goose-http; two are in:
   `GET`'s instructions, user and kernel, against its 2% gate. On Linux, the shim's
   `net_conn_peer`, which `http::peer` now calls, keeps the address by descriptor once
   asked, in a table the workers share, and every close of a socket clears its entry
-  ([decision](../docs/decisions.md#the-shim-keeps-a-connections-peer-once-its-asked-for)).
+  ([decision](../../docs/decision-history.md#the-shim-keeps-a-connections-peer-once-its-asked-for)).
   The entry's fields are atomics, since the next connection on a descriptor may be
   another worker's. `net_peer` itself, which a program may call on a socket it closes
   itself, still asks each time. A program that never calls `peer` allocates no block

@@ -16,11 +16,11 @@ Taken 2026-10-22, on the design below:
 
 1. ALPN alone decides: the program lists `["h2", "http/1.1"]` in its TLS context, and
    goose-http adds no `Listener.h2` flag and no other name
-   ([decisions](../docs/decisions.md#alpn-chooses-h2-over-tls)).
+   ([decisions](../docs/decision-history.md#alpn-chooses-h2-over-tls)).
 2. The benchmark server offers h2 over TLS on 8443 only. 8081 stays at ALPN
    `http/1.1` alone, as HttpArena's json-tls and static-tls pages ask. Replaced the
    same day: both ports share one context that offers h2
-   ([decisions](../docs/decisions.md#the-benchmark-server-offers-h2-on-both-tls-ports),
+   ([decisions](../docs/decision-history.md#the-benchmark-server-offers-h2-on-both-tls-ports),
    [below](#the-benchmark-server)).
 3. static-h2 is in scope only if it needs no more than the 8443 listener and the
    existing static-file route over h2. Widened the same day: the server serves
@@ -119,7 +119,7 @@ baseline-h2.
 
 So both TLS listeners now share one context, `["h2", "http/1.1"]`, and one set of
 workers (2026-10-22,
-[decisions](../docs/decisions.md#the-benchmark-server-offers-h2-on-both-tls-ports)):
+[decisions](../docs/decision-history.md#the-benchmark-server-offers-h2-on-both-tls-ports)):
 `TLS_PORT` and `H2_PORT` are two listeners of the same workers, which takes the loop
 to four listeners with h2c's, the most `MAX_LISTENERS` and the emulated ring allow.
 HttpArena's validation (at the pinned `3717e256`) allows `h2` on 8081: its json-tls,

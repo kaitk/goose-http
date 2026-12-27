@@ -24,7 +24,7 @@ Changed:
   `liburing.so.2` to run. The io_uring loop calls the kernel itself. Building needs
   kernel headers from Linux 6.1 or later, which `libc6-dev` brings on Debian 12,
   Ubuntu 24.04, and later
-  ([decision](docs/decisions.md#the-shim-calls-io_uring-itself-without-liburing)).
+  ([decision](docs/decision-history.md#the-shim-calls-io_uring-itself-without-liburing)).
 
 ## v0.8.30 (2026-12-26)
 
@@ -39,7 +39,7 @@ Fixed:
   after its last accept found no free slot, or after a cancel at `Config.max_conns`
   found no accept in flight. Past 16 rings, accepts also take a ring with any slot
   free, not only one with a quarter free
-  ([decision](docs/decisions.md#direct-descriptors-and-rings-past-the-first-behind-configring_direct)).
+  ([decision](docs/decision-history.md#direct-descriptors-and-rings-past-the-first-behind-configring_direct)).
 
 ## v0.8.29 (2026-12-25)
 
@@ -53,7 +53,7 @@ Changed:
   their number: when the wait ends, the loop answers what it holds in place, where it
   copied all of it again for each request that waited. One write of 5,800 pipelined
   GETs, each waiting, cost 0.45 s of CPU and now costs 0.05 s, where `serve_epoll`
-  takes 0.03 s ([decision](docs/decisions.md#held-input-is-answered-in-place)).
+  takes 0.03 s ([decision](docs/decision-history.md#held-input-is-answered-in-place)).
 
 Fixed:
 
@@ -71,7 +71,7 @@ Changed:
 - Under a memory budget (`Config.memory_budget`, by default a container's limit), Linux
   takes little more of a response than the client's window lets out. The rest waits in the
   loop, where the budget charges it and `write_ms` applies
-  ([decision](docs/decisions.md#under-a-memory-budget-what-a-client-doesnt-read-waits-in-the-loop)).
+  ([decision](docs/decision-history.md#under-a-memory-budget-what-a-client-doesnt-read-waits-in-the-loop)).
   An h2 connection on `serve` still makes up to `Config.h2_pass` ahead, so a program in a
   small container sets that lower too. Without a budget nothing changes.
 - `http::mail_take` takes memory for the longest message it finds, where it took a whole
@@ -88,7 +88,7 @@ Changed:
   requests or silent since its accept, and each client it takes there closes the one
   quiet longest, with GOAWAY on h2 and close_notify on TLS, as nginx reuses its
   keep-alive connections when `worker_connections` runs out
-  ([decision](docs/decisions.md#at-max_conns-idle-connections-give-way-to-waiting-clients)).
+  ([decision](docs/decision-history.md#at-max_conns-idle-connections-give-way-to-waiting-clients)).
   With none quiet, clients wait in the backlog, and those `serve`'s accepts took already
   wait, held, where before they were closed. Below the cap nothing runs.
 
@@ -259,7 +259,7 @@ Fixed:
   16 KiB per `write_ms` is closed as before. A client that acknowledges
   less often than `write_ms`, as one at 8 KiB/s with a default receive buffer does, is
   still closed, and below a `write_ms` of about 2 s the second sample can come too late
-  ([decision](docs/decisions.md#a-slow-readers-acknowledgements-are-progress)).
+  ([decision](docs/decision-history.md#a-slow-readers-acknowledgements-are-progress)).
 
 ## v0.8.19 (2026-12-22)
 
@@ -495,7 +495,7 @@ Changed:
   return `STALE`. With the
   worker's counter, a connection opened just before the counter ran round could bring
   a key used seconds before back at its close. A worker keeps 8 bytes for each slot it
-  has reached ([decision](docs/decisions.md#each-slot-counts-its-own-exchange-and-reply-keys)).
+  has reached ([decision](docs/decision-history.md#each-slot-counts-its-own-exchange-and-reply-keys)).
 - A loop stops with `EINVAL` for a `Config.max_conns` past 2^20 without a box, where
   two connections would share a key, as it does for 2^20 or more with one, whose
   worker address takes a slot too. That bound is HTTP/1.x's: near it, h2 has few stream
@@ -623,7 +623,7 @@ Changed:
   worker's loop, or the lane's, without closing anything: clients already connected
   waited for good. A program with one should put the handler in a named function, which
   may return early
-  ([decision](docs/decisions.md#a-block-that-returns-out-of-a-loop-doesnt-compile)).
+  ([decision](docs/decision-history.md#a-block-that-returns-out-of-a-loop-doesnt-compile)).
 
 Fixed:
 
@@ -650,7 +650,7 @@ Changed:
 - A response paused with `later` has `Config.write_ms` for its client to take some of what
   was sent, as any other has. A WebSocket that waits with output its client doesn't take
   closes at `write_ms` too
-  ([decision](docs/decisions.md#a-wait-doesnt-keep-a-client-that-takes-nothing)).
+  ([decision](docs/decision-history.md#a-wait-doesnt-keep-a-client-that-takes-nothing)).
 
 Fixed:
 
@@ -659,7 +659,7 @@ Fixed:
   `Config.write_ms` to read what the socket's buffer didn't take at first, however
   steadily it read. A client so slow that the socket takes nothing more within `write_ms`
   is still closed, as on `serve_epoll`
-  ([decision](docs/decisions.md#a-wait-doesnt-keep-a-client-that-takes-nothing)).
+  ([decision](docs/decision-history.md#a-wait-doesnt-keep-a-client-that-takes-nothing)).
 - HTTP/2 closes a client that stops reading a response paused with `later`, after
   `Config.idle_ms`, on both loops, over h2c and TLS. With large flow-control windows such
   a client kept its connection, whose unsent output grew for as long as the handler wrote.
@@ -667,7 +667,7 @@ Fixed:
   h2 or h2c should upgrade. PINGs no longer keep a connection whose output its client
   doesn't take, though a stream waits. A client that goes on reading, however far behind,
   is kept while its socket takes some of the response within `idle_ms`
-  ([decision](docs/decisions.md#an-h2-response-has-idle_ms-for-the-socket-to-take-some-of-it)).
+  ([decision](docs/decision-history.md#an-h2-response-has-idle_ms-for-the-socket-to-take-some-of-it)).
 - `http::serve` closes a TLS connection whose client sends close_notify while its exchange
   waits with `later`, after `Config.linger_ms`. It stayed for as long as the client kept
   the TCP connection open. `http::serve_epoll` already closed it.
@@ -686,7 +686,7 @@ Fixed:
 - HTTP/2 and HTTP/3 answer a well-formed `CONNECT` with 501, and the handler isn't called
   for it. It was called, with `host:port` as the target. A malformed one still resets its
   stream, and HTTP/1.1 still answers 400
-  ([decision](docs/decisions.md#h2-and-http3-answer-connect-with-501)).
+  ([decision](docs/decision-history.md#h2-and-http3-answer-connect-with-501)).
 - A handler gets `CLOSED` when an HTTP/2 request's body ends short of its
   `content-length`, which resets the stream as before.
 - Every `RST_STREAM` an HTTP/2 client sends spends its connection's budget for resets, also
@@ -724,7 +724,7 @@ Changed:
   HttpArena's board run of v0.8.6 showed json-comp 6 to 7 percent slower than at level
   1, which the smaller bodies' credit leaves at about 1.6 percent lost. A program that
   wants level 2 sets it
-  ([decision](docs/decisions.md#gzip-level-2-by-default)).
+  ([decision](docs/decision-history.md#gzip-level-2-by-default)).
 
 Fixed:
 
@@ -734,7 +734,7 @@ Fixed:
   message, failed with `ENOBUFS`, and waited to be posted again: echo-ws, 256
   connections a worker, went from 3.0 completions a message to 2.0, as before v0.7.0.
   The board's echo-ws at 16,384 connections had fallen 7 to 8 percent since v0.7.0
-  ([decision](docs/decisions.md#a-wait-runs-the-kernels-deferred-work-past-its-cap)).
+  ([decision](docs/decision-history.md#a-wait-runs-the-kernels-deferred-work-past-its-cap)).
 
 ## v0.8.7 (2026-12-18)
 
@@ -751,7 +751,7 @@ Changed:
   and one upload over an 80 ms path tops out at about 0.4 to 0.8 MB/s, an estimate from
   window over RTT. `/echo` with 20 KB bodies kept its rate. With no budget, `-1`
   included, receive buffers autotune as before; HTTP/3 is unchanged
-  ([decision](docs/decisions.md#blocked-writers-are-charged-to-a-per-worker-memory-budget)).
+  ([decision](docs/decision-history.md#blocked-writers-are-charged-to-a-per-worker-memory-budget)).
 - A WebSocket's connection gets a 16 KiB `TCP_NOTSENT_LOWAT` when it upgrades, on both
   loops, so a client that doesn't read leaves its frames in the loop's queued output,
   which the budget charges, rather than megabytes in the kernel. A direct descriptor
@@ -786,7 +786,7 @@ Added:
   4 GiB box at 32,768 connections: all 43 attacks survive, where 14 were OOM-killed on
   the board's last run, with the rate unchanged on `/baseline11`, `/echo`, and a
   300 KiB file
-  ([decision](docs/decisions.md#blocked-writers-are-charged-to-a-per-worker-memory-budget)).
+  ([decision](docs/decision-history.md#blocked-writers-are-charged-to-a-per-worker-memory-budget)).
 
 ## v0.8.5 (2026-12-18)
 
@@ -801,7 +801,7 @@ Breaking:
   cost every HTTP/1.1 response 15 bytes. To migrate, a program whose clients require
   the field, as TechEmpower's verifier does, names it:
   `http::Config { server: "goose", .. }`
-  ([decision](docs/decisions.md#no-server-field-by-default)).
+  ([decision](docs/decision-history.md#no-server-field-by-default)).
 
 Changed:
 
@@ -811,17 +811,17 @@ Changed:
   so the ring copies only what the socket doesn't take. Plod's HttpArena entry,
   static-h2 at 8 and 16 workers: a quarter to a half fewer fills from DRAM and 2% more
   requests a second, with CPU a request within the runs' spread; unchanged at 1 and 2
-  workers ([decision](docs/decisions.md#an-h2-burst-is-sealed-in-pieces-and-sent-whole)).
+  workers ([decision](docs/decision-history.md#an-h2-burst-is-sealed-in-pieces-and-sent-whole)).
 - `http::Compression`'s `level` for gzip and deflate is 2, where it was 1; zstd's stays
   1. HttpArena's three json-comp bodies are 3 percent smaller, for 13 percent more time
   a compression call. A program that wants level 1 sets it
-  ([decision](docs/decisions.md#gzip-level-2-by-default)).
+  ([decision](docs/decision-history.md#gzip-level-2-by-default)).
 - A worker's read buffer is 16 KiB, or `Config.max_head` if that's larger, where it was
   `max_head`, which stays 8 KiB and still bounds a head. A request of 8 to 16 KB, such
   as a 10 KB upload, reaches the handler whole in `body` rather than in pieces. On
   HttpArena's 8gbit request, Plod's entry at 8 workers: 67.0 to 64.5 µs of CPU a
   request, for 8 KiB more a worker
-  ([decision](docs/decisions.md#a-workers-read-buffer-holds-16-kib-apart-from-max_head)).
+  ([decision](docs/decision-history.md#a-workers-read-buffer-holds-16-kib-apart-from-max_head)).
 - Before the loop sends a file itself, it sets the socket's `TCP_NOTSENT_LOWAT` to
   16 KiB. On Linux the kernel then takes about that much past what the client's window
   lets out, and the rest of the file waits in the file for a client that doesn't read,
@@ -831,7 +831,7 @@ Changed:
   one of io_uring's worker threads. HttpArena's slow-read, Plod's entry in a 4 GiB box:
   OOM-killed with v0.8.4, survived at about 2,000 MiB. macOS checks the mark only for
   writability, so it bounds nothing there, and Windows has no such option
-  ([decision](docs/decisions.md#a-file-the-loop-sends-waits-in-the-file-while-its-client-doesnt-read)).
+  ([decision](docs/decision-history.md#a-file-the-loop-sends-waits-in-the-file-while-its-client-doesnt-read)).
 
 Fixed:
 
@@ -854,7 +854,7 @@ Changed:
   HttpArena's host: 42 of the 43 attacks pass, where 14 were OOM-killed there; the
   refused-connection attacks peak at 0.9 to 2.1 GiB, where they reached 3.2 to 3.5 GiB
   or were killed
-  ([decision](docs/decisions.md#a-refused-connection-drops-at-most-64-kib-before-its-reset)).
+  ([decision](docs/decision-history.md#a-refused-connection-drops-at-most-64-kib-before-its-reset)).
 
 ## v0.8.3 (2026-12-17)
 
@@ -866,7 +866,7 @@ Changed:
 - `Config.ring_entries` is 512, where it was 1,024: a worker's io_uring rings take
   68 KiB of kernel memory instead of 132 KiB. Plod's HttpArena entry, 64 workers: 57 to
   51 MiB idle and about 6 MiB less at the static-h2 and async peaks, at the same rate
-  ([decision](docs/decisions.md#rings-of-512-entries)).
+  ([decision](docs/decision-history.md#rings-of-512-entries)).
 
 ## v0.8.2 (2026-12-17)
 
@@ -882,7 +882,7 @@ Changed:
   worker idled between waves. With 4 workers and 4,000 connections the rate rose from
   242,000 to 368,000 requests a second and latency fell from 16.3 to 10.7 ms; with 8
   workers, and on `/baseline11`, it is unchanged
-  ([decision](docs/decisions.md#a-pass-answers-at-most-64-due-waits)).
+  ([decision](docs/decision-history.md#a-pass-answers-at-most-64-due-waits)).
 
 Added:
 
@@ -931,14 +931,14 @@ Changed:
   worker's cache holds, where each worker read in a copy of its own. A request copies
   the bytes from it with no lock and no atomic count. Plod's HttpArena entry, 64
   workers, static-h2: 233 to 243 MiB at the peak becomes 213 to 223 MiB, at the same
-  rate ([decision](docs/decisions.md#a-program-can-keep-small-files-in-a-workers-cache-that-follows-the-disk)).
+  rate ([decision](docs/decision-history.md#a-program-can-keep-small-files-in-a-workers-cache-that-follows-the-disk)).
 - On `serve`, an h2 connection over TLS seals its frames 64 KiB at a time, and sends
   them once `Config.h2_pass`, 1 MiB, is sealed or the burst is answered, where it wrote
   a whole burst of streams into the write buffer and then sealed it into a second
   buffer as large. The loop goes on with the burst while the socket takes each send
   whole. Plod's HttpArena entry, static-h2 at 64 workers on 8 CPUs: 8% less CPU a
   request, 26% less memory traffic, and 259-262 to 221-227 MiB at the peak; the same
-  CPU a request at 1 and 8 workers ([decision](docs/decisions.md#an-h2-burst-is-sealed-in-pieces-and-sent-whole)).
+  CPU a request at 1 and 8 workers ([decision](docs/decision-history.md#an-h2-burst-is-sealed-in-pieces-and-sent-whole)).
 
 Fixed:
 
@@ -946,7 +946,7 @@ Fixed:
   v0.7.0 allowed 128 KiB and 256 KiB. On a connection already in use, an upload past
   128 KiB waited a round trip for each growth of its window: 900 KB took 336 ms instead
   of 159 ms at a 100 ms round trip. A connection still grows to 16 MiB only as its client
-  sends ([decision](docs/decisions.md#http3s-receive-windows-grow-with-what-the-client-sent)).
+  sends ([decision](docs/decision-history.md#http3s-receive-windows-grow-with-what-the-client-sent)).
 - The HTTP client no longer looks up `Content-Length` and `Transfer-Encoding` again
   after each response, which v0.7.0 added: 18% more instructions a request.
   `read_response` returns `READ_AT_CLOSE` for a response with both.
@@ -970,7 +970,7 @@ Breaking:
   request had one. To migrate, a program behind a proxy that writes `Forwarded` passes
   it: `http::client(req, out, trusted, "Forwarded")`. Without that, it now gets the
   proxy's address. A program behind a proxy that writes `X-Forwarded-For` changes
-  nothing ([decision](docs/decisions.md#the-program-names-the-field-its-proxy-writes)).
+  nothing ([decision](docs/decision-history.md#the-program-names-the-field-its-proxy-writes)).
 
 Fixed:
 
@@ -989,13 +989,13 @@ Fixed:
 - An HTTP/3 client may first send 128 KiB on a stream and 256 KiB on a connection, and
   more as its bytes are taken, up to the 1 MiB and 16 MiB it was allowed from the start,
   so the memory a connection holds follows what its client has sent
-  ([decision](docs/decisions.md#http3s-receive-windows-grow-with-what-the-client-sent)).
+  ([decision](docs/decision-history.md#http3s-receive-windows-grow-with-what-the-client-sent)).
 - An HTTP/3 connection gets its credit back for the bytes of requests that were stopped
   or reset. A connection whose whole window went to such requests stalled.
 - On Linux 6.10 and later, the io_uring loop no longer leaves requests unread while
   its kernel work waits past the 20 items an enter runs: about 500 connections a
   worker, below saturation, went from 241,000 to 347,000 requests a second
-  ([decision](docs/decisions.md#a-wait-runs-the-kernels-deferred-work-past-its-cap)).
+  ([decision](docs/decision-history.md#a-wait-runs-the-kernels-deferred-work-past-its-cap)).
 
 ## v0.6.7 (2026-12-14)
 
@@ -1154,14 +1154,14 @@ Changed:
   one to the microsecond, where both counted whole milliseconds and many waits ended
   together, late: on `/delay/10` at 2,000 connections, io_uring answers at a mean of
   11.0 ms against 14.9 ms, and 36% more requests a second; HttpArena's async profile
-  serves 38% more ([decisions](docs/decisions.md#timers-fall-due-by-the-precise-monotonic-clock)).
+  serves 38% more ([decisions](docs/decision-history.md#timers-fall-due-by-the-precise-monotonic-clock)).
 
 Fixed:
 
 - A `later` wait never ends before its time on Linux and macOS: its timer counts from
   when the handler returns. It counted from the loop pass's start,
   so on a busy worker most waits ended up to a millisecond early
-  ([decisions](docs/decisions.md#timers-fall-due-by-the-precise-monotonic-clock)).
+  ([decisions](docs/decision-history.md#timers-fall-due-by-the-precise-monotonic-clock)).
 - A QUIC packet without frames closes the connection with `PROTOCOL_VIOLATION`. It was
   taken as an empty packet.
 - QUIC's STOP_SENDING or MAX_STREAM_DATA for a stream the server hasn't opened closes
@@ -1213,7 +1213,7 @@ Fixed:
   h2 or HTTP/3 connection with 64 streams that each sent 8 KiB of 1 MiB, and every
   other body the worker gathered got 503 meanwhile. A piece the budget can't hold now
   gets 503 with `Retry-After: 1` then, and the connection closes
-  ([decision](docs/decisions.md#a-gathered-body-is-promised-its-bytes-as-they-arrive)).
+  ([decision](docs/decision-history.md#a-gathered-body-is-promised-its-bytes-as-they-arrive)).
 - An HTTP/3 response that ends before its request does sends STOP_SENDING with
   `H3_NO_ERROR` for the rest of the request, as h2 resets such a stream with NO_ERROR,
   where it read the rest and dropped it.
@@ -1237,7 +1237,7 @@ Changed:
 - The epoll loop's held input and output, HTTP/1.1's unread bytes and gathered bodies,
   h2's request heads and queued DATA, and WebSocket fragments are copied by `memmove`,
   as HTTP/3's bytes are, since Goose's `copy_from` is a byte loop under gcc
-  ([decision](docs/decisions.md#c-where-goose-blocks-a-measured-cost-until-goose-has-a-way)). Chunked
+  ([decision](docs/decision-history.md#c-where-goose-blocks-a-measured-cost-until-goose-has-a-way)). Chunked
   bodies stay on `copy_from`, so the parsers that `fuzz/build.sh` builds call no shim
   function and the fuzz build links.
 
@@ -1255,7 +1255,7 @@ Fixed:
   about 1,000 of them made the worker's gathered bodies get 503. A message the budget
   can't hold now closes its connection with 1013 when its run must grow, which can be
   partway through it
-  ([decisions](docs/decisions.md#a-websocket-is-promised-its-bytes-while-it-holds-a-message)).
+  ([decisions](docs/decision-history.md#a-websocket-is-promised-its-bytes-while-it-holds-a-message)).
 - An HTTP/3 connection whose handshake chose an ALPN protocol other than `h3`, as a
   context that also lists `h2` for TCP could, closes with `no_application_protocol`
   (0x178). It went on as HTTP/3.
@@ -1283,7 +1283,7 @@ Fixed:
   of them made every gathered body on the worker get 503, and a window of 0 kept
   responses queued. CONTINUATIONs don't move an h2 stream, and `write_ms` no longer
   applies to h2
-  ([decisions](docs/decisions.md#only-a-streams-progress-keeps-an-h2-or-h3-connection)).
+  ([decisions](docs/decision-history.md#only-a-streams-progress-keeps-an-h2-or-h3-connection)).
 - The docs give a `later` key's number about seven months at a million requests a
   second before it repeats in its slot, where they said years, and a Goose finding's
   expected behavior follows the spec: an untyped parameter given a fixed-size value is
@@ -1341,7 +1341,7 @@ Changed:
   buffer for it, where it was queued again at once and failed again while more
   connections had data than `Config.ring_buffers`. Past capacity with 64 buffers, Plod's
   $12 entry served 7% more requests a second at 6% less CPU a request; below capacity
-  it is level ([decision](docs/decisions.md#a-receive-that-found-no-buffer-waits-for-one)).
+  it is level ([decision](docs/decision-history.md#a-receive-that-found-no-buffer-waits-for-one)).
 - A wait over several rings, with `Config.ring_direct`, reaps them starting at the next
   ring each call, so one ring's completions don't keep the others' waiting.
 
@@ -1355,10 +1355,10 @@ Added:
 
 - `Config.ring_batch_us`: an io_uring wait that would block holds for more completions,
   up to this long, so a busy worker wakes once for many. 0 by default
-  ([decision](docs/decisions.md#a-wait-may-hold-for-more-completions-behind-configring_batch_us)).
+  ([decision](docs/decision-history.md#a-wait-may-hold-for-more-completions-behind-configring_batch_us)).
 - `Config.ring_direct`: io_uring connections as direct descriptors, past
   `RLIMIT_NOFILE`, in up to 16 rings a worker. Off by default
-  ([decision](docs/decisions.md#direct-descriptors-and-rings-past-the-first-behind-configring_direct)).
+  ([decision](docs/decision-history.md#direct-descriptors-and-rings-past-the-first-behind-configring_direct)).
 - A blocking WebSocket client on `http.client`'s session
   ([the client](docs/api.md#a-websocket-client)).
 
@@ -1407,7 +1407,7 @@ Fixed:
   its slot are now one number per worker, which a connection draws as it opens, each
   request on it counts up, and an h2 stream draws for itself, so none repeats in its
   slot until the worker has counted 2^44 requests and streams
-  ([decision](docs/decisions.md#a-later-keys-number-doesnt-repeat-in-its-slot)).
+  ([decision](docs/decision-history.md#a-later-keys-number-doesnt-repeat-in-its-slot)).
 
 Added:
 
@@ -1439,11 +1439,11 @@ Added:
 - Shared blobs (`import http.shared`): `http::shared_put` copies a message once into a
   counted, generation-checked blob that any worker can send with `http::send_shared`,
   from the blob itself, where every loop gathers it into its send; only what a socket
-  doesn't take is copied ([decisions](docs/decisions.md#shared-blobs-carry-one-message-to-many-workers),
+  doesn't take is copied ([decisions](docs/decision-history.md#shared-blobs-carry-one-message-to-many-workers),
   [api](docs/api.md#shared-blobs)).
 - `http::worker_address()`, a worker's own address, whose mail calls the handler with
   `WORKER`, and `http::wake(to, tag)`, which wakes one of the worker's own exchanges
-  without a mailbox slot ([decision](docs/decisions.md#a-worker-has-an-address-of-its-own-and-wakes-its-exchanges-locally),
+  without a mailbox slot ([decision](docs/decision-history.md#a-worker-has-an-address-of-its-own-and-wakes-its-exchanges-locally),
   [api](docs/api.md#worker-addresses)).
 
 Changed:
@@ -1456,7 +1456,7 @@ Fixed:
 - A reply to an HTTP/1.1 exchange that had ended could reach another client's h2
   stream with the same key, and an h2 connection's streams that waited at once shared
   one live key, so a reply to any but the last found it stale. Every exchange's key is
-  now its own ([decision](docs/decisions.md#an-h2-stream-is-an-exchange)).
+  now its own ([decision](docs/decision-history.md#an-h2-stream-is-an-exchange)).
 - An upgraded exchange's key stays live through `TIMEOUT`, as through `WAKE`.
 - h2 and HTTP/3 trailers are bounded by `Config.max_head`, and their `:method` and
   `:path` are checked as HTTP/1.1's are.
@@ -1500,7 +1500,7 @@ Added:
   files of up to 64 KB in the worker's memory, within a byte budget the program gives,
   and checking each against the disk with a `stat` on every request, so a replaced
   file's next answer carries its new bytes
-  ([decision](docs/decisions.md#a-program-can-keep-small-files-in-a-workers-cache-that-follows-the-disk)).
+  ([decision](docs/decision-history.md#a-program-can-keep-small-files-in-a-workers-cache-that-follows-the-disk)).
 
 Changed:
 
@@ -1525,7 +1525,7 @@ Changed:
   head's field section kept for the next head like it, lists of each connection's
   streams to read and to send in place of visits to all of them, and its copies by
   `memmove`, since Goose's `copy_into` is a byte loop under gcc
-  ([decision](docs/decisions.md#c-where-goose-blocks-a-measured-cost-until-goose-has-a-way)).
+  ([decision](docs/decision-history.md#c-where-goose-blocks-a-measured-cost-until-goose-has-a-way)).
 - A connection with 64 KB of responses queued unsent takes no new request until they
   go out, as a TCP server stops reading on a full socket.
 
@@ -1560,14 +1560,14 @@ Changed:
 - The loops' timers fall due by the precise monotonic clock on Linux and macOS, not
   the coarse one, which is up to a scheduler tick old: `/delay/10` at 64 connections
   answered in 12.2 ms, and now in 10.2 ms
-  ([decisions](docs/decisions.md#timers-fall-due-by-the-precise-monotonic-clock)).
+  ([decisions](docs/decision-history.md#timers-fall-due-by-the-precise-monotonic-clock)).
 - A timer table adds its cells as timers need them, up to its capacity, rather than
   writing every cell at open, and a box's table of live keys is left as `calloc`
   zeroed it. A worker with `max_waiting` at `max_conns`, 16,384, held about 0.8 MiB
   before its first wait; now it holds what its waits use.
 - `Config.ring_buffers` is 64, down from 256: io_uring writes every provided buffer
   in turn, so each worker held 1 MiB of them at any load, and 64 serve as fast on
-  Linux ([decisions](docs/decisions.md#64-provided-buffers-a-ring)). On Windows, IOCP
+  Linux ([decisions](docs/decision-history.md#64-provided-buffers-a-ring)). On Windows, IOCP
   serves 1 to 7% fewer requests a second with 64; a program there that wants them
   back sets `ring_buffers: 256`.
 - A WebSocket is promised bytes of the gather budget only while it holds part of a
@@ -1576,7 +1576,7 @@ Changed:
   as many WebSockets as `max_conns` allows, where the defaults stopped it at 1,021.
   `ws_upgrade` no longer answers 503; a message the budget can't hold closes its
   connection with 1013 (Try Again Later)
-  ([decisions](docs/decisions.md#a-websocket-is-promised-its-bytes-while-it-holds-a-message)).
+  ([decisions](docs/decision-history.md#a-websocket-is-promised-its-bytes-while-it-holds-a-message)).
 
 Removed:
 
@@ -1592,7 +1592,7 @@ Changed:
 
 - `http::Compression`'s `min_size` is 256 bytes, down from 1,024: gzip saves bytes on
   JSON from about 192 bytes on, and an 888-byte answer went out raw
-  ([decisions](docs/decisions.md#bodies-from-256-bytes-are-compressed)). A program
+  ([decisions](docs/decision-history.md#bodies-from-256-bytes-are-compressed)). A program
   that wants the old threshold passes `http::Compression { min_size: 1024, .. }`.
 - goose-compress `v0.1.4`, whose DEFLATE level 1 matcher and symbol coder are C, with
   the same bytes: gzip at level 1 takes 12 to 15 percent less time on 4 to 8 KB JSON
@@ -1634,7 +1634,7 @@ Changed:
 - On io_uring, closing a connection cancels its receive and its send in flight by
   their tags, and only when they're queued, rather than everything on its fd, which
   the kernel finds by walking its whole poll table
-  ([decisions](docs/decisions.md#io_uring-cancels-a-closing-connections-requests-by-their-tags)).
+  ([decisions](docs/decision-history.md#io_uring-cancels-a-closing-connections-requests-by-their-tags)).
 - goose-compress `v0.1.2`, whose DEFLATE, gzip, and CRC-32 are faster.
 
 Fixed:
@@ -1786,7 +1786,7 @@ Added:
   `release_gather` promise, fill, empty, and give back a run. `http::ws_admit(ws)`
   promises a WebSocket its `limit` and `http::WS_SLACK`, 131 bytes, for a control frame
   not yet whole after a message nearly at the limit
-  ([decision](docs/decisions.md#the-gather-budget-counts-bytes-promised-and-refuses-at-admission)).
+  ([decision](docs/decision-history.md#the-gather-budget-counts-bytes-promised-and-refuses-at-admission)).
 - WebSocket's parts: `http::ws_check(req, minor)` returns the upgrade's status, the
   key, and the fields a refusal must carry, and writes nothing; `http::ws_switch(out,
   key, protocol)` writes the 101 and switches the connection; and `http::ws_take(bytes,
@@ -1806,7 +1806,7 @@ Added:
   `coding_q`, `compressible`, `coding_field`, and `compress_whole`, `status_line`,
   `write_body`, `refuse`, `Stream` and `Framing`, and the gather pool's parts. A change
   to one is an API change
-  ([decision](docs/decisions.md#every-convenience-is-a-composition-of-public-parts)).
+  ([decision](docs/decision-history.md#every-convenience-is-a-composition-of-public-parts)).
 - HTTPS on the io_uring loop: `http::serve(cfg, server)` and `serve(cfg, fresh,
   server)` serve the listeners that ask for TLS, as `serve_epoll` does. An idle TLS
   connection that times out, or one a stop closes, sends close_notify. On Windows,
@@ -1815,12 +1815,12 @@ Added:
   io_uring as on `serve_epoll`, and the socket's poll is cancelled once the wait ends,
   so no stale `SOCKET_READY` reaches a later wait. The emulated ring and IOCP still
   fail it with `ENOSYS`
-  ([decision](docs/decisions.md#io_uring-cancels-a-sockets-poll-when-its-wait-ends)).
+  ([decision](docs/decision-history.md#io_uring-cancels-a-sockets-poll-when-its-wait-ends)).
 - kTLS on the epoll loop on Linux: a context that asks with goose-tls's
   `tls::use_kernel(ctx)` hands each connection's record layer to the kernel after its
   handshake. Handlers don't change, and io_uring's connections stay in user space.
   Parked since: 9% fewer cycles on small responses doesn't justify it yet
-  ([decision](docs/decisions.md#ktls-is-the-contexts-choice-made-by-the-program)).
+  ([retirement](docs/decision-history.md#no-ktls)).
 - `docs/patterns.md` shows several processes on one port, each under the service
   manager, so a crash resets only its own connections.
 - The benchmark server's TLS build serves on either loop, and HttpArena's entry runs it

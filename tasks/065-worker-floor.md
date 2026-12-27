@@ -56,10 +56,10 @@ there Plod's gap was waiting, not work.
 - `timer_table` adds cells as `arm` needs them, up to the capacity, reusing freed
   cells first; `mail_open` no longer stores 0 into each live key `calloc` zeroed.
 - `net_clock_ms` reads `CLOCK_MONOTONIC` on Linux and `CLOCK_MONOTONIC_RAW` on macOS
-  ([decision](../docs/decisions.md#timers-fall-due-by-the-precise-monotonic-clock)).
+  ([decision](../docs/decision-history.md#timers-fall-due-by-the-precise-monotonic-clock)).
 
 - `Config.ring_buffers` is 64
-  ([decision](../docs/decisions.md#64-provided-buffers-a-ring), with the
+  ([decision](../docs/decision-history.md#64-provided-buffers-a-ring), with the
   measurements: the same instructions a request and rate on Linux, less memory, and
   1 to 7% less rate on IOCP).
 

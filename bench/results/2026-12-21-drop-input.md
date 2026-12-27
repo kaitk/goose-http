@@ -1,7 +1,7 @@
 # Dropping a request's body, against v0.8.13 (2026-12-21)
 
 What `drop_input`
-([decision](../../docs/decisions.md#a-handler-may-drop-a-requests-body)) costs a program
+([decision](../../docs/decision-history.md#a-handler-may-drop-a-requests-body)) costs a program
 that doesn't call it: `v0.8.13` (`7fe2ae30`) against `v0.8.13` with the change, built the
 same way.
 

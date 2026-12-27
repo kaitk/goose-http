@@ -1,7 +1,7 @@
 # Resetting an h2 stream that flow control holds, against v0.8.13 (2026-12-21)
 
 What resetting a held stream at `write_ms`
-([decision](../../docs/decisions.md#an-h2-stream-that-flow-control-holds-for-write_ms-is-reset))
+([decision](../../docs/decision-history.md#an-h2-stream-that-flow-control-holds-for-write_ms-is-reset))
 costs: `v0.8.13` (`7fe2ae30`) against `v0.8.13` with the late-trailers fix and the change,
 built the same way.
 

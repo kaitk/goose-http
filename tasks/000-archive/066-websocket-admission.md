@@ -1,11 +1,11 @@
 # 066: WebSockets a worker admits
 
 Status: done (found and finished 2026-10-24, from Plod's task 061). Built as proposed,
-with `ws_admit` removed ([decision](../../docs/decisions.md#a-websocket-is-promised-its-bytes-while-it-holds-a-message)).
+with `ws_admit` removed ([decision](../../docs/decision-history.md#a-websocket-is-promised-its-bytes-while-it-holds-a-message)).
 
 A WebSocket is promised its whole message limit and 131 bytes when it upgrades
 (`ws_admit`, `websocket.goose`), and keeps the promise for its life
-([decision](../../docs/decisions.md#the-gather-budget-counts-bytes-promised-and-refuses-at-admission)).
+([decision](../../docs/decision-history.md#the-gather-budget-counts-bytes-promised-and-refuses-at-admission)).
 At the default limit, 64 KiB, and the default budget, 64 MiB, a worker admits about
 1,021, and each one past that gets 503 at its upgrade.
 

@@ -5,7 +5,7 @@ Status: done (2026-12-26), released in `v0.8.31`
 Every Linux program linked liburing, also one that serves only with epoll. `shim/uring.c`
 now makes the system calls itself, so Linux programs build without `liburing-dev` and run
 without `liburing.so.2`
-([decision](../../docs/decisions.md#the-shim-calls-io_uring-itself-without-liburing)).
+([decision](../../docs/decision-history.md#the-shim-calls-io_uring-itself-without-liburing)).
 
 ## Acceptance criteria
 

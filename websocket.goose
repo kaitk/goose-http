@@ -128,7 +128,7 @@ fn ws_switch(out: Reply, key: const u8[:], protocol: const u8[:] = "") {
     switched(out);
     // A client that doesn't read then holds about 16 KiB unsent in the
     // kernel, past its receive window, rather than megabytes: the mark is a
-    // send threshold, not an exact bound (docs/decisions.md).
+    // send threshold, not an exact bound (docs/decision-history.md).
     net_file_lowat(out.fd);
 }
 

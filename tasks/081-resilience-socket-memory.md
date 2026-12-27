@@ -91,7 +91,7 @@ timing; the bench host's 126-CPU client tips them.
 
 A refused connection drops at most 64 KiB while it lingers, then is closed, which
 resets it and frees its queue
-([decision](../docs/decisions.md#a-refused-connection-drops-at-most-64-kib-before-its-reset)).
+([decision](../docs/decision-history.md#a-refused-connection-drops-at-most-64-kib-before-its-reset)).
 `received` in `uring.goose` serves io_uring, the completion port, and the emulated
 rings, and `epoll.goose` serves epoll and kqueue, so every platform takes the same
 rule.

@@ -89,7 +89,7 @@ A handler written as a block can't `return`: a block's `return` returns from the
 function the block is written in, the worker's `thread_fn`, which would end its loop.
 The compiler refuses it: `handler_must_not_return_out_of_serve (linear i64) is still
 held at this return`
-([decision](decisions.md#a-block-that-returns-out-of-a-loop-doesnt-compile)). A handler
+([decision](decision-history.md#a-block-that-returns-out-of-a-loop-doesnt-compile)). A handler
 that returns early is a function: passed by name, as `upload/` does, or called from the
 block, as `api/` and `later/` do.
 
@@ -179,7 +179,7 @@ call's result to a reference parameter.
   hand a body over as it came, and the handler checks the field, so a route that takes
   bodies without `decoded_body` gets a compressed one compressed. The `limit` bounds what
   a client can make the server hold: gzip decodes to as much as 1,032 times its size
-  ([decision](decisions.md#a-request-bodys-gzip-is-decoded-whole-in-the-compression-module)).
+  ([decision](decision-history.md#a-request-bodys-gzip-is-decoded-whole-in-the-compression-module)).
 
   ```rust
   ev.gather(st.body, out, limit) { req, body, o =>
@@ -203,7 +203,7 @@ call's result to a reference parameter.
   comes there, and the connection closes; h2 resets the stream with NO_ERROR, and
   HTTP/3 sends STOP_SENDING. A WebSocket is promised the bytes it holds of a message
   ([WebSocket](#websocket))
-  ([decision](decisions.md#a-gathered-body-is-promised-its-bytes-as-they-arrive)).
+  ([decision](decision-history.md#a-gathered-body-is-promised-its-bytes-as-they-arrive)).
 - `out.peer()`: the connection's address and port. On Linux the first call for a
   connection makes a `getpeername`, and the rest, on later requests and h2 streams,
   read the address kept from it, 20 bytes a descriptor in blocks of 1,024 that every
@@ -213,7 +213,7 @@ call's result to a reference parameter.
   `http::network("10.0.0.0/8")`, and `field` the one the proxy writes,
   `X-Forwarded-For` by default. Behind a proxy that writes `Forwarded`, pass
   `"Forwarded"`. Only that field is read: a proxy passes on the other as the client
-  sent it ([decision](decisions.md#the-program-names-the-field-its-proxy-writes)).
+  sent it ([decision](decision-history.md#the-program-names-the-field-its-proxy-writes)).
   `http::format_address(text, a)` writes an address.
 
 ### Conditional requests and ranges
@@ -231,7 +231,7 @@ call's result to a reference parameter.
 
 The checks and writers the helpers above are made of, for a program or a framework
 that answers in its own shape
-([decision](decisions.md#every-convenience-is-a-composition-of-public-parts)).
+([decision](decision-history.md#every-convenience-is-a-composition-of-public-parts)).
 
 - `req.has_type(want)`: whether `Content-Type` is `want`, the check
   `require_type` answers 415 for. `req.negotiate(offers)`: the index of the
@@ -400,7 +400,7 @@ thread_fn worker(cfg: http::Config) {
   body dropped while `send_file`'s file goes gets `MORE` after the file, with no `BODY`
   or `END`. It applies to a request's body, not to an upgraded connection's bytes:
   don't call it with `upgrade`. On HTTP/3 it does nothing yet
-  ([decision](decisions.md#a-handler-may-drop-a-requests-body)).
+  ([decision](decision-history.md#a-handler-may-drop-a-requests-body)).
 - A plain HTTP/1.x client that shuts its sending side after its requests, as OpenBSD's
   `nc -N` does, gets the responses its handler writes at once, whole or at `MORE`, and
   the connection closes after the last; one that doesn't read is closed after
@@ -581,7 +581,7 @@ so does `/static/NAME`, as HttpArena's static profiles ask.
   missing isn't looked for again until its original changes. Larger files, and files
   past the budget, come from the disk, with `send_file` at each `MORE` as above.
   Returns 200, or 404, 403, or 500 with nothing answered
-  ([decision](decisions.md#a-program-can-keep-small-files-in-a-workers-cache-that-follows-the-disk)).
+  ([decision](decision-history.md#a-program-can-keep-small-files-in-a-workers-cache-that-follows-the-disk)).
 - `http::file_pass()`: checks the inotify watch for changes, as the loop does after each
   wait. A program that calls `serve_cached` without a loop, such as a test, calls it
   between requests so the next one sees a file changed before it.
@@ -592,7 +592,7 @@ so does `/static/NAME`, as HttpArena's static profiles ask.
   backslashes, and colons, escaped or not. The check is lexical only: opening the
   path follows symlinks, so a link inside `dir` that points outside it is served,
   as nginx and Go's `http.FileServer` do by default
-  ([decision](decisions.md#a-program-can-keep-small-files-in-a-workers-cache-that-follows-the-disk),
+  ([decision](decision-history.md#a-program-can-keep-small-files-in-a-workers-cache-that-follows-the-disk),
   which rejected opening relative to a root descriptor). False for an escaped `/`
   too, so that a name's directories are the segments a route's pattern sees. An
   empty `dir` is the working directory.
@@ -632,7 +632,7 @@ else { out.respond(503, "text/plain", "busy"); return; }
   of a time limit. One that ignores it and answers nothing gets 500, as any handler
   that answers nothing, and an open response whose `MORE` neither sends nor waits
   closes, so a wait asked again without room is never called again and again
-  ([decision](decisions.md#later-books-its-timer-in-the-call-and-a-reply-has-an-address-of-its-own)).
+  ([decision](decision-history.md#later-books-its-timer-in-the-call-and-a-reply-has-an-address-of-its-own)).
 - `later` at `CLOSED`, or at `DONE`, finds no room too: the exchange is over, and
   nothing would end its wait. `out.stream.later` is still the address it had, for a
   handler's table of exchanges.
@@ -707,7 +707,7 @@ if !out.stream.waiting { out.respond(504, "text/plain", "timeout"); return; }
   fits the read buffer with its head, or on h2 `Config.max_head` and half the
   stream's window, is gathered before `REQUEST` as ever, so `take_input` matters for a
   longer one
-  ([decision](decisions.md#a-wait-may-take-a-requests-body)). HTTP/3 can't wait yet.
+  ([decision](decision-history.md#a-wait-may-take-a-requests-body)). HTTP/3 can't wait yet.
 - An upgraded connection is read while it waits, unless the wait holds its bytes
   (`hold_input`): the client's bytes still come as `BODY`, and the handler can answer
   them with `http::send`, then `WAKE` or `TIMEOUT` comes when the reply or the limit
@@ -736,7 +736,7 @@ if !out.stream.waiting { out.respond(504, "text/plain", "timeout"); return; }
   slot, its numbers come round after about 102 days; at 100,000, 2.8 years; at
   10,000, 28 years; at 1,000, 279 years. So drop an address once its exchange gets
   `CLOSED` or a send to it returns `STALE`, rather than keep it
-  ([decision](decisions.md#each-slot-counts-its-own-exchange-and-reply-keys)).
+  ([decision](decision-history.md#each-slot-counts-its-own-exchange-and-reply-keys)).
 - The exchange's address is `out.stream.later` from its first call to its last, over
   HTTP/1.1, h2, and HTTP/3, and no other exchange of the worker has its key in that
   time, so a worker's own table of exchanges can be keyed by it. Without a box, and
@@ -791,7 +791,7 @@ if !out.stream.waiting { out.respond(504, "text/plain", "timeout"); return; }
 
 A publisher that sends one message to many connections on several workers can encode it
 once, with `import http.shared`, and mail each worker a handle, eight bytes, instead of
-the message ([decision](decisions.md#shared-blobs-carry-one-message-to-many-workers)).
+the message ([decision](decision-history.md#shared-blobs-carry-one-message-to-many-workers)).
 
 ```rust
 let b, err = http::shared_put(body, 1);        // the publisher's reference
@@ -818,7 +818,7 @@ http::shared_release(b);
   on io_uring, the emulated ring, and IOCP. Only what the socket doesn't take is
   copied. Over TLS, and into a `Reply` whose buffer isn't the loop's own, the range
   is copied into the output. Deferred ranges count toward `Config.write_buffer`
-  ([decision](decisions.md#shared-ranges-go-out-from-their-blobs)).
+  ([decision](decision-history.md#shared-ranges-go-out-from-their-blobs)).
 - A handle is checked as `handle.goose`'s are: one used after its blob's last
   release, or one never put, is refused, even once its slot holds another blob,
   rather than read. A blob's bytes never change.
@@ -872,7 +872,7 @@ for to in st.readers { to.wake(ev.tag); }
   connections' and the worker's, so near it h2 has few or none, and a stream past
   them is refused with `REFUSED_STREAM`. Where a listener may speak h2, the box has one
   for each stream the connections may open at once too, up to 2^20 slots in all
-  ([decision](decisions.md#an-h2-stream-is-an-exchange)). Each slot has two keys, the
+  ([decision](decision-history.md#an-h2-stream-is-an-exchange)). Each slot has two keys, the
   exchange's and `later_reply`'s, 16 bytes of address space that the box commits as
   keys reach its pages.
 
@@ -1073,7 +1073,7 @@ guard out.wait_socket(st.s, http::READABLE, 1000).code == 0 else { /* as above *
   it after that check fails the request it carried, which the program doesn't send
   again. goose-http keeps no pool and doesn't watch idle sockets: how many a worker
   keeps, and for how long, is the program's choice
-  ([decision](decisions.md#outbound-connections-blocking-on-a-lane-readiness-on-the-workers-loop)).
+  ([decision](decision-history.md#outbound-connections-blocking-on-a-lane-readiness-on-the-workers-loop)).
 
 `http::serve` watches sockets on io_uring and on its emulation, which macOS always runs
 and Linux runs where io_uring is blocked. On IOCP `wait_socket` fails with `ENOSYS`, and
@@ -1421,11 +1421,11 @@ holds a receive buffer of 64 KiB as the kernel counts it, with no autotuning. Th
 bounds the clients the loop hasn't read yet, but limits one upload over a long path:
 about 0.4 to 0.8 MB/s at 80 ms, an estimate from window over RTT. Set -1 for
 autotuned receive buffers
-([decision](decisions.md#blocked-writers-are-charged-to-a-per-worker-memory-budget)).
+([decision](decision-history.md#blocked-writers-are-charged-to-a-per-worker-memory-budget)).
 Each TCP connection also gets a `TCP_NOTSENT_LOWAT` of 16 KiB there: the kernel takes
 what the client's window lets out and about that much more, and the rest of a response
 waits in the loop, where the budget charges it
-([decision](decisions.md#under-a-memory-budget-what-a-client-doesnt-read-waits-in-the-loop)).
+([decision](decision-history.md#under-a-memory-budget-what-a-client-doesnt-read-waits-in-the-loop)).
 `http::cgroup_limit()` returns that limit: the smallest finite cgroup v2 `memory.max`
 from the process's cgroup up to the root, in bytes, or -1 where there's none, as under
 cgroup v1 and outside Linux. A program sizes its own caps from it the same way. It
@@ -1445,7 +1445,7 @@ Linux's default receive buffer, a reader at 8 KiB/s acknowledged every 8 to 16 s
 deadline moves from the second sample on, so with `write_ms` below about 2 s a slow
 reader keeps its response only where the first sample comes in time.
 `Config.ring_direct` and Windows don't sample, and close such a reader at `write_ms`;
-macOS doesn't sample either ([decision](decisions.md#a-slow-readers-acknowledgements-are-progress)).
+macOS doesn't sample either ([decision](decision-history.md#a-slow-readers-acknowledgements-are-progress)).
 
 `http::run(cfg, worker)` spawns `http::worker_count(cfg)` workers, each a `thread_fn`
 that calls a loop with its own copy of `cfg`, and returns once every one has returned.
@@ -1498,7 +1498,7 @@ worker stops accepting (`EMFILE`) and new clients wait in the backlog. At
 longest, idle or silent, which closes, an h2 one with GOAWAY and a TLS one with
 close_notify. With none quiet, clients wait in the backlog, or, those `serve`'s
 accepts took already, held by the worker
-([decision](decisions.md#at-max_conns-idle-connections-give-way-to-waiting-clients)).
+([decision](decision-history.md#at-max_conns-idle-connections-give-way-to-waiting-clients)).
 `http::raise_open_files(need)` raises the soft limit to `need`, or as far as the hard
 limit lets it (on macOS, also `kern.maxfilesperproc`), and, called from one thread,
 never lowers it. It returns the soft limit then in force, so a result below `need` is
@@ -1509,7 +1509,7 @@ loops. Pass what the program needs, with headroom for the descriptors above, rat
 than the hard limit: child processes inherit the raised limit, and with
 `Config.ring_direct` each ring's file table has a slot for each file the limit allows,
 up to 2^20 - 1, each slot about 8 bytes of kernel memory and a 24-byte record in the
-ring ([decision](decisions.md#the-program-raises-its-open-file-limit)):
+ring ([decision](decision-history.md#the-program-raises-its-open-file-limit)):
 
 ```rust
 fn main() {
@@ -1560,7 +1560,7 @@ other isn't in the binary.
   32. A burst of streams goes out in sends of about this many, each sealed 64 KiB at a
   time over TLS, and each but the last with `MSG_MORE`. A send costs more than its
   bytes, which few workers feel most; a pass competes for the cache that many workers
-  share ([decision](decisions.md#an-h2-burst-is-sealed-in-pieces-and-sent-whole)).
+  share ([decision](decision-history.md#an-h2-burst-is-sealed-in-pieces-and-sent-whole)).
 
 The benchmark server links both. `LOOP` picks: `uring` (`iocp` on Windows), `epoll`,
 or `uring-epoll`. See
@@ -1572,7 +1572,7 @@ Both loops serve h2c, HTTP/2 over TCP with prior knowledge: each connection must
 with HTTP/2's preface, as `curl --http2-prior-knowledge`, `h2load`, and gRPC clients
 send it. Every plaintext HTTP/1.1 port serves it too: a connection that opens with the
 preface is served over h2, and any other is HTTP/1.1's, so one port serves both
-([why](decisions.md#one-port-serves-http11-and-h2c-with-prior-knowledge)). There is no
+([why](decision-history.md#one-port-serves-http11-and-h2c-with-prior-knowledge)). There is no
 `Upgrade: h2c`, and a TLS port leaves the choice to ALPN ([HTTPS](#https)). On Windows,
 `http::serve` takes one listener, since its ring keeps one accept, and fails with
 `ENOSYS` on `Config.listeners`; `http::ring_listeners()` says how many a ring takes.
@@ -1606,7 +1606,7 @@ Handlers don't change: each stream is an exchange, called with the events an HTT
 request gets, and the response a handler writes, head and body, is sent as HEADERS and
 DATA frames under HTTP/2's flow control. Trailers given to `http::end` follow as a
 HEADERS frame that ends the stream, in place of END_STREAM on the last DATA
-([why](decisions.md#h2-and-http3-send-a-responses-trailers)). A body that fits in
+([why](decision-history.md#h2-and-http3-send-a-responses-trailers)). A body that fits in
 `Config.max_head` and in half the stream window comes whole at `REQUEST`; a longer one
 comes in pieces, and one without a `content-length` is chunked, as HTTP/1.1's body of
 unknown length is. A stream
@@ -1623,7 +1623,7 @@ ends there at the latest. While part of a response waits for the socket, only th
 it extends the time: a client that reads slowly stays, and one that stops reading is
 closed, whatever the handler writes or the client sends meanwhile. While a stream waits
 (`later`) and the connection has nothing unsent, its own limit applies instead
-([why](decisions.md#an-h2-response-has-idle_ms-for-the-socket-to-take-some-of-it)).
+([why](decision-history.md#an-h2-response-has-idle_ms-for-the-socket-to-take-some-of-it)).
 This limits inactivity, not memory: a handler that writes faster than its client reads
 grows the connection's output.
 
@@ -1640,7 +1640,7 @@ past 8 held at once the rest wait for the next sweeps: N held streams are all re
 about `write_ms` plus N/8 seconds, 100 of them by 23 s at the default, and each keeps its
 unsent response until its reset; on
 `http::serve`, a connection whose sends hold its input waits until they drain
-([why](decisions.md#an-h2-stream-that-flow-control-holds-for-write_ms-is-reset)).
+([why](decision-history.md#an-h2-stream-that-flow-control-holds-for-write_ms-is-reset)).
 
 The benchmark server serves h2c on its port + 2, 8082 beside 8080, on every loop but
 IOCP. `H2C_PORT` names another port, and `H2C_PORT=0` turns it off.
@@ -1712,7 +1712,7 @@ The benchmark server's TLS build (`scripts/build.sh` with `TLS=1`) serves h2 or
 HTTP/1.1 over TLS, as ALPN chooses, with either loop, when `TLS_CERT` and `TLS_KEY`
 name a PEM certificate chain and its key: on its port + 1 and its port + 363, as
 HttpArena's 8081 and 8443 are beside 8080, from one context
-([decisions](decisions.md#the-benchmark-server-offers-h2-on-both-tls-ports)).
+([decisions](decision-history.md#the-benchmark-server-offers-h2-on-both-tls-ports)).
 `TLS_PORT` and `H2_PORT` name other ports, and 0 turns either off.
 
 **A context per connection.** A program can move a connection to another context at its ClientHello, from the name
@@ -1721,7 +1721,7 @@ name, a renewed certificate for new connections while open ones keep theirs, or
 ACME's TLS-ALPN-01 challenge (RFC 8737), where a client offering `acme-tls/1` for the
 challenged name gets the challenge certificate and every other client the server's,
 on the same port
-([decisions](decisions.md#the-program-chooses-a-connections-context-at-its-clienthello)):
+([decisions](decision-history.md#the-program-chooses-a-connections-context-at-its-clienthello)):
 
 ```rust
 struct Chooser { challenge: tls::Context }
@@ -1821,13 +1821,13 @@ fn main() {
 - A client may have 128 request streams open at once, and send 1 MiB on each and 2
   MiB on the connection before more credit comes; the credit goes back as the handler
   takes the bytes, and the connection's grows with them to 16 MiB
-  ([decision](decisions.md#http3s-receive-windows-grow-with-what-the-client-sent)). A worker holds at most `Config.max_conns` QUIC connections, and
+  ([decision](decision-history.md#http3s-receive-windows-grow-with-what-the-client-sent)). A worker holds at most `Config.max_conns` QUIC connections, and
   an idle one closes after 30 s.
 - A connection also closes, with `H3_NO_ERROR`, 30 s after its request streams last
   moved: new bytes of a request taken, or bytes of a response acknowledged. PINGs,
   ACKs, and other frames keep QUIC's idle timeout but don't extend this, so a stream
   that stops moving ends there
-  ([why](decisions.md#only-a-streams-progress-keeps-an-h2-or-h3-connection)).
+  ([why](decision-history.md#only-a-streams-progress-keeps-an-h2-or-h3-connection)).
 - On Linux each worker has its own socket, with `SO_REUSEPORT`, and the kernel keeps
   a client's datagrams on one worker; runs of datagrams to one client go out
   together with GSO where the kernel can segment them. On macOS, `SO_REUSEPORT` gives

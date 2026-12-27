@@ -1,7 +1,6 @@
 # 054: WebSocket
 
-Status: done on the branch `websocket` (asked for 2026-10-19); HttpArena's benchmark
-runs of the three echo profiles are still to run.
+Status: in-progress. WebSocket is implemented. HttpArena's three echo runs remain.
 
 WebSocket (RFC 6455) in goose-http, over the upgrade that already hands an upgraded
 connection's bytes to the program (`http::upgrade`, `docs/api.md`). HttpArena's three
@@ -35,7 +34,7 @@ connection, with no 101 response cached across connections.
 - `websocket.goose`, the optional module `http.websocket`: `ws_upgrade`, `ws_read`,
   `ws_send`, `ws_close`, and the state `http::WebSocket`
   ([api](../docs/api.md#websocket),
-  [decision](../docs/decisions.md#websocket-is-an-optional-module-over-upgrade)). It
+  [decision](../docs/decision-history.md#websocket-is-an-optional-module-over-upgrade)). It
   declares goose-hash `v0.0.2` as `compression.goose` declares goose-compress, so only a
   program that imports it declares goose-hash. `upgrade`'s switch of the stream became
   `switched`, which `ws_upgrade` shares.

@@ -1233,7 +1233,7 @@ int64_t net_sendfile(int32_t s, int64_t fd, int64_t off, int64_t len) {
    file, or when it switches to WebSocket: a threshold on the bytes the kernel
    holds unsent, which Linux checks on the send path too, so the rest waits in
    the file, or in the loop's charged buffer, while the client doesn't read
-   (docs/decisions.md). It stays set for the rest of the connection. A direct
+   (docs/decision-history.md). It stays set for the rest of the connection. A direct
    descriptor, which setsockopt can't reach, keeps the default. */
 void net_file_lowat(int32_t s) {
     int v = 16384;

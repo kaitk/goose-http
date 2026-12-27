@@ -133,7 +133,7 @@ struct Config {
     idle_ms:    i64 = 60000,
     linger_ms:  i64 = 2000,
     // The Server field's value, or empty for no Server field, the default
-    // (docs/decisions.md, "No Server field by default").
+    // (docs/decision-history.md, "No Server field by default").
     server: u8[..64] = "",
     // After stop, how long a loop goes on with the requests in progress
     // before it closes their connections and returns.
@@ -1253,7 +1253,7 @@ fn busy_ms(c, writing: bool, cfg: const Config&) -> i64 {
 // What a client must acknowledge for the sweep to restart write_ms without
 // a send having gone (acked_step): one that takes less than about this per
 // write_ms is closed as one that takes nothing is, rather than hold a
-// response open at a few bytes a second (docs/decisions.md).
+// response open at a few bytes a second (docs/decision-history.md).
 let ACK_STEP: i32 = 16384;
 
 // Whether the sweep samples connection c's unacknowledged bytes: HTTP/1.1

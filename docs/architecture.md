@@ -3,8 +3,8 @@
 How goose-http works, and why. The [API](api.md) describes each call,
 [server patterns](patterns.md) which approach fits bodies, long responses, and slow
 work, the [examples](../examples/README.md) show each in a program, and the
-[benchmarks](benchmarks.md) give the measured costs. The decisions behind this design,
-with their dates and the alternatives rejected, are in [decisions](decisions.md).
+[benchmarks](benchmarks.md) give the measured costs. See [current decisions](decisions.md)
+for design trade-offs. Dated references below point to the [history](decision-history.md).
 
 ## What isn't Goose
 
@@ -48,7 +48,7 @@ Each is C for one of five reasons:
 - **A copy into an existing slice at memmove's speed.** Goose's `copy_from` is a byte
   loop under gcc, and only `append` copies whole runs. The builtin `dst.move_from(src)`
   is a length check and `memmove`, and every hot copy uses it, so the shim has no copy
-  function ([decision](decisions.md#c-where-goose-blocks-a-measured-cost-until-goose-has-a-way)).
+  function ([decision](decision-history.md#c-where-goose-blocks-a-measured-cost-until-goose-has-a-way)).
 
 A program that imports `http.websocket` also links goose-hash's C, which runs the
 handshake's SHA-1 on the CPU's SHA instructions where it has them, and goose-hash's
@@ -104,7 +104,7 @@ write buffers belong to the worker; an incomplete request or output not yet sent
 to a spill pool, so an idle connection holds no buffer. At `Config.max_conns` a worker
 accepts while a connection is quiet, and closes the one quiet longest for each client it
 takes
-([decision](decisions.md#at-max_conns-idle-connections-give-way-to-waiting-clients)).
+([decision](decision-history.md#at-max_conns-idle-connections-give-way-to-waiting-clients)).
 With none quiet, or after `EMFILE` or `ENFILE`, it pauses accepting and retries after a
 close or at the next sweep; waiting clients stay in the backlog, or, those the ring's
 accepts took already, held by the worker until a place frees.
@@ -136,15 +136,15 @@ the loop copies receives out of provided buffers. A send of at least 64 KB with
 nothing queued on its socket first tries a synchronous `send(2)`, so only unsent bytes
 need a copy. A receive that finds no provided buffer free waits in a queue, and the
 loop queues it again, oldest first, only while its ring will have a buffer for it
-([decisions](decisions.md#a-receive-that-found-no-buffer-waits-for-one)).
+([decisions](decision-history.md#a-receive-that-found-no-buffer-waits-for-one)).
 
 A wait wakes for the first completion. With `Config.ring_batch_us`, a wait that would
 block holds for up to a pass's 256 completions, at most that long and never past the
 next timer, so a busy worker wakes once for many
-([decisions](decisions.md#a-wait-may-hold-for-more-completions-behind-configring_batch_us)).
+([decisions](decision-history.md#a-wait-may-hold-for-more-completions-behind-configring_batch_us)).
 A pass answers at most 64 due waits, and the next doesn't block while more are due, so
 a burst of answers doesn't hold back the requests that arrive during it
-([decisions](decisions.md#a-pass-answers-at-most-64-due-waits)).
+([decisions](decision-history.md#a-pass-answers-at-most-64-due-waits)).
 
 With `Config.ring_direct`, connections are direct descriptors: slots in the ring's file
 table, outside the process's descriptor table, so a worker holds more connections than
@@ -152,27 +152,27 @@ table, outside the process's descriptor table, so a worker holds more connection
 wait collects, starting at the next ring each time. Accepts are single-shot, so each slot keeps its peer's address for
 `http::peer`, and a connection's fd in `Reply.fd` isn't one for system calls. A
 connection's close waits for its shutdown in flight, which finds its slot only when it
-runs ([decisions](decisions.md#direct-descriptors-and-rings-past-the-first-behind-configring_direct)).
+runs ([decisions](decision-history.md#direct-descriptors-and-rings-past-the-first-behind-configring_direct)).
 
 A connection has one send in flight, and later sends queue behind it, which keeps
 order and batches pipelined responses. Past `Config.max_queued` bytes queued, the loop
 stops receiving until the client reads, and `Config.write_ms` closes a client that
 takes nothing
-([decisions](decisions.md#a-client-that-pipelines-without-reading-waits-for-the-write-deadline)).
+([decisions](decision-history.md#a-client-that-pipelines-without-reading-waits-for-the-write-deadline)).
 Behind an exchange that waits, the loop holds what it receives, up to a read buffer's
 worth, and when the wait ends answers what it holds in place
-([decisions](decisions.md#held-input-is-answered-in-place)).
+([decisions](decision-history.md#held-input-is-answered-in-place)).
 A file's splice into a full socket waits on a poll of it: accepted sockets don't block,
 so a splice doesn't hold one of io_uring's worker threads until the client reads
-([decisions](decisions.md#a-file-the-loop-sends-waits-in-the-file-while-its-client-doesnt-read)).
+([decisions](decision-history.md#a-file-the-loop-sends-waits-in-the-file-while-its-client-doesnt-read)).
 A completion carries the connection's slot
 and generation, and the shim keeps sends by that slot and tracks each slot's
 generation, so a send left from a closed connection never goes to a new one in its
-slot ([decisions](decisions.md#io_uring-keeps-a-connections-sends-by-its-slot)). A
+slot ([decisions](decision-history.md#io_uring-keeps-a-connections-sends-by-its-slot)). A
 close cancels the
 connection's receive, while one is queued, and its send in flight, each by its tag,
 which the kernel finds by hash
-([decisions](decisions.md#io_uring-cancels-a-closing-connections-requests-by-their-tags)).
+([decisions](decision-history.md#io_uring-cancels-a-closing-connections-requests-by-their-tags)).
 
 Where io_uring isn't available, such as under Docker's default seccomp profile, with
 io_uring disabled, or on an older kernel, the ring falls back to the emulation in
@@ -202,7 +202,7 @@ and `net_strerror` gives the platform's text. A code with no Linux equivalent be
 The parser enforces CRLF, HTTP/1.1's single `Host`, the framing rules, and
 configurable head, body, and field limits. Each worker remembers the last field block
 it accepted, and a request with a block of the same bytes and HTTP version reuses
-what was found in it ([decision](decisions.md#a-worker-remembers-the-last-field-block-it-accepted)).
+what was found in it ([decision](decision-history.md#a-worker-remembers-the-last-field-block-it-accepted)).
 HTTP/1.1 keeps connections alive by
 default; HTTP/1.0 does so only when the client asks. Pipelined requests are answered
 in order, and their responses batched. `Server` and `Date` are rendered once a second
@@ -219,13 +219,13 @@ longer body needs a handler with state, which can copy it whole up to a limit wi
 `http::gather`, into a run of the worker's gather pool, `http::gathered`. The pool is
 a slice pool that only a program that gathers has, and each worker's has a budget, the
 bytes it may promise its runs at once
-([decision](decisions.md#the-gather-budget-counts-bytes-promised-and-refuses-at-admission)).
+([decision](decision-history.md#the-gather-budget-counts-bytes-promised-and-refuses-at-admission)).
 A body's run is promised its head, and then its bytes as they arrive, up to twice what
 it holds, and a piece the budget can't hold gets 503
-([decision](decisions.md#a-gathered-body-is-promised-its-bytes-as-they-arrive)).
+([decision](decision-history.md#a-gathered-body-is-promised-its-bytes-as-they-arrive)).
 A WebSocket's run is promised only while it holds part of a message, and a message
 the budget can't hold closes the connection with 1013
-([decision](decisions.md#a-websocket-is-promised-its-bytes-while-it-holds-a-message)).
+([decision](decision-history.md#a-websocket-is-promised-its-bytes-while-it-holds-a-message)).
 A Content-Length body's run is its exact size, placed at the head, and a chunked one
 doubles up to its limit. The budget bounds the bytes promised, not the pool's length,
 which fragmentation can take past it. A streamed response is asked for `MORE` only while its queued output
@@ -240,14 +240,14 @@ and timeouts send their response before shutting down and draining, so a reset
 doesn't discard it. While it drains, a connection drops up to 64 KiB, the rest of a
 request sent before the client could see the refusal, and is reset past that, which
 frees what its socket holds
-([decision](decisions.md#a-refused-connection-drops-at-most-64-kib-before-its-reset)).
+([decision](decision-history.md#a-refused-connection-drops-at-most-64-kib-before-its-reset)).
 Head, body, write, and idle timeouts are separate, and a sweep enforces them. Before
 the loop sends a file itself, the socket's `TCP_NOTSENT_LOWAT` goes to 16 KiB. On Linux,
 a send then leaves the kernel about that much unsent past what the client's window lets
 out; macOS checks the mark only for writability, so a `sendfile` can take more. The
 rest of the file waits in the file for a client that doesn't read, and
 `Config.write_ms` closes the connection
-([decision](decisions.md#a-file-the-loop-sends-waits-in-the-file-while-its-client-doesnt-read)).
+([decision](decision-history.md#a-file-the-loop-sends-waits-in-the-file-while-its-client-doesnt-read)).
 
 ## Files and compression
 
@@ -265,7 +265,7 @@ which each worker's cache holds within a budget the program gives, and checks ea
 against the disk with a stat per request; on Linux,
 an inotify watch the workers share stands in for the stats until a file or a directory on its way
 changes
-([decision](decisions.md#a-program-can-keep-small-files-in-a-workers-cache-that-follows-the-disk)).
+([decision](decision-history.md#a-program-can-keep-small-files-in-a-workers-cache-that-follows-the-disk)).
 
 Precompressed files need no codec. Dynamic gzip, deflate, and zstd come from the
 optional `http.compression` module, over goose-compress's encoders, which are Goose
@@ -277,7 +277,7 @@ way.
 ## WebSocket
 
 The optional `http.websocket` module speaks RFC 6455 over `http::upgrade`'s raw bytes,
-so the loops know nothing of it ([decisions](decisions.md#websocket-is-an-optional-module-over-upgrade)).
+so the loops know nothing of it ([decisions](decision-history.md#websocket-is-an-optional-module-over-upgrade)).
 `ws_upgrade` checks the request with `ws_check` and writes the 101 with `ws_switch`, whose `Sec-WebSocket-Accept` is
 the base64 of the key's SHA-1 from goose-hash, computed for each connection. A program
 that doesn't import the module needs neither goose-hash nor its C.
@@ -305,7 +305,7 @@ upgraded bytes, so `wss://` needs nothing of its own.
 ## HTTP/2
 
 HTTP/2 is being built in Goose, as modules of `http`
-([decisions](decisions.md#http2-is-modules-of-http-written-in-goose)). Both loops
+([decisions](decision-history.md#http2-is-modules-of-http-written-in-goose)). Both loops
 serve h2c, HTTP/2 with prior knowledge, on a listener with `Config.h2c` or a
 `Listener`'s `h2c`, and h2 over TLS where ALPN chooses it ([TLS](#tls)): `h2.goose`'s
 `h2_answer` takes such a connection's bytes in place of `answer`, with its state in
@@ -313,7 +313,7 @@ pools outside the connection's slot, and a stream per exchange. An idle h2 conne
 is sent GOAWAY before it closes.
 
 A plaintext HTTP/1.1 listener takes h2c too
-([decisions](decisions.md#one-port-serves-http11-and-h2c-with-prior-knowledge)). The
+([decisions](decision-history.md#one-port-serves-http11-and-h2c-with-prior-knowledge)). The
 parser refuses the preface's request line, and there, before a connection's first
 request, `answer` checks whether the bytes are the preface, or its start. If they are,
 it leaves the connection in the state `PREFACE` with the bytes unanswered. The epoll
@@ -355,7 +355,7 @@ beneath it work on bytes alone:
 Both loops serve HTTP/1.1 and h2 over TLS 1.3 on a listener with `Config.tls` or a
 `Listener`'s `tls`, through [goose-tls](https://github.com/kaitk/goose-tls) and OpenSSL,
 from the optional module `http.tls` (`tls.goose`)
-([decisions](decisions.md#tls-is-goose-tls-reached-from-the-module-httptls)). On
+([decisions](decision-history.md#tls-is-goose-tls-reached-from-the-module-httptls)). On
 Windows, `serve` fails with `ENOSYS` on a TLS listener.
 
 The loops' code is `epoll_loop` and `ring_loop`, which take the listeners' TLS as an
@@ -368,10 +368,10 @@ a 16 KB buffer the socket's bytes are read into, and a slot per TLS connection, 
 `TlsServer` is `TlsServerOf<OneContext>`; a `TlsServerOf<C>` also holds the
 program's chooser, which `tls_plain` hands to the program's `tls_hello` when the
 handshake pauses at the ClientHello (`tls::HELLO`), before it goes on
-([decisions](decisions.md#the-program-chooses-a-connections-context-at-its-clienthello)).
+([decisions](decision-history.md#the-program-chooses-a-connections-context-at-its-clienthello)).
 
 Which driver answers a TLS connection, `answer` or `h2_answer`, is the ALPN's choice
-([decisions](decisions.md#alpn-chooses-h2-over-tls)), which the loop asks for
+([decisions](decision-history.md#alpn-chooses-h2-over-tls)), which the loop asks for
 (`tls_h2`) when the first plaintext arrives and keeps in the connection's `h2`: -2 for
 HTTP/1.1, so later receives only compare. When the handshake chose h2, the loop
 allocates the connection's h2 state, as accept does for h2c, before any of the
@@ -417,7 +417,7 @@ byte TLS makes through the ring, in order with the connection's other sends:
   records. The flush stays one send, as a plain connection's is: sealed and sent in
   64 KiB pieces, it took 7 times the sends and more kernel time than it saved. h2
   seals its frames 64 KiB at a time and sends them once a pass of `Config.h2_pass`
-  is sealed ([decision](decisions.md#an-h2-burst-is-sealed-in-pieces-and-sent-whole)).
+  is sealed ([decision](decision-history.md#an-h2-burst-is-sealed-in-pieces-and-sent-whole)).
 - **Files** are read with `pread` in pieces, rather than spliced.
 - **Closing.** The ring's sockets block, so the loop never sends to one directly, and
   `ring_close` drops what is still queued. A connection that ends cleanly goes the way
@@ -429,13 +429,13 @@ byte TLS makes through the ring, in order with the connection's other sends:
 - **Timeouts** are the epoll loop's.
 
 The handshake and the record layer run in user space on every platform: kTLS is
-retired ([decisions](decisions.md#no-ktls)).
+retired ([decisions](decision-history.md#no-ktls)).
 
 ## HTTP/3
 
 A listener with `h3` serves HTTP/3 over QUIC on a UDP socket on its port, from the
 optional module `http.h3` (`h3.goose`), over goose-tls's QUIC mode
-([decisions](decisions.md#http3-is-an-optional-module-over-quic-in-goose)). Two
+([decisions](decision-history.md#http3-is-an-optional-module-over-quic-in-goose)). Two
 modules beneath it work on bytes alone, as h2's do: `http.quic` (`quic.goose`)
 reads and writes QUIC's variable-length integers, packet headers, ACK frames, frames
 the server writes, and transport parameters; `http.qpack` (`qpack.goose`) is QPACK
@@ -529,7 +529,7 @@ worker keeps one in two arrays, by connection slot and by h2 stream pool index, 
 grow as a loop with a box reaches a slot, 8 bytes each. Each HTTP/1.x request, each h2
 stream, and each `later_reply` that waits takes its slot's next number, and a close
 changes none, so a slot's numbers repeat after 2^43 − 2^20 draws in that slot, whatever
-other slots do ([decision](decisions.md#each-slot-counts-its-own-exchange-and-reply-keys)).
+other slots do ([decision](decision-history.md#each-slot-counts-its-own-exchange-and-reply-keys)).
 A refused `later_reply` draws nothing, and without a box nothing draws: a key is its
 slot alone, and HTTP/3's is the worker's slot with its stream's index plus one, so an
 ended exchange's key can come back at once there, at an address that takes no mail.
@@ -567,7 +567,7 @@ reached the worker.
 ## Outbound connections
 
 A program opens connections to other servers, such as a database, through
-`socket.goose` ([decisions](decisions.md#outbound-connections-blocking-on-a-lane-readiness-on-the-workers-loop)).
+`socket.goose` ([decisions](decision-history.md#outbound-connections-blocking-on-a-lane-readiness-on-the-workers-loop)).
 Every such socket is non-blocking, made by `net_connect`, which starts the connect and
 returns; `net_connected` reads how it ended from `SO_ERROR`.
 
@@ -594,7 +594,7 @@ completions that match no connection. A wait that ends another way, an answer in
 call that waited, an h2 stream's reset or refusal while it waits, and a connection's
 close cancel the poll, which would otherwise hold the socket open after the handler
 hangs it up
-([decisions](decisions.md#io_uring-cancels-a-sockets-poll-when-its-wait-ends)). The
+([decisions](decision-history.md#io_uring-cancels-a-sockets-poll-when-its-wait-ends)). The
 exchange and h2 stream code, which every loop shares, cancels through `net_disarm`,
 which does nothing on a thread that `ring_bind` didn't bind. `http::hangup` calls
 `net_unarm` before it closes: on io_uring, it makes stale and cancels every record of

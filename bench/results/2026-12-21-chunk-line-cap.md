@@ -1,7 +1,7 @@
 # A cap on a chunk's size line, against v0.8.13 (2026-12-21)
 
 What `MAX_CHUNK_LINE`
-([decision](../../docs/decisions.md#a-chunks-size-line-holds-at-most-128-bytes)) costs,
+([decision](../../docs/decision-history.md#a-chunks-size-line-holds-at-most-128-bytes)) costs,
 and what it changes under the chunked-body attacks: `v0.8.13` (`7fe2ae30`) against
 `v0.8.13` with the change, built the same way.
 

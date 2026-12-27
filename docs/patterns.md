@@ -320,7 +320,7 @@ For Plod's answers at each limit and a background task the client polls, see
 
 A crash in any thread, such as an index out of bounds in a lane's job, ends the whole
 server, and the package restarts no thread
-([why](decisions.md#a-crash-ends-the-process-and-a-service-manager-restarts-it)). Run
+([why](decision-history.md#a-crash-ends-the-process-and-a-service-manager-restarts-it)). Run
 the server under a service manager that restarts it, after a delay, and gives up after
 a few crashes in a row, so a crash that repeats at startup doesn't loop:
 

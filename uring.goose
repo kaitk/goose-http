@@ -46,7 +46,7 @@ fn h2_pass_of(cfg: Config) -> i64 {
 // doesn't block. A pass that answered them all sent the answers in one enter,
 // the clients' next requests waited unread behind it and fell due together
 // again, and the connections bunched into one wave a cycle while the worker
-// idled between waves (docs/decisions.md).
+// idled between waves (docs/decision-history.md).
 let TIMERS_A_PASS: i64 = 64;
 
 fn ring_listener_tag(k: i64) -> u64 {

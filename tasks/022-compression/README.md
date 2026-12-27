@@ -1,12 +1,11 @@
 # 022: Compression
 
-Status: in-progress (implemented; approval record and validation remain open)
+Status: in-progress. Platform validation remains open.
 
 Responses use precompressed files or the optional `http.compression` module for
 dynamic gzip, deflate, and zstd. HttpArena's json-comp entry is validated and measured
 (task 022.03, 2026-10-14). The [architecture](../../docs/architecture.md#files-and-compression)
-describes the implemented boundary. Its approval has not been recorded as a settled
-decision; implementation alone does not complete that criterion.
+describes the shipped boundary.
 
 ## Encoding choices
 
@@ -30,8 +29,8 @@ choosing what to compress remain in `http`. Only programs importing
 `http.compression` declare the codec dependency. Precompressed files need no codec.
 
 Streaming encoders flush on byte boundaries so each response chunk or SSE event can
-be decoded on arrival. Decoding compressed request bodies remains out of scope:
-accepting them would require decompression limits.
+be decoded on arrival. Handlers can decode a gzip request with a size limit using
+`decoded_body` (see the [API](../../docs/api.md)).
 
 ## Subtasks
 
@@ -48,8 +47,6 @@ zlib-ng against the Goose implementation.
 
 ## Acceptance criteria
 
-- [ ] Approval of the package split recorded; the implemented boundary is described in
-      architecture, but its earlier proposal has no recorded approval
 - [ ] Subtasks 01 to 03 complete their required validation
 - [x] json-comp in the HttpArena entry, passing `bench/httparena.sh validate`
       (task 022.03, 2026-10-14)

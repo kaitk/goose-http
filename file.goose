@@ -491,7 +491,7 @@ fn send_file(out: Reply, b: FileBody&) -> bool {
     let left = match s.framing { Length l => l.left, _ => -1 };
     if s.direct && left >= 0 && min(b.left, left) >= DIRECT_MIN {
         // A client that doesn't read then leaves the file's rest in the
-        // file, not in the kernel's memory (docs/decisions.md).
+        // file, not in the kernel's memory (docs/decision-history.md).
         net_file_lowat(out.fd);
         let k = min(b.left, left);
         s.file = b.fd;

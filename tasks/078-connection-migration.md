@@ -3,7 +3,7 @@
 Status: todo (asked for 2026-12-12). A design study, not an implementation.
 
 Each worker runs one loop and owns its connections for their lifetime
-([decision](../docs/decisions.md#workers-own-their-connections)), so a connection stays
+([decision](../docs/decision-history.md#workers-own-their-connections)), so a connection stays
 on the worker that accepted it. When load is skewed, only those workers do the work: a
 reverse proxy that holds a few long-lived keep-alive connections, or HttpArena's
 reference-only `uneven-con` profile, which opens 64,000 keep-alive connections and then
@@ -41,7 +41,7 @@ migrate connections, with a design. Building it is a separate task.
   - epoll: `EPOLL_CTL_DEL`, then add on the target.
   - `Config.ring_direct`: a direct descriptor can't leave its ring without
     `IORING_OP_FIXED_FD_INSTALL`, which an earlier decision rejected
-    ([decision](../docs/decisions.md#direct-descriptors-and-rings-past-the-first-behind-configring_direct)).
+    ([decision](../docs/decision-history.md#direct-descriptors-and-rings-past-the-first-behind-configring_direct)).
     Do such connections stay put, or does the setting rule migration out?
   - IOCP and kqueue: what a move needs on each, or whether they stay out of scope.
   - The handoff: the fd and peer address through the existing mailboxes
@@ -57,7 +57,7 @@ migrate connections, with a design. Building it is a separate task.
   profiles don't regress.
 - **What it reverses.** Migration would replace "Workers own their connections" and
   revisit the `SO_INCOMING_CPU` result of
-  [placement stays off main](../docs/decisions.md#placement-stays-off-main-after-bare-metal-linux).
+  [placement stays off main](../docs/decision-history.md#placement-stays-off-main-after-bare-metal-linux).
   Say what `docs/decisions.md` and `docs/architecture.md` ("Workers and connections")
   must then say.
 

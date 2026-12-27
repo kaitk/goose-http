@@ -2,7 +2,7 @@
 
 Status: in-progress (asked for 2026-12-19, Waddle's change C). The body during a wait is
 built, tested, and counted; two parts wait for a need
-([decision](../docs/decisions.md#a-wait-may-take-a-requests-body)).
+([decision](../docs/decision-history.md#a-wait-may-take-a-requests-body)).
 
 Waddle's change C: "A handler gets a request's head at once, then its body in pieces,
 and can wait for a socket and write its response meanwhile, or cut it off whether or

@@ -21,7 +21,7 @@ about +20 on its bare tier F server, where gcc stopped inlining `answer` into `p
 Task 071's one-worker profile of a request on io_uring (2026-12-13) covers the same
 path: do this task's count with it.
 
-`3d790410`, for [clients that take nothing](../docs/decisions.md#a-wait-doesnt-keep-a-client-that-takes-nothing),
+`3d790410`, for [clients that take nothing](../docs/decision-history.md#a-wait-doesnt-keep-a-client-that-takes-nothing),
 added about 7 instructions to a request alone on its connection, which runs none of what
 it changed (first counted as 4 to 5). The cost is gone since 2026-12-19:
 

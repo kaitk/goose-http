@@ -309,7 +309,7 @@ the leaders' 33-42, 8-13 µs of it in h2's own memory traffic: `Config.h2_pass` 
 default, sizes an h2 pass by the workers, 2 MiB over them, from 64 KiB to 1 MiB in whole
 64 KiB pieces. Each pass but a burst's last goes with `MSG_MORE`, inside `ur_send` at any
 size (`ring_send_pass`)
-([decision](../docs/decisions.md#an-h2-burst-is-sealed-in-pieces-and-sent-whole)).
+([decision](../docs/decision-history.md#an-h2-burst-is-sealed-in-pieces-and-sent-whole)).
 
 Enkidu (Ryzen 7 PRO 6850U, 8 cores and 16 threads, adjacent CPUs siblings, 16 MiB of
 L3, WSL2, Linux 6.18.58.1), 2026-12-17: Plod's HttpArena entry (Plod `v0.5.28`) built
@@ -384,7 +384,7 @@ a ring's gathered sends already hold, rather than putting off releases in the ca
 - [x] Cache files of up to 128 KB where the loop copies a response's bytes, so
   `vendor.js.br` (67 KB) comes from memory: h2 answers 15% more requests a second, and
   HTTP/1.1 over TLS 6% more
-  ([decision](../docs/decisions.md#a-program-can-keep-small-files-in-a-workers-cache-that-follows-the-disk)).
+  ([decision](../docs/decision-history.md#a-program-can-keep-small-files-in-a-workers-cache-that-follows-the-disk)).
 - [x] Don't look again for a copy found missing until its original changes: 2.25 stats
   a request become 2, and h2 answers 2% more requests a second, HTTP/1.1 over TLS 1.6%
   more (the decision has the runs).
@@ -416,7 +416,7 @@ a ring's gathered sends already hold, rather than putting off releases in the ca
   58.1 K cycles a request against 69.7 K), and static-h3 5% more (88.2 K to 91.8 K
   against 83.5 K to 88.7 K). With the review's fixes, static-h2 209.3 K to 213.4 K against
   `v0.6.2`'s 175.4 K to 182.1 K, 3 rounds
-  ([decision](../docs/decisions.md#a-program-can-keep-small-files-in-a-workers-cache-that-follows-the-disk)).
+  ([decision](../docs/decision-history.md#a-program-can-keep-small-files-in-a-workers-cache-that-follows-the-disk)).
   `test/http/file_watch` checks an edit in place, a replacement by rename, a delete, a
   copy's edit and delete, and a directory renamed away, and on Linux that the watch
   stayed on.

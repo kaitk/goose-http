@@ -33,7 +33,7 @@ the loop had nothing to read an upstream's response with.
 - No pool and no idle watch in goose-http: the pool's limits are the program's, a
   pooled socket is checked with a one-byte `recv` that must give `-EAGAIN`, and a watch
   couldn't close the race with a server's close
-  ([decision](../docs/decisions.md#outbound-connections-blocking-on-a-lane-readiness-on-the-workers-loop)).
+  ([decision](../../docs/decision-history.md#outbound-connections-blocking-on-a-lane-readiness-on-the-workers-loop)).
 
 ## Acceptance criteria
 

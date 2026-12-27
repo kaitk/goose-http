@@ -92,7 +92,7 @@ in together, and were timed to the same millisecond.
 
 A wait's timer counts microseconds of `clock_ns`, and the io_uring loop waits for the
 next timer to the microsecond, from a fresh reading
-([decisions](../docs/decisions.md#timers-fall-due-by-the-precise-monotonic-clock)).
+([decisions](../docs/decision-history.md#timers-fall-due-by-the-precise-monotonic-clock)).
 Still never early: `test/timers/never_early.goose` passes on both loops. Measured as
 `d3a68164`, the change's code on `2bfe701e`.
 

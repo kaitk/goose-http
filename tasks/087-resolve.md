@@ -19,7 +19,7 @@ hangs would leave behind.
   running in the process (C11 atomics, `Interlocked*` on Windows), counted before the
   thread starts and released as it ends, and fails a lookup with `EAGAIN` at once at
   the bound. `resolve` and `connect` pass `RESOLVE_THREADS`, 64, fixed
-  ([decision](../docs/decisions.md#outbound-connections-blocking-on-a-lane-readiness-on-the-workers-loop)).
+  ([decision](../docs/decision-history.md#outbound-connections-blocking-on-a-lane-readiness-on-the-workers-loop)).
   A call with no limit runs on its caller's thread and isn't counted.
 - The result is `Address`, flat data that `connect_start` takes without parsing again,
   rather than IP-literal text, which a list of strings would carry.

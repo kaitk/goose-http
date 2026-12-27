@@ -4,7 +4,7 @@ Status: done (asked for 2026-10-15; done on macOS 2026-10-15, run on Linux and W
 2026-10-18)
 
 Tests follow Goose's own convention in goose-http, goose-rest, and goose-compress
-([decisions](../docs/decisions.md#tests-follow-gooses-convention), 2026-10-15): a
+([decisions](../../docs/decision-history.md#tests-follow-gooses-convention), 2026-10-15): a
 top-level `test/` by area, each test a small program checked by its printed output
 against `test/expected/<name>.out`, `// error:` fixtures for code that must not
 compile, and a runner that batches the builds with `goose --multi-test` and runs the

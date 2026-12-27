@@ -1,9 +1,9 @@
 # 048: The packages spawn their own threads
 
-Status: in progress; merged on Goose master `dcc2747`, pinned until a release has it.
+Status: in-progress. Windows validation remains open.
 On 2026-10-19 lanes moved into goose-http as `http::lane_open`, and `Config.worker`
 and seats went with placement
-([decision](../docs/decisions.md#placement-is-removed-until-it-is-measured-to-help)):
+([decision](../docs/decision-history.md#placement-is-removed-until-it-is-measured-to-help)):
 the criteria below that name them describe what was built then.
 
 `thread_spawn` couldn't name a `thread_fn` passed into a generic from another module, so
@@ -124,8 +124,7 @@ feature: what this change makes unneeded is removed, not kept beside the new way
       goose-rest's tutorial chapters that spawn threads,
       `docs/best-practices/lanes.md`, and `docs/reference.md` (`084f7fb`, goose-rest
       `c1d1e48` and `446eae1`)
-- [ ] `README.md`'s quick start calls `http::run` once a goose-http tag has it: until
-      then it imports `v0.3.7`, which builds with Goose `v2026.2`
+- [x] The quick start in `README.md` calls `http::run` from a tagged release.
 - [x] Built and tested on Goose master `dcc2747`, which `scripts/goose.sh` pins until a
       release has #37 (2026-10-19): merged before that release, rather than waiting,
       so that the work on #38 and #39 builds on it

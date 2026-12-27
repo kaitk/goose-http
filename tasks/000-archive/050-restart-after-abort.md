@@ -3,7 +3,7 @@
 Status: cancelled by the maintainer on 2026-10-19, after an independent review: the
 restart is kept on the branch `restart-workers`, an experiment not pursued now (reviewed
 again 2026-10-21), and an abort ends the process, which a service manager restarts
-([decision](../../docs/decisions.md#a-crash-ends-the-process-and-a-service-manager-restarts-it)).
+([decision](../../docs/decision-history.md#a-crash-ends-the-process-and-a-service-manager-restarts-it)).
 It cost a watcher thread per worker, two queues, and C to close what the dead worker
 opened, and its connections still got no answer. The text below describes the branch.
 

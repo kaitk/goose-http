@@ -5,7 +5,7 @@ Status: in-progress (asked for 2026-12-17)
 A worker's read buffer was `Config.max_head`, 8 KiB, so HttpArena's 8gbit request, a
 10 KB body over TLS, came in pieces, and Plod ran its route twice. The buffer is now
 16 KiB, or `max_head` if that's larger, and the head limit stays `max_head`
-([decision](../docs/decisions.md#a-workers-read-buffer-holds-16-kib-apart-from-max_head)).
+([decision](../docs/decision-history.md#a-workers-read-buffer-holds-16-kib-apart-from-max_head)).
 
 ## Acceptance criteria
 

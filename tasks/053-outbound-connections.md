@@ -119,7 +119,7 @@ On 2026-10-19, at Goose `dcc2747`, the pin:
 ### io_uring
 
 Built 2026-10-22
-([decision](../docs/decisions.md#io_uring-cancels-a-sockets-poll-when-its-wait-ends)):
+([decision](../docs/decision-history.md#io_uring-cancels-a-sockets-poll-when-its-wait-ends)):
 
 - `uring.goose` calls `ring_bind` when waiting is configured, so `net_arm` queues a
   one-shot `IORING_OP_POLL_ADD` on the worker's ring (`ur_arm` in `shim/uring.c`,

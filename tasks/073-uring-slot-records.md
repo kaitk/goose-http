@@ -7,7 +7,7 @@ one table per worker. fd numbers are the process's, so every connection cost 24 
 in every worker's table: 1.5 KB a connection at 64 workers, 1.5 GiB at a million
 connections. HttpArena's connections-1m profile scores memory per connection. The
 records are now indexed by the connection's slot in the loop, the low 32 bits of its
-tag ([decision](../docs/decisions.md#io_uring-keeps-a-connections-sends-by-its-slot)).
+tag ([decision](../docs/decision-history.md#io_uring-keeps-a-connections-sends-by-its-slot)).
 
 ## Acceptance criteria
 

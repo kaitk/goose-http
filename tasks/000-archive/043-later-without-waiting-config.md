@@ -50,7 +50,7 @@ for its streams.
 
 ## What changed
 
-The fix gives `TIMEOUT` at once ([decisions](../../docs/decisions.md#without-waiting-configured-later-gets-timeout-at-once)).
+The fix gives `TIMEOUT` at once ([decisions](../../docs/decision-history.md#without-waiting-configured-later-gets-timeout-at-once)).
 
 - Both loops (`epoll.goose`: epoll and kqueue; `uring.goose`: io_uring, IOCP, and the
   emulation over epoll or kqueue) drain `overdue` on every pass, with or without a box;

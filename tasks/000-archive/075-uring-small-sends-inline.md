@@ -9,7 +9,7 @@ queued goes out with a non-blocking `send(2)` inside `ur_send`, as one of 64 KB 
 more already does, so that a send that takes everything needs no SQE and no
 completion. The change was one line, `UR_INLINE` from 65536 to 1 in `shim/uring.c`
 (`153b6911`), with no setting. It reverses the
-[decision](../../docs/decisions.md#large-io_uring-sends-go-inline) that smaller sends stay
+[decision](../../docs/decision-history.md#large-io_uring-sends-go-inline) that smaller sends stay
 asynchronous, which task 021 measured as a 6-10% loss on 2026-10-12, so it needed a
 clear win to keep. It lost again, by more.
 

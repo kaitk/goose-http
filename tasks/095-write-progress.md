@@ -6,7 +6,7 @@ Status: in-progress
 completes a send that waits only once about a third of the send buffer is free, and
 the buffer autotunes to megabytes. The sweep now reads each such connection's
 unacknowledged bytes (`SIOCOUTQ`) and moves the deadline once they fall by 16 KiB
-([decision](../docs/decisions.md#a-slow-readers-acknowledgements-are-progress),
+([decision](../docs/decision-history.md#a-slow-readers-acknowledgements-are-progress),
 2026-12-22).
 
 ## Acceptance criteria

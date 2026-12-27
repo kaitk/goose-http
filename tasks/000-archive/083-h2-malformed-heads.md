@@ -15,7 +15,7 @@ and a length above 0 on a head that ends its stream is malformed (RFC 9113 secti
 protocols: the same block is valid when a body follows it.
 
 A value with a control byte other than tab is refused too, as HTTP/1.1 refuses it
-([decision](../../docs/decisions.md#h2-and-http3-refuse-the-control-bytes-http11-does)).
+([decision](../../docs/decision-history.md#h2-and-http3-refuse-the-control-bytes-http11-does)).
 
 ## Acceptance criteria
 
