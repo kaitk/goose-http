@@ -148,7 +148,8 @@ fn tls_h2<C>(t: TlsServerOf<C>&, k: i32) -> bool { tls::alpn(t.slots[k].conn) ==
 // Reads plaintext into buf from what slot k holds, through its handshake
 // first, until buf is full or OpenSSL wants more input. Returns the count,
 // and whether the connection is done after it: the client sent
-// close_notify, or the handshake or a record failed. The chooser is the
+// close_notify, the handshake or a record failed, or the handshake chose
+// acme-tls/1. The chooser is the
 // server's own, by reference, so what tls_hello changes in it lasts.
 fn tls_plain<C>(s: TlsSlot&, buf: u8[:], chooser: C&) -> i64, bool {
     if !s.ready {
@@ -159,8 +160,12 @@ fn tls_plain<C>(s: TlsSlot&, buf: u8[:], chooser: C&) -> i64, bool {
             tls_hello(chooser, s.conn);
             h = tls::handshake(s.conn);
         }
-        if h == 0 { s.ready = true; }
-        else if h != tls::WANT_INPUT { return 0, true; }
+        if h == 0 {
+            s.ready = true;
+            // The handshake was the whole of an ACME validation (RFC 8737,
+            // section 3): what the client sends after it is never read.
+            if tls::alpn(s.conn) == "acme-tls/1" { return 0, true; }
+        } else if h != tls::WANT_INPUT { return 0, true; }
     }
     var got = 0;
     if s.ready {
@@ -264,14 +269,14 @@ fn tls_notify<C>(t: TlsServerOf<C>&, k: i32) {
 }
 
 // Frees slot k, after sending, when clean, close_notify, or the alert of a
-// handshake that failed, in one send that may not take it all.
+// handshake that failed, in one send that may not take it all. A handshake
+// just done has its session tickets waiting before close_notify.
 fn tls_close<C>(t: TlsServerOf<C>&, k: i32, fd: i32, clean: bool) {
     let c = t.slots[k].conn;
     if clean {
         tls_notify(t, k);
-        var bye: u8[256] = [0; 256];
-        let n = tls::drain(c, bye);
-        if n > 0 { net_send(fd, bye[..n]); }
+        let n = tls::drain(c, t.wire);
+        if n > 0 { net_send(fd, t.wire[..n]); }
     }
     tls::free(c);
     t.slots[k] = TlsSlot { conn: tls::Conn { .. }, ready: false, notified: false, next: t.free };

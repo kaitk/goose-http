@@ -1,0 +1,20 @@
+serve:
+  acme-tls/1, nothing after the handshake:
+    got '', then close_notify, then the close
+  acme-tls/1, a request behind the Finished:
+    got '', then close_notify, then the close
+  acme-tls/1, h2's preface behind it:
+    got '', then close_notify, then the close
+  http/1.1, a request behind the Finished:
+    handled /early
+    got 'HTTP/1.1 200 OK', then close_notify, then the close
+serve_epoll:
+  acme-tls/1, nothing after the handshake:
+    got '', then close_notify, then the close
+  acme-tls/1, a request behind the Finished:
+    got '', then close_notify, then the close
+  acme-tls/1, h2's preface behind it:
+    got '', then close_notify, then the close
+  http/1.1, a request behind the Finished:
+    handled /early
+    got 'HTTP/1.1 200 OK', then close_notify, then the close

@@ -1789,9 +1789,11 @@ fn main() {
   declares in the namespace `http` for its chooser's type, then goes on.
   `tls::server_name(conn)`, `tls::offers(conn, protocol)`, and `tls::use_context(conn,
   other)` are goose-tls's ([its architecture](https://github.com/kaitk/goose-tls/blob/main/docs/architecture.md#a-context-per-connection)).
-  The context moved to answers with its own certificate and ALPN list, so a
-  connection moved to one that lists only `acme-tls/1` is served HTTP/1.1, which an
-  ACME server closes after the handshake.
+  The context moved to answers with its own certificate and ALPN list, so an
+  ACME client moved to one that lists only `acme-tls/1` gets the challenge's.
+- A connection whose ALPN chose `acme-tls/1` ends once its handshake is done, with
+  close_notify, as RFC 8737 asks. No request on it reaches the handler, even one that
+  came with the client's last flight.
 - The chooser is the worker's own and changes only in `tls_hello`, so a challenge or
   a renewed certificate from another thread reaches it as the program arranges: for
   instance, mail to each worker that `tls_hello` takes at the next hello.

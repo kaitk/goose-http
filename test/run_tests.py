@@ -256,7 +256,8 @@ def find_tests(names):
     # http/pipelined's runs are io_uring's, its emulation's, and direct
     # descriptors', and its golden output names them; tls/pipelined_notify
     # serves TLS on both loops. http/stop_first, server/open_listeners,
-    # server/second_process, which forks, and h3/open_udp run both loops too.
+    # server/second_process, which forks, h3/open_udp, and tls/acme_close
+    # run both loops too.
     if WINDOWS:
         skip = {"outbound_loop", "proxy_loop", "later_waits_epoll", "client",
                 "ws_client", "choose", "tls_config", "send_stall",
@@ -266,7 +267,8 @@ def find_tests(names):
                 "paused_readers", "slow_readers", "malformed_heads",
                 "h2_paused_output", "h2_stream_stall", "notify_waiting", "ring_arms", "waits_closed",
                 "write_progress", "closed_status", "cut_notify", "pipelined", "pipelined_notify",
-                "stop_first", "open_listeners", "second_process", "open_udp"}
+                "stop_first", "open_listeners", "second_process", "open_udp",
+                "acme_close"}
         tests = [t for t in tests if t.stem not in skip]
     # Only Linux samples a socket's unacknowledged bytes (net_unacked), which
     # write_progress tests, and has the listener's options unsent_mark tests.
