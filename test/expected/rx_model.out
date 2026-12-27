@@ -1,2 +1,2 @@
-60000 steps, 318 streams, as the model has them
+60000 steps, 324 streams, as the model has them
   covered: errors true, refused for its gap true, resets true, stops true, ranges at most 512

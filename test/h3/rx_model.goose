@@ -152,7 +152,10 @@ fn main() {
             m.stopped = true;
             resets++;
         } else {
-            http::h3strms[k].rx_stopped = true;
+            http::h3_stop_rx(k, http::H3_NO_ERROR);
+            read += m.high - m.read;
+            m.read = m.high;
+            m.upto = m.high;
             m.stopped = true;
             stops++;
         }

@@ -1733,12 +1733,7 @@ fn h3_stream_in(ci: i64, id: i64, off: i64, data: const u8[:], fin: bool) -> i64
     if fin { st.rx.fin = end; }
     c3.rx_total += grew;
     if st.rx_stopped {
-        // What's dropped counts as read, so that a RESET_STREAM, which
-        // credits from read, doesn't credit it again.
-        let high = max(st.rx.high, end);
-        c3.rx_read += high - st.rx.read;
-        rx_skip(st.rx, high);
-        h3_credit(c3);
+        h3_drop_rest(ci, k, max(st.rx.high, end));
         return 0;
     }
     strm_readable(ci, k);
@@ -1757,6 +1752,16 @@ fn h3_credit(c: H3Conn&) {
     guard c.rx_max - c.rx_read < window / 2 else { return; }
     c.rx_max = c.rx_read + window;
     c.owe_max_data = true;
+}
+
+// Stream k's bytes up to upto, which the client has charged to the connection,
+// won't be read: they count as read, once, so that its credit comes back.
+fn h3_drop_rest(ci: i64, k: i64, upto: i64) {
+    let c .= h3conns[ci];
+    let r .= h3strms[k].rx;
+    c.rx_read += upto - r.read;
+    rx_skip(r, upto);
+    h3_credit(c);
 }
 
 // Bytes the HTTP/3 layer took from stream k: credit goes back to the client
@@ -1942,12 +1947,9 @@ fn h3_reset_in(ci: i64, id: i64, code: i64, final: i64) -> i64 {
     let st .= h3strms[k];
     guard final >= st.rx.high && (st.rx.fin < 0 || st.rx.fin == final) else { return QE_FINAL_SIZE_ERROR; }
     guard final <= st.rx.max else { return QE_FLOW_CONTROL_ERROR; }
-    let grew = final - st.rx.high;
-    c.rx_total += grew;
-    c.rx_read += grew + (st.rx.high - st.rx.read);
+    c.rx_total += final - st.rx.high;
     guard c.rx_total <= c.rx_max else { return QE_FLOW_CONTROL_ERROR; }
-    h3_credit(c);
-    rx_skip(st.rx, final);
+    h3_drop_rest(ci, k, final);
     st.rx.fin = final;
     st.rx_stopped = true;
     st.reset_code = code;
@@ -2968,9 +2970,18 @@ fn h3_refuse<S, H>(q: H3ServerOf<S>&, k: i64, status: i32, common: const u8[:]) 
 fn h3_stop_request(k: i64) {
     let st .= h3strms[k];
     guard !st.rx_stopped && (st.rx.fin < 0 || st.rx.read < st.rx.fin) else { return; }
+    h3_stop_rx(k, H3_NO_ERROR);
+}
+
+// Takes no more of stream k, whose client is owed STOP_SENDING with code.
+// What came of it and wasn't read is dropped: where the client's end came too,
+// nothing later would give its credit back.
+fn h3_stop_rx(k: i64, code: i64) {
+    let st .= h3strms[k];
     st.rx_stopped = true;
     st.owe_stop = true;
-    st.stop_code = H3_NO_ERROR;
+    st.stop_code = code;
+    h3_drop_rest(st.conn, k, st.rx.high);
     strm_owes(k);
 }
 
@@ -2992,11 +3003,7 @@ fn h3_stop_both(k: i64, code: i64) {
         st.reset_code = code;
         st.tx.lost.s.clear();
     }
-    if !st.rx_stopped {
-        st.rx_stopped = true;
-        st.owe_stop = true;
-        st.stop_code = code;
-    }
+    if !st.rx_stopped { h3_stop_rx(k, code); }
     strm_owes(k);
 }
 

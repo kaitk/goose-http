@@ -188,8 +188,8 @@ struct Client {
     stream_credit: i64 = 0,
     // The 1-RTT packets the server acknowledged, by number.
     acked:   bool[..8192] = [],
-    streams: Got[..32]    = [],
-    sent:    i64[..32]    = [],
+    streams: Got[..160]   = [],
+    sent:    i64[..160]   = [],
 }
 
 var clients: i64 = 0;

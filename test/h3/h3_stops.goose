@@ -1,0 +1,101 @@
+// Requests this side stops, answered before their bodies are read: the bytes
+// that came for one, read or not, go back to the connection's credit, so that
+// a client may go on sending such requests for as long as it likes.
+// In simulated time, as h3_wait_idle.
+import std;
+import http from "../../";
+import check from "../";
+import check.h3client;
+import tls from "github.com/kaitk/goose-tls@e89c1f045a4a7cef28fa9042dd45fb72b2cddda1";
+import http.quic;
+import http.tls;
+import http.h3;
+
+root struct Loop { srv: http::TlsServer, h3: http::H3Server, cfg: http::Config, now: i64 = 1000 }
+
+var fresh = false;
+
+fn turn(l: Loop&) {
+    var p = http::H3Pair<http::OneContext, bool> { t: l.srv, h: l.h3 };
+    h3client::settle();
+    http::h3_ready(p, 0, l.cfg, fresh, "", l.now) { ev, st, out => handle(ev, out); };
+    http::h3_tick(p, l.cfg, fresh, "", l.now) { ev, st, out => handle(ev, out); };
+}
+
+// /early answers at once, though its request goes on.
+fn handle(ev: http::Event, out: http::Reply) {
+    if ev.kind == http::REQUEST { http::respond(out, 200, "text/plain", if ev.whole { "whole" } else { "early" }); }
+}
+
+fn rounds(l: Loop&, c: h3client::Client&, n: i64) {
+    for i in n {
+        l.now += 5;
+        turn(l);
+        h3client::take(c, 1);
+    }
+}
+
+fn client(l: Loop&, ctx: tls::Context) -> h3client::Client {
+    var c = h3client::open(ctx, l.cfg.port, h3client::Hello { .. });
+    for i in 40 {
+        guard !c.confirmed else { break; }
+        rounds(l, c, 1);
+    }
+    assert(c.confirmed);
+    return c;
+}
+
+fn finish(l: Loop&, c: h3client::Client&) {
+    if !c.closed { h3client::leave(c); }
+    rounds(l, c, 5);
+    l.now += 10000;
+    rounds(l, c, 3);
+    assert(http::h3open == 0);
+    h3client::close(c);
+}
+
+fn main() {
+    var chain: u8[>..] = [];
+    var key:   u8[>..] = [];
+    let failed = tls::run() {
+        let k = tls::key_generate(tls::P256);
+        chain = tls::self_signed(k, ["localhost"], 1);
+        key = tls::key_pem(k);
+        tls::free(k);
+    };
+    assert(failed.len == 0);
+    let ctx, made = tls::server(chain, key, ["h3"]);
+    assert(made);
+    let port = check::ports(1);
+    var l = Loop {
+        srv: http::tls_server(ctx), h3: http::h3_server(), cfg: http::Config { port: port, h3: true, max_conns: 8, max_head: 8192, .. }, ..
+    };
+    http::h3max_conns = 8;
+    assert(random_bytes(http::h3token_key));
+    let a, ok = http::address("127.0.0.1");
+    http::h3fds.push(http::net_udp_open(a.ip, port, 0));
+    assert(ok && http::h3fds[0] >= 0);
+
+    // Whole uploads, each more than is gathered before REQUEST, and few enough
+    // datagrams that the server has the end before it answers.
+    var c = client(l, ctx);
+    var early = 0;
+    var charged = 0;
+    var held = 0;
+    for i in 100 {
+        let id = i * 4;
+        h3client::request(c, id, "POST", "/early", false);
+        h3client::body(c, id, 'b', 28000, true);
+        rounds(l, c, 4);
+        if h3client::answer(c, id) == "200 early" { early++; }
+        let k .= http::h3conns[0];
+        charged = k.rx_total;
+        held = max(held, k.rx_total - k.rx_read);
+    }
+    print("uploads of 28,000 bytes answered before they were read: ", early, " of 100, the client's bytes ",
+          charged > 100 * 28000, ", not given back ", held);
+    finish(l, c);
+    http::net_close(http::h3fds[0]);
+    http::release(l.srv);
+    tls::free(ctx);
+}
