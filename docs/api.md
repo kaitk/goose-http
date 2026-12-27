@@ -1875,6 +1875,11 @@ fn main() {
   holds a quarter of `max_conns` of them, or 1,024, a new client is sent a Retry first,
   one more round trip, and gets a connection when it comes back with the Retry's token,
   so a flood of false addresses leaves room for clients that are there.
+- A client may reset 512 requests not yet answered at once, and 32 a second after that,
+  as on h2; one past that has its connection closed with `H3_EXCESSIVE_LOAD`. Requests
+  reset for the client's own errors, such as a malformed head, count too. A request
+  answered before its body ended keeps its place among the 128 until the client ends or
+  resets it, as STOP_SENDING asks.
 - A connection also closes, with `H3_NO_ERROR`, 30 s after its request streams last
   moved: new bytes of a request taken, or bytes of a response acknowledged. PINGs,
   ACKs, and other frames keep QUIC's idle timeout but don't extend this, so a stream

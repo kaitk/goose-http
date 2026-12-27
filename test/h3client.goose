@@ -567,6 +567,8 @@ fn frames(c: Client&, s: i64, b: const u8[:]) -> bool {
             c.stream_credit = http::qv(b, r);
         } else if t == http::QF_MAX_STREAMS_BIDI || t == http::QF_MAX_STREAMS_UNI {
             http::qv(b, r);
+        } else if t == http::QF_PATH_RESPONSE {
+            http::qtake(b, r, 8);
         } else if t == http::QF_HANDSHAKE_DONE {
             c.confirmed = true;
         } else {

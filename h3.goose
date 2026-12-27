@@ -97,6 +97,14 @@ let H3_AEAD_PACKETS: i64 = 1 << 23;
 // Packets that failed to authenticate on a connection, past which it closes:
 // the integrity limit of AEAD_CHACHA20_POLY1305, the lowest of the three.
 let H3_FORGERIES: i64 = 1 << 36;
+// The time a request reset before its answer takes of the budget for resets,
+// h2's: H2_RESET_BURST of them at once, and H2_RESET_RATE a second (h3_fault).
+// There is none for control frames, as h2 has: a packet costs its receipt and
+// its AEAD whatever it holds, a client's acknowledgments and probes are
+// control frames too, and what each kind makes this side send, once a turn, is
+// one frame with the current value. A packet full of the dearest, those that
+// name a stream, takes a few times what an empty one does.
+let H3_RESET_MS = 1000 / H2_RESET_RATE;
 
 // HTTP/3 frame types (RFC 9114, section 7.2), and stream types (6.2).
 let H3F_DATA = 0x00;
@@ -655,6 +663,8 @@ struct H3Conn {
     goaway_in:   i64        = 0x7fffffffffffffff,
     goaway_sent: bool       = false,
     goaway_owed: bool       = false,
+    // When its budget for resets is whole again (h3_fault).
+    resets_until: i64 = 0,
     streams:     i32[..512] = [],
     // The streams with work for the connection's next turn, so that a turn
     // doesn't visit every stream: readable, or a request that may close or
@@ -3017,6 +3027,21 @@ fn h3_reset<S, H>(q: H3ServerOf<S>&, k: i64, code: i64) {
     q.ex[k].ended = true;
 }
 
+// h3_reset of a request for what its client did: its own reset, or an error.
+// One not yet answered in full spends of the budget for resets, against the
+// 2023 rapid reset attack, which on h2 opened streams past any limit by
+// resetting each (RFC 9114, section 10.5). A client that leaves a page resets
+// up to H3_STREAMS at once, a quarter of the burst.
+fn h3_fault<S, H>(q: H3ServerOf<S>&, k: i64, code: i64, now: i64) {
+    let ci: i64 = h3strms[k].conn;
+    if !h3_ex(q, k).ended {
+        let c .= h3conns[ci];
+        c.resets_until = max(c.resets_until, now) + H3_RESET_MS;
+        if c.resets_until - now > H2_RESET_BURST * H3_RESET_MS { h3_close_conn(ci, true, H3_EXCESSIVE_LOAD, 0, now); }
+    }
+    h3_reset(q, k, code, H);
+}
+
 // Owes RESET_STREAM and STOP_SENDING with code for stream k, as far as each
 // side isn't stopped already.
 fn h3_stop_both(k: i64, code: i64) {
@@ -3185,7 +3210,7 @@ fn h3_field_section<S, H>(q: H3ServerOf<S>&, ci: i64, k: i64, fb: const u8[:], e
     }
     if trailers {
         guard !bad && size <= cfg.max_head else {
-            h3_reset(q, k, H3_MESSAGE_ERROR, H);
+            h3_fault(q, k, H3_MESSAGE_ERROR, now, H);
             return;
         }
         // The handler gets them at the request's end, which may come later.
@@ -3209,7 +3234,7 @@ fn h3_field_section<S, H>(q: H3ServerOf<S>&, ci: i64, k: i64, fb: const u8[:], e
     }
     // A head past max_head was kept only in part, and gets 431 below.
     if bad && size <= cfg.max_head {
-        h3_reset(q, k, H3_MESSAGE_ERROR, H);
+        h3_fault(q, k, H3_MESSAGE_ERROR, now, H);
         return;
     }
     // Past the slots a later key has room for (h3_live_keys).
@@ -3267,19 +3292,19 @@ fn h3_takes_body<S>(e: H3Ex<S>&) -> bool { return !(e.ended || e.x.answered && !
 
 // A piece of stream k's body.
 fn h3_body<S, H>(q: H3ServerOf<S>&, ci: i64, k: i64, piece: const u8[:], cfg: const Config&,
-                 common: const u8[:]) {
+                 common: const u8[:], now: i64) {
     let gone = Request { .. };
     let e .= q.ex[k];
     e.received += piece.len;
     if e.length >= 0 && e.received > e.length {
-        h3_reset(q, k, H3_MESSAGE_ERROR, H);
+        h3_fault(q, k, H3_MESSAGE_ERROR, now, H);
         return;
     }
     guard h3_takes_body(e) else { return; }
     if e.received > cfg.max_body {
         // Once its response has begun, 413 can't go out: the stream is reset,
         // so the handler isn't left with a body cut short.
-        if e.x.stream.open || e.headers_sent { h3_reset(q, k, H3_REQUEST_CANCELLED, H); }
+        if e.x.stream.open || e.headers_sent { h3_fault(q, k, H3_REQUEST_CANCELLED, now, H); }
         else { h3_refuse(q, k, 413, common, H); }
         return;
     }
@@ -3327,17 +3352,17 @@ fn h3_gathered<S, H>(q: H3ServerOf<S>&, ci: i64, k: i64, common: const u8[:]) {
 
 // The client's end of stream k's request: REQUEST with the body gathered,
 // or END, and the content-length checked (RFC 9114, section 4.1.2).
-fn h3_request_end<S, H>(q: H3ServerOf<S>&, ci: i64, k: i64, common: const u8[:]) {
+fn h3_request_end<S, H>(q: H3ServerOf<S>&, ci: i64, k: i64, common: const u8[:], now: i64) {
     let gone = Request { .. };
     let e .= q.ex[k];
     guard !e.over && (!e.ended || !e.x.answered) else { return; }
     if !e.headers {
         // A request stream that ended without its HEADERS.
-        h3_reset(q, k, H3_REQUEST_INCOMPLETE, H);
+        h3_fault(q, k, H3_REQUEST_INCOMPLETE, now, H);
         return;
     }
     if e.length >= 0 && e.received != e.length {
-        h3_reset(q, k, H3_MESSAGE_ERROR, H);
+        h3_fault(q, k, H3_MESSAGE_ERROR, now, H);
         return;
     }
     e.over = true;
@@ -3366,13 +3391,13 @@ fn h3_request_in<S, H>(q: H3ServerOf<S>&, ci: i64, k: i64, cfg: const Config&, f
     let st .= h3strms[k];
     if st.rx_stopped || st.tx_stopped {
         // Reset by the client, or its response stopped: the exchange is over.
-        if !h3_ex(q, k).ended { h3_reset(q, k, H3_REQUEST_CANCELLED, H); }
+        if !h3_ex(q, k).ended { h3_fault(q, k, H3_REQUEST_CANCELLED, now, H); }
         return;
     }
     // A request after GOAWAY, or while the worker stops, is rejected
     // (section 5.2).
     if h3conns[ci].goaway_sent && !h3_ex(q, k).headers {
-        h3_reset(q, k, H3_REQUEST_REJECTED, H);
+        h3_fault(q, k, H3_REQUEST_REJECTED, now, H);
         return;
     }
     h3_ex(q, k);
@@ -3397,7 +3422,7 @@ fn h3_request_in<S, H>(q: H3ServerOf<S>&, ci: i64, k: i64, cfg: const Config&, f
             rx_take(h3strms[k].rx, n);
             h3_consumed(ci, k, n);
             e.data_left -= n;
-            h3_body(q, ci, k, piece, cfg, common, H);
+            h3_body(q, ci, k, piece, cfg, common, now, H);
             continue;
         }
         if e.skip_left > 0 && bytes.len > 0 {
@@ -3453,12 +3478,12 @@ fn h3_request_in<S, H>(q: H3ServerOf<S>&, ci: i64, k: i64, cfg: const Config&, f
     if st4.rx.fin >= 0 && st4.rx.read == st4.rx.fin && !st4.rx_stopped {
         let e .= q.ex[k];
         if e.data_left > 0 || e.skip_left > 0 {
-            h3_reset(q, k, H3_FRAME_ERROR, H);
+            h3_fault(q, k, H3_FRAME_ERROR, now, H);
             return;
         }
         if rx_ready(st4.rx).len == 0 && !e.ended {
             st4.rx_stopped = true;
-            h3_request_end(q, ci, k, common, H);
+            h3_request_end(q, ci, k, common, now, H);
         }
     }
 }
