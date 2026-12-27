@@ -567,7 +567,9 @@ fn plain_qvalue(text: const u8[:]) -> i64 {
 }
 
 // The weight of one Accept-Encoding element, whose parameters may only be q,
-// or -1 for one that can't be read, and its coding.
+// or -1 for one that can't be read, and its coding. Looser than RFC 9110
+// §12.4.2, as http::coding_q is: a quoted weight, an empty
+// parameter, and a q given twice, of which the last counts, are read.
 fn plain_element(e: const u8[:]) -> const u8[:], i64 {
     let semi = position(e, ';');
     let coding = trimmed(if semi < 0 { e } else { e[..semi] });

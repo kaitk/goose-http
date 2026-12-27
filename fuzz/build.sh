@@ -25,4 +25,4 @@ flags="-g -O1 -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefine
 for target in fuzz_request fuzz_hpack fuzz_h2frame fuzz_multipart fuzz_response fuzz_forwarded fuzz_fields; do
     ${CC:-clang} $flags -DTARGET=$target -o "$out/$target" "$out/fuzz.c" "$here/targets.c" -lm -pthread
 done
-echo "built: $out/fuzz_request $out/fuzz_hpack $out/fuzz_h2frame $out/fuzz_multipart $out/fuzz_response $out/fuzz_forwarded"
+echo "built: $out/fuzz_request $out/fuzz_hpack $out/fuzz_h2frame $out/fuzz_multipart $out/fuzz_response $out/fuzz_forwarded $out/fuzz_fields"
