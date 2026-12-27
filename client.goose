@@ -346,13 +346,15 @@ fn handshake(s: Session&) -> Error {
     }
 }
 
-// Sends what TLS has to send.
+// Sends what TLS has to send. Past the deadline it stays in TLS, so that a
+// handshake that timed out can go on with a later one.
 fn flush(s: Session&) -> Error {
     var buf: u8[16384] = [0; 16384];
     loop {
+        guard tls::pending(s.c) > 0 else { return no_error(); }
+        guard !expired(s) else { return Error { call: "send", code: ETIMEDOUT }; }
         let n = tls::drain(s.c, buf);
         guard n > 0 else { return no_error(); }
-        guard !expired(s) else { return Error { call: "send", code: ETIMEDOUT }; }
         let e = send_all(s.s, buf[..n], wait_ms(s));
         guard e.code == 0 else { return e; }
     }

@@ -1,0 +1,7 @@
+the ClientHello, past the deadline: send ETIMEDOUT
+50 ms later, the server silent: recv ETIMEDOUT
+  the server has the ClientHello: true
+the Finished, past the deadline: send ETIMEDOUT
+with more time: ok
+  the server has the Finished: true
+nothing to send, past the deadline: ok
