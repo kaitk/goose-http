@@ -313,12 +313,15 @@ fn rx_note(r: H3Rx&, lo: i64, end: i64) {
     a.n++;
 }
 
-// The rest of r, up to final, won't be read.
+// The rest of r, up to final, won't be read: its bytes go, so that read and
+// upto stay within the run, which rx_ready and rx_put rely on.
 fn rx_skip(r: H3Rx&, final: i64) {
-    r.high = final;
+    run_drop(r.data);
+    apart_drop(r.apart);
+    r.start = final;
     r.read = final;
     r.upto = final;
-    apart_drop(r.apart);
+    r.high = final;
 }
 
 // The worker's byte pool: every stream's and level's bytes, as runs.
@@ -443,7 +446,8 @@ fn rx_put(r: H3Rx&, off: i64, bytes: const u8[:]) -> bool {
     return true;
 }
 
-// The bytes in r from read on that arrived without a gap.
+// The bytes in r from read on that arrived without a gap: start <= read <=
+// upto <= start + data.cap.
 fn rx_ready(r: const H3Rx&) -> const u8[:] { h3bytes[r.data.at + r.read - r.start..r.data.at + r.upto - r.start] }
 
 // Marks n of rx_ready's bytes taken.

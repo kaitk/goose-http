@@ -1,0 +1,31 @@
+an unknown stream, reset at 65536: then 200 hello
+  again, and with late bytes: then 200 hello
+  and bytes past its end: closed 6, by the application false
+an unknown stream, reset at 1048576: then 200 hello
+  again, and with late bytes: then 200 hello
+  and bytes past its end: closed 6, by the application false
+one whose type hasn't come whole, reset at 65536: then 200 hello
+  again, and with late bytes: then 200 hello
+  and bytes past its end: closed 6, by the application false
+one whose type hasn't come whole, reset at 1048576: then 200 hello
+  again, and with late bytes: then 200 hello
+  and bytes past its end: closed 6, by the application false
+one of which nothing came, reset at 65536: then 200 hello
+  again, and with late bytes: then 200 hello
+one of which nothing came, reset at 1048576: then 200 hello
+  again, and with late bytes: then 200 hello
+the control stream, reset at 65536: closed 260, by the application true
+the control stream, reset at 1048576: closed 260, by the application true
+QPACK's encoder stream, reset at 65536: closed 260, by the application true
+QPACK's encoder stream, reset at 1048576: closed 260, by the application true
+QPACK's decoder stream, reset at 65536: closed 260, by the application true
+QPACK's decoder stream, reset at 1048576: closed 260, by the application true
+a request before its HEADERS, reset at 65536: then 200 hello
+  again, and with late bytes: then 200 hello
+a request before its HEADERS, reset at 1048576: then 200 hello
+  again, and with late bytes: then 200 hello
+a request after its HEADERS, /late, reset at 500000: events REQUEST piece piece CLOSED, then 200 hello
+  the connection's bytes: true, all taken or skipped true
+a request the server stopped: true, bytes past a gap counted true
+a request after its HEADERS, /early, reset at 500000: events REQUEST, then 200 hello
+  the connection's bytes: true, all taken or skipped true
