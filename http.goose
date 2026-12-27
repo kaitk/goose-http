@@ -91,8 +91,9 @@ struct Config {
     // the slots a later key has room for, or 2^20 - 1 with a box
     // (mail_slots and max_waiting), whose worker address takes one more;
     // another value stops the loop with EINVAL. h2 streams take the slots
-    // past the connections', so near the bound h2 has few or none, and a
-    // stream past them is refused (REFUSED_STREAM).
+    // past the connections', shared with HTTP/3's where a listener serves it,
+    // so near the bound they have few or none, and a stream past them is
+    // refused (REFUSED_STREAM, H3_REQUEST_REJECTED).
     max_conns: i64 = 16384,
     // The longest request head. A worker's read buffer holds 16 KiB, or
     // max_head if that's longer (read_buffer). A body that fits in it with its
@@ -470,8 +471,8 @@ struct Event {
 // the handler given state gets WAKE and TIMEOUT.
 //
 // The wait's timer is booked here. With no room for it, no box
-// (Config.mail_slots), Config.max_waiting exchanges waiting already, or
-// HTTP/3, the exchange doesn't wait: out.stream.waiting is false, and the
+// (Config.mail_slots) or Config.max_waiting exchanges waiting already, the
+// exchange doesn't wait: out.stream.waiting is false, and the
 // address returned takes no message. The handler answers then, as one that
 // can't hand its work on does; one that answers nothing gets 500, and an open
 // response that neither sends nor waits at MORE closes. A later while the
@@ -513,7 +514,7 @@ fn later(out: Reply, ms: i64) -> MailAddress {
 // so a reply can go in pieces, and a wait asked again after a WAKE keeps
 // waiting for it. TIMEOUT, the end of the wait, or the next later_reply makes
 // it stale, so a reply too late for its wait returns STALE rather than reach
-// the next. With no room to wait, as later; on HTTP/3 always.
+// the next. With no room to wait, as later.
 //
 //   let reply = http::later_reply(out, 5000);
 //   guard out.stream.waiting && http::lane_send_value(lane, JOB, job_with(reply)) == http::SENT
@@ -570,9 +571,9 @@ var wait_timers = timer_table(0);
 // ends: an upgraded exchange's, which a wait otherwise takes, and a request
 // body that a wait takes (take_input), which it pauses. A proxy whose
 // upstream can't take more stops reading its client on HTTP/1.1, and the
-// client's sends then wait on the socket; on h2 the stream's window bounds
-// what's held. Call after later or wait_socket in the same call, or in any
-// call while the wait stands, as at BODY; in one call the last of
+// client's sends then wait on the socket; on h2 and HTTP/3 the stream's
+// window bounds what's held. Call after later or wait_socket in the same
+// call, or in any call while the wait stands, as at BODY; in one call the last of
 // hold_input and take_input counts. The next wait takes an upgraded
 // exchange's bytes again, and holds a body, unless asked otherwise. On
 // HTTP/1.1 the piece that ends a Content-Length body is still followed by
@@ -584,7 +585,7 @@ fn hold_input(out: Reply) {
 }
 
 // Keeps a request's body coming while its exchange waits, until the wait
-// ends: its pieces as BODY, then END, on HTTP/1.1 and HTTP/2. A proxy that
+// ends: its pieces as BODY, then END. A proxy that
 // sends an upload on to its upstream waits for the upstream's answer and
 // for room to send, and hears an answer that comes before the upload has
 // ended. The wait ends as any does, and on HTTP/1.1 the next request waits
@@ -667,10 +668,11 @@ fn forget_reply(s: Stream&) {
 }
 
 // A Later's key: the slot of its live entry in the loop's box, a
-// connection's or, past them, an h2 stream's (h2_key), and below it the
-// slot's next number (later_draw), so a message for an exchange that has
-// ended matches none that waits in the slot until the slot's numbers come
-// round again. Each HTTP/1.x request and h2 stream draws one, and so does
+// connection's or, past them, an h2 stream's (h2_key), and past those an
+// HTTP/3 stream's (h3_first), and below it the slot's next number
+// (later_draw), so a message for an exchange that has ended matches none that
+// waits in the slot until the slot's numbers come round again. Each HTTP/1.x
+// request and h2 or HTTP/3 stream draws one, and so does
 // each later_reply that waits, in a loop with a box. The key stays the
 // exchange's while it lasts, so a worker's exchanges at once have keys
 // apart. The rings find a key's armed sockets by its slot, with the same
@@ -683,21 +685,28 @@ let SLOT_BITS: u64 = 0xFFFFF00000000000;
 let REPLY_BIT: u64 = 1 << 43;
 let KEY_SHIFT: i32 = 43;
 
-// Each slot's last number, 0 for none yet: a connection's by its index, and
-// an h2 stream's by its index in the stream pool, past h2_first. They grow
+// Each slot's last number, 0 for none yet: a connection's by its index, an
+// h2 stream's by its index in the stream pool, past h2_first, and an HTTP/3
+// stream's by its index in the worker's, past h3_first. They grow
 // as a loop with a box reaches a slot, and a slot keeps its number through
 // closes, so traffic in other slots and the order of closes can't bring a
 // slot's numbers round sooner (decisions, "Each slot counts its own exchange
 // and reply keys").
 var h1_numbers: u64[>..] = [];
 var h2_numbers: u64[>..] = [];
+var h3_numbers: u64[>..] = [];
 var h2_first:   i64      = 1 << 20;
+var h3_first:   i64      = 1 << 20;
+// The HTTP/3 streams that have a slot, which open_waiting sets.
+var h3_keys: i64 = 1 << 20;
 
 // Slot's next key. Numbers run from SOCKET_KEYS, so that wait_socket takes
 // slot 0's keys, to REPLY_BIT - 1, and then again: a slot's number repeats
 // after 2^43 - 2^20 draws in that slot.
 fn later_draw(slot: i64) -> u64 {
-    let n = if slot < h2_first { next_number(h1_numbers, slot) } else { next_number(h2_numbers, slot - h2_first) };
+    let n = if slot < h2_first { next_number(h1_numbers, slot) }
+            else if slot < h3_first { next_number(h2_numbers, slot - h2_first) }
+            else { next_number(h3_numbers, slot - h3_first) };
     return later_base(slot) | n;
 }
 fn next_number(ns: u64[>..]&, i: i64) -> u64 {
@@ -745,10 +754,12 @@ fn open_waiting(cfg: const Config&, waker: i64) -> Box, Error {
     guard cfg.max_conns > 0 && cfg.max_conns <= (1 << 20) - (if boxed { 1 } else { 0 }) else {
         return Box { .. }, Error { call: "max_conns", code: EINVAL };
     }
+    h3_keys = h3_live_keys(cfg);
+    h3_first = if h3_keys > 0 { cfg.max_conns + 1 + h2_live_keys(cfg) } else { 1 << 20 };
     guard boxed else { return Box { .. }, Error { call: "", code: 0 }; }
     // Two keys for each connection's slot (later_base), the worker's own past
-    // them, and each h2 stream's past that.
-    let keys = 2 * (cfg.max_conns + 1 + h2_live_keys(cfg));
+    // them, each h2 stream's past that, and each HTTP/3 stream's last.
+    let keys = 2 * (cfg.max_conns + 1 + h2_live_keys(cfg) + h3_keys);
     let b, err = mail_open(cfg.mail_slots, cfg.mail_size, waker, keys as i32, KEY_SHIFT);
     if err.code == 0 {
         h2_first = cfg.max_conns + 1;
@@ -757,6 +768,24 @@ fn open_waiting(cfg: const Config&, waker: i64) -> Box, Error {
         worker_to = MailAddress { box: b.handle, key: worker_key(cfg) };
     }
     return b, err;
+}
+
+// The slots past the connections' and the worker's, for the streams' keys.
+fn stream_slots(cfg: const Config&) -> i64 { max((1 << 20) - 1 - cfg.max_conns, 0) }
+
+// The streams an HTTP/3 connection may hold in the worker's pool at once: a
+// client's requests, its unidirectional streams, and this side's own.
+let H3_POOLED = 128 + 8 + 1;
+
+// The slots HTTP/3's streams have, where a listener serves it: one for each
+// that its connections may hold at once, as far as h2 leaves them, or half of
+// stream_slots.
+fn h3_live_keys(cfg: const Config&) -> i64 {
+    var serves = cfg.h3;
+    for l in cfg.listeners { serves = serves || l.h3; }
+    guard serves else { return 0; }
+    let left = stream_slots(cfg);
+    return min(cfg.max_conns * H3_POOLED, max(left - h2_wanted_keys(cfg), left / 2));
 }
 
 // The worker's key in its loop's box: the slot past every connection's.

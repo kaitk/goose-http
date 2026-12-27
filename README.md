@@ -27,7 +27,7 @@ generation from OpenAPI, see [Plod](https://github.com/kaitk/plod).
 | 🟢 | WebSocket | RFC 6455, an optional module; passes Autobahn ([API](docs/api.md#websocket)). A blocking client opens `ws` and `wss` ([API](docs/api.md#a-websocket-client)). No extensions. |
 | 🟡 | Outbound connections | TCP and Unix sockets, blocking or on the loop ([API](docs/api.md#outbound-connections)), and an HTTP/1.1 response reader for a proxy on the loop ([API](docs/api.md#reading-a-response)). Not on IOCP yet. |
 | 🟡 | HTTP client | HTTP/1.1 and HTTPS, blocking, an optional module ([API](docs/api.md#an-http-client)). Not on Windows yet. |
-| 🟡 | HTTP/3 | QUIC written in Goose, off unless a listener asks, an optional module ([API](docs/api.md#http3)). Linux and macOS; no `later`, 0-RTT, or migration yet. |
+| 🟡 | HTTP/3 | QUIC written in Goose, off unless a listener asks, an optional module ([API](docs/api.md#http3)). Linux and macOS; no 0-RTT or migration yet. |
 
 | | Platform | Notes |
 |---|---|---|

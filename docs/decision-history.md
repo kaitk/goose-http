@@ -574,9 +574,8 @@ HTTP/1.1 request adds one to its key, and its close moves the counter past its l
 key; an h2 stream draws one as it opens. So no number repeats in a slot until the
 worker has counted 2^44 requests and streams, about seven months at a million a
 second, and a reply held past its exchange's end returns `STALE` until then. The key is
-the exchange's while it lasts, which makes it the worker's handle for an exchange: an
-HTTP/3 exchange, which can't wait yet and has no box entry, draws a number too, in the
-worker's own slot.
+the exchange's while it lasts, which makes it the worker's handle for an exchange, on
+HTTP/3 too, whose streams have slots past h2's.
 
 The key had 24 bits of the connection's generation and 20 of the exchange's number
 on its connection. The generation repeated after 2^24 accepts on one worker, about
@@ -1893,7 +1892,11 @@ CONTINUATION don't, so a header block has `idle_ms` from its HEADERS to arrive w
 CONNECTION_CLOSE of `H3_NO_ERROR` once no request stream has moved for 30 s: new bytes
 in on one, or its bytes out acknowledged. Its QUIC idle timeout stays as RFC 9000,
 section 10.1, has it, restarted by every packet; the stream time is one `i64` in its
-`H3Conn`. A stream that waits (`later`) still has its own limit.
+`H3Conn`. A stream that waits (`later`) still has its own limit: on HTTP/3, as on h2, a
+connection whose exchange waits isn't closed for it, and one of its streams whose
+response stalls is reset alone. TCP needs nothing more to stay open; QUIC's idle
+timeout does, so such a connection sends PINGs, which a client that's gone doesn't
+acknowledge.
 
 Until 2026-12-10 any bytes in or out moved an h2 connection's deadline, and every h3
 packet its idle timeout, so a client that sent a PING a minute kept a connection
@@ -2757,7 +2760,7 @@ Decided 2026-12-20. Replaces
 [without waiting configured, later gets TIMEOUT at once](#without-waiting-configured-later-gets-timeout-at-once).
 
 `later` books the wait's timer when it's called, not after the handler returns. With
-no room, waiting off, `Config.max_waiting` taken, or on HTTP/3, the exchange doesn't
+no room, waiting off or `Config.max_waiting` taken, the exchange doesn't
 wait: `out.stream.waiting` is false after the call, and the address returned takes no
 message. Before, the room was known only after the handler had returned, and its
 `TIMEOUT` came on the next pass tagged `NO_ROOM`. A handler had sent its job by then,
@@ -2776,8 +2779,7 @@ would cut up to a millisecond from the limit, and a wait woken every 100 µs wou
 after a tenth of it. A `later` at the same exchange cancels and books again, so a
 re-wait never finds the room its own wait holds taken. At `CLOSED` and `DONE` the
 handler's stream has a timer slot of `OVER`, so `later` there finds no room: nothing
-would end that wait or give back its timer. HTTP/3's `CLOSED` needs no `OVER`: with no
-box, `later` finds no room there already. Hiding the box was rejected: it changed the
+would end that wait or give back its timer. Hiding the box was rejected: it changed the
 address a handler's table of exchanges is keyed by. `later` keeps `hold_input` and
 `take_input` when the exchange already waits, at a second `later` in one call or one
 at `BODY`.
@@ -2823,9 +2825,8 @@ it is. Numbers run from `SOCKET_KEYS` to `REPLY_BIT − 1`, then start again, so
 repeats in its slot after exactly 2^43 − 2^20 draws in that slot, about 102 days at a
 million a second in one slot, whatever the other slots do and in whatever order
 connections close. Bit 43 still tells a reply's key from an exchange's. The worker's
-own address has number 0. An HTTP/3 exchange, which can't wait and has no box entry,
-takes the worker's slot with its stream's index plus one, which no other exchange of
-the worker has while it lasts. Without a box nothing is drawn, and a key is its slot
+own address has number 0. An HTTP/3 stream draws from its pool index's slot, past
+h2's. Without a box nothing is drawn, and a key is its slot
 alone, so a loop refuses a `max_conns` past 2^20 without a box too, where two
 connections' slots would share a key; with a box, whose worker address takes the slot
 past them, of 2^20 or more.

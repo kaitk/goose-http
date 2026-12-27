@@ -826,6 +826,7 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         }
         let k = h2_key_index(cfg.max_conns, key);
         if k >= 0 {
+            if h3_serves(tls) && h3_delivered(tls, key, tag, bytes, common, now, H) { return; }
             guard k < h2streams.len && h2_waits_for(h2streams[k], key) else { return; }
             let s .= conns[h2streams[k].slot];
             guard s.fd >= 0 && s.state == OPEN else { return; }
@@ -855,6 +856,7 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     fn timed_out(key: u64) {
         let k = h2_key_index(cfg.max_conns, key);
         if k >= 0 {
+            if h3_serves(tls) && h3_timed_out(tls, key, common, now, H) { return; }
             guard k < h2streams.len else { return; }
             let st .= h2streams[k];
             guard st.id > 0 && st.x.stream.later.key == key else { return; }
@@ -1257,9 +1259,11 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
                 if ok { touch(c); } else { close_conn(i); }
             }
             if held.len > 0 { place_held(); }
-            if h3_serves(tls) { h3_tick(tls, cfg, fresh, common, now, H); }
             if waiting && wait_timers.count > 0 { expire_at_most(wait_timers, timer_clock(), TIMERS_A_PASS) { key => timed_out(key); }; }
             wake_all() { key, tag => delivered(key, tag, ""); };
+            // After the timeouts and the wakes, so that what their HTTP/3
+            // exchanges answered goes out now.
+            if h3_serves(tls) { h3_tick(tls, cfg, fresh, common, now, H); }
             let tick = now >= next_sweep;
             if tick {
                 sweep();

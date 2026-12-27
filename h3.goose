@@ -22,7 +22,9 @@
 //
 // The handler is HTTP/1.1's and h2's: each request stream is an exchange,
 // and its HTTP/1.1 response is turned into HEADERS and DATA frames, as h2
-// does. An exchange can't wait yet: later finds no room, and it doesn't wait.
+// does; it waits (later) as one there. A connection is accepted from the
+// TlsServer's context, and its chooser is asked at the ClientHello, as over
+// TCP; whichever context answers must list "h3".
 //
 // Two layers. The QUIC transport keeps its connections, streams, and sent
 // packets in each worker's own pools (globals, which each worker has a copy
@@ -66,6 +68,7 @@ let H3_TX_MAX = 256;
 // may have open at once, its unidirectional streams, and what it may send on
 // each stream and on the connection before more credit comes: the FIRST
 // windows, which grow to the others by twice the bytes taken (h3_window).
+// H3_POOLED counts the streams.
 let H3_STREAMS = 128;
 let H3_UNI_STREAMS = 8;
 let H3_FIRST_STREAM_WINDOW: i64 = 1 << 20;
@@ -436,6 +439,8 @@ struct H3Strm {
     due: bool = false,
     // In its connection's sending list.
     listed: bool = false,
+    // Its exchange waits (later): counted in its connection's waits.
+    waits: bool = false,
     // This side sent STOP_SENDING, or the client RESET_STREAM: the rest of
     // the request is dropped; and the client STOP_SENDING: the response is.
     rx_stopped: bool = false,
@@ -597,6 +602,8 @@ struct H3Conn {
     // acknowledged. Past the handshake, a connection closes H3_IDLE_MS after
     // it, whatever other packets keep idle_at.
     moved_at: i64 = 0,
+    // The request streams whose exchange waits (later): h3_rests.
+    waits: i64 = 0,
     // TLS paused at the ClientHello, for the program's chooser (h3_hello).
     hello: bool = false,
     // Listed for a flush after this pass's datagrams, and its timer.
@@ -721,6 +728,14 @@ fn strm_due(ci: i64, k: i64) {
     h3conns[ci].ready.push(k as i32);
 }
 
+// Sets whether stream k's exchange waits.
+fn strm_waits(k: i64, waits: bool) {
+    let st .= h3strms[k];
+    guard st.waits != waits else { return; }
+    st.waits = waits;
+    h3conns[st.conn].waits += if waits { 1 } else { -1 };
+}
+
 fn strm_readable(ci: i64, k: i64) {
     h3strms[k].readable = true;
     strm_due(ci, k);
@@ -743,6 +758,7 @@ fn strm_close(ci: i64, k: i64) {
         c.bidi_closed++;
         if c.bidi_max - c.bidi_closed <= H3_STREAMS / 2 { c.owe_max_streams = true; }
     }
+    strm_waits(k, false);
     // What a stopped stream never sent.
     c.queued -= max(s.tx.end - s.tx.next, 0);
     rx_free(s.rx);
@@ -1233,6 +1249,34 @@ fn on_ack(ci: i64, s: i64, ranges: const QRange[:], largest: i64, delay: i64, no
     return true;
 }
 
+// The idle timeout, from the last packet received: the shorter of the two
+// sides', and no less than three PTOs (RFC 9000, section 10.1).
+fn h3_idle_ms(c: const H3Conn&) -> i64 {
+    let theirs = c.peer_params.max_idle_timeout;
+    return max(if theirs > 0 { min(H3_IDLE_MS, theirs) } else { H3_IDLE_MS }, 3 * pto_ms(c, 2));
+}
+
+// Whether request stream st's response has bytes or its end that the client
+// hasn't acknowledged.
+fn strm_owed(st: const H3Strm&) -> bool {
+    return st.kind == K_REQUEST && !st.tx_stopped && (st.tx.base < st.tx.end || st.tx.fin && !st.tx.fin_acked);
+}
+
+// Whether connection c waits for its handlers alone: a request's exchange
+// waits (later), and the client has acknowledged every response's bytes. As
+// h2_waits does on h2, that leaves it to later's limit, for as long as the
+// client answers PINGs (h3_ping_at).
+fn h3_rests(c: const H3Conn&) -> bool {
+    guard c.waits > 0 else { return false; }
+    for k in c.streams { if strm_owed(h3strms[k]) { return false; } }
+    return true;
+}
+
+// When a connection whose exchange waits sends a PING, with nothing else in
+// flight: halfway to its idle timeout. The acknowledgment restarts both
+// sides' (RFC 9000, section 10.1.2), and a client that's gone reaches it.
+fn h3_ping_at(c: const H3Conn&) -> i64 { c.idle_at - h3_idle_ms(c) / 2 }
+
 // The connection's timer: the earliest of its ACK delay, its loss detection
 // (RFC 9002, section 6.2.1), its idle timeout, its streams', its closing,
 // and the end of its previous key phase.
@@ -1240,7 +1284,11 @@ fn h3_deadline(ci: i64, now: i64) -> i64 {
     let c .= h3conns[ci];
     if c.state != H3_OPEN { return c.close_until; }
     var at = c.idle_at;
-    if c.shaken { at = min(at, c.moved_at + H3_IDLE_MS); }
+    if c.shaken {
+        if c.waits > 0 && c.sp[2].eliciting_in_flight == 0 { at = min(at, h3_ping_at(c)); }
+        // Its streams' time starts again as its rest ends.
+        if h3_rests(c) { c.moved_at = now; } else { at = min(at, c.moved_at + H3_IDLE_MS); }
+    }
     for s in 3 {
         let sp .= c.sp[s];
         if sp.ack_at > 0 { at = min(at, sp.ack_at); }
@@ -1278,7 +1326,9 @@ fn h3_arm(ci: i64, now: i64) {
 // detects losses, or sends probes for a PTO, or an ACK. Every packet
 // restarts the idle timeout (RFC 9000, section 10.1), so PINGs alone would
 // keep a stalled request, and what it holds, such as a gathered body's
-// promise, forever.
+// promise, forever. While an exchange waits, the streams whose response
+// stalled are reset instead, as h2_stalled's are, and PINGs keep the
+// connection (h3_ping_at).
 fn h3_expire(ci: i64, now: i64) {
     let c .= h3conns[ci];
     if (c.state != H3_OPEN && now >= c.close_until) || (c.state == H3_OPEN && now >= c.idle_at) {
@@ -1286,11 +1336,22 @@ fn h3_expire(ci: i64, now: i64) {
         h3_touch(ci);
         return;
     }
-    if c.state == H3_OPEN && c.shaken && now >= c.moved_at + H3_IDLE_MS {
-        h3_close_conn(ci, true, H3_NO_ERROR, 0, now);
-        return;
-    }
     if c.state != H3_OPEN { return; }
+    if c.shaken && c.waits > 0 && c.sp[2].eliciting_in_flight == 0 && now >= h3_ping_at(c) {
+        c.sp[2].probes = max(c.sp[2].probes, 1);
+    }
+    if c.shaken && now >= c.moved_at + H3_IDLE_MS && !h3_rests(c) {
+        if c.waits == 0 {
+            h3_close_conn(ci, true, H3_NO_ERROR, 0, now);
+            return;
+        }
+        c.moved_at = now;
+        for k in c.streams {
+            guard strm_owed(h3strms[k]) else { continue; }
+            h3_stop_both(k, H3_REQUEST_CANCELLED);
+            strm_readable(ci, k);
+        }
+    }
     if c.prev_until > 0 && now >= c.prev_until {
         tls::quic_drop(c.t, tls::QUIC_PREV);
         c.prev_until = 0;
@@ -1796,10 +1857,7 @@ fn h3_packet(ci: i64, h: const QHeader&, pkt: u8[:], pn_at: i64, now: i64) {
     // A handshake has its idle period from the accept, however it
     // progresses, as a TCP one has request_ms: anyone can make Initial
     // packets, whose keys come from the client's DCID.
-    if c2.shaken {
-        c2.idle_at = now + max(if c2.peer_params.max_idle_timeout > 0 { min(H3_IDLE_MS, c2.peer_params.max_idle_timeout) }
-                               else { H3_IDLE_MS }, 3 * pto_ms(c2, 2));
-    }
+    if c2.shaken { c2.idle_at = now + h3_idle_ms(c2); }
     if eliciting && c2.state == H3_OPEN {
         let sp2 .= c2.sp[s];
         sp2.unacked++;
@@ -2448,6 +2506,7 @@ struct H3Ex<S> {
     headers:      bool = false,
     trailed:      bool = false, // its trailers came, which may be empty
     called:       bool = false,
+    over:         bool = false, // the handler has had the request's end
     gathering:    bool = false,
     length:       i64  = -1,
     received:     i64  = 0,
@@ -2645,9 +2704,7 @@ fn h3_emit<S>(q: H3ServerOf<S>&, k: i64, all: u8[:]) {
 }
 
 // Calls H for ev on stream k's exchange, and turns what it wrote into
-// frames. Returns whether it wrote anything. HTTP/3 has no timer table for
-// later's yet: the exchange has no box, so later finds no room, and the
-// exchange doesn't wait.
+// frames. Returns whether it wrote anything.
 fn h3_call<S, H>(q: H3ServerOf<S>&, ci: i64, k: i64, ev: Event, common: const u8[:]) -> bool {
     let e .= q.ex[k];
     let was_open = e.x.stream.open;
@@ -2656,6 +2713,11 @@ fn h3_call<S, H>(q: H3ServerOf<S>&, ci: i64, k: i64, ev: Event, common: const u8
     H(ev, &e.x.state, Reply { buf: out, common: common, keep_alive: e.x.keep_alive, minor: H2_MINOR,
                               head: e.x.head, stream: e.x.stream, fd: -1 });
     let any = out.len > 0;
+    // A whole answer ends a wait, whose timer another exchange's wait in this
+    // pass can then have.
+    if (any || was_open) && e.x.stream.waiting && !e.x.stream.open { h2_unwait(e.x.stream); }
+    retire(e.x.stream);
+    strm_waits(k, e.x.stream.waiting);
     if !e.x.answered && !e.x.stream.open && (any || was_open) { e.x.answered = true; }
     if any || (was_open && !e.x.stream.open) { h3_emit(q, k, out); }
     if !e.x.keep_alive { h3conns[ci].goaway_owed = true; }
@@ -2668,15 +2730,17 @@ fn h3_call<S, H>(q: H3ServerOf<S>&, ci: i64, k: i64, ev: Event, common: const u8
 fn h3_abandon<S, H>(q: H3ServerOf<S>&, k: i64, status: i32) {
     let e .= q.ex[k];
     let x .= e.x;
-    let owed = e.called && (x.stream.open || (!x.answered));
+    let owed = e.called && (x.stream.open || x.stream.waiting || !x.answered);
+    h2_unwait(x.stream);
     retire(x.stream);
+    strm_waits(k, false);
     if owed {
         var sink: u8[>..] = [];
         let none = Request { .. };
+        x.stream.timer = Handle { slot: OVER, gen: 0 };
         H(Event { kind: CLOSED, req: none, data: "", whole: false, trailers: "", status: status }, &x.state,
           Reply { buf: sink, common: "", keep_alive: x.keep_alive, minor: H2_MINOR, head: x.head, stream: x.stream,
                   fd: -1 });
-        x.stream.open = false;
     }
     run_free(e.rq);
     run_free(e.held);
@@ -2746,10 +2810,32 @@ fn h3_kept_request<S>(e: H3Ex<S>&) -> Request {
 }
 
 // After a call that leaves the exchange owing an answer: one that did
-// nothing gets 500, as HTTP/1.1's does.
+// nothing, and doesn't wait, gets 500, as HTTP/1.1's does.
 fn h3_owe_answer<S, H>(q: H3ServerOf<S>&, k: i64, common: const u8[:]) {
     let e .= q.ex[k];
-    if !e.x.answered && !e.x.stream.open { h3_refuse(q, k, 500, common, H); }
+    if !e.x.answered && !e.x.stream.open && !e.x.stream.waiting { h3_refuse(q, k, 500, common, H); }
+}
+
+// Whether e's exchange waits with its body held back: unless its wait takes
+// it (take_input), as h2_holds says.
+fn h3_holds<S>(e: H3Ex<S>&) -> bool { e.x.stream.waiting && e.x.stream.wait_ms >= 0 }
+
+// Goes on with stream k's exchange, whose wait ended, with ev, its WAKE,
+// REPLY, or TIMEOUT. What it held of the body, and MORE, come in the
+// connection's turn.
+fn h3_resume<S, H>(q: H3ServerOf<S>&, k: i64, ev: Event, common: const u8[:], now: i64) {
+    let ci: i64 = h3strms[k].conn;
+    // A socket still armed for the wait would wake the next one.
+    net_disarm(q.ex[k].x.stream.later.key);
+    if h3_rests(h3conns[ci]) { h3conns[ci].moved_at = now; }
+    h3_call(q, ci, k, ev, common, H);
+    if q.ex[k].over {
+        h3_owe_answer(q, k, common, H);
+        strm_due(ci, k);
+    } else {
+        strm_readable(ci, k);
+    }
+    h3_touch(ci);
 }
 
 // A whole field section for stream k: the request (RFC 9114, section 4.3.1),
@@ -2893,6 +2979,11 @@ fn h3_field_section<S, H>(q: H3ServerOf<S>&, ci: i64, k: i64, fb: const u8[:], e
         h3_reset(q, k, H3_MESSAGE_ERROR, H);
         return;
     }
+    // Past the slots a later key has room for (h3_live_keys).
+    guard k < h3_keys else {
+        h3_reset(q, k, H3_REQUEST_REJECTED, H);
+        return;
+    }
     let e .= q.ex[k];
     e.headers = true;
     e.called = false;
@@ -2902,11 +2993,9 @@ fn h3_field_section<S, H>(q: H3ServerOf<S>&, ci: i64, k: i64, fb: const u8[:], e
     e.x.since = now;
     e.x.began = now;
     e.x.stream.direct = false;
-    // No box takes it, since an exchange can't wait yet, but the key is the
-    // exchange's own while it lasts, as other exchanges' are: in the
-    // worker's slot, which no connection or stream has, with the stream's
-    // index past the worker's own number, 0.
-    e.x.stream.later.key = later_base(cfg.max_conns) | (k + 1) as u64;
+    e.x.stream.later = MailAddress {
+        box: wake_box, key: if wake_box.slot >= 0 { later_draw(h3_first + k) } else { later_base(h3_first + k) },
+    };
     e.length = length;
     if size > cfg.max_head { h3_refuse(q, k, 431, common, H); return; }
     // Valid (section 4.4), but this server makes no tunnels.
@@ -2924,6 +3013,7 @@ fn h3_field_section<S, H>(q: H3ServerOf<S>&, ci: i64, k: i64, fb: const u8[:], e
     e.x.head = method == "HEAD";
     if ended {
         e.called = true;
+        e.over = true;
         let req = Request { method: method, target: target, minor: 1, keep_alive: true, fields: fields, .. };
         h3_call(q, ci, k, Event { kind: REQUEST, req: req, data: "", whole: true, trailers: "" }, common, H);
         h3_owe_answer(q, k, common, H);
@@ -2954,38 +3044,52 @@ fn h3_body<S, H>(q: H3ServerOf<S>&, ci: i64, k: i64, piece: const u8[:], cfg: co
     }
     guard h3_takes_body(e) else { return; }
     if e.received > cfg.max_body {
-        h3_refuse(q, k, 413, common, H);
+        // Once its response has begun, 413 can't go out: the stream is reset,
+        // so the handler isn't left with a body cut short.
+        if e.x.stream.open || e.headers_sent { h3_reset(q, k, H3_REQUEST_CANCELLED, H); }
+        else { h3_refuse(q, k, 413, common, H); }
         return;
     }
     if e.gathering {
-        if e.held.len + piece.len <= min(cfg.max_head, H3_STREAM_WINDOW / 2) {
-            let had = e.held.len;
-            e.held = if had == 0 { h3bytes.alloc_slice(piece.len) } else { h3bytes.realloc_slice(e.held, had + piece.len) };
-            e.held[had..].move_from(piece);
-            return;
-        }
-        // Too long to gather: REQUEST now, with what's held, and the body in
-        // pieces.
-        e.gathering = false;
-        e.called = true;
-        let req = h3_kept_request(e);
-        h3_call(q, ci, k, Event { kind: REQUEST, req: req, data: "", whole: false, trailers: "" }, common, H);
-        let e2 .= q.ex[k];
-        if e2.held.len > 0 && h3_takes_body(e2) {
-            h3_call(q, ci, k, Event { kind: BODY, req: gone, data: e2.held, whole: false, trailers: "" }, common, H);
-        }
-        let e3 .= q.ex[k];
-        if e3.held.len > 0 {
-            run_free(e3.held);
-            e3.held = h3bytes[..0];
-        }
+        let had = e.held.len;
+        e.held = if had == 0 { h3bytes.alloc_slice(piece.len) } else { h3bytes.realloc_slice(e.held, had + piece.len) };
+        e.held[had..].move_from(piece);
+        return;
     }
-    if h3_takes_body(q.ex[k]) {
-        h3_call(q, ci, k, Event { kind: BODY, req: gone, data: piece, whole: false, trailers: "" }, common, H);
-    }
+    h3_call(q, ci, k, Event { kind: BODY, req: gone, data: piece, whole: false, trailers: "" }, common, H);
     // A response that ended before the request needs none of the rest, as
     // h2's local_end resets the stream (RFC 9114, section 4.1).
     if q.ex[k].ended { h3_stop_request(k); }
+}
+
+// Whether n more bytes make e's body too long to gather: past max_head, or
+// half the stream's window. One that's longer than it said, or than max_body,
+// is refused first (h3_body).
+fn h3_outgrows<S>(e: H3Ex<S>&, n: i64, cfg: const Config&) -> bool {
+    return e.held.len + n > min(cfg.max_head, H3_STREAM_WINDOW / 2) && e.received + n <= cfg.max_body &&
+           (e.length < 0 || e.received + n <= e.length);
+}
+
+// Calls H for a body too long to gather: REQUEST, and in later turns of
+// h3_request_in's loop what was gathered, as the first BODY.
+fn h3_begin_body<S, H>(q: H3ServerOf<S>&, ci: i64, k: i64, common: const u8[:]) {
+    let e .= q.ex[k];
+    e.gathering = false;
+    e.called = true;
+    let req = h3_kept_request(e);
+    h3_call(q, ci, k, Event { kind: REQUEST, req: req, data: "", whole: false, trailers: "" }, common, H);
+    if q.ex[k].ended { h3_stop_request(k); }
+}
+
+fn h3_gathered<S, H>(q: H3ServerOf<S>&, ci: i64, k: i64, common: const u8[:]) {
+    let gone = Request { .. };
+    if h3_takes_body(q.ex[k]) {
+        h3_call(q, ci, k, Event { kind: BODY, req: gone, data: q.ex[k].held, whole: false, trailers: "" }, common, H);
+    }
+    let e .= q.ex[k];
+    run_free(e.held);
+    e.held = h3bytes[..0];
+    if e.ended { h3_stop_request(k); }
 }
 
 // The client's end of stream k's request: REQUEST with the body gathered,
@@ -2993,7 +3097,7 @@ fn h3_body<S, H>(q: H3ServerOf<S>&, ci: i64, k: i64, piece: const u8[:], cfg: co
 fn h3_request_end<S, H>(q: H3ServerOf<S>&, ci: i64, k: i64, common: const u8[:]) {
     let gone = Request { .. };
     let e .= q.ex[k];
-    guard !e.ended || !e.x.answered else { return; }
+    guard !e.over && (!e.ended || !e.x.answered) else { return; }
     if !e.headers {
         // A request stream that ended without its HEADERS.
         h3_reset(q, k, H3_REQUEST_INCOMPLETE, H);
@@ -3003,6 +3107,7 @@ fn h3_request_end<S, H>(q: H3ServerOf<S>&, ci: i64, k: i64, common: const u8[:])
         h3_reset(q, k, H3_MESSAGE_ERROR, H);
         return;
     }
+    e.over = true;
     if e.gathering {
         e.gathering = false;
         e.called = true;
@@ -3021,7 +3126,8 @@ fn h3_request_end<S, H>(q: H3ServerOf<S>&, ci: i64, k: i64, common: const u8[:])
 }
 
 // What stream k, a request, received: its frames (RFC 9114, section 7), the
-// HEADERS to the handler and DATA as the body.
+// HEADERS to the handler and DATA as the body. While its exchange waits
+// without taking the body, what arrives stays in the stream's window, unread.
 fn h3_request_in<S, H>(q: H3ServerOf<S>&, ci: i64, k: i64, cfg: const Config&, fresh: const S&,
                        common: const u8[:], now: i64) {
     let st .= h3strms[k];
@@ -3042,8 +3148,17 @@ fn h3_request_in<S, H>(q: H3ServerOf<S>&, ci: i64, k: i64, cfg: const Config&, f
         guard !st2.rx_stopped && h3conns[ci].state == H3_OPEN else { return; }
         let bytes = rx_ready(st2.rx);
         let e .= q.ex[k];
+        if h3_holds(e) { return; }
+        if e.called && e.held.len > 0 {
+            h3_gathered(q, ci, k, common, H);
+            continue;
+        }
         if e.data_left > 0 && bytes.len > 0 {
             let n = min(e.data_left, bytes.len);
+            if e.gathering && h3_outgrows(e, n, cfg) {
+                h3_begin_body(q, ci, k, common, H);
+                continue;
+            }
             var piece: u8[>..] = [];
             piece.append(bytes[..n]);
             rx_take(h3strms[k].rx, n);
@@ -3289,7 +3404,7 @@ fn h3_finished<S>(q: H3ServerOf<S>&, k: i64) -> bool {
     let st .= h3strms[k];
     let rx_done = st.rx_stopped || (st.rx.fin >= 0 && st.rx.read >= st.rx.fin);
     let tx_over = if st.tx_stopped { !st.owe_reset } else { tx_done(st.tx) };
-    let open = q.ex.len > k && q.ex[k].x.stream.open;
+    let open = q.ex.len > k && (q.ex[k].x.stream.open || q.ex[k].x.stream.waiting);
     return rx_done && tx_over && !open && !st.owe_stop && !st.owe_max;
 }
 
@@ -3299,8 +3414,8 @@ fn h3_wants_more<S>(q: H3ServerOf<S>&, k: i64) -> bool {
     guard q.ex.len > k else { return false; }
     let e .= q.ex[k];
     let st .= h3strms[k];
-    return e.called && e.x.stream.open && !e.ended && !st.tx_stopped && st.tx.end - st.tx.next < H3_SEND_AHEAD &&
-           st.rx.fin >= 0 && st.rx.read >= st.rx.fin;
+    return e.called && e.x.stream.open && !e.x.stream.waiting && !e.ended && !st.tx_stopped &&
+           st.tx.end - st.tx.next < H3_SEND_AHEAD && st.rx.fin >= 0 && st.rx.read >= st.rx.fin;
 }
 
 // The HTTP/3 layer's turn on connection ci, after its datagrams, over its
@@ -3342,7 +3457,9 @@ fn h3_serve_conn<S, H>(q: H3ServerOf<S>&, ci: i64, cfg: const Config&, fresh: co
                 let e2 .= q.ex[k];
                 // A MORE that neither sends, ends, nor waits would be called
                 // forever.
-                if !wrote && !e2.x.stream.moved && e2.x.stream.open { h3_reset(q, k, H3_INTERNAL_ERROR, H); }
+                if !wrote && !e2.x.stream.moved && e2.x.stream.open && !e2.x.stream.waiting {
+                    h3_reset(q, k, H3_INTERNAL_ERROR, H);
+                }
             }
             if h3_finished(q, k) {
                 if q.ex.len > k {
@@ -3484,6 +3601,9 @@ fn h3_pass<S, H>(q: H3ServerOf<S>&, cfg: const Config&, fresh: const S&, common:
         }
         h3_serve_conn(q, ci, cfg, fresh, common, now, H);
         if h3conns[ci].live { h3_flush(ci, now); }
+        // Closing or draining, it answers nothing more: its exchanges hear so
+        // now, rather than as it's freed, three PTOs on.
+        if h3conns[ci].live && h3conns[ci].state != H3_OPEN { h3_drop_streams(q, ci, H); }
     }
     for j in h3touched_n {
         let ci: i64 = h3touched[j];
@@ -3519,9 +3639,10 @@ fn h3_ready<C, S, H>(p: H3Pair<C, S>&, k: i64, cfg: const Config&, fresh: const 
 }
 
 // Milliseconds until the worker's QUIC needs the loop again, up to limit: at
-// once while datagrams wait to be sent.
+// once while datagrams wait to be sent, or a connection its turn, as after
+// h3_stop.
 fn h3_wait<C, S>(p: H3Pair<C, S>&, now: i64, limit: i32) -> i32 {
-    if h3tx_count > 0 { return 0; }
+    if h3tx_count > 0 || h3touched_n > 0 { return 0; }
     while h3timers_n > 0 {
         let t = h3timers[0];
         let c .= h3conns[t.conn];
@@ -3546,6 +3667,48 @@ fn h3_tick<C, S, H>(p: H3Pair<C, S>&, cfg: const Config&, fresh: const S&, commo
     h3_send_now();
 }
 
+// The request stream whose exchange key is, or -1 for a key of HTTP/1.1's or
+// h2's.
+fn h3_key_index(key: u64) -> i64 { max(later_slot(key) - h3_first, -1) }
+
+// A message to key: false when it isn't an HTTP/3 exchange's. One that
+// waits for it gets its WAKE or REPLY, and what it answers goes out in this
+// pass (h3_tick); its timer stays booked through the call, for wait_on.
+fn h3_delivered<C, S, H>(p: H3Pair<C, S>&, key: u64, tag: i32, bytes: const u8[:], common: const u8[:], now: i64) -> bool {
+    let k = h3_key_index(key);
+    guard k >= 0 else { return false; }
+    guard k < p.h.ex.len && h3_serving(k) else { return true; }
+    let s .= p.h.ex[k].x.stream;
+    let kind = mail_kind(s, key);
+    guard kind != NO_EVENT else { return true; }
+    s.waiting = false;
+    let none = Request { .. };
+    h3_resume(p.h, k, Event { kind: kind, req: none, data: bytes, whole: false, trailers: "", tag: tag }, common, now, H);
+    return true;
+}
+
+// The exchange of key, which waited, is owed TIMEOUT, unless a WAKE ended its
+// wait first: false when it isn't an HTTP/3 exchange's.
+fn h3_timed_out<C, S, H>(p: H3Pair<C, S>&, key: u64, common: const u8[:], now: i64) -> bool {
+    let k = h3_key_index(key);
+    guard k >= 0 else { return false; }
+    guard k < p.h.ex.len && p.h.ex[k].x.stream.later.key == key else { return true; }
+    let s .= p.h.ex[k].x.stream;
+    s.timer = Handle { .. };
+    guard s.waiting && h3_serving(k) else { return true; }
+    s.waiting = false;
+    retire(s);
+    let none = Request { .. };
+    h3_resume(p.h, k, Event { kind: TIMEOUT, req: none, data: "", whole: false, trailers: "" }, common, now, H);
+    return true;
+}
+
+// Whether stream k's connection still answers.
+fn h3_serving(k: i64) -> bool {
+    let ci = h3strms[k].conn;
+    return ci >= 0 && h3conns[ci].live && h3conns[ci].state == H3_OPEN;
+}
+
 // The worker stops: each connection is sent GOAWAY, and closes once its
 // requests are done; those not yet past their handshake close now.
 fn h3_stop<C, S>(p: H3Pair<C, S>&, now: i64) {
@@ -3560,19 +3723,32 @@ fn h3_stop<C, S>(p: H3Pair<C, S>&, now: i64) {
 
 fn h3_count<C, S>(p: H3Pair<C, S>&) -> i64 { h3open }
 
-// Frees connection ci, after CLOSED to each exchange owed a call.
-fn h3_kill<S, H>(q: H3ServerOf<S>&, ci: i64) {
+// Closes connection ci's streams, after CLOSED to each exchange owed a call.
+fn h3_drop_streams<S, H>(q: H3ServerOf<S>&, ci: i64) {
     let open = h3conns[ci].streams;
     for k in open {
         if h3strms[k].kind == K_REQUEST && q.ex.len > k { h3_abandon(q, k, 0, H); }
+        strm_close(ci, k);
     }
+}
+
+// Frees connection ci, after CLOSED to each exchange owed a call.
+fn h3_kill<S, H>(q: H3ServerOf<S>&, ci: i64) {
+    h3_drop_streams(q, ci, H);
     h3_free(ci);
 }
 
-// The loop returns: every connection goes, and the sockets close.
+// The loop returns: every connection goes, told so as far as the socket takes
+// it, and the sockets close.
 fn h3_end<C, S, H>(p: H3Pair<C, S>&) {
+    let now = net_clock_ms();
+    for ci in h3conns.len {
+        guard h3conns[ci].live else { continue; }
+        h3_close_conn(ci, h3conns[ci].shaken, if h3conns[ci].shaken { H3_NO_ERROR } else { QE_NO_ERROR }, 0, now);
+        h3_flush(ci, now);
+        h3_kill(p.h, ci, H);
+    }
     h3_send_now();
-    for ci in h3conns.len { if h3conns[ci].live { h3_kill(p.h, ci, H); } }
     for &fd in h3fds {
         if fd >= 0 {
             // io_uring's poll would hold the port past the ring's end, for a

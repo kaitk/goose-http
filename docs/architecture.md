@@ -457,7 +457,9 @@ h3, each listener's UDP socket is armed for readiness with `net_arm`, as an outb
 socket's is: on epoll an `EPOLLONESHOT` watch, on io_uring a one-shot poll. When it
 fires, `h3_ready` takes up to 32 datagrams a call with `recvmmsg`, up to eight calls,
 then arms it again; the loop's wait ends at the next QUIC timer (`h3_wait`), and
-`h3_tick` runs the timers due.
+`h3_tick` runs the timers due. It comes after the pass's mail and expired waits, which
+call the handler and mark the connection touched (`h3_resume`), so what a woken
+exchange answers is sent in the same pass.
 
 Two layers:
 
@@ -490,8 +492,12 @@ Two layers:
 
 A request stream closes once its request is read, or stopped, and its response's end
 is acknowledged, or reset; the client gets back its credit for streams as half of it
-is spent. A connection idle for 30 seconds, or done closing, goes at its next timer,
-after `CLOSED` to each exchange owed one.
+is spent. While its exchange waits and holds its body, the body's bytes stay unread in
+the stream's window. A connection that begins to close or drain gives `CLOSED` to each
+exchange owed one and frees their streams at once, so their addresses are `STALE`; its
+slot goes at the timer that ends its closing, or after 30 seconds idle. With an
+exchange that waits, `h3_ping_at` keeps the connection from the idle timeout, and
+`h3_rests` its streams from the 30 seconds they have to move.
 
 ## Mail between threads
 
@@ -509,9 +515,11 @@ an event loop. A loop opens a box and a timer table only when `Config.mail_slots
 
 Each worker's box tracks the keys of exchanges that wait, in an atomic table of two
 entries a slot, the exchange's key and its reply's (`key_shift` 43, bit 43 marking the
-reply's): a slot for each connection, the worker's, and one for each h2 stream the
-connections may open at once, up to 2^20 slots. At 8 bytes an entry that is 16 MiB of
-address space at the default `max_conns` and `h2_max_streams`, for a loop that opens a
+reply's): a slot for each connection, the worker's, one for each h2 stream the
+connections may open at once, and where a listener serves HTTP/3, one for each of its
+streams (`h3_live_keys`), up to 2^20 slots in all, of which HTTP/3 leaves h2 at least
+half of those past the connections'. At 8 bytes an entry that is 16 MiB of
+address space at the most, for a loop that opens a
 box, of which a worker commits only the pages its keys reach.
 Its timer table adds a cell as a wait needs one, up to `Config.max_waiting`, and keeps
 it, so a worker's waits cost what its busiest moment held. `later` books the timer and
@@ -528,20 +536,18 @@ limit finds no room, so a wait started next in the call can have it. On
 At `CLOSED` and `DONE` the handler's stream has a timer slot of `OVER`, so a `later`
 there books nothing that the loop would have to give back, and its address stays the
 one the exchange had. A framework's own such call gets its reply from `closed_reply`,
-which marks a copy of the stream the same way. HTTP/3's `CLOSED` has no `OVER`: with
-no box, `later` finds no room there already.
+which marks a copy of the stream the same way.
 `later_reply`'s key is fresh for each wait and is checked at delivery (`mail_kind`),
 so a reply queued for an earlier wait is dropped rather than reach this one.
 
 Below its slot, a key has a number that each slot counts for itself (`later_draw`): a
-worker keeps one in two arrays, by connection slot and by h2 stream pool index, that
+worker keeps one in three arrays, by connection slot and by h2 and HTTP/3 stream pool index, that
 grow as a loop with a box reaches a slot, 8 bytes each. Each HTTP/1.x request, each h2
-stream, and each `later_reply` that waits takes its slot's next number, and a close
+or HTTP/3 stream, and each `later_reply` that waits takes its slot's next number, and a close
 changes none, so a slot's numbers repeat after 2^43 − 2^20 draws in that slot, whatever
 other slots do ([decision](decision-history.md#each-slot-counts-its-own-exchange-and-reply-keys)).
 A refused `later_reply` draws nothing, and without a box nothing draws: a key is its
-slot alone, and HTTP/3's is the worker's slot with its stream's index plus one, so an
-ended exchange's key can come back at once there, at an address that takes no mail.
+slot alone, at an address that takes no mail.
 
 A send never blocks: it returns `SENT`, `FULL`, `TOO_LONG`, or `STALE`, the last for
 an exchange that no longer waits. `mail_live` checks whether the address is still live

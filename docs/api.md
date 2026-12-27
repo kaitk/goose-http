@@ -625,8 +625,8 @@ else { out.respond(503, "text/plain", "busy"); return; }
   `MORE`, it pauses an open response, for Server-Sent Events and long polling. A call
   that writes a whole response doesn't wait.
 - `later` books the wait's timer when it's called. A worker holds at most
-  `Config.max_waiting` exchanges waiting at once; past it, or with waiting off, or on
-  HTTP/3, `later` finds no room, and the exchange doesn't wait: `out.stream.waiting`
+  `Config.max_waiting` exchanges waiting at once; past it, or with waiting off,
+  `later` finds no room, and the exchange doesn't wait: `out.stream.waiting`
   is false after the call, and the address returned takes no message. The handler
   answers then, as one that can't hand its work on does, with 503 rather than the 504
   of a time limit. One that ignores it and answers nothing gets 500, as any handler
@@ -678,13 +678,14 @@ if !out.stream.waiting { out.respond(504, "text/plain", "timeout"); return; }
   stops once it's full.
 - A request's body waits too, unless the call that began the wait also called
   `out.take_input()`: the body's pieces then come as `BODY`, and `END` after
-  them, while the wait stands, over HTTP/1.1 and h2. A proxy sends an upload on to its
+  them, while the wait stands. A proxy sends an upload on to its
   upstream as it comes, and waits on the upstream's socket for an answer, which may
   come before the upload ends. The wait still ends as any does: with `WAKE`,
   `TIMEOUT`, a whole response, `end`, or `CLOSED`; its limit stands in for
   `Config.body_ms` meanwhile. On HTTP/1.1 the next request waits for its end.
   `Config.max_body` still holds: a body past it gets 413, or once the response has
-  begun, closes the connection, and on h2 resets the stream with `CANCEL`. On h2, the
+  begun, closes the connection, and on h2 and HTTP/3 resets the stream with `CANCEL` or
+  `H3_REQUEST_CANCELLED`. On h2, the
   pieces that come after a whole response, before its last DATA goes, still come as
   `BODY`. `100 Continue` goes out as for any wait, unless the handler has begun its
   response. The next wait holds the body again unless it takes it too.
@@ -692,7 +693,7 @@ if !out.stream.waiting { out.respond(504, "text/plain", "timeout"); return; }
   upstream can't take yet, holds the rest until the wait's `WAKE`, `REPLY`, or
   `TIMEOUT`, without booking the wait again: on HTTP/1.1, past about a read buffer's
   worth, the client's sends wait in the socket instead of in the proxy's memory, and
-  on h2 the stream's window bounds what's held. In one call the last of `take_input`
+  on h2 and HTTP/3 the stream's window bounds what's held. In one call the last of `take_input`
   and `hold_input` counts. After the wait, the rest comes in order as `BODY` to a
   handler that waits again with `take_input`, or goes on without waiting or answering
   in full; a whole response then drops it, as an early answer does. A `BODY` can't be
@@ -703,11 +704,13 @@ if !out.stream.waiting { out.respond(504, "text/plain", "timeout"); return; }
   in the same pass, held or not, and on h2 the DATA held comes as one `BODY`, which
   the stream's window bounds, since held DATA gets the client no stream credit. The
   connection's credit still goes back, so other streams move, and `Config.max_body`
-  is still checked as DATA arrives. A body that
-  fits the read buffer with its head, or on h2 `Config.max_head` and half the
-  stream's window, is gathered before `REQUEST` as ever, so `take_input` matters for a
+  is still checked as DATA arrives. On HTTP/3 a held body gives back neither
+  credit until the handler takes it, so held uploads that fill the connection's
+  window, 2 MiB at first, stop that client's other uploads. A body that
+  fits the read buffer with its head, on h2 `Config.max_head` and half the
+  stream's window, or on HTTP/3 `Config.max_head`, is gathered before `REQUEST` as ever, so `take_input` matters for a
   longer one
-  ([decision](decision-history.md#a-wait-may-take-a-requests-body)). HTTP/3 can't wait yet.
+  ([decision](decision-history.md#a-wait-may-take-a-requests-body)).
 - An upgraded connection is read while it waits, unless the wait holds its bytes
   (`hold_input`): the client's bytes still come as `BODY`, and the handler can answer
   them with `http::send`, then `WAKE` or `TIMEOUT` comes when the reply or the limit
@@ -728,8 +731,8 @@ if !out.stream.waiting { out.respond(504, "text/plain", "timeout"); return; }
   slot has drawn 2^43 − 2^20 numbers counted from the address's own; then it can reach
   the exchange that waits in that slot. Each `later_reply` while the exchange lasts
   draws one of them, so less of that time is left once the exchange ends. A slot is an
-  HTTP/1.x connection's place in the worker, or an h2 stream's, and both are reused.
-  Each request on an HTTP/1.x connection, each h2 stream, and each `later_reply` that
+  HTTP/1.x connection's place in the worker, or an h2 or HTTP/3 stream's, and all are reused.
+  Each request on an HTTP/1.x connection, each h2 or HTTP/3 stream, and each `later_reply` that
   waits draws one number from its slot, in a loop with a box: a refused `later_reply`
   draws nothing, nor does any exchange without a box. Other slots' traffic and the
   order connections close don't count. At a million draws a second in one
@@ -739,8 +742,7 @@ if !out.stream.waiting { out.respond(504, "text/plain", "timeout"); return; }
   ([decision](decision-history.md#each-slot-counts-its-own-exchange-and-reply-keys)).
 - The exchange's address is `out.stream.later` from its first call to its last, over
   HTTP/1.1, h2, and HTTP/3, and no other exchange of the worker has its key in that
-  time, so a worker's own table of exchanges can be keyed by it. Without a box, and
-  on HTTP/3, the next exchange in the slot can get an ended exchange's key at once:
+  time, so a worker's own table of exchanges can be keyed by it. Without a box, the next exchange in the slot can get an ended exchange's key at once:
   no mail reaches it, since sends to those addresses return `STALE`, but a table keyed
   by the address must drop the entry once the exchange answers or gets `CLOSED`.
 - `http::mail_live(address)` tells any thread whether the box accepts that key now,
@@ -1867,16 +1869,23 @@ fn main() {
 - A connection also closes, with `H3_NO_ERROR`, 30 s after its request streams last
   moved: new bytes of a request taken, or bytes of a response acknowledged. PINGs,
   ACKs, and other frames keep QUIC's idle timeout but don't extend this, so a stream
-  that stops moving ends there
+  that stops moving ends there. While an exchange waits (`later`), the connection stays:
+  the 30 s then reset only the streams whose response the client has left
+  unacknowledged, with `H3_REQUEST_CANCELLED`, and don't run at all while no response
+  has bytes unacknowledged. Halfway to the idle timeout, the shorter of 30 s and the
+  client's, goose-http sends such a connection a PING, so a wait lasts to its own limit
+  with a client that answers, and a client that's gone is dropped at the timeout
   ([why](decision-history.md#only-a-streams-progress-keeps-an-h2-or-h3-connection)).
 - On Linux each worker has its own socket, with `SO_REUSEPORT`, and the kernel keeps
   a client's datagrams on one worker; runs of datagrams to one client go out
   together with GSO where the kernel can segment them. On macOS, `SO_REUSEPORT` gives
   every datagram to one of the workers' sockets. `http::serve` serves h3 over
   io_uring and its emulation; on Windows it fails with `ENOSYS`.
-- Not yet: an exchange can't wait, so `later` and `later_reply` find no room, in the
-  call, and the exchange doesn't wait;
-  no 0-RTT, no connection migration, no Retry, and no QPACK dynamic table, which
+- An exchange waits as on h2, for mail, a socket, or its limit
+  ([answers that wait](#answers-that-wait)). With a box, a request stream past the
+  slots a key has room for, which takes a `max_conns` in the thousands with most of
+  their streams open, is reset with `H3_REQUEST_REJECTED`.
+- Not yet: no 0-RTT, no connection migration, no Retry, and no QPACK dynamic table, which
   this side gives no capacity.
 
 `scripts/test-h3.sh` checks `examples/h3` with aioquic, an HTTP/3 client with a QUIC

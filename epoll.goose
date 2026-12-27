@@ -91,6 +91,8 @@ fn h3_listener(t: NoTls&, key: u64) -> i64 { -1 }
 fn h3_ready<S, H>(t: NoTls&, k: i64, cfg: const Config&, fresh: const S&, common: const u8[:], now: i64) {}
 fn h3_wait(t: NoTls&, now: i64, limit: i32) -> i32 { limit }
 fn h3_tick<S, H>(t: NoTls&, cfg: const Config&, fresh: const S&, common: const u8[:], now: i64) {}
+fn h3_delivered<H>(t: NoTls&, key: u64, tag: i32, bytes: const u8[:], common: const u8[:], now: i64) -> bool { false }
+fn h3_timed_out<H>(t: NoTls&, key: u64, common: const u8[:], now: i64) -> bool { false }
 fn h3_stop(t: NoTls&, now: i64) {}
 fn h3_count(t: NoTls&) -> i64 { 0 }
 fn h3_end<H>(t: NoTls&) {}
@@ -922,6 +924,7 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         }
         let k = h2_key_index(cfg.max_conns, key);
         if k >= 0 {
+            if h3_serves(tls) && h3_delivered(tls, key, tag, bytes, common, now, H) { return; }
             guard k < h2streams.len && h2_waits_for(h2streams[k], key) else { return; }
             let i = h2streams[k].slot;
             guard conns[i].fd >= 0 && conns[i].state == OPEN else { return; }
@@ -949,6 +952,7 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     fn timed_out(key: u64) {
         let k = h2_key_index(cfg.max_conns, key);
         if k >= 0 {
+            if h3_serves(tls) && h3_timed_out(tls, key, common, now, H) { return; }
             guard k < h2streams.len else { return; }
             let st .= h2streams[k];
             guard st.id > 0 && st.x.stream.later.key == key else { return; }
@@ -1051,8 +1055,10 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         }
         drop_first(turns, listed);
         wake_all() { key, tag => delivered(key, tag, ""); };
-        if h3_serves(tls) { h3_tick(tls, cfg, fresh, common, now, H); }
         if waiting && wait_timers.count > 0 { expire(wait_timers, timer_clock()) { key => timed_out(key); }; }
+        // After the wakes and the timeouts, so that what their HTTP/3
+        // exchanges answered goes out now.
+        if h3_serves(tls) { h3_tick(tls, cfg, fresh, common, now, H); }
         if now >= next_sweep {
             sweep();
             next_sweep = now + 1000;

@@ -1,0 +1,5 @@
+max_conns 4 with HTTP/3: h2 streams from 5 on 512 slots, HTTP/3's from 517 on 548
+max_conns 1024 with HTTP/3: h2 streams from 1025 on 131072 slots, HTTP/3's from 132097 on 140288
+max_conns 100000 with HTTP/3: h2 streams from 100001 on 474288 slots, HTTP/3's from 574289 on 474287
+max_conns 1047576 with HTTP/3: h2 streams from 1047577 on 500 slots, HTTP/3's from 1048077 on 499
+max_conns 1024: h2 streams from 1025 on 131072 slots, HTTP/3's from 1048576 on 0

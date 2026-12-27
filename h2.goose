@@ -239,22 +239,22 @@ fn h2_blank<S>(fresh: const S&) -> H2Stream<S> {
 // h2 stream is an exchange"), drawn only where it can wait, with a box. A
 // connection's key gives index -1 or less.
 fn h2_key(max_conns: i64, index: i64, boxed: bool) -> u64 {
-    let slot = max_conns + 1 + index;
-    return if boxed { later_draw(slot) } else { later_base(slot) };
+    let base = later_base(max_conns + 1 + index);
+    return if boxed { base | next_number(h2_numbers, index) } else { base };
 }
 fn h2_key_index(max_conns: i64, key: u64) -> i64 { later_slot(key) - max_conns - 1 }
 
 // Whether a stream at index can have a key: below the 20 bits of a key's
-// slot.
-fn h2_keyed(max_conns: i64, index: i64) -> bool { max_conns + 1 + index < 1 << 20 }
+// slot, and below HTTP/3's streams.
+fn h2_keyed(max_conns: i64, index: i64) -> bool { max_conns + 1 + index < h3_first }
 
 // The live entries a loop's box keeps for streams, past the connections' and
 // the worker's: one for each stream its connections may have open at once,
-// as many as keys reach. Every listener may speak h2: an HTTP/1.1 one takes
-// h2c by prior knowledge.
-fn h2_live_keys(cfg: const Config&) -> i64 {
-    return min(cfg.max_conns * clamp(cfg.h2_max_streams, 1, H2_STREAM_CAP), (1 << 20) - 1 - cfg.max_conns);
-}
+// as many as keys reach, less HTTP/3's. Every listener may speak h2: an
+// HTTP/1.1 one takes h2c by prior knowledge.
+fn h2_live_keys(cfg: const Config&) -> i64 { min(h2_wanted_keys(cfg), stream_slots(cfg) - h3_live_keys(cfg)) }
+
+fn h2_wanted_keys(cfg: const Config&) -> i64 { cfg.max_conns * clamp(cfg.h2_max_streams, 1, H2_STREAM_CAP) }
 
 // Whether stream st waits with its body's pieces held back: unless its wait
 // takes them (take_input). An h2 stream isn't upgraded.
