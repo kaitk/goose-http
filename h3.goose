@@ -1406,9 +1406,15 @@ fn on_ack(ci: i64, s: i64, ranges: const QRange[:], largest: i64, delay: i64, no
         sent_unlink(ci, s, prev, k);
         k = next;
     }
-    // An ACK-only packet has no record, but its number counts here.
-    if largest > sp.largest_acked { sp.largest_acked = largest; }
-    guard acked_any else { return true; }
+    // An ACK-only packet has no record, but its number counts here, and shows
+    // those before it lost as another's does. They leave the list, so that
+    // the hundreds of ACKs a packet has room for don't each walk what's in flight.
+    let raised = largest > sp.largest_acked;
+    if raised { sp.largest_acked = largest; }
+    guard acked_any else {
+        if raised { detect_lost(ci, s, now); }
+        return true;
+    }
     if newly_largest && largest_eliciting {
         let exp = if s == 2 { c.peer_params.ack_delay_exponent } else { 0 };
         // Past 2^40 a delay exceeds any max_ack_delay at every exponent (at
