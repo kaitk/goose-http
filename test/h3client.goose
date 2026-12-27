@@ -164,15 +164,17 @@ struct Client {
     // The connection ID of the first Initial, and what a Retry gave: its
     // token, which the client's Initials then carry. It answers a Retry at
     // once, or where held, when the test calls again.
-    odcid:     u8[..20]  = [],
-    token:     u8[..128] = [],
-    retries:   i64       = 0,
-    held:      bool      = false,
-    alpn:      u8[..32]  = [],
-    params:    u8[..256] = [],
-    shaken:    bool      = false,
-    confirmed: bool      = false,
-    tickets:   i64       = 0,
+    odcid:   u8[..20]  = [],
+    token:   u8[..128] = [],
+    retries: i64       = 0,
+    held:    bool      = false,
+    alpn:    u8[..32]  = [],
+    params:  u8[..256] = [],
+    shaken:  bool      = false,
+    // 1-RTT\'s key phase (update).
+    phase:     u8   = 0,
+    confirmed: bool = false,
+    tickets:   i64  = 0,
     // A CONNECTION_CLOSE: whether it came, an application's, and its code.
     closed:     bool = false,
     closed_app: bool = false,
@@ -357,7 +359,21 @@ fn close(c: Client&) {
 
 // Sends frames in one packet at space s, an Initial's datagram padded to
 // 1,200 bytes.
-fn send(c: Client&, s: i64, frames: const u8[:]) {
+fn send(c: Client&, s: i64, frames: const u8[:]) { put(c, sealed(c, s, frames)); }
+
+fn put(c: Client&, packet: const u8[:]) {
+    assert(http::net_udp_send(c.fd, packet, [packet.len as i32], [c.to], false) == 1);
+}
+
+// Moves to the next key phase (RFC 9001, section 6), whatever the server has
+// acknowledged.
+fn update(c: Client&) {
+    assert(tls::quic_next(c.keys) && tls::quic_rotate(c.keys));
+    c.phase = 1 - c.phase;
+}
+
+// The packet send sends, for a test that sends it later.
+fn sealed(c: Client&, s: i64, frames: const u8[:]) -> u8[>..] {
     var p: u8[>..] = [];
     let pn = c.next_pn[s];
     c.next_pn[s]++;
@@ -376,7 +392,7 @@ fn send(c: Client&, s: i64, frames: const u8[:]) {
         len_at = p.len;
         p.append("\x40\x00");
     } else {
-        p.push(0x43);
+        p.push(0x43 | c.phase << 2);
         p.append(c.dcid);
     }
     let pn_at = p.len;
@@ -388,7 +404,7 @@ fn send(c: Client&, s: i64, frames: const u8[:]) {
     let ok = if s == 0 { tls::quic_seal(c.initial, tls::QUIC_HANDSHAKE, p, pn_at + 4, 4, pn) }
              else { tls::quic_seal(c.keys, if s == 1 { tls::QUIC_HANDSHAKE } else { tls::QUIC_APP }, p, pn_at + 4, 4, pn) };
     assert(ok);
-    assert(http::net_udp_send(c.fd, p, [p.len as i32], [c.to], false) == 1);
+    return p;
 }
 
 // Takes what has come within ms, and acknowledges it. Returns whether
@@ -445,7 +461,8 @@ fn datagram(c: Client&, d: u8[:]) {
         var truncated: i64 = 0;
         for i in n { truncated = truncated << 8 | pkt[pn_at + i]; }
         let pn = http::quic_decode_pn(http::quic_ranges_largest(c.recv[s]), truncated, n);
-        let len = tls::quic_open(conn, key, pkt, pn_at + n, pn);
+        let old = s == 2 && ((first >> 2) & 1) as! u8 != c.phase;
+        let len = tls::quic_open(conn, if old { tls::QUIC_PREV } else { key }, pkt, pn_at + n, pn);
         guard len >= 0 && http::quic_ranges_add(c.recv[s], pn) else { continue; }
         if frames(c, s, pkt[pn_at + n..pn_at + n + len]) && !c.closed {
             var ack: u8[>..] = [];

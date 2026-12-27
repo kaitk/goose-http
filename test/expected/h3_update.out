@@ -1,0 +1,8 @@
+phase 0: 200 hello
+an update: 200 hello, phase 1
+  a late packet of the phase before: acknowledged true
+a second: 200 hello, phase 0
+a third: 200 hello, phase 1
+  a packet of the first, later than three PTOs: acknowledged false, 200 hello
+a fourth, whose first packet is broken: phase 1, then 200 hello, phase 0
+two at once: closed true, by the application false, code 14

@@ -592,12 +592,14 @@ struct H3Conn {
     tx_bytes:    i64  = 0,
     sp:          H3Space[3],
     // 1-RTT's key phase (RFC 9001, section 6), the first packet received in
-    // it, when the previous phase's keys go, and packets sealed and failed.
-    phase:       u8  = 0,
-    phase_first: i64 = 0,
-    prev_until:  i64 = 0,
-    sealed:      i64 = 0,
-    forged:      i64 = 0,
+    // it, whether an ACK has gone out for one received in it, when the
+    // previous phase's keys go, and packets sealed and failed.
+    phase:       u8   = 0,
+    phase_first: i64  = 0,
+    phase_acked: bool = true,
+    prev_until:  i64  = 0,
+    sealed:      i64  = 0,
+    forged:      i64  = 0,
     // RFC 9002's RTT estimate and NewReno.
     latest_rtt:     i64  = 0,
     srtt:           i64  = H3_INITIAL_RTT,
@@ -1979,7 +1981,9 @@ fn h3_packet(ci: i64, h: const QHeader&, pkt: u8[:], pn_at: i64, now: i64) {
     let hdr = pn_at + pn_len;
     var updating = false;
     if s == 2 && ((first >> 2) & 1) as! u8 != c.phase {
-        if c.prev_until > 0 && pn < c.phase_first {
+        if pn < c.phase_first {
+            // Of the previous phase, late.
+            guard c.prev_until > 0 else { return; }
             key = tls::QUIC_PREV;
         } else {
             guard tls::quic_next(c.t) else { return; }
@@ -2000,9 +2004,16 @@ fn h3_packet(ci: i64, h: const QHeader&, pkt: u8[:], pn_at: i64, now: i64) {
     }
     if updating {
         // The client updated its keys: this side follows (RFC 9001, section
-        // 6.2), keeping the old phase's for late packets for three PTOs.
+        // 6.2), keeping the old phase's for late packets for three PTOs. A
+        // client waits for an ACK in a phase before the next (section 6.1),
+        // so that it can't have keys derived for every packet.
+        guard c.phase_acked else {
+            h3_close_conn(ci, false, QE_KEY_UPDATE_ERROR, 0, now);
+            return;
+        }
         tls::quic_rotate(c.t);
         c.phase = 1 - c.phase;
+        c.phase_acked = false;
         c.phase_first = pn;
         c.prev_until = now + 3 * pto_ms(c, 2);
         c.sealed = 0;
@@ -2291,6 +2302,7 @@ fn h3_packet_out(h3tx: u8[>..]&, h3refs_now: H3Ref[>..]&, ci: i64, s: i64, room:
     if sp.unacked > 0 && sp.recv.r.len > 0 {
         quic_write_ack(h3tx, sp.recv, max(now - sp.largest_at, 0) * 1000);
         acked = true;
+        if s == 2 && quic_ranges_largest(sp.recv) >= c.phase_first { c.phase_acked = true; }
     }
     let ack_end = h3tx.len;
     // What's ack-eliciting goes within the congestion window, unless a PTO

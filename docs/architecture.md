@@ -491,6 +491,9 @@ Two layers:
   512 ranges noted (`H3_APART`), enough for every other datagram of its window lost; a
   packet with a frame that would leave one more isn't acknowledged, so the client sends
   it again, and nothing of the frame is kept.
+  The server follows a client's key update, and closes with `KEY_UPDATE_ERROR` on one
+  that comes before the server acknowledged a packet of the current phase; it starts
+  none itself.
 - **HTTP/3** reads what each stream received: a request's HEADERS through QPACK into a
   `Request`, its DATA as the body, and the client's control and QPACK streams. It
   calls the handler as h2 does, a stream per exchange, and turns its HTTP/1.1
