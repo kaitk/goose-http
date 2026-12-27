@@ -5,7 +5,8 @@ serve:
     the server's certificate, ALPN 'http/1.1'
     HTTP/1.1 200 OK
   localhost offering acme-tls/1:
-    refused
+    refused: alert number 120
+    then the close
   localhost offering h2:
     the server's certificate, ALPN 'h2'
   localhost offering http/1.1:
@@ -15,9 +16,19 @@ serve:
     the server's certificate, ALPN 'http/1.1'
     HTTP/1.1 505 HTTP Version Not Supported
   seen.test offering acme-tls/1:
-    refused
+    refused: alert number 120
+    then the close
   seen.test offering acme-tls/1:
     the challenge's certificate, ALPN 'acme-tls/1'
+  other.test offering http/1.1:
+    refused: alert number 112
+    then the close
+  no name offering h2:
+    refused: alert number 112
+    then the close
+  localhost offering http/1.1:
+    the server's certificate, ALPN 'http/1.1'
+    HTTP/1.1 200 OK
 serve_epoll:
   acme.test offering acme-tls/1:
     the challenge's certificate, ALPN 'acme-tls/1'
@@ -25,7 +36,8 @@ serve_epoll:
     the server's certificate, ALPN 'http/1.1'
     HTTP/1.1 200 OK
   localhost offering acme-tls/1:
-    refused
+    refused: alert number 120
+    then the close
   localhost offering h2:
     the server's certificate, ALPN 'h2'
   localhost offering http/1.1:
@@ -35,6 +47,16 @@ serve_epoll:
     the server's certificate, ALPN 'http/1.1'
     HTTP/1.1 505 HTTP Version Not Supported
   seen.test offering acme-tls/1:
-    refused
+    refused: alert number 120
+    then the close
   seen.test offering acme-tls/1:
     the challenge's certificate, ALPN 'acme-tls/1'
+  other.test offering http/1.1:
+    refused: alert number 112
+    then the close
+  no name offering h2:
+    refused: alert number 112
+    then the close
+  localhost offering http/1.1:
+    the server's certificate, ALPN 'http/1.1'
+    HTTP/1.1 200 OK

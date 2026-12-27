@@ -375,7 +375,8 @@ a 16 KB buffer the socket's bytes are read into, and a slot per TLS connection, 
 `tls::Conn`, whether its handshake is done, and whether close_notify is queued.
 `TlsServer` is `TlsServerOf<OneContext>`; a `TlsServerOf<C>` also holds the
 program's chooser, which `tls_plain` hands to the program's `tls_hello` when the
-handshake pauses at the ClientHello (`tls::HELLO`), before it goes on
+handshake pauses at the ClientHello (`tls::HELLO`), before it goes on, or refuses the
+client where `tls_hello` returns false
 ([decisions](decision-history.md#the-program-chooses-a-connections-context-at-its-clienthello)).
 
 Which driver answers a TLS connection, `answer` or `h2_answer`, is the ALPN's choice

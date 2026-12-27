@@ -6,7 +6,7 @@
 // pools, so nothing of its trailers may be left there.
 import std;
 import http from "../../";
-import tls from "github.com/kaitk/goose-tls@v0.0.11";
+import tls from "github.com/kaitk/goose-tls@b55ecfd414ff4fc7a75abab62f3ddce43b6ab232";
 import http.qpack;
 import http.tls;
 import http.h3;

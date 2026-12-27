@@ -3,7 +3,7 @@
 // It still counts as sent, so loss detection finds it lost.
 import std;
 import http from "../../";
-import tls from "github.com/kaitk/goose-tls@v0.0.11";
+import tls from "github.com/kaitk/goose-tls@b55ecfd414ff4fc7a75abab62f3ddce43b6ab232";
 import http.quic;
 import http.tls;
 import http.h3;

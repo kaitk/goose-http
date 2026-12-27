@@ -4,7 +4,7 @@
 // declares at the reference this file names:
 //
 //   import http from "github.com/kaitk/goose-http@<tag>";
-//   import tls from "github.com/kaitk/goose-tls@v0.0.11";
+//   import tls from "github.com/kaitk/goose-tls@b55ecfd414ff4fc7a75abab62f3ddce43b6ab232";
 //   import http.tls;
 //
 // The listeners with Listener.tls (or Config.tls for Config.port's) serve
@@ -26,15 +26,17 @@
 // ACME's TLS-ALPN-01 needs, calls tls::choose_context(ctx) once before the
 // workers start, gives each worker's server a value of its own type
 // (tls_server(ctx, chooser)), and declares tls_hello for that type in this
-// namespace, which the handshake calls once a connection:
+// namespace, which the handshake calls once a connection. It returns whether
+// to go on: false refuses the client, with an unrecognized_name alert:
 //
-//   fn http::tls_hello(c: Chooser&, conn: tls::Conn) {
-//       if tls::offers(conn, "acme-tls/1") && ... { tls::use_context(conn, c.challenge); }
+//   fn http::tls_hello(c: Chooser&, conn: tls::Conn) -> bool {
+//       if tls::offers(conn, "acme-tls/1") && ... { return tls::use_context(conn, c.challenge); }
+//       return tls::server_name(conn) == "example.com";
 //   }
 namespace http;
 
 import std;
-import tls from "github.com/kaitk/goose-tls@v0.0.11";
+import tls from "github.com/kaitk/goose-tls@b55ecfd414ff4fc7a75abab62f3ddce43b6ab232";
 import sys;
 import epoll;
 
@@ -70,7 +72,7 @@ type TlsServer = TlsServerOf<OneContext>;
 
 // A connection whose context was given to tls::choose_context, paused at its
 // ClientHello, keeps that context: the program has no chooser.
-fn tls_hello(c: OneContext&, conn: tls::Conn) {}
+fn tls_hello(c: OneContext&, conn: tls::Conn) -> bool { true }
 
 // A worker's TlsServer, on its own reference to ctx, which release frees.
 fn tls_server(ctx: tls::Context) -> TlsServer {
@@ -81,7 +83,8 @@ fn tls_server(ctx: tls::Context) -> TlsServer {
 // tls_hello(chooser, conn) for each connection paused at its ClientHello,
 // once the program has called tls::choose_context(ctx). The program declares
 // that tls_hello in the namespace http; it may move the connection with
-// tls::use_context, and the handshake then goes on.
+// tls::use_context, and returns true for the handshake to go on, or false to
+// refuse the client with an unrecognized_name alert.
 fn tls_server(ctx: tls::Context, chooser) {
     return TlsServerOf { ctx: tls::share(ctx), chooser: chooser, .. };
 }
@@ -157,7 +160,7 @@ fn tls_plain<C>(s: TlsSlot&, buf: u8[:], chooser: C&) -> i64, bool {
         s.begun = true;
         var h = tls::handshake(s.conn);
         if h == tls::HELLO {
-            tls_hello(chooser, s.conn);
+            if !tls_hello(chooser, s.conn) { tls::refuse(s.conn); }
             h = tls::handshake(s.conn);
         }
         if h == 0 {

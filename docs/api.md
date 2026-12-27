@@ -1757,11 +1757,11 @@ on the same port
 struct Chooser { challenge: tls::Context }
 
 // Called for each connection paused at its ClientHello; without use_context the
-// connection keeps the context it was accepted from.
-fn http::tls_hello(c: Chooser&, conn: tls::Conn) {
-    if tls::server_name(conn) == "example.com" && tls::offers(conn, "acme-tls/1") {
-        tls::use_context(conn, c.challenge);
-    }
+// connection keeps the context it was accepted from. False refuses it.
+fn http::tls_hello(c: Chooser&, conn: tls::Conn) -> bool {
+    guard tls::server_name(conn) == "example.com" else { return false; }
+    if tls::offers(conn, "acme-tls/1") { tls::use_context(conn, c.challenge); }
+    return true;
 }
 
 thread_fn worker(cfg: http::Config, ctx: tls::Context, c: Chooser) {
@@ -1786,7 +1786,10 @@ fn main() {
   one without a chooser. `server.release()` frees the server's reference to
   `ctx`; the contexts the chooser holds are the program's to free.
 - At the pause the handshake calls `http::tls_hello(chooser, conn)`, which the program
-  declares in the namespace `http` for its chooser's type, then goes on.
+  declares in the namespace `http` for its chooser's type. True goes on with the
+  handshake. False refuses the client: it gets a fatal `unrecognized_name` alert, and
+  the connection closes. A client that connects by IP address sends no name, and
+  `tls::server_name` is empty.
   `tls::server_name(conn)`, `tls::offers(conn, protocol)`, and `tls::use_context(conn,
   other)` are goose-tls's ([its architecture](https://github.com/kaitk/goose-tls/blob/main/docs/architecture.md#a-context-per-connection)).
   The context moved to answers with its own certificate and ALPN list, so an

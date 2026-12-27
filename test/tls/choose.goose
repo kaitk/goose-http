@@ -4,18 +4,20 @@
 // acme-tls/1 to a second context, with a certificate of its own; every other
 // client keeps the server's context, whose ALPN offers h2 and http/1.1. The
 // chooser keeps state between hellos: it moves a client sending seen.test only
-// from that name's second hello on. The clients are goose-tls's, each trusting
+// from that name's second hello on. It refuses other.test, and a client that
+// sends no SNI, as one that connects by address, with a fatal unrecognized_name
+// alert that comes before the close, and serves on. The clients are goose-tls's, each trusting
 // the one certificate it should get. HTTP/2's preface over TLS whose ALPN chose
 // http/1.1 is HTTP/1.1's to refuse: only a plain listener takes h2c.
 import std;
 import os;
 import http from "../../";
-import tls from "github.com/kaitk/goose-tls@v0.0.11";
+import tls from "github.com/kaitk/goose-tls@b55ecfd414ff4fc7a75abab62f3ddce43b6ab232";
 import http.tls;
 
 struct Chooser { challenge: tls::Context, seen: i64 = 0 }
 
-fn http::tls_hello(c: Chooser&, conn: tls::Conn) {
+fn http::tls_hello(c: Chooser&, conn: tls::Conn) -> bool {
     if tls::server_name(conn) == "acme.test" && tls::offers(conn, "acme-tls/1") {
         tls::use_context(conn, c.challenge);
     }
@@ -23,6 +25,7 @@ fn http::tls_hello(c: Chooser&, conn: tls::Conn) {
         c.seen++;
         if c.seen >= 2 { tls::use_context(conn, c.challenge); }
     }
+    return tls::server_name(conn).len > 0 && tls::server_name(conn) != "other.test";
 }
 
 fn answer(ev, out) {
@@ -80,6 +83,7 @@ fn client(address: const u8[:], host: const u8[:], protocols: const u8[:][:], ch
     }
     assert(s.fd >= 0);
     let c = tls::connect(ctx, host);
+    assert(tls::ok(c));
     var wire: u8[16384] = [0; 16384];
     var r = 0;
     loop {
@@ -90,10 +94,15 @@ fn client(address: const u8[:], host: const u8[:], protocols: const u8[:][:], ch
         guard n > 0 else { break; }
         tls::feed(c, wire[..n]);
     }
-    print("  ", host, " offering ", protocols[0], if preface { ", sending h2's preface" } else { "" }, ":");
+    print("  ", if host == "127.0.0.1" { "no name" } else { host }, " offering ", protocols[0], if preface { ", sending h2's preface" } else { "" }, ":");
     if r != 0 {
-        tls::error_text();
-        print("    refused");
+        // OpenSSL's words for an alert change between its versions: 112 is
+        // unrecognized_name, and 120 no_application_protocol.
+        let text = tls::error_text();
+        let at = find(text, "alert number ");
+        print("    refused: ", if at < 0 { "no alert" } else { text[at..] });
+        let last = http::recv(s, wire, 5000);
+        print("    then ", if last == 0 { "the close" } else { "something else" });
     } else {
         let cert = if tls::peer_certificate(c) == normal { "the server's" } else { "the challenge's" };
         print("    ", cert, " certificate, ALPN '", tls::alpn(c), "'");
@@ -132,6 +141,9 @@ fn clients(address: const u8[:], normal: const u8[:], challenge: const u8[:]) {
     client(address, "localhost", ["http/1.1"], normal, normal, true);
     client(address, "seen.test", ["acme-tls/1"], challenge, normal);
     client(address, "seen.test", ["acme-tls/1"], challenge, normal);
+    client(address, "other.test", ["http/1.1"], normal, normal);
+    client(address, "127.0.0.1", ["h2", "http/1.1"], normal, normal);
+    client(address, "localhost", ["http/1.1"], normal, normal);
 }
 
 fn main() {
