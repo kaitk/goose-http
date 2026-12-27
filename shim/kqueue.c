@@ -33,6 +33,8 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "prepared.h"
+
 /* Unix V7's numbers, which macOS and Linux share up to 34. */
 _Static_assert(EINTR == 4 && ENFILE == 23 && EMFILE == 24 && EPIPE == 32 && ERANGE == 34,
                "errno values below 35 differ from Linux's");
@@ -90,12 +92,13 @@ _Static_assert(sizeof(net_bytes) == sizeof(void *) + 8 && sizeof(net_i64s) == si
                sizeof(net_event) == 12 && sizeof(net_events) == sizeof(void *) + 8,
                "not packed as Goose packs them");
 
-/* Flags of net_listen and net_accept; sys::NONBLOCK, REUSEPORT, UNIX, and
-   V6ONLY. */
+/* Flags of net_listen, net_accept, and net_prepare; sys::NONBLOCK, REUSEPORT,
+   UNIX, V6ONLY, and UDP. */
 #define NET_NONBLOCK 1
 #define NET_REUSEPORT 2
 #define NET_UNIX 4
 #define NET_V6ONLY 8
+#define NET_UDP 32
 
 /* sys::IN, OUT, ERR, HUP, RDHUP, and ET: epoll's bits, as src/sys.goose
    names them. */
@@ -194,16 +197,19 @@ static int32_t net_open_listener(struct sockaddr_storage *ss, socklen_t len, int
 
    The table holds an fd of its own for each listener, and each worker a dup
    of it, which it gives back with net_close. The last one back closes the
-   listener and frees the entry, so a loop started again opens a new one.
+   listener and frees the entry, once every worker that net_prepare opened it
+   for has come.
 
    This table, and the thread-local records below that tie a worker to its
-   entries, are the only state the shim keeps between calls. */
+   entries, are the only state the shim keeps between calls but the UDP
+   sockets of shim/prepared.h. */
 #define NET_MAX_SHARED 16
 static pthread_mutex_t net_shared_lock = PTHREAD_MUTEX_INITIALIZER;
 static struct {
     struct sockaddr_storage addr;   /* its address and port, or its path */
     socklen_t len;
     int32_t fd, sharers;            /* fd -1: a free entry */
+    int32_t awaited;                /* the workers net_prepare opened it for, still to come */
     _Atomic int64_t accepted;
 } net_shared[NET_MAX_SHARED];
 static int net_shared_count;
@@ -235,6 +241,40 @@ static struct net_mine *net_mine_of(int32_t fd) {
     return NULL;
 }
 
+/* Closes entry i's listener once nobody shares it or is to; under the lock. */
+static void net_shared_done(int i) {
+    if (net_shared[i].fd < 0 || net_shared[i].sharers > 0 || net_shared[i].awaited > 0) return;
+    close(net_shared[i].fd);
+    if (net_shared[i].addr.ss_family == AF_UNIX)
+        unlink(((struct sockaddr_un *)&net_shared[i].addr)->sun_path);
+    net_shared[i].fd = -1;
+}
+
+/* The entry whose listener is on ss, opened where there's none, or -code;
+   under the lock. With prepare above 0, it's opened for that many workers,
+   and one there is already fails. */
+static int32_t net_shared_entry(struct sockaddr_storage *ss, socklen_t len, int32_t backlog,
+                                int32_t flags, int32_t prepare) {
+    int i = 0;
+    while (i < net_shared_count &&
+           (net_shared[i].fd < 0 || net_shared[i].len != len || memcmp(&net_shared[i].addr, ss, len) != 0)) i++;
+    if (i < net_shared_count) return prepare > 0 ? -net_err(EADDRINUSE) : i;
+    /* A new listener, in a free entry. */
+    i = 0;
+    while (i < net_shared_count && net_shared[i].fd >= 0) i++;
+    if (i == NET_MAX_SHARED) return -net_err(ENOBUFS);
+    int32_t r = net_open_listener(ss, len, backlog, flags);
+    if (r < 0) return r;
+    net_shared[i].addr = *ss;
+    net_shared[i].len = len;
+    net_shared[i].fd = r;
+    net_shared[i].sharers = 0;
+    net_shared[i].awaited = prepare;
+    atomic_store_explicit(&net_shared[i].accepted, 0, memory_order_relaxed);
+    if (i == net_shared_count) net_shared_count++;
+    return i;
+}
+
 /* A listener where addr, port, and flags say (src/sys.goose). macOS copies
    TCP_NODELAY and O_NONBLOCK from the listener to each accepted socket. With
    NET_REUSEPORT, every call on an address and port, or a path, returns an fd
@@ -250,34 +290,15 @@ int32_t net_listen(net_bytes addr, int32_t port, int32_t backlog, int32_t flags)
     while (k < net_mine_count && net_mine[k].lfd >= 0) k++;
     if (k == NET_MAX_MINE) return -net_err(ENOBUFS);
     pthread_mutex_lock(&net_shared_lock);
-    int32_t r = 0;
-    int i = 0;
-    while (i < net_shared_count &&
-           (net_shared[i].fd < 0 || net_shared[i].len != len || memcmp(&net_shared[i].addr, &ss, len) != 0)) i++;
-    if (i == net_shared_count) {
-        /* A new listener, in a free entry. */
-        i = 0;
-        while (i < net_shared_count && net_shared[i].fd >= 0) i++;
-        if (i == NET_MAX_SHARED) {
-            r = -net_err(ENOBUFS);
-        } else {
-            r = net_open_listener(&ss, len, backlog, flags);
-            if (r >= 0) {
-                net_shared[i].addr = ss;
-                net_shared[i].len = len;
-                net_shared[i].fd = r;
-                net_shared[i].sharers = 0;
-                atomic_store_explicit(&net_shared[i].accepted, 0, memory_order_relaxed);
-                if (i == net_shared_count) net_shared_count++;
-            }
-        }
-    }
+    int i = net_shared_entry(&ss, len, backlog, flags, 0);
+    int32_t r = i;
     if (r >= 0) {
         int fd = fcntl(net_shared[i].fd, F_DUPFD_CLOEXEC, 0);
         r = fd < 0 ? -net_err(errno) : fd;
     }
     if (r >= 0) {
         net_shared[i].sharers++;
+        if (net_shared[i].awaited > 0) net_shared[i].awaited--;
         net_mine[k] = (struct net_mine){ .lfd = r, .entry = i, .kq = -1 };
         if (k == net_mine_count) net_mine_count++;
     }
@@ -429,12 +450,8 @@ int32_t net_close(int32_t fd) {
     struct net_mine *m = net_mine_of(fd);
     if (m) {
         pthread_mutex_lock(&net_shared_lock);
-        if (--net_shared[m->entry].sharers == 0) {
-            close(net_shared[m->entry].fd);
-            if (net_shared[m->entry].addr.ss_family == AF_UNIX)
-                unlink(((struct sockaddr_un *)&net_shared[m->entry].addr)->sun_path);
-            net_shared[m->entry].fd = -1;
-        }
+        net_shared[m->entry].sharers--;
+        net_shared_done(m->entry);
         pthread_mutex_unlock(&net_shared_lock);
         m->lfd = -1;
         m->kq = -1;
@@ -461,29 +478,80 @@ _Static_assert(sizeof(net_udp_peer) == 32 && sizeof(struct sockaddr_in6) <= 28, 
 
 /* macOS's SO_REUSEPORT gives a unicast datagram to one of the sockets
    bound, so a program serving h3 on macOS runs one worker. */
-int32_t net_udp_open(net_bytes addr, int32_t port, int32_t flags) {
-    struct sockaddr_storage ss;
-    socklen_t len;
-    int err = net_sockaddr(addr, port, flags & ~NET_UNIX, &ss, &len);
-    if (err) return -net_err(err);
-    int fd = socket(ss.ss_family, SOCK_DGRAM, 0);
+static int32_t net_open_udp(const struct sockaddr_storage *ss, socklen_t len, int32_t flags) {
+    int fd = socket(ss->ss_family, SOCK_DGRAM, 0);
     if (fd < 0) return -net_err(errno);
     int one = 1, v6only = (flags & NET_V6ONLY) != 0, size = 4 << 20;
     int ok = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK) == 0 && fcntl(fd, F_SETFD, FD_CLOEXEC) == 0 &&
              (!(flags & NET_REUSEPORT) || setsockopt(fd, SOL_SOCKET, SO_REUSEPORT, &one, sizeof one) == 0) &&
-             (ss.ss_family != AF_INET6 || setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &v6only, sizeof v6only) == 0);
+             (ss->ss_family != AF_INET6 || setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &v6only, sizeof v6only) == 0);
     setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &size, sizeof size);
     setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &size, sizeof size);
     /* Its datagrams aren't fragmented (RFC 9000, section 14), so a path MTU
        probe too large for the path is refused or dropped, not carried. */
-    if (ss.ss_family == AF_INET6) setsockopt(fd, IPPROTO_IPV6, IPV6_DONTFRAG, &one, sizeof one);
+    if (ss->ss_family == AF_INET6) setsockopt(fd, IPPROTO_IPV6, IPV6_DONTFRAG, &one, sizeof one);
     else setsockopt(fd, IPPROTO_IP, IP_DONTFRAG, &one, sizeof one);
-    if (!ok || bind(fd, (struct sockaddr *)&ss, len) < 0) {
+    if (!ok || bind(fd, (const struct sockaddr *)ss, len) < 0) {
         int e = errno;
         close(fd);
         return -net_err(e);
     }
     return fd;
+}
+
+int32_t net_udp_open(net_bytes addr, int32_t port, int32_t flags) {
+    struct sockaddr_storage ss;
+    socklen_t len;
+    int err = net_sockaddr(addr, port, flags & ~NET_UNIX, &ss, &len);
+    if (err) return -net_err(err);
+    int32_t ready = flags & NET_REUSEPORT ? net_prepared_take(SOCK_DGRAM, &ss, len) : -1;
+    return ready >= 0 ? ready : net_open_udp(&ss, len, flags);
+}
+
+/* Opens the sockets of workers loops on addr and port ahead of them
+   (src/sys.goose). The listener they share binds alone as it is; a UDP
+   socket without SO_REUSEPORT tries first whether the port can be. */
+int32_t net_prepare(net_bytes addr, int32_t port, int32_t backlog, int32_t flags, int32_t workers) {
+    struct sockaddr_storage ss;
+    socklen_t len;
+    int err = net_sockaddr(addr, port, flags, &ss, &len);
+    if (err) return -net_err(err);
+    int32_t r;
+    if (!(flags & NET_UDP)) {
+        pthread_mutex_lock(&net_shared_lock);
+        r = net_shared_entry(&ss, len, backlog, flags, workers);
+        pthread_mutex_unlock(&net_shared_lock);
+        return r < 0 ? r : 0;
+    }
+    r = net_open_udp(&ss, len, flags & ~NET_REUSEPORT);
+    if (r >= 0) close(r);
+    for (int32_t i = 0; r >= 0 && i < workers; i++) {
+        r = net_open_udp(&ss, len, flags);
+        if (r >= 0 && !net_prepared_put(SOCK_DGRAM, &ss, len, r)) {
+            close(r);
+            r = -net_err(ENOMEM);
+        }
+        if (r < 0) net_prepared_close(SOCK_DGRAM, &ss, len);
+    }
+    return r < 0 ? r : 0;
+}
+
+/* Closes what net_prepare opened there that no loop has taken, or with a port
+   below 0 everywhere. */
+void net_unprepare(net_bytes addr, int32_t port, int32_t flags) {
+    struct sockaddr_storage ss;
+    socklen_t len;
+    int all = port < 0;
+    if (!all && net_sockaddr(addr, port, flags, &ss, &len)) return;
+    if (all || flags & NET_UDP) net_prepared_close(SOCK_DGRAM, all ? NULL : &ss, all ? 0 : len);
+    if (!all && flags & NET_UDP) return;
+    pthread_mutex_lock(&net_shared_lock);
+    for (int i = 0; i < net_shared_count; i++) {
+        if (!all && (net_shared[i].len != len || memcmp(&net_shared[i].addr, &ss, len) != 0)) continue;
+        net_shared[i].awaited = 0;
+        net_shared_done(i);
+    }
+    pthread_mutex_unlock(&net_shared_lock);
 }
 
 int32_t net_udp_recv(int32_t fd, net_bytes buf, int32_t slot, net_i32s sizes, net_udp_peers peers) {

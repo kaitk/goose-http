@@ -217,7 +217,9 @@ kernel can hand a new connection to the dying listener, which resets it as it cl
 A readiness probe that lands there passes before the successor listens, and the next
 connect is refused. With `http::stop_on_signals`, `SIGTERM` stops the loop instead,
 which cancels the accept and closes the listener before the process exits. The epoll
-loop's listener closes with the process either way.
+loop's listener closes with the process either way. `http::open_listeners` finds the
+port taken in that time and returns `EADDRINUSE`, so a program restarted at once after a
+kill can need a second try.
 
 `scripts/test-drain.py` restarts `examples/drain.goose` on one port, from `LOOP=uring`
 to `LOOP=epoll`. Before the example called `stop_on_signals`, the epoll half failed

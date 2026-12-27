@@ -1465,6 +1465,37 @@ listener's UDP socket takes every address, IPv6 too: a QUIC client that resolves
 `localhost` to `::1` first doesn't fall back to `127.0.0.1`, as a TCP client does when
 refused.
 
+Each worker opens its own listeners, so a port that can't be had ends it after others
+may have started. `http::open_listeners(cfg)`, called in main before `http::run`, opens
+them for all `worker_count(cfg)` workers, and the UDP sockets of listeners with `h3`.
+The loops then take them, with no change to the worker:
+
+```rust
+fn main() {
+    let cfg = http::Config { address: "::", port: 8080, .. };
+    http::exit_on_error(http::open_listeners(cfg));
+    http::run(cfg, worker);
+}
+```
+
+- It returns an `http::Error` whose code is 0, or the one that failed, with nothing of
+  `cfg`'s left open. `call` is `"listen"` for TCP and `"udp"` for UDP, and `port` is the
+  port, which `http::report` prints: `listen on port 443: Permission denied`. A loop's
+  own failures carry the port too.
+- A port that another socket has is `http::EADDRINUSE`, a second copy of the program
+  too. Without the call, Linux lets a copy run by the same user share the port. Two
+  copies that start at the same instant can still both pass the check.
+- With `"::"` where the system has no IPv6, the code is `http::EAFNOSUPPORT`. To go on
+  with IPv4 alone, call it again with `address: "0.0.0.0"`: the empty address still opens
+  UDP on `::`. Where IPv6 is only disabled, by Linux's `disable_ipv6`, `"::"` opens and
+  serves IPv4.
+- Clients that connect before the workers start wait in the backlog and are served.
+- Call it once for each `Config` where a program runs several, each on ports of its own.
+- `http::close_listeners()` closes what no loop has taken, for a program that gives up
+  before `run`. Run as many loops as `worker_count(cfg)` says, with the same `Config`: on
+  Linux each socket has a backlog of its own, and clients in one that no loop takes wait
+  until it closes.
+
 A loop returns:
 
 - when a call fails, with an `http::Error`. `http::report` prints it to stderr.

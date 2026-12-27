@@ -227,8 +227,9 @@ struct Config {
 }
 
 // Why a loop stopped: the call that failed, and its error code, one of
-// sys.goose's. report writes it to stderr.
-struct Error { call: const u8[:], code: i64 }
+// sys.goose's, with the port where a listener couldn't be opened, "listen" for
+// TCP and "udp" for UDP. report writes it to stderr.
+struct Error { call: const u8[:], code: i64, port: i32 = 0 }
 
 // Spawns worker_count(cfg) workers, each the thread_fn W, which calls a loop,
 // with its own copy of cfg and the values after cfg, up to two. Returns once
@@ -267,33 +268,107 @@ fn worker_count(cfg: Config) -> i64 {
 // upload takes one call, while answer still refuses a head past max_head.
 fn read_buffer(cfg: Config) -> i64 { max(cfg.max_head, 16384) }
 
-// Opens a worker's listener where cfg.address says, on port, or cfg.port
-// without one. Returns its fd, or the error, for an address that isn't one or
-// a listen that fails. Under a memory budget, which the worker takes first,
-// its connections get SMALL_BUFFERS.
-fn listen_on(cfg: const Config&, on: i32 = 0) -> i32, Error {
-    let port = if on > 0 { on } else { cfg.port };
-    let flags = NONBLOCK | REUSEPORT | (if blocked_share >= 0 { SMALL_BUFFERS } else { 0 });
+// The port of cfg's listener k: Config.port's is 0, and Config.listeners[k - 1]'s
+// k, which without a port of its own takes cfg.port.
+fn listener_port(cfg: const Config&, k: i64) -> i32 {
+    return if k > 0 && cfg.listeners[k - 1].port > 0 { cfg.listeners[k - 1].port } else { cfg.port };
+}
+
+// Where cfg.address says to listen: writes net_listen's address into addr, or
+// with udp net_udp_open's, and returns the flags, with whether cfg.address is
+// an address. An empty one is every IPv4 address for TCP, and for UDP IPv6's
+// too: a QUIC client that resolves localhost to ::1 first doesn't fall back
+// to 127.0.0.1, as a TCP client does when its connection is refused.
+fn listen_address(cfg: const Config&, udp: bool, addr: u8[>..]&) -> i32, bool {
+    let flags = REUSEPORT | (if udp { UDP } else { NONBLOCK });
     let text = cfg.address;
-    if starts_with(text, "unix:") {
-        guard text.len > 5 else { return -1, Error { call: "address", code: EINVAL }; }
-        let fd = net_listen(text[5..], 0, cfg.backlog, flags | UNIX);
-        guard fd >= 0 else { return -1, Error { call: "listen", code: -fd }; }
-        return fd, Error { call: "", code: 0 };
+    if !udp && starts_with(text, "unix:") {
+        addr.append(text[5..]);
+        return flags | UNIX, addr.len > 0;
     }
     var host = text;
     if text.len >= 2 && text[0] == '[' && text[text.len - 1] == ']' { host = text[1..text.len - 1]; }
-    var fd: i32 = 0;
     if host.len == 0 {
-        fd = net_listen("", port, cfg.backlog, flags);
-    } else {
-        let a, ok = address(host);
-        guard ok else { return -1, Error { call: "address", code: EINVAL }; }
-        fd = net_listen(a.ip, port, cfg.backlog, if cfg.ipv6_only { flags | V6ONLY } else { flags });
+        if udp { push_n(addr, 0, 16); }
+        return flags, true;
     }
-    guard fd >= 0 else { return -1, Error { call: "listen", code: -fd }; }
+    let a, ok = address(host);
+    addr.append(a.ip);
+    return if cfg.ipv6_only { flags | V6ONLY } else { flags }, ok;
+}
+
+// Opens a worker's listener k where cfg says, or takes the one open_listeners
+// opened. Returns its fd, or the error, for an address that isn't one or
+// a listen that fails. Under a memory budget, which the worker takes first,
+// its connections get SMALL_BUFFERS.
+fn listen_on(cfg: const Config&, k: i64) -> i32, Error {
+    var addr: u8[>..] = [];
+    let flags, ok = listen_address(cfg, false, addr);
+    guard ok else { return -1, Error { call: "address", code: EINVAL }; }
+    let port = if flags & UNIX != 0 { 0 } else { listener_port(cfg, k) };
+    let fd = net_listen(addr, port, cfg.backlog, if blocked_share >= 0 { flags | SMALL_BUFFERS } else { flags });
+    guard fd >= 0 else { return -1, Error { call: "listen", code: -fd, port: port }; }
     return fd, Error { call: "", code: 0 };
 }
+
+// Opens the listeners of the worker_count(cfg) loops that run(cfg, ...) is to
+// spawn, and the UDP sockets of those with h3, so that main learns of a port
+// that can't be had before any worker starts. Each loop then takes its own in
+// place of opening them; a client that connects meanwhile waits in the
+// backlog. Returns an Error whose code is 0, or the one that failed, with
+// nothing of cfg's left open: its call is "listen" for TCP and "udp" for UDP,
+// and its port the port. A port must be free: another program listening there
+// fails it with EADDRINUSE, a second copy of this one too, which would share
+// the port if each loop opened its own. Once per port; programs with several
+// Configs call it for each.
+//
+//   http::exit_on_error(http::open_listeners(cfg));
+//   http::run(cfg, worker);
+fn open_listeners(cfg: Config) -> Error {
+    let none = Error { call: "", code: 0 };
+    // The loops of a stopped process take nothing.
+    guard stops() == 0 else { return none; }
+    guard cfg.listeners.len == 0 || !starts_with(cfg.address, "unix:") else {
+        return Error { call: "listeners", code: EINVAL };
+    }
+    let workers = worker_count(cfg);
+    // As the loops will have it from run. The process only grows until then,
+    // so a share that's too small now is too small there.
+    let limit = budget_limit(cfg);
+    let share, budgeted, small = budget_shares(cfg, limit, workers);
+    guard budgeted.code == 0 else { return budgeted; }
+    // Opens, or closes again, the sockets of group i: listener i / 2's for TCP,
+    // and then for UDP, which only one with h3 has.
+    fn group(i: i64, open: bool) -> Error {
+        let k = i / 2;
+        let udp = i % 2 == 1;
+        guard !udp || (if k == 0 { cfg.h3 } else { cfg.listeners[k - 1].h3 }) else { return none; }
+        var addr: u8[>..] = [];
+        var flags, ok = listen_address(cfg, udp, addr);
+        guard ok else { return Error { call: "address", code: EINVAL }; }
+        if share >= 0 { flags = flags | SMALL_BUFFERS; }
+        let port = if flags & UNIX != 0 { 0 } else { listener_port(cfg, k) };
+        if !open {
+            net_unprepare(addr, port, flags);
+            return none;
+        }
+        let r = net_prepare(addr, port, cfg.backlog, flags, workers as i32);
+        return if r < 0 { Error { call: if udp { "udp" } else { "listen" }, code: -r, port: port } } else { none };
+    }
+    for i in 2 * (cfg.listeners.len + 1) {
+        let e = group(i, true);
+        if e.code != 0 {
+            for j in i { group(j, false); }
+            return e;
+        }
+    }
+    return none;
+}
+
+// Closes every socket open_listeners opened that no loop has taken, for a
+// program that gives up before run, or runs fewer loops than worker_count
+// says. Clients waiting there are reset.
+fn close_listeners() { net_unprepare("", -1, 0); }
 
 // A connection's states, in both loops.
 let OPEN:     u8 = 0;   // answering requests

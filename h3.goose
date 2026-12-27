@@ -3422,9 +3422,9 @@ fn tls_close<C, S>(p: H3Pair<C, S>&, k: i32, fd: i32, clean: bool) { tls_close(p
 
 fn h3_serves<C, S>(p: H3Pair<C, S>&) -> bool { true }
 
-// Opens listener k's UDP socket on port, and watches it. The first opens the
-// worker's QUIC.
-fn h3_listen<C, S>(p: H3Pair<C, S>&, cfg: const Config&, k: i64, port: i32) -> Error {
+// Opens listener k's UDP socket, or takes the one open_listeners opened, and
+// watches it. The first opens the worker's QUIC.
+fn h3_listen<C, S>(p: H3Pair<C, S>&, cfg: const Config&, k: i64) -> Error {
     if h3fds.len == 0 {
         h3rng = rng { random_seed() };
         h3odcid_k = [random_seed(), random_seed()];
@@ -3432,24 +3432,12 @@ fn h3_listen<C, S>(p: H3Pair<C, S>&, cfg: const Config&, k: i64, port: i32) -> E
         h3stopping = false;
     }
     while h3fds.len <= k { h3fds.push(-1); }
-    var flags = REUSEPORT;
     var addr: u8[>..] = [];
-    let text = cfg.address;
-    var host = text;
-    if text.len >= 2 && text[0] == '[' && text[text.len - 1] == ']' { host = text[1..text.len - 1]; }
-    if host.len > 0 {
-        let a, ok = address(host);
-        guard ok else { return Error { call: "address", code: EINVAL }; }
-        addr.append(a.ip);
-        if cfg.ipv6_only { flags = flags | V6ONLY; }
-    } else {
-        // Every address, IPv6's too, where TCP's listener takes IPv4's: a QUIC
-        // client that resolves localhost to ::1 first doesn't fall back to
-        // 127.0.0.1, as a TCP client does when its connection is refused.
-        push_n(addr, 0, 16);
-    }
+    let flags, ok = listen_address(cfg, true, addr);
+    guard ok else { return Error { call: "address", code: EINVAL }; }
+    let port = listener_port(cfg, k);
     let fd = net_udp_open(addr, port, flags);
-    guard fd >= 0 else { return Error { call: "udp", code: -fd }; }
+    guard fd >= 0 else { return Error { call: "udp", code: -fd, port: port }; }
     h3fds[k] = fd;
     let r = net_arm(fd, EPOLLIN, h3_key(k));
     guard r == 0 else {
@@ -3572,6 +3560,9 @@ fn h3_end<C, S, H>(p: H3Pair<C, S>&) {
     for ci in h3conns.len { if h3conns[ci].live { h3_kill(p.h, ci, H); } }
     for &fd in h3fds {
         if fd >= 0 {
+            // io_uring's poll would hold the port past the ring's end, for a
+            // moment in which a successor's open_listeners finds it taken.
+            net_unarm(fd);
             net_close(fd);
             fd = -1;
         }

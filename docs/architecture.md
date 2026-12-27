@@ -99,6 +99,14 @@ default. On macOS it defaults to the performance-core count, and the loop sets
 user-interactive QoS. Linux workers bind separate listeners with `SO_REUSEPORT`;
 macOS and Windows workers share a listener.
 
+`http::open_listeners` opens them before the workers start. The shim keeps them by
+address and port, and a loop's `net_listen` or `net_udp_open` takes one from there
+before it would open its own, so the loops have no second path: on Linux from a list
+with one socket a worker (`shim/prepared.h`, macOS's UDP sockets too), and where workers
+share a listener from the table that shares it, which counts the workers still to come.
+Sockets with `SO_REUSEPORT` would share the port with another process's, so first one
+without it binds the port alone and closes.
+
 A connection is a slot in its worker's pool, and the slot is the event tag. Read and
 write buffers belong to the worker; an incomplete request or output not yet sent goes
 to a spill pool, so an idle connection holds no buffer. At `Config.max_conns` a worker

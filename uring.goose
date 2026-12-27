@@ -94,8 +94,12 @@ struct Held { k: i64, fd: i32 }
 // it's queued (flush), so that every byte TLS makes goes out through the
 // ring, in order with the connection's other sends.
 fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
-    // A stop is final: a loop started after one serves nobody.
-    guard stops() == 0 else { return Error { call: "", code: 0 }; }
+    // A stop is final: a loop started after one serves nobody, nor will another
+    // that open_listeners opened sockets for.
+    guard stops() == 0 else {
+        close_listeners();
+        return Error { call: "", code: 0 };
+    }
     net_worker_start();
     defer net_file_unwatch();
     guard is_field_value(cfg.server) else { return Error { call: "server", code: EINVAL }; }
@@ -129,13 +133,13 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     let budgeted = budget_blocked(cfg);
     guard budgeted.code == 0 else { return budgeted; }
     var lfds: i32[..MAX_LISTENERS + 1] = [];
-    fn close_listeners() {
+    fn close_own() {
         for fd in lfds { if fd >= 0 { net_close(fd); } }
     }
     for k in cfg.listeners.len + 1 {
-        let fd, listening = listen_on(cfg, if k == 0 { cfg.port } else { cfg.listeners[k - 1].port });
+        let fd, listening = listen_on(cfg, k);
         guard fd >= 0 else {
-            close_listeners();
+            close_own();
             return listening;
         }
         lfds.push(fd);
@@ -144,12 +148,12 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
                         (if cfg.emulate_ring { RING_EMULATE } else if cfg.require_ring { RING_REQUIRE } else { 0 })
                         | (if cfg.ring_direct { RING_DIRECT } else { 0 }));
     guard r >= 0 else {
-        close_listeners();
+        close_own();
         return Error { call: "io_uring", code: -r };
     }
     let waker = ring_waker(r, RING_WAKE);
     guard waker >= 0 else {
-        close_listeners();
+        close_own();
         ring_destroy(r);
         return Error { call: "waker", code: -waker };
     }
@@ -157,7 +161,7 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     let box, opened = open_waiting(cfg, waker);
     guard opened.code == 0 else {
         close_waiting(box, waker);
-        close_listeners();
+        close_own();
         ring_destroy(r);
         return opened;
     }
@@ -168,10 +172,10 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     if h3_serves(tls) {
         for k in lfds.len {
             if !h3_at[k] { continue; }
-            let opened3 = h3_listen(tls, cfg, k, if k == 0 { cfg.port } else { cfg.listeners[k - 1].port });
+            let opened3 = h3_listen(tls, cfg, k);
             guard opened3.code == 0 else {
                 h3_end(tls, H);
-                close_listeners();
+                close_own();
                 ring_destroy(r);
                 close_waiting(box, waker);
                 return opened3;
@@ -1171,7 +1175,7 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         stopping = true;
         stop_by = now + cfg.grace_ms;
         stop_accepting();
-        close_listeners();
+        close_own();
         for k in lfds.len { lfds[k] = -1; }
         for h in held[held_at..] { net_close(h.fd); }
         held.clear();
@@ -1302,7 +1306,7 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     }
     for h in held[held_at..] { net_close(h.fd); }
     if h3_serves(tls) { h3_end(tls, H); }
-    close_listeners();
+    close_own();
     // Submits the closes still queued, then frees the ring, and after it the
     // waker, which io_uring's poll of it holds until then.
     ring_wait(r, done, 0, 0);

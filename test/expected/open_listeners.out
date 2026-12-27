@@ -1,0 +1,32 @@
+refused before any port opens:
+  no address: address invalid, port + 0
+  a budget too small: memory_budget invalid, port + 0
+  a port twice: listen in use, port + 0
+closed unused:
+  opened:  opened, port + 0
+  held: true, then free: true
+serve:
+  one port taken: listen in use, port + 1
+  the other left closed: true
+  both free:  opened, port + 0
+  again: listen in use, port + 0
+  another Config:  opened, port + 0
+  a Unix socket:  opened, port + 0
+  its port: 8 of 8 early clients answered
+  its second listener: 8 of 8 early clients answered
+  the other Config's port: 8 of 8 early clients answered
+  the Unix socket: 8 of 8 early clients answered
+  a later client: first
+serve_epoll:
+  one port taken: listen in use, port + 1
+  the other left closed: true
+  both free:  opened, port + 0
+  again: listen in use, port + 0
+  another Config:  opened, port + 0
+  a Unix socket:  opened, port + 0
+  its port: 8 of 8 early clients answered
+  its second listener: 8 of 8 early clients answered
+  the other Config's port: 8 of 8 early clients answered
+  the Unix socket: 8 of 8 early clients answered
+  a later client: first
+every port free after the stop: true

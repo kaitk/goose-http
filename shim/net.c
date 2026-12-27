@@ -33,6 +33,8 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "prepared.h"
+
 /* src/sys.goose spells these out as numbers; this keeps them honest on any
    target the C compiles for. */
 _Static_assert(EINTR == 4 && EAGAIN == 11 && EPIPE == 32 && ECONNABORTED == 103 &&
@@ -60,13 +62,14 @@ _Static_assert(sizeof(net_bytes) == sizeof(void *) + 8 && sizeof(net_i64s) == si
                sizeof(net_event) == 12 && sizeof(net_events) == sizeof(void *) + 8,
                "not packed as Goose packs them");
 
-/* Flags of net_listen and net_accept; sys::NONBLOCK, REUSEPORT, UNIX, V6ONLY,
-   and SMALL_BUFFERS. */
+/* Flags of net_listen, net_accept, and net_prepare; sys::NONBLOCK, REUSEPORT,
+   UNIX, V6ONLY, SMALL_BUFFERS, and UDP. */
 #define NET_NONBLOCK 1
 #define NET_REUSEPORT 2
 #define NET_UNIX 4
 #define NET_V6ONLY 8
 #define NET_SMALL_BUFFERS 16
+#define NET_UDP 32
 
 /* epoll_wait converts this many kernel events per call at most. */
 #define NET_MAX_EVENTS 1024
@@ -145,7 +148,8 @@ static int32_t net_open_listener(struct sockaddr_storage *ss, socklen_t len, int
 /* Linux has no SO_REUSEPORT for Unix sockets, so with NET_REUSEPORT the
    workers share one per path, as on macOS, each with an fd of its own for
    it. The table holds the listener's own fd, and the last worker's net_close
-   closes it and removes the socket's file. A worker shares one listener at
+   closes it and removes the socket's file, once every worker that net_prepare
+   opened it for has come. A worker shares one listener at
    most: the loops refuse Config.listeners with a Unix address, and TCP
    listeners have SO_REUSEPORT and aren't shared. */
 #define NET_MAX_SHARED 16
@@ -153,20 +157,33 @@ static pthread_mutex_t net_shared_lock = PTHREAD_MUTEX_INITIALIZER;
 static struct {
     struct sockaddr_un addr;
     int32_t fd, sharers;    /* fd -1: a free entry */
+    int32_t awaited;        /* the workers net_prepare opened it for, still to come */
 } net_shared[NET_MAX_SHARED];
 static int net_shared_count;
 static _Thread_local int32_t net_my_lfd = -1;
 static _Thread_local int net_my_entry;
 
+/* Closes entry i's listener once nobody shares it or is to; under the lock. */
+static void net_shared_done(int i) {
+    if (net_shared[i].fd < 0 || net_shared[i].sharers > 0 || net_shared[i].awaited > 0) return;
+    close(net_shared[i].fd);
+    unlink(net_shared[i].addr.sun_path);
+    net_shared[i].fd = -1;
+}
+
+/* The calling worker's fd for the listener on ss, or with prepare above 0,
+   opens it for that many workers, and returns 0. */
 static int32_t net_listen_shared(struct sockaddr_storage *ss, socklen_t len, int32_t backlog,
-                                 int32_t flags) {
+                                 int32_t flags, int32_t prepare) {
     const struct sockaddr_un *u = (struct sockaddr_un *)ss;
     pthread_mutex_lock(&net_shared_lock);
     int i = 0;
     while (i < net_shared_count &&
            (net_shared[i].fd < 0 || strcmp(net_shared[i].addr.sun_path, u->sun_path) != 0)) i++;
     int32_t r = 0;
-    if (i == net_shared_count) {
+    if (i < net_shared_count) {
+        if (prepare > 0) r = -EADDRINUSE;
+    } else {
         i = 0;
         while (i < net_shared_count && net_shared[i].fd >= 0) i++;
         if (i == NET_MAX_SHARED) {
@@ -177,9 +194,14 @@ static int32_t net_listen_shared(struct sockaddr_storage *ss, socklen_t len, int
                 net_shared[i].addr = *u;
                 net_shared[i].fd = r;
                 net_shared[i].sharers = 0;
+                net_shared[i].awaited = prepare;
                 if (i == net_shared_count) net_shared_count++;
             }
         }
+    }
+    if (prepare > 0) {
+        pthread_mutex_unlock(&net_shared_lock);
+        return r < 0 ? r : 0;
     }
     if (r >= 0) {
         int fd = fcntl(net_shared[i].fd, F_DUPFD_CLOEXEC, 0);
@@ -187,6 +209,7 @@ static int32_t net_listen_shared(struct sockaddr_storage *ss, socklen_t len, int
     }
     if (r >= 0) {
         net_shared[i].sharers++;
+        if (net_shared[i].awaited > 0) net_shared[i].awaited--;
         net_my_lfd = r;
         net_my_entry = i;
     }
@@ -199,7 +222,9 @@ int32_t net_listen(net_bytes addr, int32_t port, int32_t backlog, int32_t flags)
     socklen_t len;
     int err = net_sockaddr(addr, port, flags, &ss, &len);
     if (err) return -err;
-    if (flags & NET_UNIX && flags & NET_REUSEPORT) return net_listen_shared(&ss, len, backlog, flags);
+    if (flags & NET_UNIX && flags & NET_REUSEPORT) return net_listen_shared(&ss, len, backlog, flags, 0);
+    int32_t ready = flags & NET_REUSEPORT ? net_prepared_take(SOCK_STREAM, &ss, len) : -1;
+    if (ready >= 0) return ready;
     return net_open_listener(&ss, len, backlog, flags);
 }
 
@@ -285,11 +310,8 @@ int32_t net_close(int32_t fd) {
     net_forget_peer(fd);
     if (fd == net_my_lfd) {
         pthread_mutex_lock(&net_shared_lock);
-        if (--net_shared[net_my_entry].sharers == 0) {
-            close(net_shared[net_my_entry].fd);
-            unlink(net_shared[net_my_entry].addr.sun_path);
-            net_shared[net_my_entry].fd = -1;
-        }
+        net_shared[net_my_entry].sharers--;
+        net_shared_done(net_my_entry);
         pthread_mutex_unlock(&net_shared_lock);
         net_my_lfd = -1;
     }
@@ -390,28 +412,93 @@ _Static_assert(sizeof(net_udp_peer) == 32 && sizeof(struct sockaddr_in6) <= 28, 
    buffers are asked for at 4 MB, which the kernel caps at net.core's
    rmem_max and wmem_max, and its datagrams aren't fragmented (RFC 9000,
    section 14). */
-int32_t net_udp_open(net_bytes addr, int32_t port, int32_t flags) {
-    struct sockaddr_storage ss;
-    socklen_t len;
-    int err = net_sockaddr(addr, port, flags & ~NET_UNIX, &ss, &len);
-    if (err) return -err;
-    int fd = socket(ss.ss_family, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+static int32_t net_open_udp(const struct sockaddr_storage *ss, socklen_t len, int32_t flags) {
+    int fd = socket(ss->ss_family, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
     if (fd < 0) return -errno;
     int one = 1, v6only = (flags & NET_V6ONLY) != 0, size = 4 << 20, pmtu = IP_PMTUDISC_PROBE;
     int ok = (!(flags & NET_REUSEPORT) || setsockopt(fd, SOL_SOCKET, SO_REUSEPORT, &one, sizeof one) == 0) &&
-             (ss.ss_family != AF_INET6 || setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &v6only, sizeof v6only) == 0);
+             (ss->ss_family != AF_INET6 || setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &v6only, sizeof v6only) == 0);
     setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &size, sizeof size);
     setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &size, sizeof size);
     /* An IPv6 socket that isn't V6ONLY sends IPv4 datagrams too, which take
        IPv4's setting. */
     setsockopt(fd, IPPROTO_IP, IP_MTU_DISCOVER, &pmtu, sizeof pmtu);
-    if (ss.ss_family == AF_INET6) setsockopt(fd, IPPROTO_IPV6, IPV6_MTU_DISCOVER, &pmtu, sizeof pmtu);
-    if (!ok || bind(fd, (struct sockaddr *)&ss, len) < 0) {
+    if (ss->ss_family == AF_INET6) setsockopt(fd, IPPROTO_IPV6, IPV6_MTU_DISCOVER, &pmtu, sizeof pmtu);
+    if (!ok || bind(fd, (const struct sockaddr *)ss, len) < 0) {
         int e = errno;
         close(fd);
         return -e;
     }
     return fd;
+}
+
+int32_t net_udp_open(net_bytes addr, int32_t port, int32_t flags) {
+    struct sockaddr_storage ss;
+    socklen_t len;
+    int err = net_sockaddr(addr, port, flags & ~NET_UNIX, &ss, &len);
+    if (err) return -err;
+    int32_t ready = flags & NET_REUSEPORT ? net_prepared_take(SOCK_DGRAM, &ss, len) : -1;
+    return ready >= 0 ? ready : net_open_udp(&ss, len, flags);
+}
+
+/* Whether ss can be bound by one socket alone: 0, or -errno. SO_REUSEPORT
+   would let another process of the same user share the port, so the socket
+   that tries has none. A TCP one has SO_REUSEADDR, which binds beside
+   connections in TIME_WAIT but not beside a listener; between UDP sockets it
+   shares the port. It only binds: listening, it would take a client in and
+   then reset it. */
+static int32_t net_bind_alone(const struct sockaddr_storage *ss, socklen_t len, int type, int32_t flags) {
+    int fd = socket(ss->ss_family, type | SOCK_CLOEXEC, 0);
+    if (fd < 0) return -errno;
+    int one = 1, v6only = (flags & NET_V6ONLY) != 0;
+    int ok = (type != SOCK_STREAM || setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one) == 0) &&
+             (ss->ss_family != AF_INET6 ||
+              setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &v6only, sizeof v6only) == 0) &&
+             bind(fd, (const struct sockaddr *)ss, len) == 0;
+    int32_t r = ok ? 0 : -errno;
+    close(fd);
+    return r;
+}
+
+/* Opens the sockets of workers loops on addr and port ahead of them
+   (src/sys.goose). */
+int32_t net_prepare(net_bytes addr, int32_t port, int32_t backlog, int32_t flags, int32_t workers) {
+    struct sockaddr_storage ss;
+    socklen_t len;
+    int err = net_sockaddr(addr, port, flags, &ss, &len);
+    if (err) return -err;
+    if (flags & NET_UNIX) return net_listen_shared(&ss, len, backlog, flags, workers);
+    int type = flags & NET_UDP ? SOCK_DGRAM : SOCK_STREAM;
+    int32_t r = net_bind_alone(&ss, len, type, flags);
+    for (int32_t i = 0; r >= 0 && i < workers; i++) {
+        r = type == SOCK_DGRAM ? net_open_udp(&ss, len, flags) : net_open_listener(&ss, len, backlog, flags);
+        if (r >= 0 && !net_prepared_put(type, &ss, len, r)) {
+            close(r);
+            r = -ENOMEM;
+        }
+        if (r < 0) net_prepared_close(type, &ss, len);
+    }
+    return r < 0 ? r : 0;
+}
+
+/* Closes what net_prepare opened there that no loop has taken, or with a port
+   below 0 everywhere. */
+void net_unprepare(net_bytes addr, int32_t port, int32_t flags) {
+    struct sockaddr_storage ss;
+    socklen_t len;
+    int all = port < 0;
+    if (!all && net_sockaddr(addr, port, flags, &ss, &len)) return;
+    if (all || flags & NET_UNIX) {
+        pthread_mutex_lock(&net_shared_lock);
+        for (int i = 0; i < net_shared_count; i++) {
+            if (!all && strcmp(net_shared[i].addr.sun_path, ((struct sockaddr_un *)&ss)->sun_path) != 0) continue;
+            net_shared[i].awaited = 0;
+            net_shared_done(i);
+        }
+        pthread_mutex_unlock(&net_shared_lock);
+        if (!all) return;
+    }
+    net_prepared_close(flags & NET_UDP ? SOCK_DGRAM : SOCK_STREAM, all ? NULL : &ss, all ? 0 : len);
 }
 
 /* Receives up to sizes.len datagrams, each into its slot bytes of buf, from

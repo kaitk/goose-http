@@ -17,7 +17,7 @@ import os;
 // macOS it holds every filter kqueue reported for the fd in that wait.
 struct PollEvent { events: u32, tag: u64 }
 
-// Flags of net_listen and net_accept.
+// Flags of net_listen, net_accept, and net_prepare.
 let NONBLOCK:  i32 = 1;
 let REUSEPORT: i32 = 2;   // net_listen only
 let UNIX:      i32 = 4;   // net_listen only: addr is a Unix socket's path
@@ -26,6 +26,7 @@ let V6ONLY:    i32 = 8;   // net_listen only: an IPv6 listener takes no IPv4 cli
 // ends receive autotuning, and its 16 KiB TCP_NOTSENT_LOWAT, past which the
 // kernel takes no more to send. Its accepted sockets inherit both.
 let SMALL_BUFFERS: i32 = 16;
+let UDP:           i32 = 32; // net_prepare and net_unprepare only: UDP sockets, not listeners
 
 // The error codes the loops tell apart, Linux's errno values. shim/net.c
 // asserts each one, shim/kqueue.c translates macOS's errno to them, and
@@ -77,8 +78,18 @@ let SHUT_WR: i32 = 1;
 // each worker gets a TCP listener of its own on Linux, and the workers share
 // one on macOS and Windows, and for a Unix socket everywhere, which net_close
 // closes after the last worker closes it, removing a Unix socket's file.
-// EAFNOSUPPORT for a Unix socket on Windows.
+// EAFNOSUPPORT for a Unix socket on Windows. With REUSEPORT, one that
+// net_prepare opened there comes first.
 extern fn net_listen(addr: const u8[:], port: i32, backlog: i32, flags: i32) -> i32;
+// Opens ahead what workers loops then take, each with a net_listen of the same
+// arguments, or with UDP a net_udp_open: 0, or -code with nothing left open.
+// It fails with EADDRINUSE where another socket has the port, even one with
+// SO_REUSEPORT; a Unix socket's file is replaced, as net_listen's is. flags
+// has REUSEPORT. ENOSYS for UDP on Windows.
+extern fn net_prepare(addr: const u8[:], port: i32, backlog: i32, flags: i32, workers: i32) -> i32;
+// Closes what net_prepare opened with addr, port, and flags that no loop has
+// taken, or with port -1 on every address and port.
+extern fn net_unprepare(addr: const u8[:], port: i32, flags: i32);
 // flags must be the listener's NONBLOCK: macOS takes it from the listener. On
 // macOS a shared listener's net_accept also fails with EAGAIN while the
 // calling worker has taken more than its share of the connections.
@@ -115,7 +126,8 @@ extern fn net_unacked(fd: i32) -> i32;
 // addr.
 struct UdpPeer { len: i32, addr: u8[28] }
 // A non-blocking UDP socket on addr and port, as net_listen takes them, with
-// SO_REUSEPORT under REUSEPORT and V6ONLY as for a listener.
+// SO_REUSEPORT under REUSEPORT, where one that net_prepare opened there comes
+// first, and V6ONLY as for a listener.
 extern fn net_udp_open(addr: const u8[:], port: i32, flags: i32) -> i32;
 // Receives up to sizes.len datagrams, the i-th into buf[i * slot..], with
 // its size into sizes[i], 0 for one cut short, and its peer into peers[i]:
@@ -229,15 +241,17 @@ extern fn stops() -> i64 = "net_stops";
 // standard handle written with WriteFile, and another is EBADF.
 extern fn write_fd(fd: i32, data: const u8[:]) -> i64 = "net_write_fd";
 
-// Writes "call: text of the error" to stderr, or "stopped" for a loop that
-// stop ended.
+// Writes "call: text of the error" to stderr, with "on port N" after the call
+// where e has a port, or "stopped" for a loop that stop ended.
 fn report(e: Error) {
     if e.code == 0 {
         write_stderr("stopped\n");
         return;
     }
     var msg: u8[>..] = [];
-    format(msg, e.call, ": ");
+    msg.append(e.call);
+    if e.port != 0 { format(msg, " on port ", e.port); }
+    msg.append(": ");
     var text: u8[128] = [0; 128];
     let n = net_strerror(e.code, text);
     msg.append(text[..n]);

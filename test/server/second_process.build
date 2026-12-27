@@ -1,0 +1,2 @@
+// The process second_process.goose starts.
+c_sources = ["second_process.c"];

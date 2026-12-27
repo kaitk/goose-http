@@ -111,12 +111,13 @@ _Static_assert(sizeof(net_bytes) == sizeof(void *) + 8 && sizeof(net_i64s) == si
                sizeof(net_event) == 12 && sizeof(net_events) == sizeof(void *) + 8,
                "not packed as Goose packs them");
 
-/* Flags of net_listen and net_accept; sys::NONBLOCK, REUSEPORT, UNIX, and
-   V6ONLY. */
+/* Flags of net_listen, net_accept, and net_prepare; sys::NONBLOCK, REUSEPORT,
+   UNIX, V6ONLY, and UDP. */
 #define NET_NONBLOCK 1
 #define NET_REUSEPORT 2
 #define NET_UNIX 4
 #define NET_V6ONLY 8
+#define NET_UDP 32
 
 /* src/sys.goose spells SHUT_WR out as Linux's 1, which is SD_SEND. */
 _Static_assert(SD_SEND == 1, "shutdown's how differs from src/sys.goose");
@@ -196,12 +197,34 @@ static int32_t net_open_listener(struct sockaddr_storage *ss, int len, int32_t b
 
 /* Windows has no SO_REUSEPORT, so the workers share one listener per port.
    Each worker's completion loop keeps an AcceptEx posted on it, and Windows
-   hands each connection to one of them (shim/iocp.c). This table is the only
+   hands each connection to one of them (shim/iocp.c). awaited counts the
+   workers net_prepare opened it for, still to come. This table is the only
    state the shim keeps between calls. */
 #define NET_MAX_SHARED 16
 static SRWLOCK net_shared_lock = SRWLOCK_INIT;
-static struct { struct sockaddr_storage addr; int len; int32_t fd, refs; } net_shared[NET_MAX_SHARED];
+static struct { struct sockaddr_storage addr; int len; int32_t fd, refs, awaited; } net_shared[NET_MAX_SHARED];
 static int net_shared_count;
+
+/* The entry whose listener is on ss, opened where there's none, or -code;
+   under the lock. With prepare above 0, it's opened for that many workers,
+   and one there is already fails. */
+static int32_t net_shared_entry(struct sockaddr_storage *ss, int len, int32_t backlog, int32_t flags,
+                                int32_t prepare) {
+    int i = 0;
+    while (i < net_shared_count &&
+           (net_shared[i].len != len || memcmp(&net_shared[i].addr, ss, (size_t)len) != 0)) i++;
+    if (i < net_shared_count) return prepare > 0 ? -net_win_err(WSAEADDRINUSE) : i;
+    if (net_shared_count == NET_MAX_SHARED) return -net_win_err(WSAENOBUFS);
+    int32_t r = net_open_listener(ss, len, backlog, flags);
+    if (r < 0) return r;
+    net_shared[i].addr = *ss;
+    net_shared[i].len = len;
+    net_shared[i].fd = r;
+    net_shared[i].refs = 0;
+    net_shared[i].awaited = prepare;
+    net_shared_count++;
+    return i;
+}
 
 /* A listener where addr, port, and flags say (src/sys.goose); no Unix
    socket, which AcceptEx doesn't take. With NET_REUSEPORT, every call on an
@@ -217,26 +240,50 @@ int32_t net_listen(net_bytes addr, int32_t port, int32_t backlog, int32_t flags)
     if (err) return -net_win_err(err);
     if (!(flags & NET_REUSEPORT)) return net_open_listener(&ss, len, backlog, flags);
     AcquireSRWLockExclusive(&net_shared_lock);
-    int i = 0;
-    while (i < net_shared_count &&
-           (net_shared[i].len != len || memcmp(&net_shared[i].addr, &ss, (size_t)len) != 0)) i++;
-    if (i < net_shared_count) {
+    int32_t i = net_shared_entry(&ss, len, backlog, flags, 0);
+    r = i;
+    if (i >= 0) {
         r = net_shared[i].fd;
         net_shared[i].refs++;
-    } else if (net_shared_count == NET_MAX_SHARED) {
-        r = -net_win_err(WSAENOBUFS);
-    } else {
-        r = net_open_listener(&ss, len, backlog, flags);
-        if (r >= 0) {
-            net_shared[net_shared_count].addr = ss;
-            net_shared[net_shared_count].len = len;
-            net_shared[net_shared_count].fd = r;
-            net_shared[net_shared_count].refs = 1;
-            net_shared_count++;
-        }
+        if (net_shared[i].awaited > 0) net_shared[i].awaited--;
     }
     ReleaseSRWLockExclusive(&net_shared_lock);
     return r;
+}
+
+/* Opens the listener that workers loops share on addr and port ahead of them
+   (src/sys.goose). SO_EXCLUSIVEADDRUSE binds it alone. */
+int32_t net_prepare(net_bytes addr, int32_t port, int32_t backlog, int32_t flags, int32_t workers) {
+    int32_t r = net_win_init();
+    if (r < 0) return r;
+    if (flags & NET_UDP) return -NET_ENOSYS;
+    if (flags & NET_UNIX) return -net_win_err(WSAEAFNOSUPPORT);
+    struct sockaddr_storage ss;
+    int len;
+    int err = net_sockaddr(addr, port, &ss, &len);
+    if (err) return -net_win_err(err);
+    AcquireSRWLockExclusive(&net_shared_lock);
+    r = net_shared_entry(&ss, len, backlog, flags, workers);
+    ReleaseSRWLockExclusive(&net_shared_lock);
+    return r < 0 ? r : 0;
+}
+
+/* Closes what net_prepare opened there that no loop has taken, or with a port
+   below 0 everywhere. */
+void net_unprepare(net_bytes addr, int32_t port, int32_t flags) {
+    struct sockaddr_storage ss;
+    int len = 0;
+    int all = port < 0;
+    if (!all && (flags & (NET_UDP | NET_UNIX) || net_sockaddr(addr, port, &ss, &len))) return;
+    AcquireSRWLockExclusive(&net_shared_lock);
+    for (int i = net_shared_count - 1; i >= 0; i--) {
+        if (!all && (net_shared[i].len != len || memcmp(&net_shared[i].addr, &ss, (size_t)len) != 0)) continue;
+        net_shared[i].awaited = 0;
+        if (net_shared[i].refs > 0) continue;
+        closesocket(net_socket(net_shared[i].fd));
+        net_shared[i] = net_shared[--net_shared_count];
+    }
+    ReleaseSRWLockExclusive(&net_shared_lock);
 }
 
 /* An accepted socket inherits TCP_NODELAY and the blocking mode from the
@@ -307,7 +354,7 @@ int32_t net_close(int32_t fd) {
     AcquireSRWLockExclusive(&net_shared_lock);
     int i = 0;
     while (i < net_shared_count && net_shared[i].fd != fd) i++;
-    int keep = i < net_shared_count && --net_shared[i].refs > 0;
+    int keep = i < net_shared_count && (--net_shared[i].refs > 0 || net_shared[i].awaited > 0);
     if (i < net_shared_count && !keep) net_shared[i] = net_shared[--net_shared_count];
     ReleaseSRWLockExclusive(&net_shared_lock);
     if (keep) return 0;

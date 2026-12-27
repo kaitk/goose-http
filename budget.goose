@@ -59,14 +59,23 @@ fn memory_share(budget: i64, total: i64, baseline: i64, workers: i64) -> i64, Er
     return -1, ok, true;
 }
 
+// The cgroup's limit, where cfg asks for it, or -1.
+fn budget_limit(cfg: const Config&) -> i64 { if cfg.memory_budget >= 0 { cgroup_limit() } else { -1 } }
+
+// memory_share for cfg's budget under limit, budget_limit's, with what the
+// process holds now.
+fn budget_shares(cfg: const Config&, limit: i64, workers: i64) -> i64, Error, bool {
+    let total = budget_total(cfg.memory_budget, limit);
+    let share, e, small = memory_share(cfg.memory_budget, total, if total >= 0 { resident() } else { 0 }, workers);
+    return share, e, small;
+}
+
 // The share for each of workers loops cfg runs: a share, -1 for no budget,
 // or BUDGET_INVALID. Says on stderr why where a cgroup's limit is too small
 // to budget.
 fn resolve_budget(cfg: const Config&, workers: i64) -> i64 {
-    let limit = if cfg.memory_budget >= 0 { cgroup_limit() } else { -1 };
-    let total = budget_total(cfg.memory_budget, limit);
-    let baseline = if total >= 0 { resident() } else { 0 };
-    let share, e, small = memory_share(cfg.memory_budget, total, baseline, workers);
+    let limit = budget_limit(cfg);
+    let share, e, small = budget_shares(cfg, limit, workers);
     if small {
         write_stderr(str("memory_budget: the cgroup's memory.max of ", limit, " bytes leaves each of ", workers,
                          " workers less than one charge of ", BLOCKED_RESERVE,

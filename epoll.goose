@@ -86,7 +86,7 @@ fn tls_close(t: NoTls&, k: i32, fd: i32, clean: bool) {}
 
 // Nor HTTP/3 (http.h3), whose hooks the loops call only where h3_serves.
 fn h3_serves(t: NoTls&) -> bool { false }
-fn h3_listen(t: NoTls&, cfg: const Config&, k: i64, port: i32) -> Error { Error { call: "h3", code: EINVAL } }
+fn h3_listen(t: NoTls&, cfg: const Config&, k: i64) -> Error { Error { call: "h3", code: EINVAL } }
 fn h3_listener(t: NoTls&, key: u64) -> i64 { -1 }
 fn h3_ready<S, H>(t: NoTls&, k: i64, cfg: const Config&, fresh: const S&, common: const u8[:], now: i64) {}
 fn h3_wait(t: NoTls&, now: i64, limit: i32) -> i32 { limit }
@@ -101,8 +101,12 @@ fn h3_end<H>(t: NoTls&) {}
 // decrypted into rbuf, and wbuf holds the bytes sealed for the socket
 // before sealed, and the plaintext to seal after.
 fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
-    // A stop is final: a loop started after one serves nobody.
-    guard stops() == 0 else { return Error { call: "", code: 0 }; }
+    // A stop is final: a loop started after one serves nobody, nor will another
+    // that open_listeners opened sockets for.
+    guard stops() == 0 else {
+        close_listeners();
+        return Error { call: "", code: 0 };
+    }
     net_worker_start();
     defer net_file_unwatch();
     guard is_field_value(cfg.server) else { return Error { call: "server", code: EINVAL }; }
@@ -128,34 +132,34 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     let budgeted = budget_blocked(cfg);
     guard budgeted.code == 0 else { return budgeted; }
     var charges: Charge[>..] = [];
-    fn close_listeners() {
+    fn close_own() {
         for fd in lfds { if fd >= 0 { net_close(fd); } }
     }
     for k in cfg.listeners.len + 1 {
-        let fd, listening = listen_on(cfg, if k == 0 { cfg.port } else { cfg.listeners[k - 1].port });
+        let fd, listening = listen_on(cfg, k);
         guard fd >= 0 else {
-            close_listeners();
+            close_own();
             return listening;
         }
         lfds.push(fd);
     }
     let ep = net_epoll_create();
     guard ep >= 0 else {
-        close_listeners();
+        close_own();
         return Error { call: "epoll_create", code: -ep };
     }
     for fd, k in lfds {
         let added = net_epoll_ctl(ep, EPOLL_CTL_ADD, fd, EPOLLIN | EPOLLET, epoll_listener_tag(k));
         guard added >= 0 else {
             net_close(ep);
-            close_listeners();
+            close_own();
             return Error { call: "epoll_ctl", code: -added };
         }
     }
     let waker = net_waker(ep, EPOLL_WAKE);
     guard waker >= 0 else {
         net_close(ep);
-        close_listeners();
+        close_own();
         return Error { call: "waker", code: -waker };
     }
     net_stop_watch(waker);
@@ -163,7 +167,7 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     guard opened.code == 0 else {
         close_waiting(box, waker);
         net_close(ep);
-        close_listeners();
+        close_own();
         return opened;
     }
     let waiting = box.handle.slot >= 0;
@@ -172,13 +176,13 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     if h3_serves(tls) {
         for k in lfds.len {
             if !h3_at[k] { continue; }
-            let opened3 = h3_listen(tls, cfg, k, if k == 0 { cfg.port } else { cfg.listeners[k - 1].port });
+            let opened3 = h3_listen(tls, cfg, k);
             guard opened3.code == 0 else {
                 h3_end(tls, H);
                 net_loop_bind(-1);
                 close_waiting(box, waker);
                 net_close(ep);
-                close_listeners();
+                close_own();
                 return opened3;
             }
         }
@@ -853,7 +857,7 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     fn begin_stop() {
         stopping = true;
         stop_by = now + cfg.grace_ms;
-        close_listeners();
+        close_own();
         for k in lfds.len {
             lfds[k] = -1;
             paused_at[k] = false;
@@ -1065,6 +1069,6 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     net_loop_bind(-1);
     close_waiting(box, waker);
     net_close(ep);
-    close_listeners();
+    close_own();
     return failed;
 }

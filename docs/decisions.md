@@ -29,6 +29,10 @@ connection its maximum up front would exclude clients that send small messages.
 A stop is final, so one that comes while the workers start ends them too. No loop of the
 process serves again, and nothing needs to tell an old stop from a new one.
 
+A program that must have its ports opens them in main, where a failure can still be
+handled, and the port must be free then: two copies sharing one through `SO_REUSEPORT`
+would each serve some of the clients.
+
 ## Package boundaries
 
 HTTP parsing, routing, response building and JSON stay in Goose so benchmarks

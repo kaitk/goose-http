@@ -1,0 +1,9 @@
+serve:
+  UDP taken: udp, in use true, its port true
+  TCP left closed: true
+  an early datagram: Version Negotiation
+serve_epoll:
+  UDP taken: udp, in use true, its port true
+  TCP left closed: true
+  an early datagram: Version Negotiation
+UDP free after the stop: true
