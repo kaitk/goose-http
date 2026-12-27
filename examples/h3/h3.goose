@@ -21,10 +21,9 @@ struct Setup { ctx: tls::Context, dir: u8[..256], uring: bool }
 
 thread_fn worker(cfg: http::Config, s: Setup) {
     var server = http::tls_server(s.ctx);
-    var h3 = http::h3_server(s.ctx, Download { .. });
+    var h3 = http::h3_server(Download { .. });
     let e = if s.uring { http::serve(cfg, Download { .. }, server, h3) { ev, st, out => handle(ev, st, out, s.dir); } }
             else { http::serve_epoll(cfg, Download { .. }, server, h3) { ev, st, out => handle(ev, st, out, s.dir); } };
-    h3.release();
     server.release();
     http::report(e);
 }

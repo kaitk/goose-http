@@ -9,7 +9,7 @@ import http.qpack;
 import http.tls;
 import http.h3;
 
-var q = http::H3ServerOf<bool> { ctx: tls::Context { .. }, .. };
+var q = http::H3ServerOf<bool> { .. };
 
 fn main() {
     let ci = http::h3conns.alloc_index(http::H3Conn { live: true, .. });

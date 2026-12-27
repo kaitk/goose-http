@@ -15,13 +15,12 @@ import http.h3;
 
 thread_fn worker(cfg: http::Config, ctx: tls::Context, epoll: bool) {
     var server = http::tls_server(ctx);
-    var h3 = http::h3_server(ctx);
+    var h3 = http::h3_server();
     let e = if epoll {
         http::serve_epoll(cfg, server, h3) { req, body, out => http::respond(out, 200, "text/plain", "x"); }
     } else {
         http::serve(cfg, server, h3) { req, body, out => http::respond(out, 200, "text/plain", "x"); }
     };
-    http::release(h3);
     http::release(server);
     http::exit_on_error(e);
 }

@@ -1819,11 +1819,10 @@ import http.h3;
 
 thread_fn worker(cfg: http::Config, ctx: tls::Context) {
     var server = http::tls_server(ctx);
-    var h3 = http::h3_server(ctx);
+    var h3 = http::h3_server();
     let e = http::serve_epoll(cfg, server, h3) { req, body, out =>
         out.respond(200, "text/plain", "Hello, World!");
     };
-    h3.release();
     server.release();
     http::report(e);
 }
@@ -1842,10 +1841,17 @@ fn main() {
   needs `tls` on the same listener, and the forms of `serve` and `serve_epoll` that
   take an `http::H3Server` beside the `TlsServer`; without them the loop fails with
   `EINVAL` before it listens.
-- `http::h3_server(ctx)` gives a worker its `http::H3Server`, for the forms whose
-  handler takes the whole request, and `http::h3_server(ctx, fresh)` an
-  `http::H3ServerOf<S>` for the forms with state, whose `fresh` it takes.
-  `h3.release()` frees its reference to the context.
+- `http::h3_server()` gives a worker its `http::H3Server`, for the forms whose
+  handler takes the whole request, and `http::h3_server(fresh)` an
+  `http::H3ServerOf<S>` for the forms with state, whose `fresh` it takes. Its
+  connections use the `TlsServer`'s context.
+- A `TlsServer` with a chooser asks it for each QUIC connection too, once per
+  ClientHello, however many packets carry it: the one chooser value the worker's TCP
+  connections ask. The context the chooser leaves the connection on gives the
+  certificate, and its ALPN list must include `h3`; the context the connection was
+  accepted from needs neither to fit. A `false` closes the connection with
+  `CRYPTO_ERROR` 0x170, unrecognized_name, and a context without `h3`, as one for
+  `acme-tls/1`, with 0x178, no_application_protocol.
 - The handler is the one HTTP/1.1 and h2 call, with the same events: each request
   stream is an exchange, its response is turned into HEADERS and DATA frames, with
   trailers given to `http::end` in a HEADERS frame after the DATA, and

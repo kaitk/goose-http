@@ -31,7 +31,7 @@ fn main() {
     piece.resize(10000, 'a');
     for i in 4 { frame(frames, 0x00, piece); }
     let ci = http::h3conns.alloc_index(http::H3Conn { live: true, .. });
-    var q = http::H3ServerOf<St> { ctx: tls::Context { .. }, .. };
+    var q = http::H3ServerOf<St> { .. };
     let cfg = http::Config { .. };
     let fresh = St { .. };
     var b: u8[>..] = [];

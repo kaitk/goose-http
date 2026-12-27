@@ -1,0 +1,50 @@
+serve
+  'a.test' offering h3:
+    a's certificate, ALPN h3, parameters true, 200 hellos 1, tickets true
+  'b.test' offering h3:
+    b's certificate, ALPN h3, parameters true, 200 hellos 2, tickets true
+  'a.test' offering h3, split:
+    a's certificate, ALPN h3, parameters true, 200 hellos 3, tickets true
+  'other.test' offering h3:
+    refused by the transport with 368
+  '' offering h3:
+    refused by the transport with 368
+  'none.test' offering h3:
+    refused by the transport with 376
+  'acme.test' offering h3:
+    refused by the transport with 376
+  'acme.test' offering acme-tls/1:
+    refused by the transport with 376
+  'acme.test' offering h3,acme-tls/1:
+    refused by the transport with 376
+  'a.test' offering h2:
+    refused by the transport with 376
+  'b.test' offering hq-interop,h3:
+    b's certificate, ALPN h3, parameters true, 200 hellos 11, tickets true
+  b.test over TCP: true
+  then 200 hellos 13
+serve_epoll
+  'a.test' offering h3:
+    a's certificate, ALPN h3, parameters true, 200 hellos 1, tickets true
+  'b.test' offering h3:
+    b's certificate, ALPN h3, parameters true, 200 hellos 2, tickets true
+  'a.test' offering h3, split:
+    a's certificate, ALPN h3, parameters true, 200 hellos 3, tickets true
+  'other.test' offering h3:
+    refused by the transport with 368
+  '' offering h3:
+    refused by the transport with 368
+  'none.test' offering h3:
+    refused by the transport with 376
+  'acme.test' offering h3:
+    refused by the transport with 376
+  'acme.test' offering acme-tls/1:
+    refused by the transport with 376
+  'acme.test' offering h3,acme-tls/1:
+    refused by the transport with 376
+  'a.test' offering h2:
+    refused by the transport with 376
+  'b.test' offering hq-interop,h3:
+    b's certificate, ALPN h3, parameters true, 200 hellos 11, tickets true
+  b.test over TCP: true
+  then 200 hellos 13

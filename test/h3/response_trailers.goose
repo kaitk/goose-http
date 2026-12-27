@@ -27,7 +27,7 @@ fn get(path: const u8[:]) {
     var frames: u8[>..] = [];
     frame(frames, 0x01, fb);
     let ci = http::h3conns.alloc_index(http::H3Conn { live: true, .. });
-    var q = http::H3ServerOf<St> { ctx: tls::Context { .. }, .. };
+    var q = http::H3ServerOf<St> { .. };
     let cfg = http::Config { .. };
     let fresh = St { .. };
     var b: u8[>..] = [];

@@ -25,7 +25,7 @@ fn frame(out: u8[>..]&, kind: i64, payload: const u8[:]) {
     out.append(payload);
 }
 
-var q = http::H3ServerOf<bool> { ctx: tls::Context { .. }, .. };
+var q = http::H3ServerOf<bool> { .. };
 
 // Stream 0 of a connection of its own: a POST with a body of n bytes, then
 // each part in a packet of its own, the last with FIN.

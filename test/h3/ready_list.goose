@@ -27,7 +27,7 @@ fn sent_owed(ci: i64) {
 
 fn main() {
     let ci = http::h3conns.alloc_index(http::H3Conn { live: true, .. });
-    var q = http::H3ServerOf<bool> { ctx: tls::Context { .. }, .. };
+    var q = http::H3ServerOf<bool> { .. };
     let cfg = http::Config { .. };
     let fresh = false;
     var big: u8[>..] = [];

@@ -15,9 +15,8 @@
 //
 //   thread_fn worker(cfg: http::Config, ctx: tls::Context) {
 //       var server = http::tls_server(ctx);
-//       var h3 = http::h3_server(ctx, fresh);
+//       var h3 = http::h3_server(fresh);
 //       http::exit_on_error(http::serve_epoll(cfg, fresh, server, h3) { ev, st, out => ... });
-//       http::release(h3);
 //       http::release(server);
 //   }
 //
@@ -598,6 +597,8 @@ struct H3Conn {
     // acknowledged. Past the handshake, a connection closes H3_IDLE_MS after
     // it, whatever other packets keep idle_at.
     moved_at: i64 = 0,
+    // TLS paused at the ClientHello, for the program's chooser (h3_hello).
+    hello: bool = false,
     // Listed for a flush after this pass's datagrams, and its timer.
     touched:  bool = false,
     timer_at: i64  = 0,
@@ -1353,19 +1354,41 @@ fn h3_take_flight(ci: i64) {
 }
 
 // The handshake's CRYPTO data at space s, as far as it arrived in order, fed
-// to TLS: its answer queued at its levels, the client's transport parameters
-// read once its ClientHello is in, and the handshake's end taken.
+// to TLS (h3_crypto). Paused at the ClientHello, it waits for h3_hello.
 fn h3_crypto_in(ci: i64, s: i64, now: i64) {
     let c .= h3conns[ci];
     let ready = rx_ready(c.sp[s].crypto_rx);
-    guard ready.len > 0 else { return; }
+    guard ready.len > 0 && !c.hello else { return; }
     var bytes: u8[>..] = [];
     bytes.append(ready);
     rx_take(c.sp[s].crypto_rx, bytes.len);
-    let level = h3_space_key(s);
-    var r = tls::quic_crypto(c.t, level, bytes);
-    // A context that chooses at the ClientHello keeps this connection's.
-    if r == tls::HELLO { r = tls::quic_crypto(c.t, level, ""); }
+    h3_crypto(ci, s, bytes, now);
+}
+
+// Asks the program's chooser about connection ci, which TLS paused once its
+// ClientHello was whole, as tls_plain does over TCP, and goes on: with the
+// context it was moved to, or to the CONNECTION_CLOSE of a refusal, whose
+// alert is unrecognized_name.
+fn h3_hello<C>(chooser: C&, ci: i64, now: i64) {
+    let c .= h3conns[ci];
+    c.hello = false;
+    // The packet that brought it may have closed the connection too.
+    guard c.state == H3_OPEN else { return; }
+    if !tls_hello(chooser, c.t) { tls::refuse(c.t); }
+    h3_crypto(ci, 0, "", now);
+    if h3conns[ci].state == H3_OPEN { h3_crypto_in(ci, 0, now); }
+}
+
+// The handshake's next bytes at space s to TLS: its answer queued at its
+// levels, the client's transport parameters read once its ClientHello is in,
+// and the handshake's end taken.
+fn h3_crypto(ci: i64, s: i64, bytes: const u8[:], now: i64) {
+    let c .= h3conns[ci];
+    let r = tls::quic_crypto(c.t, h3_space_key(s), bytes);
+    if r == tls::HELLO {
+        c.hello = true;
+        return;
+    }
     h3_take_flight(ci);
     if r == tls::FAILED {
         h3_close_conn(ci, false, QE_CRYPTO + tls::quic_alert(c.t), QF_CRYPTO, now);
@@ -1375,8 +1398,9 @@ fn h3_crypto_in(ci: i64, s: i64, now: i64) {
         let pp = tls::quic_peer_params(c.t);
         if pp.len > 0 {
             c.params_read = true;
-            // The context may list protocols for TCP too, such as h2: any
-            // other is no_application_protocol (RFC 9001, section 8.1).
+            // The context may list protocols for TCP too, such as h2, or
+            // answer an ACME challenge: any but h3 is
+            // no_application_protocol (RFC 9001, section 8.1).
             guard tls::alpn(c.t) == "h3" else {
                 h3_close_conn(ci, false, QE_CRYPTO + 120, QF_CRYPTO, now);
                 return;
@@ -1805,9 +1829,10 @@ fn h3_version_negotiation(h3tx: u8[>..]&, k: i64, h: const QHeader&, peer: const
 }
 
 // A datagram received on listener k from peer: each packet it coalesces
-// (RFC 9000, section 12.2), the first Initial of a new connection accepted.
-// h3tx is scratch for an answer to another version.
-fn h3_datagram<S>(h3tx: u8[>..]&, srv: H3ServerOf<S>&, k: i64, d: u8[:], peer: const UdpPeer&, now: i64) {
+// (RFC 9000, section 12.2), the first Initial of a new connection accepted
+// from t's context, and t's chooser asked at its ClientHello. h3tx is
+// scratch for an answer to another version.
+fn h3_datagram<C>(h3tx: u8[>..]&, t: TlsServerOf<C>&, k: i64, d: u8[:], peer: const UdpPeer&, now: i64) {
     var at = 0;
     var ci: i64 = -1;
     // Whether this datagram accepted ci. A new connection must enter the
@@ -1831,7 +1856,7 @@ fn h3_datagram<S>(h3tx: u8[>..]&, srv: H3ServerOf<S>&, k: i64, d: u8[:], peer: c
             ci = found;
             if ci < 0 {
                 guard h.long && h.kind == QP_INITIAL else { break; }
-                ci = h3_accept(srv.ctx, k, h, peer, now);
+                ci = h3_accept(t.ctx, k, h, peer, now);
                 guard ci >= 0 else { break; }
                 fresh = true;
             }
@@ -1845,6 +1870,7 @@ fn h3_datagram<S>(h3tx: u8[>..]&, srv: H3ServerOf<S>&, k: i64, d: u8[:], peer: c
         }
         let end = h.end;
         h3_packet(ci, h, d[at..end], h.pn_at - at, now);
+        if h3conns[ci].hello { h3_hello(t.chooser, ci, now); }
         if fresh {
             // Consumed on the first packet: coalesced packets after it and
             // later datagrams get established-connection semantics.
@@ -2436,30 +2462,19 @@ struct H3Ex<S> {
     x:            Exchange<S>,
 }
 
-// A worker's HTTP/3: the context its connections are accepted from, and each
-// request stream's exchange, by its stream's index.
-struct H3ServerOf<S> {
-    ctx: tls::Context,
-    ex:  H3Ex<S>[>..],
-}
+// A worker's HTTP/3: each request stream's exchange, by its stream's index.
+struct H3ServerOf<S> { ex: H3Ex<S>[>..] }
 
-// A worker's HTTP/3 server on its own reference to ctx, which release frees,
-// for a loop whose handler's state starts as fresh. ctx's ALPN protocols
-// must list "h3".
-fn h3_server<S>(ctx: tls::Context, fresh: S) -> H3ServerOf<S> {
-    return H3ServerOf<S> { ctx: tls::share(ctx), .. };
-}
+// A worker's HTTP/3 server, for a loop whose handler's state starts as fresh.
+// Its connections are the TlsServer's beside it, whose context, or the one
+// its chooser moves a connection to, must list "h3".
+fn h3_server<S>(fresh: S) -> H3ServerOf<S> { H3ServerOf<S> { .. } }
 
 // The server of serve(cfg, t, q) and serve_epoll(cfg, t, q), whose handler
 // takes the whole request.
 type H3Server = H3ServerOf<bool>;
 
-fn h3_server(ctx: tls::Context) -> H3Server { h3_server(ctx, false) }
-
-fn release<S>(q: H3ServerOf<S>&) {
-    tls::free(q.ctx);
-    q.ctx = tls::Context { .. };
-}
+fn h3_server() -> H3Server { h3_server(false) }
 
 fn h3_ex<S>(q: H3ServerOf<S>&, k: i64) -> H3Ex<S>& {
     while q.ex.len <= k { q.ex.push(H3Ex<S> { .. }); }
@@ -3495,7 +3510,7 @@ fn h3_ready<C, S, H>(p: H3Pair<C, S>&, k: i64, cfg: const Config&, fresh: const 
         guard n > 0 else { break; }
         for i in n {
             let size: i64 = h3rx_sizes[i];
-            if size > 0 { h3_datagram(vn, p.h, k, h3rx[i * H3_SLOT..i * H3_SLOT + size], h3rx_peers[i], now); }
+            if size > 0 { h3_datagram(vn, p.t, k, h3rx[i * H3_SLOT..i * H3_SLOT + size], h3rx_peers[i], now); }
         }
         h3_pass(p.h, cfg, fresh, common, now, H);
         if n < H3_BATCH { break; }

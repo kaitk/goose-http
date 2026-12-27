@@ -34,7 +34,7 @@ fn main() {
     assert(failed.len == 0);
     let ctx, made = tls::server(chain, key, ["h3"]);
     assert(made);
-    var srv = http::H3ServerOf<bool> { ctx: ctx, .. };
+    var srv = http::tls_server(ctx);
     var dcid: u8[>..] = [];
     var scid: u8[>..] = [];
     for i in 8 { dcid.push((0x10 + i) as! u8); scid.push((0x20 + i) as! u8); }

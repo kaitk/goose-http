@@ -374,8 +374,8 @@ a 16 KB buffer the socket's bytes are read into, and a slot per TLS connection, 
 `EpollConn.tls` or `RingConn.tls` names, -1 on a plain connection. A slot holds the
 `tls::Conn`, whether its handshake is done, and whether close_notify is queued.
 `TlsServer` is `TlsServerOf<OneContext>`; a `TlsServerOf<C>` also holds the
-program's chooser, which `tls_plain` hands to the program's `tls_hello` when the
-handshake pauses at the ClientHello (`tls::HELLO`), before it goes on, or refuses the
+program's chooser, which `tls_plain`, and `h3_hello` for QUIC, hand to the program's
+`tls_hello` when the handshake pauses at the ClientHello (`tls::HELLO`), before it goes on, or refuses the
 client where `tls_hello` returns false
 ([decisions](decision-history.md#the-program-chooses-a-connections-context-at-its-clienthello)).
 

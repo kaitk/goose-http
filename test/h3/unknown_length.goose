@@ -41,7 +41,7 @@ fn post(n: i64, early: bool = false) {
         at = end;
     }
     let ci = http::h3conns.alloc_index(http::H3Conn { live: true, .. });
-    var q = http::H3ServerOf<St> { ctx: tls::Context { .. }, .. };
+    var q = http::H3ServerOf<St> { .. };
     let cfg = http::Config { .. };
     let fresh = St { .. };
     var b: u8[>..] = [];

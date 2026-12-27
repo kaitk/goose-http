@@ -15,7 +15,7 @@ import http.h3;
 // after it.
 fn uni(label: const u8[:], kind: i64, bytes: const u8[:], fin: bool) {
     let ci = http::h3conns.alloc_index(http::H3Conn { live: true, .. });
-    var q = http::H3ServerOf<bool> { ctx: tls::Context { .. }, .. };
+    var q = http::H3ServerOf<bool> { .. };
     let cfg = http::Config { .. };
     let fresh = false;
     var s: u8[>..] = [];

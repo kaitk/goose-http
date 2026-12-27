@@ -43,7 +43,7 @@ fn main() {
     assert(failed.len == 0);
     let ctx, made = tls::server(chain, key, ["h3"]);
     assert(made);
-    var srv = http::H3ServerOf<bool> { ctx: ctx, .. };
+    var srv = http::tls_server(ctx);
     let peer = http::UdpPeer { len: 16, addr: [0; 28] };
     http::h3max_conns = 2;
     var tx: u8[>..] = [];
