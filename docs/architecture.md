@@ -504,7 +504,9 @@ Two layers:
 
 A request stream closes once its request is read, or stopped, and its response's end
 is acknowledged, or reset; the client gets back its credit for streams as half of it
-is spent. While its exchange waits and holds its body, the body's bytes stay unread in
+is spent. One stopped before its end gives back all it held but its slot, and stays
+until the client's end or RESET_STREAM says how long it was (`h3_ended`): the client
+has charged that many bytes to the connection's window, whether or not they came. While its exchange waits and holds its body, the body's bytes stay unread in
 the stream's window. A connection that begins to close or drain gives `CLOSED` to each
 exchange owed one and frees their streams at once, so their addresses are `STALE`; its
 slot goes at the timer that ends its closing, or after 30 seconds idle. With an

@@ -1689,6 +1689,30 @@ fn h3_shaken(ci: i64, now: i64) {
     strm_sends(k);
 }
 
+// Opens the client's stream id, which isn't open: its index, or -1, with 0
+// where it has closed, or a transport error code.
+fn strm_open(ci: i64, id: i64) -> i64, i64 {
+    let c .= h3conns[ci];
+    let uni = id & 2 != 0;
+    let n = id >> 2;
+    let next = if uni { c.uni_next } else { c.bidi_next };
+    // A stream below those opened has closed, its final size known, so that
+    // what comes for it is counted already.
+    guard n >= next else { return -1, 0; }
+    guard n < (if uni { c.uni_max } else { c.bidi_max }) else { return -1, QE_STREAM_LIMIT_ERROR; }
+    // Opening n opens those below it too (section 2.1).
+    var k: i64 = -1;
+    for j in next..n + 1 {
+        k = strm_alloc(ci, j * 4 + (id & 3), if uni { K_UNI } else { K_REQUEST });
+        let s .= h3strms[k];
+        s.rx.max = H3_FIRST_STREAM_WINDOW;
+        s.tx.max = if uni { 0 } else { h3conns[ci].peer_params.initial_max_stream_data_bidi_local };
+    }
+    let c2 .= h3conns[ci];
+    if uni { c2.uni_next = n + 1; } else { c2.bidi_next = n + 1; }
+    return k, 0;
+}
+
 // A STREAM frame's bytes for stream id: its stream opened as the client's
 // limit allows, its final size and flow control checked (RFC 9000, sections
 // 4 and 4.5), and its bytes kept for the HTTP/3 layer. A transport error
@@ -1702,22 +1726,9 @@ fn h3_stream_in(ci: i64, id: i64, off: i64, data: const u8[:], fin: bool) -> i64
     guard id & 1 == 0 else { return QE_STREAM_STATE_ERROR; }
     var k = strm_find(c, id);
     if k < 0 {
-        let uni = id & 2 != 0;
-        let n = id >> 2;
-        let next = if uni { c.uni_next } else { c.bidi_next };
-        // A stream below those opened has closed.
-        guard n >= next else { return 0; }
-        guard n < (if uni { c.uni_max } else { c.bidi_max }) else { return QE_STREAM_LIMIT_ERROR; }
-        // Opening n opens those below it too (section 2.1).
-        for j in next..n + 1 {
-            let kk = strm_alloc(ci, j * 4 + (id & 3), if uni { K_UNI } else { K_REQUEST });
-            let s .= h3strms[kk];
-            s.rx.max = H3_FIRST_STREAM_WINDOW;
-            s.tx.max = if uni { 0 } else { h3conns[ci].peer_params.initial_max_stream_data_bidi_local };
-            if j == n { k = kk; }
-        }
-        let c2 .= h3conns[ci];
-        if uni { c2.uni_next = n + 1; } else { c2.bidi_next = n + 1; }
+        let opened, e = strm_open(ci, id);
+        guard opened >= 0 else { return e; }
+        k = opened;
     }
     let c3 .= h3conns[ci];
     let st .= h3strms[k];
@@ -1734,6 +1745,8 @@ fn h3_stream_in(ci: i64, id: i64, off: i64, data: const u8[:], fin: bool) -> i64
     c3.rx_total += grew;
     if st.rx_stopped {
         h3_drop_rest(ci, k, max(st.rx.high, end));
+        // It may have waited for its final size alone.
+        if fin { strm_due(ci, k); }
         return 0;
     }
     strm_readable(ci, k);
@@ -1941,9 +1954,14 @@ fn h3_frames(ci: i64, s: i64, b: const u8[:], now: i64) -> bool, bool {
 // error code, or 0.
 fn h3_reset_in(ci: i64, id: i64, code: i64, final: i64) -> i64 {
     guard id & 1 == 0 else { return QE_STREAM_STATE_ERROR; }
+    var k = strm_find(h3conns[ci], id);
+    if k < 0 {
+        // It may come before its stream's bytes, or without them.
+        let opened, e = strm_open(ci, id);
+        guard opened >= 0 else { return e; }
+        k = opened;
+    }
     let c .= h3conns[ci];
-    let k = strm_find(c, id);
-    guard k >= 0 else { return 0; }
     let st .= h3strms[k];
     guard final >= st.rx.high && (st.rx.fin < 0 || st.rx.fin == final) else { return QE_FINAL_SIZE_ERROR; }
     guard final <= st.rx.max else { return QE_FLOW_CONTROL_ERROR; }
@@ -3342,7 +3360,7 @@ fn h3_request_in<S, H>(q: H3ServerOf<S>&, ci: i64, k: i64, cfg: const Config&, f
     let st .= h3strms[k];
     if st.rx_stopped || st.tx_stopped {
         // Reset by the client, or its response stopped: the exchange is over.
-        if q.ex.len > k && !q.ex[k].ended { h3_reset(q, k, H3_REQUEST_CANCELLED, H); }
+        if !h3_ex(q, k).ended { h3_reset(q, k, H3_REQUEST_CANCELLED, H); }
         return;
     }
     // A request after GOAWAY, or while the worker stops, is rejected
@@ -3608,13 +3626,42 @@ fn h3_uni_in(ci: i64, k: i64, now: i64) {
 }
 
 // Whether request stream k is done each way, its exchange over: then it
-// closes.
+// closes, once its final size is known (h3_ended).
 fn h3_finished<S>(q: H3ServerOf<S>&, k: i64) -> bool {
     let st .= h3strms[k];
     let rx_done = st.rx_stopped || (st.rx.fin >= 0 && st.rx.read >= st.rx.fin);
     let tx_over = if st.tx_stopped { !st.owe_reset } else { tx_done(st.tx) };
     let open = q.ex.len > k && (q.ex[k].x.stream.open || q.ex[k].x.stream.waiting);
     return rx_done && tx_over && !open && !st.owe_stop && !st.owe_max;
+}
+
+// Gives back what request stream k held, finished, and closes it once its
+// final size is known: whether it closed. The client has charged that many
+// bytes to the connection (RFC 9000, section 4.5), some of them perhaps lost
+// for good, and owes the size to a STOP_SENDING, as its end or a
+// RESET_STREAM (section 3.5). One that never sends it keeps the stream as
+// one of its H3_STREAMS.
+fn h3_ended<S>(q: H3ServerOf<S>&, ci: i64, k: i64) -> bool {
+    let st .= h3strms[k];
+    let over = st.rx.fin >= 0;
+    if q.ex.len > k {
+        let e .= q.ex[k];
+        run_free(e.rq);
+        run_free(e.held);
+        run_free(e.trailers);
+        run_free(e.head);
+        q.ex[k] = H3Ex<S> { ended: !over, .. };
+    }
+    if over {
+        strm_close(ci, k);
+        return true;
+    }
+    // What a stopped response never sent; next is its final size, which a
+    // RESET_STREAM sent again repeats.
+    h3conns[ci].queued -= max(st.tx.end - st.tx.next, 0);
+    st.tx.end = min(st.tx.end, st.tx.next);
+    run_drop(st.tx.data);
+    return false;
 }
 
 // Whether request stream k's response, begun with begin, takes MORE: its
@@ -3670,17 +3717,7 @@ fn h3_serve_conn<S, H>(q: H3ServerOf<S>&, ci: i64, cfg: const Config&, fresh: co
                     h3_reset(q, k, H3_INTERNAL_ERROR, H);
                 }
             }
-            if h3_finished(q, k) {
-                if q.ex.len > k {
-                    run_free(q.ex[k].rq);
-                    run_free(q.ex[k].held);
-                    run_free(q.ex[k].trailers);
-                    run_free(q.ex[k].head);
-                    q.ex[k] = H3Ex<S> { .. };
-                }
-                strm_close(ci, k);
-                continue;
-            }
+            if h3_finished(q, k) && h3_ended(q, ci, k) { continue; }
         }
         let st2 .= h3strms[k];
         if !st2.due && (st2.readable || (st2.kind == K_REQUEST && h3_wants_more(q, k))) {
