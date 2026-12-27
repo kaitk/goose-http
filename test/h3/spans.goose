@@ -1,7 +1,9 @@
-// The byte ranges a stream keeps, H3Spans, hold at most H3_SPANS each, and
-// never record bytes that didn't arrive or weren't acknowledged. A stream
-// that receives a range apart from 8 others past a gap closes the
-// connection, where merging two would hand the gap's zeros to the request.
+// The byte ranges a stream keeps are at most H3_APART of what it received
+// past a gap, and H3_SPANS of what it sent, and never record bytes that
+// didn't arrive or weren't acknowledged. A frame that would leave a stream
+// one more gap is refused and leaves nothing behind, where merging two
+// ranges would hand the gap's zeros to the request, and one that closes a gap
+// is taken; one past the stream's limit is an error all the same.
 // A sent range acknowledged apart from 8 others is sent again, where merging
 // would mark unacknowledged bytes acknowledged; and what's lost never stays
 // below the bytes the stream holds, which a resend would read past.
@@ -41,10 +43,35 @@ fn receive(last: i64) {
     print("chunks to ", last, ": delivered as sent ", got == sent);
 }
 
+// Stream 0 of 3-byte pieces, every other one there: what it notes, and the
+// next.
+fn full() {
+    let ci = http::h3conns.alloc_index(http::H3Conn { live: true, .. });
+    for i in http::H3_APART {
+        assert(http::h3_stream_in(ci, 0, 6 * i + 3, "abc", false) == 0);
+        assert(i != 5 || http::h3apart.len > 0);
+    }
+    let c .= http::h3conns[ci];
+    let st .= http::h3strms[http::strm_find(c, 0)];
+    let total = c.rx_total;
+    let high = st.rx.high;
+    let next = 6 * http::H3_APART + 3;
+    print(st.rx.apart.n, " ranges past gaps; one more, and the stream's end: ", http::h3_stream_in(ci, 0, next, "abc", true),
+          ", nothing kept ", c.rx_total == total && st.rx.high == high && st.rx.fin == -1);
+    print("  in a gap: ", http::h3_stream_in(ci, 0, 7, "b", false), ", ", st.rx.apart.n);
+    print("  beside one: ", http::h3_stream_in(ci, 0, high, "a", false), ", ", st.rx.apart.n);
+    print("  over three: ", http::h3_stream_in(ci, 0, 10, "bcabcabcabcabc", false), ", ", st.rx.apart.n);
+    print("  the first: ", http::h3_stream_in(ci, 0, 0, "abcabcabc", false), ", ", st.rx.apart.n, ", ready ",
+          http::rx_ready(st.rx));
+    print("  past the limit: ", http::h3_stream_in(ci, 0, st.rx.max, "a", false));
+    for i in http::H3_APART { assert(http::h3_stream_in(ci, 0, 6 * i, "abc", false) == 0); }
+    print("  the gaps filled: ", st.rx.apart.n, ", its run gone ", st.rx.apart.cap == 0, ", ready ", http::rx_ready(st.rx).len);
+}
+
 fn main() {
-    // 8 gaps, then 9.
     receive(16);
     receive(17);
+    full();
     // Another run, before the stream's in the pool, which a read before the
     // stream's would find.
     var other = http::H3Run { .. };

@@ -224,17 +224,101 @@ struct H3Tx {
 }
 
 // What a stream, or a level's CRYPTO, received: offsets start..start +
-// data.cap in data; read is how far it's been taken, got what arrived past
-// it, high the largest offset seen, fin the final size, or -1, and max the
-// limit this side gave.
+// data.cap in data; read is how far it's been taken, upto how far it arrived
+// without a gap, apart what arrived past one, high the largest offset seen,
+// fin the final size, or -1, and max the limit this side gave.
 struct H3Rx {
     data:  H3Run   = H3Run { .. },
     start: i64     = 0,
     read:  i64     = 0,
-    got:   H3Spans = H3Spans { .. },
+    upto:  i64     = 0,
+    apart: H3Apart = H3Apart { .. },
     high:  i64     = 0,
     fin:   i64     = -1,
     max:   i64     = 0,
+}
+
+// Ranges received past a gap, in order and apart: h3apart[at..at + n] of a
+// run of cap, which a stream has only while it has a gap.
+struct H3Apart { at: i64 = 0, cap: i64 = 0, n: i64 = 0 }
+// The most, 8 KB of them: a stream's whole window in datagrams of 1,200
+// bytes, every other one lost, makes 437.
+let H3_APART = 512;
+reusable[] var h3apart: H3Span[>..] = [];
+
+fn apart_drop(a: H3Apart&) {
+    if a.cap > 0 { h3apart.free_slice(h3apart[a.at..a.at + a.cap]); }
+    a = H3Apart { .. };
+}
+
+// The first of a's ranges that ends at off or past it: its place, or a.n.
+fn apart_find(a: const H3Apart&, off: i64) -> i64 {
+    var lo = 0;
+    var hi = a.n;
+    while lo < hi {
+        let mid = (lo + hi) / 2;
+        if h3apart[a.at + mid].hi < off { lo = mid + 1; } else { hi = mid; }
+    }
+    return lo;
+}
+
+// Takes n of a's ranges out at i, and the run with the last.
+fn apart_remove(a: H3Apart&, i: i64, n: i64) {
+    guard n > 0 else { return; }
+    h3apart[a.at + i..a.at + a.n - n].move_from(h3apart[a.at + i + n..a.at + a.n]);
+    a.n -= n;
+    if a.n == 0 { apart_drop(a); }
+}
+
+// Whether r can note that [lo, end) arrived: it touches what's there, or
+// there's room for one more range apart.
+fn rx_fits(r: const H3Rx&, lo: i64, end: i64) -> bool {
+    if lo <= r.upto || lo >= end || r.apart.n < H3_APART { return true; }
+    let i = apart_find(r.apart, lo);
+    return i < r.apart.n && h3apart[r.apart.at + i].lo <= end;
+}
+
+// Notes that [lo, end), which fits, arrived.
+fn rx_note(r: H3Rx&, lo: i64, end: i64) {
+    let a .= r.apart;
+    if lo <= r.upto {
+        r.upto = max(r.upto, end);
+        var n = 0;
+        while n < a.n && h3apart[a.at + n].lo <= r.upto {
+            r.upto = max(r.upto, h3apart[a.at + n].hi);
+            n++;
+        }
+        apart_remove(a, 0, n);
+        return;
+    }
+    let i = apart_find(a, lo);
+    if i < a.n && h3apart[a.at + i].lo <= end {
+        // One range takes the place of those it touches.
+        var last = i;
+        while last + 1 < a.n && h3apart[a.at + last + 1].lo <= end { last++; }
+        let hi = max(end, h3apart[a.at + last].hi);
+        h3apart[a.at + i].lo = min(lo, h3apart[a.at + i].lo);
+        h3apart[a.at + i].hi = hi;
+        apart_remove(a, i + 1, last - i);
+        return;
+    }
+    if a.n == a.cap {
+        let cap = max(2 * a.cap, 8);
+        let s = if a.cap == 0 { h3apart.alloc_slice(cap) } else { h3apart.realloc_slice(h3apart[a.at..a.at + a.cap], cap) };
+        a.at = h3apart.index_of(s[0]);
+        a.cap = cap;
+    }
+    h3apart[a.at + i + 1..a.at + a.n + 1].move_from(h3apart[a.at + i..a.at + a.n]);
+    h3apart[a.at + i] = H3Span { lo: lo, hi: end };
+    a.n++;
+}
+
+// The rest of r, up to final, won't be read.
+fn rx_skip(r: H3Rx&, final: i64) {
+    r.high = final;
+    r.read = final;
+    r.upto = final;
+    apart_drop(r.apart);
 }
 
 // The worker's byte pool: every stream's and level's bytes, as runs.
@@ -333,13 +417,12 @@ fn tx_free(t: H3Tx&) {
     t = H3Tx { .. };
 }
 
-// Stores bytes at offset off in r; false where they reach past r.max, a
-// FLOW_CONTROL_ERROR, or would leave more gaps than r.got holds, where the
-// connection closes too: the packet is acknowledged already, so its bytes
-// can't be dropped. Bytes before read, or there already, are dropped.
+// Stores bytes at offset off in r; false, and r as it was, where they reach
+// past r.max, or would leave more gaps than it notes (rx_fits). Bytes before
+// read, or there already, are dropped.
 fn rx_put(r: H3Rx&, off: i64, bytes: const u8[:]) -> bool {
     let end = off + bytes.len;
-    guard end <= r.max else { return false; }
+    guard end <= r.max && rx_fits(r, max(off, r.read), end) else { return false; }
     r.high = max(r.high, end);
     let lo = max(off, r.read);
     guard lo < end else { return true; }
@@ -356,23 +439,19 @@ fn rx_put(r: H3Rx&, off: i64, bytes: const u8[:]) -> bool {
     }
     let at = r.data.at + lo - r.start;
     h3bytes[at..at + end - lo].move_from(bytes[lo - off..]);
-    return spans_add(r.got, lo, end);
+    rx_note(r, lo, end);
+    return true;
 }
 
 // The bytes in r from read on that arrived without a gap.
-fn rx_ready(r: const H3Rx&) -> const u8[:] {
-    guard r.got.s.len > 0 && r.got.s[0].lo <= r.read else { return h3bytes[..0]; }
-    return h3bytes[r.data.at + r.read - r.start..r.data.at + r.got.s[0].hi - r.start];
-}
+fn rx_ready(r: const H3Rx&) -> const u8[:] { h3bytes[r.data.at + r.read - r.start..r.data.at + r.upto - r.start] }
 
 // Marks n of rx_ready's bytes taken.
-fn rx_take(r: H3Rx&, n: i64) {
-    r.read += n;
-    if r.got.s.len > 0 && r.got.s[0].hi <= r.read { r.got.s.remove_at(0); }
-}
+fn rx_take(r: H3Rx&, n: i64) { r.read += n; }
 
 fn rx_free(r: H3Rx&) {
     run_drop(r.data);
+    apart_drop(r.apart);
     r = H3Rx { .. };
 }
 
@@ -1607,7 +1686,9 @@ fn h3_shaken(ci: i64, now: i64) {
 // A STREAM frame's bytes for stream id: its stream opened as the client's
 // limit allows, its final size and flow control checked (RFC 9000, sections
 // 4 and 4.5), and its bytes kept for the HTTP/3 layer. A transport error
-// code, or 0.
+// code, 0, or H3_NO_ROOM, with nothing kept of the frame, where the stream
+// has too many gaps.
+let H3_NO_ROOM = -1;
 fn h3_stream_in(ci: i64, id: i64, off: i64, data: const u8[:], fin: bool) -> i64 {
     let c .= h3conns[ci];
     // The server's own streams are send-only here; it opens no bidirectional
@@ -1639,25 +1720,21 @@ fn h3_stream_in(ci: i64, id: i64, off: i64, data: const u8[:], fin: bool) -> i64
     if st.rx.fin >= 0 {
         guard end <= st.rx.fin && (!fin || end == st.rx.fin) else { return QE_FINAL_SIZE_ERROR; }
     }
-    if fin {
-        guard end >= st.rx.high else { return QE_FINAL_SIZE_ERROR; }
-        st.rx.fin = end;
-    }
+    guard !fin || end >= st.rx.high else { return QE_FINAL_SIZE_ERROR; }
     let grew = max(end - st.rx.high, 0);
+    guard c3.rx_total + grew <= c3.rx_max && end <= st.rx.max else { return QE_FLOW_CONTROL_ERROR; }
+    guard st.rx_stopped || rx_put(st.rx, off, data) else { return H3_NO_ROOM; }
+    if fin { st.rx.fin = end; }
     c3.rx_total += grew;
-    guard c3.rx_total <= c3.rx_max else { return QE_FLOW_CONTROL_ERROR; }
     if st.rx_stopped {
         // What's dropped counts as read, so that a RESET_STREAM, which
         // credits from read, doesn't credit it again.
-        st.rx.high = max(st.rx.high, end);
-        guard st.rx.high <= st.rx.max else { return QE_FLOW_CONTROL_ERROR; }
-        c3.rx_read += st.rx.high - st.rx.read;
-        st.rx.read = st.rx.high;
-        st.rx.got.s.clear();
+        let high = max(st.rx.high, end);
+        c3.rx_read += high - st.rx.read;
+        rx_skip(st.rx, high);
         h3_credit(c3);
         return 0;
     }
-    guard rx_put(st.rx, off, data) else { return QE_FLOW_CONTROL_ERROR; }
     strm_readable(ci, k);
     return 0;
 }
@@ -1694,8 +1771,11 @@ fn h3_consumed(ci: i64, k: i64, n: i64) {
 }
 
 // A packet's frames (RFC 9000, section 19), in space s: whether any was
-// ack-eliciting. A frame that breaks the protocol closes the connection.
-fn h3_frames(ci: i64, s: i64, b: const u8[:], now: i64) -> bool {
+// ack-eliciting, and whether all were taken. One without room for a STREAM
+// frame's gap isn't, from that frame on: it's not acknowledged, so the client
+// sends its frames again, and those taken here change nothing twice. A frame
+// that breaks the protocol closes the connection.
+fn h3_frames(ci: i64, s: i64, b: const u8[:], now: i64) -> bool, bool {
     var r = QRd { at: 0, bad: false };
     var eliciting = false;
 
@@ -1745,6 +1825,7 @@ fn h3_frames(ci: i64, s: i64, b: const u8[:], now: i64) -> bool {
             guard !r.bad else { fail(QE_FRAME_ENCODING_ERROR, t); break; }
             let before = h3conns[ci].rx_total;
             let e = h3_stream_in(ci, id, off, data, t & 0x01 != 0);
+            if e == H3_NO_ROOM { return eliciting, false; }
             guard e == 0 else { fail(e, t); break; }
             // New bytes on a request stream, not those sent again.
             if id & 2 == 0 && h3conns[ci].rx_total > before { h3conns[ci].moved_at = now; }
@@ -1842,7 +1923,7 @@ fn h3_frames(ci: i64, s: i64, b: const u8[:], now: i64) -> bool {
         }
         guard h3conns[ci].state == H3_OPEN else { break; }
     }
-    return eliciting;
+    return eliciting, true;
 }
 
 // A client's RESET_STREAM: the rest of the request won't come. A transport
@@ -1860,10 +1941,8 @@ fn h3_reset_in(ci: i64, id: i64, code: i64, final: i64) -> i64 {
     c.rx_read += grew + (st.rx.high - st.rx.read);
     guard c.rx_total <= c.rx_max else { return QE_FLOW_CONTROL_ERROR; }
     h3_credit(c);
-    st.rx.high = final;
+    rx_skip(st.rx, final);
     st.rx.fin = final;
-    st.rx.read = final;
-    st.rx.got.s.clear();
     st.rx_stopped = true;
     st.reset_code = code;
     strm_readable(ci, k);
@@ -1929,8 +2008,7 @@ fn h3_packet(ci: i64, h: const QHeader&, pkt: u8[:], pn_at: i64, now: i64) {
         c.sealed = 0;
     }
     let largest = quic_ranges_largest(sp.recv);
-    guard quic_ranges_add(sp.recv, pn) else { return; }
-    if pn > largest { sp.largest_at = now; }
+    guard quic_ranges_new(sp.recv, pn) else { return; }
     if s == 1 && tls::quic_has(c.t, tls::QUIC_INITIAL) {
         // A Handshake packet proves the client's address, and that it has
         // the Handshake keys, so the Initial ones go (RFC 9001, section 4.9.1).
@@ -1941,8 +2019,12 @@ fn h3_packet(ci: i64, h: const QHeader&, pkt: u8[:], pn_at: i64, now: i64) {
         c.sp[0].unacked = 0;
         c.pto_count = 0;
     }
-    let eliciting = h3_frames(ci, s, pkt[hdr..hdr + n], now);
+    let eliciting, taken = h3_frames(ci, s, pkt[hdr..hdr + n], now);
     let c2 .= h3conns[ci];
+    if taken {
+        quic_ranges_add(c2.sp[s].recv, pn);
+        if pn > largest { c2.sp[s].largest_at = now; }
+    }
     // A handshake has its idle period from the accept, however it
     // progresses, as a TCP one has request_ms: anyone can make Initial
     // packets, whose keys come from the client's DCID.
@@ -1950,7 +2032,7 @@ fn h3_packet(ci: i64, h: const QHeader&, pkt: u8[:], pn_at: i64, now: i64) {
     // The packet that ended the handshake took its keys along (h3_shaken), and
     // HANDSHAKE_DONE answers it: an ACK owed there could never go, and its time
     // would keep the loop awake.
-    if eliciting && c2.state == H3_OPEN && (s == 2 || !c2.shaken) {
+    if eliciting && taken && c2.state == H3_OPEN && (s == 2 || !c2.shaken) {
         let sp2 .= c2.sp[s];
         sp2.unacked++;
         // Initial and Handshake packets, every second packet, and one out of

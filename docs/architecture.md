@@ -487,7 +487,10 @@ Two layers:
   under the worker's random key, of these, the Retry's connection ID, and the client's
   address (`h3_token`). `SO_REUSEPORT` picks a worker by the two addresses, so the
   client comes back to the one that holds the key; another drops it, and the client
-  must connect again.
+  must connect again. What a stream receives past a gap stays in its run, with up to
+  512 ranges noted (`H3_APART`), enough for every other datagram of its window lost; a
+  packet with a frame that would leave one more isn't acknowledged, so the client sends
+  it again, and nothing of the frame is kept.
 - **HTTP/3** reads what each stream received: a request's HEADERS through QPACK into a
   `Request`, its DATA as the body, and the client's control and QPACK streams. It
   calls the handler as h2 does, a stream per exchange, and turns its HTTP/1.1

@@ -1,0 +1,7 @@
+3 MB in packets of 1100, every other one lost: 200 3000000 bytes, as sent true, at most 476 gaps, done true
+3 MB in packets of 500, every other one lost: 200 3000000 bytes, as sent true, at most 512 gaps, all it notes, done true
+gaps never filled: 512 ranges, their run 512, its bytes' 512000 of 1048576
+  closed after 30 s, by the application true with 256
+a request before a refused frame: acknowledged false, calls 1, 200 10 bytes, as sent true
+a request before a refused frame: acknowledged false, calls 1, 200 10 bytes, as sent true
+a request before a refused frame: acknowledged false, calls 1, 200 10 bytes, as sent true

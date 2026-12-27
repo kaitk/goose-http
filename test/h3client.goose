@@ -181,10 +181,13 @@ struct Client {
     // deaf acknowledges only PINGs.
     pings: i64  = 0,
     mute:  bool = false,
-    // The connection's credit for what it sends.
-    credit:  i64       = 0,
-    streams: Got[..32] = [],
-    sent:    i64[..32] = [],
+    // The connection's credit for what it sends, and the last a stream got.
+    credit:        i64 = 0,
+    stream_credit: i64 = 0,
+    // The 1-RTT packets the server acknowledged, by number.
+    acked:   bool[..8192] = [],
+    streams: Got[..32]    = [],
+    sent:    i64[..32]    = [],
 }
 
 var clients: i64 = 0;
@@ -469,7 +472,12 @@ fn frames(c: Client&, s: i64, b: const u8[:]) -> bool {
         let t = http::qv(b, r);
         if t == http::QF_PADDING { continue; }
         if t == http::QF_ACK {
-            http::quic_read_ack(b, r, false) { lo, hi => };
+            http::quic_read_ack(b, r, false) { lo, hi =>
+                if s == 2 && hi < 8192 {
+                    if c.acked.len <= hi { c.acked.resize(hi + 1, false); }
+                    for pn in lo..hi + 1 { c.acked[pn] = true; }
+                }
+            };
             continue;
         }
         if t == http::QF_CONNECTION_CLOSE || t == http::QF_CONNECTION_CLOSE_APP {
@@ -507,7 +515,7 @@ fn frames(c: Client&, s: i64, b: const u8[:]) -> bool {
             c.credit = http::qv(b, r);
         } else if t == http::QF_MAX_STREAM_DATA {
             http::qv(b, r);
-            http::qv(b, r);
+            c.stream_credit = http::qv(b, r);
         } else if t == http::QF_MAX_STREAMS_BIDI || t == http::QF_MAX_STREAMS_UNI {
             http::qv(b, r);
         } else if t == http::QF_HANDSHAKE_DONE {

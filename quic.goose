@@ -241,6 +241,15 @@ fn quic_ranges_add(s: QRanges&, pn: i64) -> bool {
     return true;
 }
 
+// Whether quic_ranges_add would add pn.
+fn quic_ranges_new(s: const QRanges&, pn: i64) -> bool {
+    guard pn > s.floor else { return false; }
+    var i = 0;
+    while i < s.r.len && s.r[i].lo > pn { i++; }
+    if i < s.r.len { return pn > s.r[i].hi; }
+    return i < QUIC_RANGES || s.r[i - 1].lo == pn + 1;
+}
+
 fn quic_ranges_largest(s: const QRanges&) -> i64 { if s.r.len > 0 { s.r[0].hi } else { -1 } }
 
 // Appends an ACK frame for s, its delay in microseconds scaled by the
