@@ -1,3 +1,5 @@
+an idle connection: the loop sleeps 1000 ms
+  and with a waiting exchange 1000 ms, STALE false
 /wait after 10 minutes: open 1, events none, PINGs answered true
   woken: 200 woken
   then nothing: closed after 30 s, by the application false with 0

@@ -1860,7 +1860,10 @@ fn h3_packet(ci: i64, h: const QHeader&, pkt: u8[:], pn_at: i64, now: i64) {
     // progresses, as a TCP one has request_ms: anyone can make Initial
     // packets, whose keys come from the client's DCID.
     if c2.shaken { c2.idle_at = now + h3_idle_ms(c2); }
-    if eliciting && c2.state == H3_OPEN {
+    // The packet that ended the handshake took its keys along (h3_shaken), and
+    // HANDSHAKE_DONE answers it: an ACK owed there could never go, and its time
+    // would keep the loop awake.
+    if eliciting && c2.state == H3_OPEN && (s == 2 || !c2.shaken) {
         let sp2 .= c2.sp[s];
         sp2.unacked++;
         // Initial and Handshake packets, every second packet, and one out of

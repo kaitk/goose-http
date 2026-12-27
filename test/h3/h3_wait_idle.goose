@@ -6,7 +6,8 @@
 // dropped at the idle timeout, its own when that's shorter, and the exchange
 // gets CLOSED once. A client that takes no more of a response for 30 s has
 // that stream reset, and the exchanges beside it wait on. A connection whose
-// exchange waits no longer has the 30 s again.
+// exchange waits no longer has the 30 s again. Past the handshake, one with
+// nothing to do leaves the loop asleep.
 import std;
 import http from "../../";
 import check from "../";
@@ -58,6 +59,12 @@ fn turn(l: Loop&) {
     var p = http::H3Pair<http::OneContext, bool> { t: l.srv, h: l.h3 };
     http::h3_ready(p, 0, l.cfg, fresh, "", l.now) { ev, st, out => handle(ev, out); };
     http::h3_tick(p, l.cfg, fresh, "", l.now) { ev, st, out => handle(ev, out); };
+}
+
+// How long the loop may sleep, up to a second.
+fn sleeps(l: Loop&) -> i32 {
+    var p = http::H3Pair<http::OneContext, bool> { t: l.srv, h: l.h3 };
+    return http::h3_wait(p, l.now, 1000);
 }
 
 fn wake(l: Loop&, a: http::MailAddress) {
@@ -147,6 +154,14 @@ fn main() {
     let a, ok = http::address("127.0.0.1");
     http::h3fds.push(http::net_udp_open(a.ip, port, 0));
     assert(ok && http::h3fds[0] >= 0);
+
+    var idle = client(l, ctx, h3client::Hello { .. });
+    pass(l, idle, 2000);
+    print("an idle connection: the loop sleeps ", sleeps(l), " ms");
+    let first = ask(l, idle, 0, "/wait");
+    pass(l, idle, 2000);
+    print("  and with a waiting exchange ", sleeps(l), " ms, STALE ", !http::mail_live(first));
+    finish(l, idle);
 
     for path in ["/wait", "/begun"] {
         var c = client(l, ctx, h3client::Hello { .. });
