@@ -128,10 +128,7 @@ fn blocked_writers(name: const u8[:], port: i32, what: const u8[:], request: con
     http::hangup(c);
 }
 
-fn run(name: const u8[:], epoll: bool) {
-    let port = check::ports(1);
-    let cfg = http::Config { address: "127.0.0.1", port: port, workers: 1, .. };
-    let w = if epoll { thread_spawn(on_epoll, cfg) } else { thread_spawn(on_ring, cfg) };
+fn run(name: const u8[:], port: i32) {
     let size = size_of(port, FILE_GET);
     var file = ask(port, FILE_GET, 1);
     sleep_ms(300);
@@ -140,8 +137,6 @@ fn run(name: const u8[:], epoll: bool) {
     print(name, ": the slow file reader gets ", whole(got, size));
     http::hangup(file);
     blocked_writers(name, port, "one response", HUGE, 1);
-    http::stop();
-    thread_wait(w);
 }
 
 fn main() {
@@ -151,6 +146,13 @@ fn main() {
     defer assert(delete_file(NAME));
     http::budget_share_set(http::BLOCKED_RESERVE);
     defer http::budget_share_set(http::BUDGET_UNSET);
-    run("serve", false);
-    run("serve_epoll", true);
+    let port = check::ports(2);
+    let w = [
+        thread_spawn(on_ring, http::Config { address: "127.0.0.1", port: port, workers: 1, .. }),
+        thread_spawn(on_epoll, http::Config { address: "127.0.0.1", port: port + 1, workers: 1, .. }),
+    ];
+    run("serve", port);
+    run("serve_epoll", port + 1);
+    http::stop();
+    for t in w { thread_wait(t); }
 }

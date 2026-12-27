@@ -101,6 +101,8 @@ fn h3_end<H>(t: NoTls&) {}
 // decrypted into rbuf, and wbuf holds the bytes sealed for the socket
 // before sealed, and the plaintext to seal after.
 fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
+    // A stop is final: a loop started after one serves nobody.
+    guard stops() == 0 else { return Error { call: "", code: 0 }; }
     net_worker_start();
     defer net_file_unwatch();
     guard is_field_value(cfg.server) else { return Error { call: "server", code: EINVAL }; }
@@ -187,7 +189,6 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     let nothing = Request { .. };
     let none = Event { kind: NO_EVENT, req: nothing, data: "", whole: false, trailers: "" };
 
-    let started = stops();
     var stopping = false;
     var stop_by: i64 = 0;
     reusable[] var spill: u8[>..] = [];
@@ -1053,7 +1054,7 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             next_sweep = now + 1000;
         }
         if paused { accept_all(); }
-        if !stopping && stops() != started { begin_stop(); }
+        if !stopping && stops() != 0 { begin_stop(); }
         if stopping && (open == 0 && h3_count(tls) == 0 || now >= stop_by) { break; }
     }
     let_go(handler_must_not_return_out_of_serve);

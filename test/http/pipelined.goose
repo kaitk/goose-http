@@ -33,7 +33,7 @@ fn handle(ev: http::Event, st: St&, out: http::Reply) {
     }
 }
 
-let RING = 0;
+// serve's ring is 0.
 let EMULATED = 1;
 let DIRECT = 2;
 
@@ -130,19 +130,18 @@ fn leaves(port: i32) {
     http::hangup(s);
 }
 
-fn run(kind: i64, port: i32) {
-    print(["serve", "serve, emulated", "serve, direct descriptors"][kind]);
-    let cfg = http::Config { address: "127.0.0.1", port: port, workers: 1, mail_slots: 64, max_waiting: 64, .. };
-    let w = thread_spawn(worker, cfg, kind);
-    held_behind_waits(port);
-    leaves(port);
-    http::stop();
-    thread_wait(w);
-}
-
 fn main() {
     let port = check::ports(3);
-    run(RING, port);
-    run(EMULATED, port + 1);
-    run(DIRECT, port + 2);
+    var w: i64[>..] = [];
+    for kind in 3 {
+        let cfg = http::Config { address: "127.0.0.1", port: port + kind as i32, workers: 1, mail_slots: 64, max_waiting: 64, .. };
+        w.push(thread_spawn(worker, cfg, kind));
+    }
+    for kind in 3 {
+        print(["serve", "serve, emulated", "serve, direct descriptors"][kind]);
+        held_behind_waits(port + kind as i32);
+        leaves(port + kind as i32);
+    }
+    http::stop();
+    for t in w { thread_wait(t); }
 }

@@ -67,7 +67,7 @@ fn get(address: const u8[:], path: const u8[:]) -> u8[>..] {
     return body;
 }
 
-// Requests that answer at once, back to back, until the loop stops.
+// Requests that answer at once, back to back, until the loops stop.
 thread_fn noise(address: u8[..128]) {
     for i in 500 {
         if get(address, "/").len > 0 { break; }
@@ -76,7 +76,8 @@ thread_fn noise(address: u8[..128]) {
     while get(address, "/").len > 0 {}
 }
 
-fn waits(name: const u8[:], address: const u8[:]) {
+// Returns the thread of noise it started, which ends at the stop.
+fn waits(name: const u8[:], address: const u8[:]) -> i64 {
     var at: u8[..128] = "";
     at.append(address);
     let t = thread_spawn(noise, at);
@@ -92,17 +93,16 @@ fn waits(name: const u8[:], address: const u8[:]) {
         if body == "early" { early++; answered++; }
     }
     print(name, ": ", answered, " answered, ", early, " early");
-    http::stop();
-    thread_wait(t);
+    return t;
 }
 
 fn main() {
     let r = unix_address("ring.sock");
     let w = thread_spawn(ring_worker, http::Config { address: r, workers: 1, mail_slots: 16, max_waiting: 16, .. });
-    waits("serve", r);
-    thread_wait(w);
     let e = unix_address("epoll.sock");
     let w2 = thread_spawn(epoll_worker, http::Config { address: e, workers: 1, mail_slots: 16, max_waiting: 16, .. });
-    waits("serve_epoll", e);
-    thread_wait(w2);
+    let n = waits("serve", r);
+    let n2 = waits("serve_epoll", e);
+    http::stop();
+    for t in [w, w2, n, n2] { thread_wait(t); }
 }

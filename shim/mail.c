@@ -120,6 +120,7 @@ void net_waker_wake(int64_t w);
 int32_t net_waker_wait(int64_t w, int32_t ms);
 void net_waker_close(int64_t w);
 int64_t net_clock_ms(void);
+int64_t net_stops(void);
 
 /* A u8[:] and an i64[:], packed as Goose packs them (spec C.2). */
 #pragma pack(push, 1)
@@ -486,11 +487,16 @@ int32_t mail_wait(uint64_t key, int32_t ms, int32_t spin) {
 static mail_a64 mail_watched[MAIL_MAX_WATCHED];
 static mail_a64 mail_waking;
 
-/* Adds waker w to the list; -EMFILE when the list is full, and then a stop
-   reaches the loop at its next timeout. */
+/* Adds waker w to the list, and wakes it if a stop has run already, which may
+   have missed it; -EMFILE when the list is full, and then a stop reaches the
+   loop at its next timeout. */
 int32_t net_stop_watch(int64_t w) {
-    for (int i = 0; i < MAIL_MAX_WATCHED; i++)
-        if (CAS64(&mail_watched[i], 0, w)) return 0;
+    for (int i = 0; i < MAIL_MAX_WATCHED; i++) {
+        if (CAS64(&mail_watched[i], 0, w)) {
+            if (net_stops() != 0) net_waker_wake(w);
+            return 0;
+        }
+    }
     return -MAIL_EMFILE;
 }
 

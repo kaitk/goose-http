@@ -10,7 +10,6 @@ serve_epoll
   h2 /whole: answered
   h2 /file: RST_STREAM 2
   h2 /whole: answered
-  open at the stop: 1 response, HTTP/1.1 200 OK, 5 bytes of body, then the socket's end without close_notify
 serve
   cut, with a length: 1 response, HTTP/1.1 200 OK, 5 bytes of body, then the socket's end without close_notify
   cut, chunked: 1 response, HTTP/1.1 200 OK, 10 bytes of body, then the socket's end without close_notify
@@ -23,7 +22,6 @@ serve
   h2 /whole: answered
   h2 /file: RST_STREAM 2
   h2 /whole: answered
-  open at the stop: 1 response, HTTP/1.1 200 OK, 5 bytes of body, then the socket's end without close_notify
 serve, emulated
   cut, with a length: 1 response, HTTP/1.1 200 OK, 5 bytes of body, then the socket's end without close_notify
   cut, chunked: 1 response, HTTP/1.1 200 OK, 10 bytes of body, then the socket's end without close_notify
@@ -36,4 +34,7 @@ serve, emulated
   h2 /whole: answered
   h2 /file: RST_STREAM 2
   h2 /whole: answered
-  open at the stop: 1 response, HTTP/1.1 200 OK, 5 bytes of body, then the socket's end without close_notify
+open at the stop
+  serve_epoll: 1 response, HTTP/1.1 200 OK, 5 bytes of body, then the socket's end without close_notify
+  serve: 1 response, HTTP/1.1 200 OK, 5 bytes of body, then the socket's end without close_notify
+  serve, emulated: 1 response, HTTP/1.1 200 OK, 5 bytes of body, then the socket's end without close_notify

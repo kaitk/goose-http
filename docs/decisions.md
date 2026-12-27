@@ -26,6 +26,9 @@ Bound memory held for slow peers. Charge gathered bodies as their bytes arrive.
 Reserve WebSocket message storage while a message is in progress. Charging every
 connection its maximum up front would exclude clients that send small messages.
 
+A stop is final, so one that comes while the workers start ends them too. No loop of the
+process serves again, and nothing needs to tell an old stop from a new one.
+
 ## Package boundaries
 
 HTTP parsing, routing, response building and JSON stay in Goose so benchmarks

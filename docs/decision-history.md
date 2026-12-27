@@ -1538,8 +1538,7 @@ is removed between the stat and the watch; or where the watches or instances run
 (`fs.inotify.max_user_watches`, `max_user_instances`, 128 by default, one a worker
 until 2026-12-17).
 A loop closes its worker's instance as it returns (`net_file_unwatch`, 2026-12-11), so
-a program that stops its loops with `http::stop()` and runs them again doesn't keep
-an instance a worker for each run, until the instances run out.
+a program that goes on after its loops doesn't keep an instance a worker.
 macOS and Windows stat as before. The stats ask with `statx`'s `AT_STATX_FORCE_SYNC`,
 so that on NFS or CIFS they go to the server rather than answer from attributes the
 client cached for up to a minute; local filesystems ignore the flag. What a watch

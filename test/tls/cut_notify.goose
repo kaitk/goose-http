@@ -170,18 +170,21 @@ fn say(label: const u8[:], got: const u8[:], e: i64) {
           ", ", body.len, " bytes of body, then ", ending(e));
 }
 
-// A response that waits, open, at the stop that ends the loop.
-fn stopped(port: i32, chain: const u8[:]) {
+// A connection whose response waits, open, and into got what came of it.
+fn hanging(port: i32, chain: const u8[:], got: u8[>..]&) -> Client {
     var c = open(port, "http/1.1", chain, get1("/hang", "1.0", false));
-    var got: u8[>..] = [];
     let until = http::net_clock_ms() + 5000;
     while find(got, "hello") < 0 {
         assert(http::net_clock_ms() < until);
         assert(take(c, got, 100) == QUIET);
     }
-    http::stop();
+    return c;
+}
+
+// What c, open at the stop that ends its loop, got by its end.
+fn ended(name: const u8[:], c: Client&, got: u8[>..]&) {
     let e = take(c, got, 5000);
-    say("open at the stop", got, e);
+    say(name, got, e);
     tls::free(c.conn);
     http::hangup(c.s);
 }
@@ -257,11 +260,16 @@ fn h2(port: i32, chain: const u8[:]) {
     http::hangup(c.s);
 }
 
-fn run(loop_kind: i64, port: i32, ctx: tls::Context, chain: const u8[:]) {
-    print(["serve_epoll", "serve", "serve, emulated"][loop_kind]);
+let NAMES = ["serve_epoll", "serve", "serve, emulated"];
+
+fn start(loop_kind: i64, port: i32, ctx: tls::Context) -> i64 {
     let cfg = http::Config { address: "127.0.0.1", port: port, tls: true, workers: 1, grace_ms: 300, mail_slots: 64,
                              max_waiting: 64, .. };
-    let w = thread_spawn(worker, cfg, ctx, loop_kind);
+    return thread_spawn(worker, cfg, ctx, loop_kind);
+}
+
+fn run(loop_kind: i64, port: i32, chain: const u8[:]) {
+    print(NAMES[loop_kind]);
     h1(port, chain, "cut, with a length", get1("/cut", "1.1", false));
     h1(port, chain, "cut, chunked", get1("/cut-chunked", "1.1", false));
     var piped = get1("/cut", "1.1", false);
@@ -274,8 +282,6 @@ fn run(loop_kind: i64, port: i32, ctx: tls::Context, chain: const u8[:]) {
     h1(port, chain, "HTTP/1.0, a MORE that does nothing", get1("/stall", "1.0", false));
     h1(port, chain, "HTTP/1.0, a file that ends early", get1("/file", "1.0", false));
     h2(port, chain);
-    stopped(port, chain);
-    thread_wait(w);
 }
 
 fn main() {
@@ -293,8 +299,21 @@ fn main() {
     assert(write_file(NAME, "0123456789"));
     defer assert(delete_file(NAME));
     let port = check::ports(3);
-    run(EPOLL, port, ctx, chain);
-    run(RING, port + 1, ctx, chain);
-    run(EMULATED, port + 2, ctx, chain);
+    let kinds = [EPOLL, RING, EMULATED];
+    var w: i64[>..] = [];
+    for kind, i: i32 in kinds { w.push(start(kind, port + i, ctx)); }
+    for kind, i: i32 in kinds { run(kind, port + i, chain); }
+    print("open at the stop");
+    var got0: u8[>..] = [];
+    var got1: u8[>..] = [];
+    var got2: u8[>..] = [];
+    var c0 = hanging(port, chain, got0);
+    var c1 = hanging(port + 1, chain, got1);
+    var c2 = hanging(port + 2, chain, got2);
+    http::stop();
+    ended(NAMES[EPOLL], c0, got0);
+    ended(NAMES[RING], c1, got1);
+    ended(NAMES[EMULATED], c2, got2);
+    for t in w { thread_wait(t); }
     tls::free(ctx);
 }

@@ -94,8 +94,8 @@ fn read(s: http::Socket&, size: i64) -> u8[>..] {
     return if got.len == head + size { str("whole") } else { str(got.len, " bytes") };
 }
 
-fn run(target: const u8[:], size: i64) {
-    let port = check::ports(1);
+// Asks a worker of its own, on port, for target, and returns its thread.
+fn run(port: i32, target: const u8[:], size: i64) -> i64 {
     let cfg = http::Config { address: "127.0.0.1", port: port, workers: 1, mail_slots: 8, max_waiting: 1, .. };
     let w = thread_spawn(on_epoll, cfg);
     old_reply = http::MailAddress { .. };
@@ -119,8 +119,7 @@ fn run(target: const u8[:], size: i64) {
     print(target, ": another wait: ", other, "; the file: ", whole, if body_came { "; BODY or END came" } else { "" });
     http::hangup(a);
     http::hangup(b);
-    http::stop();
-    thread_wait(w);
+    return w;
 }
 
 fn main() {
@@ -128,8 +127,13 @@ fn main() {
     data.resize(16 * MIB, 'f');
     assert(write_file(NAME, data));
     defer assert(delete_file(NAME));
-    run("/a/prefix", 32 * MIB);
-    run("/a/file", 16 * MIB);
-    run("/a/reply", 16 * MIB);
-    run("/a/drop", 16 * MIB);
+    let port = check::ports(4);
+    let w = [
+        run(port, "/a/prefix", 32 * MIB),
+        run(port + 1, "/a/file", 16 * MIB),
+        run(port + 2, "/a/reply", 16 * MIB),
+        run(port + 3, "/a/drop", 16 * MIB),
+    ];
+    http::stop();
+    for t in w { thread_wait(t); }
 }

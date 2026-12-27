@@ -37,10 +37,14 @@ fn round(socks: http::Socket[:]) -> i64 {
 }
 
 fn main() {
+    let ports = check::ports(2);
+    var w: i64[>..] = [];
     for direct in 2 {
-        let port = check::ports(1);
-        let w = thread_spawn(worker, http::Config { address: "127.0.0.1", port: port, workers: 1,
-                                                    ring_buffers: 2, ring_direct: direct == 1, .. });
+        w.push(thread_spawn(worker, http::Config { address: "127.0.0.1", port: ports + direct as i32, workers: 1,
+                                                   ring_buffers: 2, ring_direct: direct == 1, .. }));
+    }
+    for direct in 2 {
+        let port = ports + direct as i32;
         var socks: http::Socket[>..] = [];
         for i in 500 {
             var s, e = http::connect("127.0.0.1", port, 1000);
@@ -58,8 +62,8 @@ fn main() {
         }
         for k in 2 { print("direct ", direct == 1, ", round ", k, ": ", round(socks), " of ", CONNS, " answered"); }
         for k in socks.len { http::hangup(socks[k]); }
-        http::stop();
-        thread_wait(w);
     }
+    http::stop();
+    for t in w { thread_wait(t); }
     print("stopped");
 }

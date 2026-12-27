@@ -125,14 +125,17 @@ fn main() {
     for i in 1000 { many.append("GET /n HTTP/1.1\r\nHost: x\r\n\r\n"); }
     let port = check::ports(8);
     let names = ["serve_epoll", "serve", "serve, emulated", "serve, direct descriptors"];
+    var w: i64[>..] = [];
     for kind in 4 {
         let p = port + 2 * kind as i32;
         var cfg = http::Config { address: "127.0.0.1", port: p, workers: 1, mail_slots: 64, max_waiting: 64, .. };
         cfg.listeners.push(http::Listener { port: p + 1, tls: true, .. });
-        let w = thread_spawn(worker, cfg, ctx, kind);
-        print(names[kind], ": ", answered(p + 1, chain, many), " of 1,000 answered");
-        http::stop();
-        thread_wait(w);
+        w.push(thread_spawn(worker, cfg, ctx, kind));
     }
+    for kind in 4 {
+        print(names[kind], ": ", answered(port + 2 * kind as i32 + 1, chain, many), " of 1,000 answered");
+    }
+    http::stop();
+    for t in w { thread_wait(t); }
     tls::free(ctx);
 }

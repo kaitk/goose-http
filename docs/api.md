@@ -1473,10 +1473,9 @@ A loop returns:
   when they close, or after `Config.grace_ms`.
 
 `http::stops()` is how many times `http::stop()` has run in the process, from any thread
-or a signal. A loop stops once the count differs from what it was as the loop started,
-so a stop that came before a loop started doesn't stop it: a program that may get a
-signal before its loops start reads the count first, and a worker whose `STARTED`
-finds it changed since calls `http::stop()` again.
+or a signal. A stop is final: a loop started after one, as when a signal comes before the
+workers are up, returns the same `http::Error` at once, with no call to the handler. A
+process that has stopped doesn't serve again.
 
 `http::stop_on_signals()` makes `SIGTERM` and `SIGINT` stop the loops, and returns an
 `http::Error` whose code is 0 when it can. `http::exit_on_error(e)` prints an error to

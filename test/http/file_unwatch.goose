@@ -1,8 +1,7 @@
 // A loop that stop ends closes its worker's share of the inotify instance
-// for serve_cached, and the last loop the instance: a program that stops its
-// loops and runs them again keeps no descriptor from each run. On Linux the
-// process has as many descriptors open after the runs as before them; the
-// output is the same everywhere. Each run
+// for serve_cached, and the last loop the instance. On Linux the
+// process has as many descriptors open after the loops as before them; the
+// output is the same everywhere. Each loop
 // also checks, on Linux's epoll and ring loops in turn, that the file changed
 // between two requests reaches the second. Writes a file into the working
 // directory, and deletes it.
@@ -37,10 +36,8 @@ fn answer(ev: const http::Event&, st: Download&, out: http::Reply) {
     }
 }
 
-// Runs a loop on a thread of its own, has it serve the file once, and stops
-// it.
-fn run(port: i32, epoll: bool) {
-    let w = thread_spawn(worker, http::Config { address: "127.0.0.1", port: port, workers: 1, .. }, epoll);
+// Has the loop on port serve the file, once it's up.
+fn run(port: i32) {
     var up = false;
     for i in 500 {
         var s, e = http::connect("127.0.0.1", port, 1000);
@@ -62,8 +59,6 @@ fn run(port: i32, epoll: bool) {
     assert(e2.code == 0 && r2.status == 200 && r2.body == "123456");
     assert(write_file(NAME, "12345"));
     http::free(session);
-    http::stop();
-    thread_wait(w);
 }
 
 // How many descriptors the process has open.
@@ -76,13 +71,17 @@ fn open_fds() -> i64 {
 }
 
 fn main() {
-    let port = check::ports(1);
+    let port = check::ports(5);
     let linux = file_exists("/proc/version");
     assert(write_file(NAME, "12345"));
-    // The first run opens what the process keeps from then on.
-    run(port, false);
     let before = if linux { open_fds() } else { 0 };
-    for i in 4 { run(port, linux && i % 2 == 1); }
+    var w: i64[>..] = [];
+    for i: i32 in 5 {
+        w.push(thread_spawn(worker, http::Config { address: "127.0.0.1", port: port + i, workers: 1, .. }, linux && i % 2 == 1));
+    }
+    for i: i32 in 5 { run(port + i); }
+    http::stop();
+    for t in w { thread_wait(t); }
     let after = if linux { open_fds() } else { 0 };
     print("no descriptor left open: ", after == before);
     assert(delete_file(NAME));

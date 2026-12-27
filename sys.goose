@@ -201,20 +201,20 @@ extern fn net_strerror(err: i64, out: u8[:]) -> i64;
 // idle connections, answers the next request on each other connection with
 // Connection: close, and returns once they have closed, or after
 // cfg.grace_ms, with an Error whose code is 0. Each loop's waker, which
-// net_stop_watch lists, ends its wait at once. A loop started after the stop
-// runs. Any thread may call it.
+// net_stop_watch lists, ends its wait at once. A stop is final: a loop
+// started after it returns that Error at once. Any thread may call it.
 extern fn stop() = "net_stop";
 // Lists and unlists a loop's waker (mail.goose's net_waker, ring.goose's
 // ring_waker) for stop to wake. net_stop_watch returns 0, or -EMFILE when the
 // list is full, and then the loop sees a stop at its next timeout, within a
-// second.
+// second. It wakes a waker listed after a stop at once.
 extern fn net_stop_watch(waker: i64) -> i32;
 extern fn net_stop_unwatch(waker: i64);
 // Closes a waker no box owns.
 extern fn net_waker_close(waker: i64);
 extern fn net_stop_on_signals() -> i32;
-// How many times stop has run; a loop stops once it differs from what it was
-// at the loop's start.
+// How many times stop has run; a loop stops, or returns as it starts, once
+// it isn't 0.
 extern fn stops() -> i64 = "net_stops";
 
 // Writes all of data to descriptor fd with write(2), again after a short

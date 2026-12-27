@@ -137,13 +137,9 @@ fn serve_http<TLS, WORKERS>(given: http::Config, default_loop: const u8[:]) {
         let k = http::net_strerror(-probe, text);
         format(ring, " on an emulated ring (io_uring_setup: ", text[..k], ")");
     }
-    // SERVER_RUNS serves again after each stop, for testing a loop called
-    // again. Not RUNS, which the benchmark scripts set for themselves.
-    for run in positive("SERVER_RUNS", 1) {
-        print("http: ", n, if n == 1 { " worker" } else { " workers" }, " on port ", cfg.port,
-              if cfg.address.len > 0 { " at " } else { "" }, cfg.address, also, ", ", name, " loop", ring);
-        WORKERS(cfg, epoll);
-    }
+    print("http: ", n, if n == 1 { " worker" } else { " workers" }, " on port ", cfg.port,
+          if cfg.address.len > 0 { " at " } else { "" }, cfg.address, also, ", ", name, " loop", ring);
+    WORKERS(cfg, epoll);
     http::lane_stop(backend_lane);
 }
 

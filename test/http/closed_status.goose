@@ -148,15 +148,17 @@ fn h2(port: i32, name: const u8[:], first: const u8[:], then: const u8[:]) {
     sleep_ms(200);
 }
 
-// Serves HTTP/1.1 on port and h2c on h2_port.
-fn run(loop_kind: i64, port: i32, h2_port: i32) {
-    print(["serve_epoll", "serve", "serve, emulated"][loop_kind]);
+// Starts a loop that serves HTTP/1.1 on port and h2c on h2_port.
+fn start(loop_kind: i64, port: i32, h2_port: i32) -> i64 {
     // max_body over the h2 gather's and the read buffer's 16 KiB, so that
     // the handler has the request before the refusal.
     var cfg = http::Config { address: "127.0.0.1", port: port, workers: 1, max_body: 40000, body_ms: 1000, .. };
     cfg.listeners.push(http::Listener { port: h2_port, h2c: true });
-    let w = thread_spawn(worker, cfg, loop_kind);
+    return thread_spawn(worker, cfg, loop_kind);
+}
 
+fn run(loop_kind: i64, port: i32, h2_port: i32) {
+    print(["serve_epoll", "serve", "serve, emulated"][loop_kind]);
     var big: u8[>..] = [];
     big.append("POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n10000\r\n");
     big.append(filler(100));
@@ -198,14 +200,14 @@ fn run(loop_kind: i64, port: i32, h2_port: i32) {
     h2(h2_port, "h2: a dropped body, not answered", drop, "");
 
     h2(h2_port, "h2: a client that leaves mid-body", head, "");
-
-    http::stop();
-    thread_wait(w);
 }
 
 fn main() {
     let port = check::ports(6);
-    run(EPOLL, port, port + 3);
-    run(RING, port + 1, port + 4);
-    run(EMULATED, port + 2, port + 5);
+    let kinds = [EPOLL, RING, EMULATED];
+    var w: i64[>..] = [];
+    for kind, i: i32 in kinds { w.push(start(kind, port + i, port + 3 + i)); }
+    for kind, i: i32 in kinds { run(kind, port + i, port + 3 + i); }
+    http::stop();
+    for t in w { thread_wait(t); }
 }

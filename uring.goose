@@ -94,6 +94,8 @@ struct Held { k: i64, fd: i32 }
 // it's queued (flush), so that every byte TLS makes goes out through the
 // ring, in order with the connection's other sends.
 fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
+    // A stop is final: a loop started after one serves nobody.
+    guard stops() == 0 else { return Error { call: "", code: 0 }; }
     net_worker_start();
     defer net_file_unwatch();
     guard is_field_value(cfg.server) else { return Error { call: "server", code: EINVAL }; }
@@ -191,7 +193,6 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         accept_failed.push(false);
     }
 
-    let started = stops();
     var stopping = false;
     var stop_by: i64 = 0;
     reusable[] var spill: u8[>..] = [];
@@ -1274,7 +1275,7 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
                     accepting[k] = true;
                 }
             }
-            if !stopping && stops() != started { begin_stop(); }
+            if !stopping && stops() != 0 { begin_stop(); }
             if stopping && (open == 0 && h3_count(tls) == 0 || now >= stop_by) { return Error { call: "", code: 0 }; }
         }
     }

@@ -640,7 +640,8 @@ used only when the peer is in the program's trusted networks. With `Config.log`,
 completion in the write buffer, not its delivery to the client.
 
 `http::stop`, or a signal installed by `http::stop_on_signals`, advances a counter and
-wakes every loop; a loop started after a stop runs normally. The loops close their
+wakes every loop. A stop is final: a loop reads the counter as it starts and once a pass,
+and one started after a stop returns at once. The loops close their
 listeners and idle connections, add `Connection: close` to the next response on the
 others, and return when drained or after `Config.grace_ms`.
 
