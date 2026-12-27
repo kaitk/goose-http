@@ -20,6 +20,7 @@ var fresh = false;
 
 fn turn(l: Loop&) {
     var p = http::H3Pair<http::OneContext, bool> { t: l.srv, h: l.h3 };
+    h3client::settle();
     http::h3_ready(p, 0, l.cfg, fresh, "", l.now) { ev, st, out => handle(ev, out); };
     http::h3_tick(p, l.cfg, fresh, "", l.now) { ev, st, out => handle(ev, out); };
 }

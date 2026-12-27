@@ -248,14 +248,15 @@ fn again(c: Client&) {
 
 // A Retry, the whole of datagram d: its integrity tag checked, it's taken.
 fn retry(c: Client&, d: const u8[:]) {
+    let own: i64 = d[5];
+    // One for a client that had this port before isn't its own.
+    guard d[6..6 + own] == c.scid else { return; }
     c.retries++;
     guard c.retries == 1 else { return; }
     let end = d.len - 16;
     var p: u8[>..] = [];
     p.append(d[..end]);
     assert(tls::quic_retry_tag(c.dcid, p) && p == d);
-    let own: i64 = d[5];
-    assert(d[6..6 + own] == c.scid);
     let len: i64 = d[6 + own];
     let at = 7 + own + len;
     c.dcid.clear();
@@ -351,6 +352,36 @@ fn open(ctx: tls::Context, port: i32, hello: Hello) -> Client {
     return c;
 }
 
+// Waits until what was sent over the loopback has arrived: the system may
+// deliver a datagram after the send returns, but in order, so a datagram to
+// itself comes last. For tests that call the server's side themselves, before
+// each step of it, as take does before its own.
+fn settle() {
+    if settle_fd < 0 {
+        let a, ok = http::address("127.0.0.1");
+        while settle_fd < 0 {
+            let port = 10000 + (random_seed() % 10000) as i32;
+            settle_fd = http::net_udp_open(a.ip, port, 0);
+            settle_to = local(port, false);
+        }
+    }
+    var mark: u8[8] = [0; 8];
+    assert(random_bytes(mark));
+    assert(http::net_udp_send(settle_fd, mark, [8], [settle_to], false) == 1);
+    var buf:   u8[2048] = [0; 2048];
+    var sizes: i32[1]   = [0];
+    var from = [settle_to];
+    for i in 1000 {
+        http::net_poll(settle_fd, http::EPOLLIN, 1000);
+        let n = http::net_udp_recv(settle_fd, buf, 2048, sizes, from);
+        if n == 1 && buf[..8] == mark { return; }
+    }
+    assert(false);
+}
+
+var settle_fd: i32 = -1;
+var settle_to = http::UdpPeer { len: 0, addr: [0; 28] };
+
 fn close(c: Client&) {
     http::net_close(c.fd);
     tls::free(c.initial);
@@ -413,6 +444,7 @@ fn take(c: Client&, ms: i32) -> bool {
     var buf:   u8[2048] = [0; 2048];
     var sizes: i32[1]   = [0];
     var from = [c.to];
+    settle();
     http::net_poll(c.fd, http::EPOLLIN, ms);
     var any = false;
     loop {
