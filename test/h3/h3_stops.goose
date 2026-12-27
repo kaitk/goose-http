@@ -22,8 +22,20 @@ fn turn(l: Loop&) {
     http::h3_tick(p, l.cfg, fresh, "", l.now) { ev, st, out => handle(ev, out); };
 }
 
-// /early answers at once, though its request goes on.
+var to: http::MailAddress;
+
+// /later waits a second and then answers, and others answer at once, though
+// the request goes on.
 fn handle(ev: http::Event, out: http::Reply) {
+    if ev.kind == http::REQUEST && ev.req.target == "/later" {
+        http::later(out, 1000);
+        to = out.stream.later;
+    }
+    if ev.kind == http::WAKE || ev.kind == http::TIMEOUT {
+        http::respond(out, 200, "text/plain", if ev.kind == http::WAKE { "woken" } else { "timeout" });
+        return;
+    }
+    if out.stream.waiting { return; }
     if ev.kind == http::REQUEST { http::respond(out, 200, "text/plain", if ev.whole { "whole" } else { "early" }); }
 }
 
@@ -68,8 +80,11 @@ fn main() {
     assert(made);
     let port = check::ports(1);
     var l = Loop {
-        srv: http::tls_server(ctx), h3: http::h3_server(), cfg: http::Config { port: port, h3: true, max_conns: 8, max_head: 8192, .. }, ..
+        srv: http::tls_server(ctx), h3: http::h3_server(), cfg: http::Config { port: port, h3: true, max_conns: 8, max_head: 8192, mail_slots: 4, max_waiting: 8, .. }, ..
     };
+    let box, err = http::open_waiting(l.cfg, 0);
+    assert(err.code == 0);
+    http::timer_reset(http::wait_timers, 8);
     http::h3max_conns = 8;
     assert(random_bytes(http::h3token_key));
     let a, ok = http::address("127.0.0.1");
@@ -95,6 +110,22 @@ fn main() {
     print("uploads of 28,000 bytes answered before they were read: ", early, " of 100, the client's bytes ",
           charged > 100 * 28000, ", not given back ", held);
     finish(l, c);
+
+    // An answer that comes after a wait, while the client still uploads.
+    for wake in [true, false] {
+        c = client(l, ctx);
+        h3client::request(c, 0, "POST", "/later", false);
+        h3client::body(c, 0, 'b', 20000, false);
+        rounds(l, c, 4);
+        var p = http::H3Pair<http::OneContext, bool> { t: l.srv, h: l.h3 };
+        if wake { http::h3_delivered(p, to.key, 1, "", "", l.now) { ev, st, out => handle(ev, out); }; }
+        else { http::h3_timed_out(p, to.key, "", l.now) { ev, st, out => handle(ev, out); }; }
+        rounds(l, c, 4);
+        let k .= http::h3conns[0];
+        print("answered after a wait, ", h3client::answer(c, 0), ": told to stop ", h3client::stream(c, 0).stop == 0x100,
+              ", not given back ", k.rx_total - k.rx_read);
+        finish(l, c);
+    }
     http::net_close(http::h3fds[0]);
     http::release(l.srv);
     tls::free(ctx);

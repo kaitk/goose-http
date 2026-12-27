@@ -3040,6 +3040,8 @@ fn h3_resume<S, H>(q: H3ServerOf<S>&, k: i64, ev: Event, common: const u8[:], no
         h3_owe_answer(q, k, common, H);
         strm_due(ci, k);
     } else {
+        // A response that ended before the request, as in h3_body.
+        if q.ex[k].ended { h3_stop_request(k); }
         strm_readable(ci, k);
     }
     h3_touch(ci);
