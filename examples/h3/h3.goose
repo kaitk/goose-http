@@ -1,7 +1,8 @@
 // HTTP/3 beside HTTP/1.1 and h2 over TLS on port 8443, from one loop per
 // worker: h3 on UDP 8443, and the TCP listener for clients that haven't
 // found h3. The files of a directory are under /static/, with their .br and
-// .gz copies. The certificate chain and key are PEM files, named on the
+// .gz copies, and /events sends three Server-Sent Events, ?ms=100 apart,
+// each after a wait (later). The certificate chain and key are PEM files, named on the
 // command line, with the directory after them; LOOP=uring serves with
 // http::serve, over io_uring, and otherwise http::serve_epoll; PORT and
 // TLS_PORT move the ports from 8080 and 8443:
@@ -15,7 +16,15 @@ import http.tls;
 import http.h3;
 
 // What a file's response still has to send, between the handler's calls.
-struct Download { file: http::FileBody = http::FileBody { .. } }
+// Or how far /events is.
+struct Download { file: http::FileBody = http::FileBody { .. }, events: i64 = 0, ms: i64 = 100 }
+
+// Sends the next event, and waits for the one after it.
+fn next_event(st: Download&, out: http::Reply) {
+    st.events++;
+    out.send(str("data: ", st.events, "\n\n"));
+    if st.events == 3 { out.end(); } else { out.later(st.ms); }
+}
 
 struct Setup { ctx: tls::Context, dir: u8[..256], uring: bool }
 
@@ -29,6 +38,10 @@ thread_fn worker(cfg: http::Config, s: Setup) {
 }
 
 fn handle(ev: http::Event, st: Download&, out: http::Reply, dir: const u8[:]) {
+    if ev.kind == http::TIMEOUT {
+        next_event(st, out);
+        return;
+    }
     if ev.kind == http::MORE {
         if !out.send_file(st.file) { out.end(); }
         return;
@@ -50,6 +63,14 @@ fn handle(ev: http::Event, st: Download&, out: http::Reply, dir: const u8[:]) {
         out.respond(200, "text/plain", str(sum));
     } else if r.on("POST", "/echo") && ev.whole {
         out.respond(200, "application/octet-stream", ev.data);
+    } else if r.on("GET", "/events") {
+        http::each_query(ev.req.target) { name, value =>
+            let n, ok = parse_int(value);
+            if ok && name == "ms" { st.ms = clamp(n, 1, 60000); }
+        };
+        out.begin(200, -1);
+        out.field("Content-Type", "text/event-stream");
+        next_event(st, out);
     } else if r.on("GET", "/static/*path") {
         var path: u8[>..] = [];
         guard http::file_path(dir, r.param("path"), path) else {
@@ -96,7 +117,7 @@ fn main() {
     var loop_name: u8[>..] = [];
     s.uring = env("LOOP", loop_name) && loop_name == "uring";
     http::exit_on_error(http::stop_on_signals());
-    var cfg = http::Config { port: port_of("PORT", 8080), .. };
+    var cfg = http::Config { port: port_of("PORT", 8080), mail_slots: 16, max_waiting: 1024, .. };
     let tls_port = port_of("TLS_PORT", 8443);
     cfg.listeners.push(http::Listener { port: tls_port, tls: true, h3: true });
     print("h3 on port ", tls_port);

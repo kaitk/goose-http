@@ -6,7 +6,8 @@ its own, as scripts/test-h3.sh runs it in a container:
 
 One connection makes every request at once, each on its own stream: the
 example's routes, and each file of STATIC_DIR as identity, br, and gzip,
-compared byte for byte with the file on disk or its .br or .gz copy. Prints a
+compared byte for byte with the file on disk or its .br or .gz copy. A second
+connection resumes the first one's session. Prints a
 line per check and exits 1 if any fails."""
 import asyncio
 import os
@@ -58,6 +59,7 @@ async def main():
     host, port, static = sys.argv[1], int(sys.argv[2]), sys.argv[3]
     config = QuicConfiguration(is_client=True, alpn_protocols=H3_ALPN)
     config.verify_mode = ssl.CERT_NONE
+    tickets = []
     checks = []
 
     def check(label, ok):
@@ -65,23 +67,33 @@ async def main():
         print(("ok      " if ok else "FAILED  ") + label)
 
     names = sorted(n for n in os.listdir(static) if not n.endswith((".br", ".gz")))
-    async with connect(host, port, configuration=config, create_protocol=Client) as client:
+    async with connect(host, port, configuration=config, create_protocol=Client,
+                       session_ticket_handler=tickets.append) as client:
         reqs = [
             ("baseline", b"GET", b"/baseline2?a=13&b=42", (), b""),
             ("root", b"GET", b"/", (), b""),
             ("echo", b"POST", b"/echo", (), b"x" * 5000),
             ("missing", b"GET", b"/missing", (), b""),
+            ("events", b"GET", b"/events", (), b""),
         ]
         for coding in ("", "br", "gzip"):
             fields = ((b"accept-encoding", coding.encode()),) if coding else ()
             for n in names:
                 reqs.append((f"{n} {coding or 'identity'}", b"GET", b"/static/" + n.encode(), fields, b""))
         results = await asyncio.gather(*(client.request(host, m, p, f, b) for _, m, p, f, b in reqs))
+    if tickets:
+        config.session_ticket = tickets[0]
+        async with connect(host, port, configuration=config, create_protocol=Client) as client:
+            again = await client.request(host, b"GET", b"/", (), b"")
+            check("a resumed session: Hello, World!", client._quic.tls.session_resumed and again["body"] == b"Hello, World!")
+    else:
+        check("a session ticket", False)
     by = {label: r for (label, *_), r in zip(reqs, results)}
     check("baseline: 200 text/plain 55", by["baseline"]["fields"].get(":status") == "200" and
           by["baseline"]["fields"].get("content-type") == "text/plain" and by["baseline"]["body"] == b"55")
     check("root: Hello, World!", by["root"]["body"] == b"Hello, World!")
     check("echo: a 5,000-byte body back", by["echo"]["body"] == b"x" * 5000)
+    check("events: three, each after a wait", by["events"]["body"] == b"data: 1\n\ndata: 2\n\ndata: 3\n\n")
     check("missing: 404", by["missing"]["fields"].get(":status") == "404")
     for label, r in by.items():
         if " " not in label:
