@@ -36,7 +36,7 @@ namespace http;
 import std;
 import os;
 import dictionary;
-import tls from "github.com/kaitk/goose-tls@e89c1f045a4a7cef28fa9042dd45fb72b2cddda1";
+import tls from "github.com/kaitk/goose-tls@05807d55ed493c47ff70e686040b8aac9680e09f";
 import sys;
 import message;
 import quic;
@@ -659,13 +659,13 @@ struct H3Conn {
     settings_seen: bool = false,
     // The client's last MAX_PUSH_ID, which may only rise, and GOAWAY, which
     // may only fall (RFC 9114, sections 7.2.7 and 5.2).
-    push_max:    i64        = -1,
-    goaway_in:   i64        = 0x7fffffffffffffff,
-    goaway_sent: bool       = false,
-    goaway_owed: bool       = false,
+    push_max:    i64  = -1,
+    goaway_in:   i64  = 0x7fffffffffffffff,
+    goaway_sent: bool = false,
+    goaway_owed: bool = false,
     // When its budget for resets is whole again (h3_fault).
-    resets_until: i64 = 0,
-    streams:     i32[..512] = [],
+    resets_until: i64        = 0,
+    streams:      i32[..512] = [],
     // The streams with work for the connection's next turn, so that a turn
     // doesn't visit every stream: readable, or a request that may close or
     // take MORE since its bytes went out or were acknowledged (strm_due).
