@@ -26,6 +26,11 @@ Bound memory held for slow peers. Charge gathered bodies as their bytes arrive.
 Reserve WebSocket message storage while a message is in progress. Charging every
 connection its maximum up front would exclude clients that send small messages.
 
+A UDP datagram's source address proves nothing, and a QUIC connection holds tens of
+KB from its first one. Let few clients hold one before they answer from their address,
+and for less time than a handshake gets. Send a Retry only past that, since it costs
+every client a round trip.
+
 A stop is final, so one that comes while the workers start ends them too. No loop of the
 process serves again, and nothing needs to tell an old stop from a new one.
 

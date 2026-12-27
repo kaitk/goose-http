@@ -1,7 +1,7 @@
 // with_client's checks with http.client imported before http.h3.
 import std;
 import http from "../../";
-import tls from "github.com/kaitk/goose-tls@b55ecfd414ff4fc7a75abab62f3ddce43b6ab232";
+import tls from "github.com/kaitk/goose-tls@e89c1f045a4a7cef28fa9042dd45fb72b2cddda1";
 import http.tls;
 import http.client;
 import http.h3;

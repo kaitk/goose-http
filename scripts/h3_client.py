@@ -7,18 +7,22 @@ its own, as scripts/test-h3.sh runs it in a container:
 One connection makes every request at once, each on its own stream: the
 example's routes, and each file of STATIC_DIR as identity, br, and gzip,
 compared byte for byte with the file on disk or its .br or .gz copy. A second
-connection resumes the first one's session. Prints a
-line per check and exits 1 if any fails."""
+connection resumes the first one's session. Last, with more clients that never
+answer than a worker lets in without a Retry, one more connects through it. Prints
+a line per check and exits 1 if any fails."""
 import asyncio
 import os
+import socket
 import ssl
 import sys
+import time
 
 from aioquic.asyncio.client import connect
 from aioquic.asyncio.protocol import QuicConnectionProtocol
 from aioquic.h3.connection import H3_ALPN, H3Connection
 from aioquic.h3.events import DataReceived, HeadersReceived
 from aioquic.quic.configuration import QuicConfiguration
+from aioquic.quic.connection import QuicConnection
 
 
 class Client(QuicConnectionProtocol):
@@ -55,6 +59,23 @@ class Client(QuicConnectionProtocol):
         return self.waiting.pop(sid)
 
 
+def flood(host, port, n):
+    """Sends n clients' first datagrams, and answers nothing. Returns the port they
+    came from: SO_REUSEPORT gives another client there the same worker."""
+    out = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    to = (socket.gethostbyname(host), port)
+    config = QuicConfiguration(is_client=True, alpn_protocols=H3_ALPN)
+    for _ in range(n):
+        quic = QuicConnection(configuration=config)
+        quic.connect(to, now=time.time())
+        for data, _ in quic.datagrams_to_send(now=time.time()):
+            out.sendto(data, to)
+        time.sleep(0.0005)
+    own = out.getsockname()[1]
+    out.close()
+    return own
+
+
 async def main():
     host, port, static = sys.argv[1], int(sys.argv[2]), sys.argv[3]
     config = QuicConfiguration(is_client=True, alpn_protocols=H3_ALPN)
@@ -88,6 +109,13 @@ async def main():
             check("a resumed session: Hello, World!", client._quic.tls.session_resumed and again["body"] == b"Hello, World!")
     else:
         check("a session ticket", False)
+    # Past the 1,024 of H3_UNPROVEN.
+    own = flood(host, port, 1200)
+    config.session_ticket = None
+    async with connect(host, port, configuration=config, create_protocol=Client, local_port=own) as client:
+        late = await client.request(host, b"GET", b"/", (), b"")
+        check("through a Retry, past 1,200 clients that don't answer: Hello, World!",
+              client._quic._retry_source_connection_id is not None and late["body"] == b"Hello, World!")
     by = {label: r for (label, *_), r in zip(reqs, results)}
     check("baseline: 200 text/plain 55", by["baseline"]["fields"].get(":status") == "200" and
           by["baseline"]["fields"].get("content-type") == "text/plain" and by["baseline"]["body"] == b"55")

@@ -36,7 +36,7 @@ namespace http;
 import std;
 import os;
 import dictionary;
-import tls from "github.com/kaitk/goose-tls@b55ecfd414ff4fc7a75abab62f3ddce43b6ab232";
+import tls from "github.com/kaitk/goose-tls@e89c1f045a4a7cef28fa9042dd45fb72b2cddda1";
 import sys;
 import message;
 import quic;
@@ -657,8 +657,12 @@ var h3open:     i64  = 0;
 var h3stopping: bool = false;
 // The listeners' UDP sockets, Config.port's first; -1 for one without h3.
 var h3fds: i32[..MAX_LISTENERS + 1] = [];
-// The most connections, as Config.max_conns.
-var h3max_conns: i64 = 0;
+// The most connections, as Config.max_conns; those open whose client's
+// address isn't validated yet (h3_crowded); and the key of the worker's
+// Retry tokens.
+var h3max_conns: i64    = 0;
+var h3unproven:  i64    = 0;
+var h3token_key: u8[32] = [0; 32];
 // The last H3_MEMOS response heads h3_head_block encoded, as the handler
 // wrote them, and their field sections, which name the static table alone,
 // so any connection may take them: a route's heads repeat within a second,
@@ -850,9 +854,88 @@ fn h3_odcid_key(b: const u8[:]) -> u64 {
     return v[0] ^ v[1] ^ v[2] ^ v[3];
 }
 
-// The transport parameters this side sends for a connection.
-fn h3_params(odcid: const u8[:], cid: const u8[:], out: u8[>..]&) {
+// ---- Address validation (RFC 9000, section 8.1) ----
+//
+// An Initial may come from an address that isn't its sender's, and a
+// connection holds tens of KB. So those whose client hasn't shown that it
+// receives at its address go sooner (H3_PROVE_MS, long enough for a slow
+// client's third PTO), and past h3_crowded a client shows it first, by a
+// Retry, which costs this side nothing to have sent.
+
+let H3_PROVE_MS = 10000;
+let H3_TOKEN_MS = 10000;
+let H3_UNPROVEN = 1024;
+// A Retry's token: H3_TOKEN, the time in 8 bytes, the first Initial's
+// Destination Connection ID, and the tag of these, the Retry's Source
+// Connection ID, and the client's address.
+let H3_TOKEN: u8 = 0x52;
+let H3_TOKEN_HEAD = 9;
+
+// Whether a new client must validate its address before it has a connection.
+fn h3_crowded() -> bool { h3unproven >= clamp(h3max_conns / 4, 1, H3_UNPROVEN) }
+
+fn h3_token_data(token: const u8[:], scid: const u8[:], peer: const UdpPeer&, out: u8[>..]&) {
+    out.push(peer.len as! u8);
+    out.append(peer.addr[..peer.len]);
+    out.append(token);
+    out.append(scid);
+}
+
+// What the Initial h's token says: 0 for none, as another server's is; 1
+// for this worker's own, still valid for peer, with the first Initial's
+// Destination Connection ID; or -1 for one that isn't. Such an Initial is
+// dropped (section 8.1.3): a client takes one Retry, so no other would help
+// it, and it gives up or connects again.
+fn h3_token(h: const QHeader&, peer: const UdpPeer&, now: i64) -> i64, const u8[:] {
+    let t = h.token;
+    let end = t.len - 16;
+    guard end >= H3_TOKEN_HEAD + 8 && end <= H3_TOKEN_HEAD + 20 && t[0] == H3_TOKEN else { return 0, t[..0]; }
+    var data: u8[>..] = [];
+    h3_token_data(t[..end], h.dcid, peer, data);
+    guard tls::quic_token_ok(h3token_key, data, t[end..]) else { return -1, t[..0]; }
+    let age = now - h3_cid_of(t[1..H3_TOKEN_HEAD]) as! i64;
+    guard age >= 0 && age <= H3_TOKEN_MS else { return -1, t[..0]; }
+    return 1, t[H3_TOKEN_HEAD..end];
+}
+
+// Answers the Initial h with a Retry (section 17.2.5), about 100 bytes, and
+// keeps nothing. w is scratch.
+fn h3_retry(w: u8[>..]&, k: i64, h: const QHeader&, peer: const UdpPeer&, now: i64) {
+    guard h3open < h3max_conns && !h3stopping && h.dcid.len >= 8 else { return; }
+    var scid: u8[..20] = [];
+    let cid = h3_new_cid();
+    guard cid != 0 && h3_tx_begin(k, peer) else { return; }
+    h3_cid_bytes(cid, scid);
+    var time: u8[..20] = [];
+    h3_cid_bytes(now as! u64, time);
+    var token: u8[>..] = [H3_TOKEN];
+    token.append(time);
+    token.append(h.dcid);
+    var data: u8[>..] = [];
+    h3_token_data(token, scid, peer, data);
+    guard tls::quic_token_tag(h3token_key, data, token) else { return; }
+    w.clear();
+    quic_write_retry(w, h.scid, scid, token);
+    guard tls::quic_retry_tag(h.dcid, w) else { return; }
+    h3_tx_end(k, peer, w);
+}
+
+// The client of connection ci receives at its address: the handshake has
+// the rest of its time.
+fn h3_prove(ci: i64) {
+    let c .= h3conns[ci];
+    guard !c.validated else { return; }
+    c.validated = true;
+    h3unproven--;
+    if !c.shaken { c.idle_at += H3_IDLE_MS - H3_PROVE_MS; }
+}
+
+// The transport parameters this side sends for a connection: odcid is the
+// client's first Destination Connection ID, and retry the one it uses after
+// a Retry, or "".
+fn h3_params(odcid: const u8[:], cid: const u8[:], retry: const u8[:], out: u8[>..]&) {
     quic_param_bytes(out, QT_ORIGINAL_DCID, odcid);
+    if retry.len > 0 { quic_param_bytes(out, QT_RETRY_SCID, retry); }
     quic_param_bytes(out, QT_INITIAL_SCID, cid);
     quic_param_int(out, QT_MAX_IDLE_TIMEOUT, H3_IDLE_MS);
     quic_param_int(out, QT_MAX_UDP_PAYLOAD_SIZE, H3_SLOT);
@@ -868,15 +951,16 @@ fn h3_params(odcid: const u8[:], cid: const u8[:], out: u8[>..]&) {
 
 // A connection for a client's first Initial, as h3.dcid and h3.scid name
 // it: its index, or -1 when the worker holds its most, or it or TLS can't
-// make one.
-fn h3_accept(ctx: tls::Context, k: i64, h: const QHeader&, peer: const UdpPeer&, now: i64) -> i64 {
+// make one. After a Retry, which validated peer, odcid is the Destination
+// Connection ID from its token.
+fn h3_accept(ctx: tls::Context, k: i64, h: const QHeader&, peer: const UdpPeer&, now: i64, odcid: const u8[:] = "") -> i64 {
     guard h3open < h3max_conns && !h3stopping && h.dcid.len >= 8 else { return -1; }
     let cid = h3_new_cid();
     guard cid != 0 else { return -1; }
     var cid_bytes: u8[..20] = [];
     h3_cid_bytes(cid, cid_bytes);
     var params: u8[>..] = [];
-    h3_params(h.dcid, cid_bytes, params);
+    if odcid.len > 0 { h3_params(odcid, cid_bytes, h.dcid, params); } else { h3_params(h.dcid, cid_bytes, "", params); }
     let t = tls::quic_accept(ctx, h.dcid, params);
     guard tls::ok(t) else { return -1; }
     let ci = h3conns.alloc_index(H3Conn { sp: [H3Space { crypto_tx: H3Tx { .. }, crypto_rx: H3Rx { .. }, .. }; 3], .. });
@@ -891,7 +975,9 @@ fn h3_accept(ctx: tls::Context, k: i64, h: const QHeader&, peer: const UdpPeer&,
     for b in h.dcid { c.odcid.push(b); }
     for b in h.scid { c.client_scid.push(b); c.dcid.push(b); }
     c.odcid_key = h3_odcid_key(h.dcid);
-    c.idle_at = now + H3_IDLE_MS;
+    c.validated = odcid.len > 0;
+    if !c.validated { h3unproven++; }
+    c.idle_at = now + (if c.validated { H3_IDLE_MS } else { H3_PROVE_MS });
     c.moved_at = now;
     // A ClientHello and the client's Handshake flight need a few KB, and an
     // Initial from any address can have this held until the idle timeout
@@ -915,6 +1001,7 @@ fn h3_free(ci: i64) {
         rx_free(s.crypto_rx);
     }
     tls::free(c.t);
+    if !c.validated { h3unproven--; }
     h3by_cid.remove(c.cid);
     let o = ::get(h3by_odcid, c.odcid_key);
     if o && o == ci as i32 { h3by_odcid.remove(c.odcid_key); }
@@ -1844,10 +1931,10 @@ fn h3_packet(ci: i64, h: const QHeader&, pkt: u8[:], pn_at: i64, now: i64) {
     let largest = quic_ranges_largest(sp.recv);
     guard quic_ranges_add(sp.recv, pn) else { return; }
     if pn > largest { sp.largest_at = now; }
-    if s == 1 && !c.validated {
+    if s == 1 && tls::quic_has(c.t, tls::QUIC_INITIAL) {
         // A Handshake packet proves the client's address, and that it has
         // the Handshake keys, so the Initial ones go (RFC 9001, section 4.9.1).
-        c.validated = true;
+        h3_prove(ci);
         tls::quic_drop(c.t, tls::QUIC_INITIAL);
         sent_drop_space(ci, 0);
         c.sp[0].ack_at = 0;
@@ -1919,7 +2006,13 @@ fn h3_datagram<C>(h3tx: u8[>..]&, t: TlsServerOf<C>&, k: i64, d: u8[:], peer: co
             ci = found;
             if ci < 0 {
                 guard h.long && h.kind == QP_INITIAL else { break; }
-                ci = h3_accept(t.ctx, k, h, peer, now);
+                let token, odcid = h3_token(h, peer, now);
+                guard token >= 0 else { break; }
+                if token == 0 && h3_crowded() {
+                    h3_retry(h3tx, k, h, peer, now);
+                    break;
+                }
+                ci = h3_accept(t.ctx, k, h, peer, now, odcid);
                 guard ci >= 0 else { break; }
                 fresh = true;
             }
@@ -3569,6 +3662,8 @@ fn h3_listen<C, S>(p: H3Pair<C, S>&, cfg: const Config&, k: i64) -> Error {
     if h3fds.len == 0 {
         h3rng = rng { random_seed() };
         h3odcid_k = [random_seed(), random_seed()];
+        guard random_bytes(h3token_key) else { return Error { call: "random", code: EINVAL }; }
+        h3unproven = 0;
         h3max_conns = cfg.max_conns;
         h3stopping = false;
     }

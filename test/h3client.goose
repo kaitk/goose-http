@@ -10,7 +10,7 @@ namespace h3client;
 import std;
 import os;
 import http from "../";
-import tls from "github.com/kaitk/goose-tls@b55ecfd414ff4fc7a75abab62f3ddce43b6ab232";
+import tls from "github.com/kaitk/goose-tls@e89c1f045a4a7cef28fa9042dd45fb72b2cddda1";
 import http.quic;
 import http.qpack;
 import http.tls;
@@ -160,11 +160,19 @@ struct Client {
     crypto_at: i64[3]     = [0; 3],
     offers:    u8[..512]  = [],
     cert:      u8[..2048] = [],
-    alpn:      u8[..32]   = [],
-    params:    u8[..256]  = [],
-    shaken:    bool       = false,
-    confirmed: bool       = false,
-    tickets:   i64        = 0,
+    hello:     u8[..600]  = [],
+    // The connection ID of the first Initial, and what a Retry gave: its
+    // token, which the client's Initials then carry. It answers a Retry at
+    // once, or where held, when the test calls again.
+    odcid:     u8[..20]  = [],
+    token:     u8[..128] = [],
+    retries:   i64       = 0,
+    held:      bool      = false,
+    alpn:      u8[..32]  = [],
+    params:    u8[..256] = [],
+    shaken:    bool      = false,
+    confirmed: bool      = false,
+    tickets:   i64       = 0,
     // A CONNECTION_CLOSE: whether it came, an application's, and its code.
     closed:     bool = false,
     closed_app: bool = false,
@@ -212,6 +220,46 @@ fn extension(w: u8[>..]&, kind: i64, body: const u8[:]) {
     w.append(body);
 }
 
+// The Initial keys, from the connection ID the client sends to.
+fn initial_keys(c: Client&) {
+    let id = c.initial.id;
+    assert(ks_set(id, tls::S_PSK, INITIAL_SALT) && ks_set(id, tls::S_SHARED, c.dcid));
+    assert(tls::g_extract(id, tls::S_HANDSHAKE, tls::S_PSK, tls::S_SHARED));
+    assert(tls::g_expand(id, tls::S_CLIENT_HS, tls::S_HANDSHAKE, "client in", ""));
+    assert(tls::g_expand(id, tls::S_SERVER_HS, tls::S_HANDSHAKE, "server in", ""));
+    assert(tls::g_quic_keys(id, tls::QL_HANDSHAKE, tls::DIR_WRITE, tls::S_CLIENT_HS));
+    assert(tls::g_quic_keys(id, tls::QL_HANDSHAKE, tls::DIR_READ, tls::S_SERVER_HS));
+}
+
+// The ClientHello again, to the connection ID and with the token a Retry
+// gave.
+fn again(c: Client&) {
+    initial_keys(c);
+    var f: u8[>..] = [];
+    http::quic_write_crypto_head(f, 0, c.hello.len);
+    f.append(c.hello);
+    send(c, 0, f);
+}
+
+// A Retry, the whole of datagram d: its integrity tag checked, it's taken.
+fn retry(c: Client&, d: const u8[:]) {
+    c.retries++;
+    guard c.retries == 1 else { return; }
+    let end = d.len - 16;
+    var p: u8[>..] = [];
+    p.append(d[..end]);
+    assert(tls::quic_retry_tag(c.dcid, p) && p == d);
+    let own: i64 = d[5];
+    assert(d[6..6 + own] == c.scid);
+    let len: i64 = d[6 + own];
+    let at = 7 + own + len;
+    c.dcid.clear();
+    c.dcid.append(d[at - len..at]);
+    c.token.clear();
+    c.token.append(d[at..end]);
+    if !c.held { again(c); }
+}
+
 // A client of the server on port, whose first flight is sent. ctx is any
 // server context: its connections only hold the keys here.
 fn open(ctx: tls::Context, port: i32, hello: Hello) -> Client {
@@ -227,14 +275,9 @@ fn open(ctx: tls::Context, port: i32, hello: Hello) -> Client {
     for i in 32 { c.secret[i] = (0x11 + 7 * i + clients) as! u8; }
     let seed = random_seed();
     for i in 8 { c.dcid[i] = (seed >> (8 * i as! u64)) as! u8; }
-    let id = c.initial.id;
-    assert(tls::g_hs_begin(id, 0x1301) && tls::g_hs_begin(c.keys.id, 0x1301));
-    assert(ks_set(id, tls::S_PSK, INITIAL_SALT) && ks_set(id, tls::S_SHARED, c.dcid));
-    assert(tls::g_extract(id, tls::S_HANDSHAKE, tls::S_PSK, tls::S_SHARED));
-    assert(tls::g_expand(id, tls::S_CLIENT_HS, tls::S_HANDSHAKE, "client in", ""));
-    assert(tls::g_expand(id, tls::S_SERVER_HS, tls::S_HANDSHAKE, "server in", ""));
-    assert(tls::g_quic_keys(id, tls::QL_HANDSHAKE, tls::DIR_WRITE, tls::S_CLIENT_HS));
-    assert(tls::g_quic_keys(id, tls::QL_HANDSHAKE, tls::DIR_READ, tls::S_SERVER_HS));
+    c.odcid.append(c.dcid);
+    assert(tls::g_hs_begin(c.initial.id, 0x1301) && tls::g_hs_begin(c.keys.id, 0x1301));
+    initial_keys(c);
 
     var ext: u8[>..] = [];
     var b:   u8[>..] = [];
@@ -286,6 +329,7 @@ fn open(ctx: tls::Context, port: i32, hello: Hello) -> Client {
     put16(msg, body.len);
     msg.append(body);
     assert(tls::g_tr_update(c.keys.id, msg));
+    c.hello.append(msg);
 
     let cut = if hello.split { msg.len / 2 } else { msg.len };
     var f: u8[>..] = [];
@@ -322,7 +366,10 @@ fn send(c: Client&, s: i64, frames: const u8[:]) {
         p.append(c.dcid);
         p.push(8);
         p.append(c.scid);
-        if s == 0 { p.push(0); }
+        if s == 0 {
+            http::qv_put(p, c.token.len);
+            p.append(c.token);
+        }
         len_at = p.len;
         p.append("\x40\x00");
     } else {
@@ -370,6 +417,10 @@ fn until<DONE>(c: Client&, ms: i64) -> bool {
 }
 
 fn datagram(c: Client&, d: u8[:]) {
+    if d[0] & 0xf0 == 0xf0 {
+        retry(c, d);
+        return;
+    }
     var at = 0;
     while at < d.len {
         let h, ok = http::quic_header(d, at, 8);
@@ -617,6 +668,17 @@ fn cancel(c: Client&, id: i64) {
     http::qv_put(f, c.sent[i]);
     http::quic_write_frame2(f, http::QF_STOP_SENDING, id, 0x10c);
     send(c, 2, f);
+}
+
+// The server's transport parameter id, or "" without it.
+fn param(c: const Client&, id: i64) -> const u8[:] {
+    var r = http::QRd { at: 0, bad: false };
+    while r.at < c.params.len {
+        let t = http::qv(c.params, r);
+        let v = http::qtake(c.params, r, http::qv(c.params, r));
+        if t == id { return v; }
+    }
+    return c.params[..0];
 }
 
 fn send_ping(c: Client&) { send(c, 2, "\x01"); }

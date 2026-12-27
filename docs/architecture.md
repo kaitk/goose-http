@@ -481,7 +481,13 @@ Two layers:
   congestion window
   and, before the client's address is validated, three times what it sent; it seals
   them, records each packet's frames to send again if it's lost, and queues the
-  datagrams, which go out together with `sendmmsg`.
+  datagrams, which go out together with `sendmmsg`. Once `h3_crowded`, an Initial
+  without a token is answered with a Retry (`h3_retry`), from which nothing is kept:
+  its token holds the time and the client's first connection ID, and a tag, goose-tls's
+  under the worker's random key, of these, the Retry's connection ID, and the client's
+  address (`h3_token`). `SO_REUSEPORT` picks a worker by the two addresses, so the
+  client comes back to the one that holds the key; another drops it, and the client
+  must connect again.
 - **HTTP/3** reads what each stream received: a request's HEADERS through QPACK into a
   `Request`, its DATA as the body, and the client's control and QPACK streams. It
   calls the handler as h2 does, a stream per exchange, and turns its HTTP/1.1

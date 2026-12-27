@@ -1870,6 +1870,11 @@ fn main() {
   takes the bytes, and the connection's grows with them to 16 MiB
   ([decision](decision-history.md#http3s-receive-windows-grow-with-what-the-client-sent)). A worker holds at most `Config.max_conns` QUIC connections, and
   an idle one closes after 30 s.
+- A QUIC client may write any address as its own until it answers from there. A
+  connection whose client hasn't closes 10 s after its first packet. Once a worker
+  holds a quarter of `max_conns` of them, or 1,024, a new client is sent a Retry first,
+  one more round trip, and gets a connection when it comes back with the Retry's token,
+  so a flood of false addresses leaves room for clients that are there.
 - A connection also closes, with `H3_NO_ERROR`, 30 s after its request streams last
   moved: new bytes of a request taken, or bytes of a response acknowledged. PINGs,
   ACKs, and other frames keep QUIC's idle timeout but don't extend this, so a stream
@@ -1889,7 +1894,7 @@ fn main() {
   ([answers that wait](#answers-that-wait)). With a box, a request stream past the
   slots a key has room for, which takes a `max_conns` in the thousands with most of
   their streams open, is reset with `H3_REQUEST_REJECTED`.
-- Not yet: no 0-RTT, no connection migration, no Retry, and no QPACK dynamic table, which
+- Not yet: no 0-RTT, no connection migration, and no QPACK dynamic table, which
   this side gives no capacity.
 
 `scripts/test-h3.sh` checks `examples/h3` with aioquic, an HTTP/3 client with a QUIC

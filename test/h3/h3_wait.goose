@@ -13,7 +13,7 @@ import std;
 import http from "../../";
 import check from "../";
 import check.h3client;
-import tls from "github.com/kaitk/goose-tls@b55ecfd414ff4fc7a75abab62f3ddce43b6ab232";
+import tls from "github.com/kaitk/goose-tls@e89c1f045a4a7cef28fa9042dd45fb72b2cddda1";
 import http.tls;
 import http.h3;
 
@@ -280,6 +280,9 @@ fn waits(ctx: tls::Context, port: i32, w: http::MailAddress) -> h3client::Client
     h3client::cancel(c, id - 4);
     print("  cancelled: STALE ", stale(old), ", ", code(http::mail_send(old, 1, "old")), ";", events(w));
     answered(c, id - 4);
+    // The stream closes in the worker's turn on the client's ACK, before the
+    // next request only if that comes in a later one.
+    h3client::until(c, 100) { false };
     let new = ask("/wait");
     print("  the next in its slot ", http::later_slot(old.key) == http::later_slot(new.key), ": the old address ",
           code(http::mail_send(old, 1, "old")), ", its own ", code(http::mail_send(new, 1, "new")), ", ", answered(c, id - 4));

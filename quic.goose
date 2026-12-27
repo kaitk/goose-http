@@ -314,6 +314,17 @@ fn quic_write_frame2(w: u8[>..]&, kind: i64, a: i64, b: i64) {
     qv_put(w, b);
 }
 
+// A Retry (§17.2.5) that answers an Initial whose Source Connection ID was
+// dcid, up to its integrity tag.
+fn quic_write_retry(w: u8[>..]&, dcid: const u8[:], scid: const u8[:], token: const u8[:]) {
+    w.append("\xf0\x00\x00\x00\x01");
+    w.push(dcid.len as! u8);
+    w.append(dcid);
+    w.push(scid.len as! u8);
+    w.append(scid);
+    w.append(token);
+}
+
 // A transport CONNECTION_CLOSE (0x1c), or an application's (0x1d), with no
 // reason phrase.
 fn quic_write_close(w: u8[>..]&, app: bool, code: i64, frame: i64) {

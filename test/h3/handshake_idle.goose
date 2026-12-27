@@ -7,7 +7,7 @@
 // the same for every packet before the handshake is done.
 import std;
 import http from "../../";
-import tls from "github.com/kaitk/goose-tls@b55ecfd414ff4fc7a75abab62f3ddce43b6ab232";
+import tls from "github.com/kaitk/goose-tls@e89c1f045a4a7cef28fa9042dd45fb72b2cddda1";
 import http.quic;
 import http.tls;
 import http.h3;
