@@ -12,8 +12,10 @@ Substantial doc drafts and requested prose reviews follow
   versions, commands, paths, and identifiers. Keep decided/proposed/open,
   implemented/planned, and must/should/can distinct. Flag contradictions instead of
   silently resolving them while copyediting.
-- Record a decision with its reason and the trade-off that matters. Keep each fact in
-  one place and link to it elsewhere. Use absolute dates for dated events.
+- Keep `docs/decisions.md` short and organized by topic. Edit the current choice
+  and reason in place. Move superseded rationale worth retaining to
+  `docs/decision-history.md` with its date. Keep plans in tasks and release
+  chronology in the changelog. Update affected architecture and API docs together.
 - Match the document's format. Tasks follow `tasks/README.md`, with concrete acceptance
   criteria. Use sentence-case headings, backticks for code identifiers and commands,
   and descriptive links. Wrap prose at about 90 characters.

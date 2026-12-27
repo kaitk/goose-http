@@ -1,4 +1,4 @@
-# Decision history through v0.8.31
+# Decision history
 
 These notes describe past releases and include superseded designs. See
 [current decisions](decisions.md) and [architecture](architecture.md) for new work.

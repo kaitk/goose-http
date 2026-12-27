@@ -11,9 +11,9 @@
   of shared structs and the request path where possible. If a fix appears to need
   a new public API, a workaround or another repository, explain the trade-off and
   propose the simpler approach before expanding scope.
-- Check [current decisions](docs/decisions.md) against the code. Update the reason
-  when a trade-off changes. Old tasks, measurements and release notes are evidence,
-  not requirements.
+- Check [current decisions](docs/decisions.md) against the code. Edit decisions
+  in place. Move superseded rationale worth keeping to [history](docs/decision-history.md).
+  Keep dates, timelines and old alternatives out of current decisions.
 
 ## Find the relevant guidance
 
@@ -21,7 +21,7 @@
   and [architecture](docs/architecture.md) describe the package.
 - Read the relevant guide before working on [Goose](agents/goose.md),
   [writing](agents/writing.md), [benchmarks](agents/benchmarks.md) or
-  [pins](agents/pins.md). Check for a newer Goose release at session start.
+  [pins](agents/pins.md).
 - Keep shared setup in [development](docs/development.md), platform traps in
   [known issues](docs/known-issues.md) and local paths in ignored `CLAUDE.local.md`.
   Scripts must work from a clean checkout without AI tools or sibling repositories.
@@ -37,11 +37,14 @@
   edit a running script. Stop processes by PID.
 - Comment on constraints and contracts that the code can't express.
 
-## Test and release
+## Test and push
+
+- Prefer full dependency hashes during development. Use only release tags for
+  dependency and compiler pins on `main`. Batch releases across related work.
 
 - Run `scripts/test.sh`. Put small Goose programs in `test/<area>/`, expected
   output in `test/expected/` and compile failures in `// error:` fixtures.
 - Commit with one imperative sentence of at most 72 characters, without a body
-  or trailers. Push tested work to `main` as a tagged release. Record pending
+  or trailers. Push tested work to `main` without requiring a release. Record pending
   benchmarks in the task and add results when available. Revert performance
   changes that regress on `main` with an inverse commit.
