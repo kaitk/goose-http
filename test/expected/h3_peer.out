@@ -1,0 +1,22 @@
+serve on '0.0.0.0'
+  calls over 100 true, with a wrong peer 0, in REQUEST BODY END MORE WAKE REPLY TIMEOUT CLOSED
+  127.0.0.1: 200 127.0.0.1, known true, its port true, IPv4 true; client of a trusted peer 203.0.113.9, of another 127.0.0.1
+serve on ''
+  127.0.0.1: 200 127.0.0.1, known true, its port true, IPv4 true; client of a trusted peer 203.0.113.9, of another 127.0.0.1
+  ::1: 200 ::1, known true, its port true, IPv4 false; client of a trusted peer ::1, of another ::1
+serve on '::'
+  127.0.0.1: 200 127.0.0.1, known true, its port true, IPv4 true; client of a trusted peer 203.0.113.9, of another 127.0.0.1
+  ::1: 200 ::1, known true, its port true, IPv4 false; client of a trusted peer ::1, of another ::1
+serve on '::', IPv6 only
+  ::1: 200 ::1, known true, its port true, IPv4 false; client of a trusted peer ::1, of another ::1
+serve_epoll on '0.0.0.0'
+  calls over 100 true, with a wrong peer 0, in REQUEST BODY END MORE WAKE REPLY TIMEOUT CLOSED
+  127.0.0.1: 200 127.0.0.1, known true, its port true, IPv4 true; client of a trusted peer 203.0.113.9, of another 127.0.0.1
+serve_epoll on ''
+  127.0.0.1: 200 127.0.0.1, known true, its port true, IPv4 true; client of a trusted peer 203.0.113.9, of another 127.0.0.1
+  ::1: 200 ::1, known true, its port true, IPv4 false; client of a trusted peer ::1, of another ::1
+serve_epoll on '::'
+  127.0.0.1: 200 127.0.0.1, known true, its port true, IPv4 true; client of a trusted peer 203.0.113.9, of another 127.0.0.1
+  ::1: 200 ::1, known true, its port true, IPv4 false; client of a trusted peer ::1, of another ::1
+serve_epoll on '::', IPv6 only
+  ::1: 200 ::1, known true, its port true, IPv4 false; client of a trusted peer ::1, of another ::1

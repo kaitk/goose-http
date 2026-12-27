@@ -208,7 +208,10 @@ call's result to a reference parameter.
   connection makes a `getpeername`, and the rest, on later requests and h2 streams,
   read the address kept from it, 20 bytes a descriptor in blocks of 1,024 that every
   worker shares, allocated only once a program calls it, until the loop closes the
-  socket; on macOS and Windows each call makes one. `req.client(out, trusted,
+  socket; on macOS and Windows each call makes one. Over HTTP/3 it's the address the
+  QUIC connection's packets come from, which its handshake validated and which doesn't
+  change, in every call for a request, read without a system call. An IPv4 address is
+  IPv4-mapped IPv6 on every protocol and listener. `req.client(out, trusted,
   field)`: the client a trusted proxy forwarded for, with `trusted` from
   `http::network("10.0.0.0/8")`, and `field` the one the proxy writes,
   `X-Forwarded-For` by default. Behind a proxy that writes `Forwarded`, pass
@@ -1858,7 +1861,8 @@ fn main() {
   stream is an exchange, its response is turned into HEADERS and DATA frames, with
   trailers given to `http::end` in a HEADERS frame after the DATA, and
   files are read in pieces at `MORE`, as over TLS. `Reply.minor` is `H2_MINOR`, and
-  `Reply.fd` is -1: a request on a UDP socket has no socket of its own.
+  `Reply.fd` is below 0: a request on a UDP socket has no socket of its own.
+  `out.peer()` and `req.client(...)` work as over TCP.
 - goose-http adds no `Alt-Svc` field. A browser finds h3 where the program's
   responses over TCP name it, such as `Alt-Svc: h3=":8443"; ma=86400`.
 - A client may have 128 request streams open at once, and send 1 MiB on each and 2

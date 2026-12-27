@@ -1,5 +1,5 @@
 // A small HTTP/3 client for the tests, over a UDP socket of its own to
-// 127.0.0.1: TLS 1.3's client side with X25519 and AES-128-GCM, one QUIC
+// 127.0.0.1 or ::1: TLS 1.3's client side with X25519 and AES-128-GCM, one QUIC
 // connection, and request streams whose frames a test can write itself. The
 // keys and the packet protection are goose-tls's, on two of its server
 // connections given a client's secrets. It never sends a packet again, since
@@ -141,6 +141,8 @@ struct Hello {
     idle_ms: i64      = 30000,
     // What the server may send on each request stream.
     window: i64 = 1 << 20,
+    // From ::1, to ::1.
+    v6: bool = false,
 }
 
 struct Client {
@@ -179,13 +181,19 @@ struct Client {
 
 var clients: i64 = 0;
 
-// 127.0.0.1 and port as the system's sockaddr_in: macOS's begins with its
-// length, and its family is a byte.
-fn local(port: i32) -> http::UdpPeer {
-    var p = http::UdpPeer { len: 16, addr: [0; 28] };
-    if file_exists("/proc/version") { p.addr[0] = 2; } else { p.addr[0] = 16; p.addr[1] = 2; }
+// 127.0.0.1, or ::1, and port as the system's sockaddr_in or sockaddr_in6:
+// macOS's begins with its length, and its family is a byte.
+fn local(port: i32, v6: bool) -> http::UdpPeer {
+    var p = http::UdpPeer { len: if v6 { 28 } else { 16 }, addr: [0; 28] };
+    let linux = file_exists("/proc/version");
+    if linux { p.addr[0] = if v6 { 10 } else { 2 }; }
+    else { p.addr[0] = p.len as! u8; p.addr[1] = if v6 { 30 } else { 2 }; }
     p.addr[2] = (port / 256) as u8;
     p.addr[3] = (port % 256) as u8;
+    if v6 {
+        p.addr[23] = 1;
+        return p;
+    }
     p.addr[4] = 127;
     p.addr[7] = 1;
     return p;
@@ -207,12 +215,12 @@ fn extension(w: u8[>..]&, kind: i64, body: const u8[:]) {
 // A client of the server on port, whose first flight is sent. ctx is any
 // server context: its connections only hold the keys here.
 fn open(ctx: tls::Context, port: i32, hello: Hello) -> Client {
-    let a, ok = http::address("127.0.0.1");
+    let a, ok = http::address(if hello.v6 { "::1" } else { "127.0.0.1" });
     let fd = http::net_udp_open(a.ip, 0, 0);
     assert(ok && fd >= 0);
     clients++;
     var c = Client {
-        fd:   fd, to: local(port), initial: tls::quic_accept(ctx, "12345678", ""), keys: tls::quic_accept(ctx, "12345678", ""),
+        fd:   fd, to: local(port, hello.v6), initial: tls::quic_accept(ctx, "12345678", ""), keys: tls::quic_accept(ctx, "12345678", ""),
         scid: [0x5c; 8], secret: [0; 32], recv: [http::QRanges { .. }; 3], crypto: [[]; 3], ..
     };
     for i in 8 { c.dcid.push((0xd0 + i) as! u8); }
@@ -573,14 +581,16 @@ fn frame(w: u8[>..]&, kind: i64, payload: const u8[:]) {
     w.append(payload);
 }
 
-// The HEADERS of a request on stream id, and its end where fin.
-fn request(c: Client&, id: i64, method: const u8[:], path: const u8[:], fin: bool = true) {
+// The HEADERS of a request on stream id, with an X-Forwarded-For where via
+// names one, and its end where fin.
+fn request(c: Client&, id: i64, method: const u8[:], path: const u8[:], fin: bool = true, via: const u8[:] = "") {
     var fb: u8[>..] = [];
     http::qpack_begin(fb);
     http::qpack_encode(fb, ":method", method);
     http::qpack_encode(fb, ":scheme", "https");
     http::qpack_encode(fb, ":path", path);
     http::qpack_encode(fb, ":authority", "localhost");
+    if via.len > 0 { http::qpack_encode(fb, "x-forwarded-for", via); }
     var w: u8[>..] = [];
     frame(w, 1, fb);
     send_stream(c, id, w, fin);

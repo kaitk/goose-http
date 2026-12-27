@@ -885,6 +885,7 @@ fn h3_accept(ctx: tls::Context, k: i64, h: const QHeader&, peer: const UdpPeer&,
     c.live = true;
     c.listener = k as i32;
     c.peer = peer;
+    quic_set_peer(ci, peer);
     c.t = t;
     c.cid = cid;
     for b in h.dcid { c.odcid.push(b); }
@@ -918,6 +919,7 @@ fn h3_free(ci: i64) {
     let o = ::get(h3by_odcid, c.odcid_key);
     if o && o == ci as i32 { h3by_odcid.remove(c.odcid_key); }
     c.live = false;
+    quic_set_peer(ci, UdpPeer { len: 0, addr: [0; 28] });
     c.t = tls::Conn { .. };
     h3conns.free(ci);
     h3open--;
@@ -2703,6 +2705,10 @@ fn h3_emit<S>(q: H3ServerOf<S>&, k: i64, all: u8[:]) {
     }
 }
 
+// Reply.fd on connection ci, for peer (quic_peers): below -1, since a request
+// on a UDP socket has no socket of its own.
+fn h3_reply_fd(ci: i64) -> i32 { (-2 - ci) as! i32 }
+
 // Calls H for ev on stream k's exchange, and turns what it wrote into
 // frames. Returns whether it wrote anything.
 fn h3_call<S, H>(q: H3ServerOf<S>&, ci: i64, k: i64, ev: Event, common: const u8[:]) -> bool {
@@ -2711,7 +2717,7 @@ fn h3_call<S, H>(q: H3ServerOf<S>&, ci: i64, k: i64, ev: Event, common: const u8
     e.x.stream.moved = false;
     var out: u8[>..] = [];
     H(ev, &e.x.state, Reply { buf: out, common: common, keep_alive: e.x.keep_alive, minor: H2_MINOR,
-                              head: e.x.head, stream: e.x.stream, fd: -1 });
+                              head: e.x.head, stream: e.x.stream, fd: h3_reply_fd(ci) });
     let any = out.len > 0;
     // A whole answer ends a wait, whose timer another exchange's wait in this
     // pass can then have.
@@ -2740,7 +2746,7 @@ fn h3_abandon<S, H>(q: H3ServerOf<S>&, k: i64, status: i32) {
         x.stream.timer = Handle { slot: OVER, gen: 0 };
         H(Event { kind: CLOSED, req: none, data: "", whole: false, trailers: "", status: status }, &x.state,
           Reply { buf: sink, common: "", keep_alive: x.keep_alive, minor: H2_MINOR, head: x.head, stream: x.stream,
-                  fd: -1 });
+                  fd: h3_reply_fd(h3strms[k].conn) });
     }
     run_free(e.rq);
     run_free(e.held);

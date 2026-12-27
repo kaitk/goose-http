@@ -821,7 +821,7 @@ struct Reply {
     minor:      i32,        // the request's x of HTTP/1.x, or H2_MINOR on an HTTP/2 stream
     head:       bool,       // a HEAD request: finish writes the body's fields, not the body
     stream:     Stream&,    // what start and begin leave for the writers after them
-    fd:         i32 = -1,   // the connection's socket, for peer; -1 for none
+    fd:         i32 = -1,   // the connection's socket, for peer; -1 for none, and below it on HTTP/3
 }
 
 // Reply.minor on an HTTP/2 stream, whose HTTP/1.1 response h2.goose turns into

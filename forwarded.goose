@@ -28,13 +28,44 @@ struct Network { ip: u8[16] = [0; 16], bits: i32 = 0 }
 // Linux, a getpeername the first time it's called for a connection, which
 // the shim keeps until the loop closes the socket (net_conn_peer);
 // elsewhere, one each call. On a direct descriptor (Config.ring_direct), the
-// address its accept kept.
+// address its accept kept. Over HTTP/3, the address the QUIC connection's
+// packets come from, which its handshake validated.
 fn peer(out: Reply) -> Address, bool {
     var a = Address { .. };
+    if out.fd < -1 { return quic_peer(-2 - out.fd as i64); }
     guard out.fd >= 0 else { return a, false; }
     let port = net_conn_peer(out.fd, a.ip);
     guard port >= 0 else { return a, false; }
     a.port = port;
+    return a, true;
+}
+
+// The peers of the worker's live QUIC connections, by index, as h3.goose
+// sets them; one of len 0 has no connection. A program without http.h3 has
+// none. Reply.fd names connection ci as -2 - ci.
+var quic_peers: UdpPeer[>..] = [];
+
+fn quic_set_peer(ci: i64, p: UdpPeer) {
+    while quic_peers.len <= ci { quic_peers.push(UdpPeer { len: 0, addr: [0; 28] }); }
+    quic_peers[ci] = p;
+}
+
+// QUIC connection ci's peer, in peer's form, from its socket address: a
+// sockaddr_in or a sockaddr_in6, whose lengths differ, and whose port and
+// address are at the same places on Linux and macOS.
+fn quic_peer(ci: i64) -> Address, bool {
+    var a = Address { .. };
+    guard ci < quic_peers.len else { return a, false; }
+    let p .= quic_peers[ci];
+    if p.len == 16 {
+        a.ip[10] = 0xff;
+        a.ip[11] = 0xff;
+        for i in 4 { a.ip[12 + i] = p.addr[4 + i]; }
+    } else {
+        guard p.len == 28 else { return a, false; }
+        for i in 16 { a.ip[i] = p.addr[8 + i]; }
+    }
+    a.port = (p.addr[2] as i32) << 8 | p.addr[3];
     return a, true;
 }
 

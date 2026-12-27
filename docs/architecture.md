@@ -649,7 +649,9 @@ says when to use it.
 
 ## Logging and shutdown
 
-`http::peer` asks for a connection's address when it's needed. A forwarded address is
+`http::peer` asks for a connection's address when it's needed. Over HTTP/3 `Reply.fd`
+is -2 less the connection's index, by which it finds the address that `h3_accept` put in
+`quic_peers` and `h3_free` clears. A forwarded address is
 used only when the peer is in the program's trusted networks. With `Config.log`,
 `DONE` reports the status, bytes, and loop time of each exchange, measured to its
 completion in the write buffer, not its delivery to the client.
