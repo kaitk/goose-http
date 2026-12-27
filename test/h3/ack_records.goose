@@ -110,7 +110,7 @@ fn main() {
     print("2000 PINGs: ", answers, " ACK-only answers, records ", records(ci), ", open ", c.state == http::H3_OPEN,
           ", largest sent ", c.sp[2].largest_sent);
     // An ACK of the newest answer, which has no record, still moves
-    // largest_acked.
+    // largest_acked, and shows the one in flight before it lost.
     var ack: u8[>..] = [1, 2];
     http::qv_put(ack, c.sp[2].largest_sent);
     ack.append("\x00\x00\x00");
