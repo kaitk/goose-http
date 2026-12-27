@@ -2,6 +2,17 @@
 
 What each tag adds. Each release names the Goose compiler it was built and tested with.
 
+## v0.8.32 (2026-12-27)
+
+Tests only: a program behaves as on v0.8.31, and needn't move. Goose `v2026.6`, goose-hash
+`v0.0.10`, goose-tls `v0.0.11`, and goose-compress `v0.1.8`, as in v0.8.31.
+
+Added:
+
+- A fuzz target, `fuzz_fields`, checks how `Authorization` and `Accept-Encoding` are read
+  against plain readers. It has found nothing
+  ([development](docs/development.md#fuzz-the-parsers))
+
 ## v0.8.31 (2026-12-26)
 
 Linux programs build and run without liburing. Goose `v2026.6`, goose-hash `v0.0.10`,
