@@ -1,0 +1,17 @@
+malformed: its RESET_STREAM lost, open
+  sent again: 270, STOP_SENDING 270, open
+  its size known: closed
+  then 200 hello, closed
+malformed, and whole: its RESET_STREAM lost, open
+  sent again: 270, STOP_SENDING -1, closed
+  then 200 hello, closed
+reset by the client: its RESET_STREAM lost, open
+  sent again: 268, STOP_SENDING -1, closed
+  then 200 hello, closed
+cut: its RESET_STREAM lost, open
+  sent again: 268, STOP_SENDING -1, closed
+  then 200 hello, closed
+never acknowledged: open, connections 1
+the worker stops: closed true with 256 within 100 ms true, stream -1
+answered 200 hello, then STOP_SENDING: open, reset -1
+  its size known: closed

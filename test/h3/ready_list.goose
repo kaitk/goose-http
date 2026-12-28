@@ -10,7 +10,8 @@ import tls from "github.com/kaitk/goose-tls@05807d55ed493c47ff70e686040b8aac9680
 import http.tls;
 import http.h3;
 
-// What h3_packet_out does with the frames owed once it sends them.
+// What h3_packet_out does with the frames owed once it sends them, and
+// refs_acked with the resets, which the client acknowledges.
 fn sent_owed(ci: i64) {
     let c .= http::h3conns[ci];
     if c.owe_max_streams {
@@ -20,6 +21,7 @@ fn sent_owed(ci: i64) {
     for k in c.streams {
         if http::h3strms[k].owe_reset {
             http::h3strms[k].owe_reset = false;
+            http::h3strms[k].reset_acked = true;
             http::strm_due(ci, k);
         }
     }

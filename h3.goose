@@ -543,7 +543,12 @@ struct H3Strm {
     owe_stop:   bool = false,
     reset_code: i64  = 0,
     stop_code:  i64  = 0,
-    next_free:  i32  = -1,
+    // The client has this side's RESET_STREAM (RFC 9000, section 3.2).
+    reset_acked: bool = false,
+    // Its exchange is over and it holds nothing: it waits for the client to
+    // say how long it was, or to acknowledge its reset (h3_ended).
+    spent:     bool = false,
+    next_free: i32  = -1,
     // Its place in its connection's streams.
     at: i32 = -1,
 }
@@ -1258,6 +1263,13 @@ fn refs_acked(ci: i64, s: i64, refs: const H3Ref[:]) -> bool {
                     if tx_done(st.tx) { strm_due(ci, r.stream); }
                 }
             }
+        } else if r.kind == R_RESET {
+            let st .= h3strms[r.stream];
+            if st.conn == ci && st.gen == r.gen {
+                st.reset_acked = true;
+                st.owe_reset = false;
+                strm_due(ci, r.stream);
+            }
         }
     }
     return moved;
@@ -1289,8 +1301,9 @@ fn refs_lost(ci: i64, s: i64, refs: const H3Ref[:]) {
                 }
             },
             R_MAX_STREAM_DATA => { st.owe_max = true; strm_owes(r.stream); },
-            R_RESET => { st.owe_reset = true; strm_owes(r.stream); },
-            R_STOP => { st.owe_stop = true; strm_owes(r.stream); },
+            R_RESET => { if !st.reset_acked { st.owe_reset = true; strm_owes(r.stream); } },
+            // Once the client said how long the stream was, it has stopped.
+            R_STOP => { if st.rx.fin < 0 { st.owe_stop = true; strm_owes(r.stream); } },
             _ => {},
         }
     }
@@ -1884,15 +1897,7 @@ fn h3_frames(ci: i64, s: i64, b: const u8[:], now: i64) -> bool, bool {
             // The client's unidirectional streams only send, and this side's
             // streams exist only once it opens them (sections 19.5 and 19.10).
             guard id & 3 != 2 && (k >= 0 || id & 1 == 0) else { fail(QE_STREAM_STATE_ERROR, t); break; }
-            if k >= 0 && !h3strms[k].tx_stopped {
-                let st .= h3strms[k];
-                st.tx_stopped = true;
-                st.owe_reset = true;
-                st.reset_code = code;
-                st.tx.lost.s.clear();
-                strm_owes(k);
-                strm_readable(ci, k);
-            }
+            if k >= 0 && h3_stop_tx(k, code) { strm_readable(ci, k); }
         } else if t == QF_MAX_DATA {
             let v = qv(b, r);
             guard !r.bad else { fail(QE_FRAME_ENCODING_ERROR, t); break; }
@@ -3046,14 +3051,22 @@ fn h3_fault<S, H>(q: H3ServerOf<S>&, k: i64, code: i64, now: i64) {
 // side isn't stopped already.
 fn h3_stop_both(k: i64, code: i64) {
     let st .= h3strms[k];
-    if !st.tx_stopped {
-        st.tx_stopped = true;
-        st.owe_reset = true;
-        st.reset_code = code;
-        st.tx.lost.s.clear();
-    }
+    h3_stop_tx(k, code);
     if !st.rx_stopped { h3_stop_rx(k, code); }
+}
+
+// Sends no more of stream k's response, whose client is owed RESET_STREAM
+// with code: false, with nothing done, where it was stopped already, or the
+// client has all of it.
+fn h3_stop_tx(k: i64, code: i64) -> bool {
+    let st .= h3strms[k];
+    guard !st.tx_stopped && !tx_done(st.tx) else { return false; }
+    st.tx_stopped = true;
+    st.owe_reset = true;
+    st.reset_code = code;
+    st.tx.lost.s.clear();
     strm_owes(k);
+    return true;
 }
 
 // The request kept while its body gathered. A body without a content-length
@@ -3657,7 +3670,7 @@ fn h3_uni_in(ci: i64, k: i64, now: i64) {
 }
 
 // Whether request stream k is done each way, its exchange over: then it
-// closes, once its final size is known (h3_ended).
+// closes, once the client has said so too (h3_ended).
 fn h3_finished<S>(q: H3ServerOf<S>&, k: i64) -> bool {
     let st .= h3strms[k];
     let rx_done = st.rx_stopped || (st.rx.fin >= 0 && st.rx.read >= st.rx.fin);
@@ -3667,14 +3680,15 @@ fn h3_finished<S>(q: H3ServerOf<S>&, k: i64) -> bool {
 }
 
 // Gives back what request stream k held, finished, and closes it once its
-// final size is known: whether it closed. The client has charged that many
-// bytes to the connection (RFC 9000, section 4.5), some of them perhaps lost
-// for good, and owes the size to a STOP_SENDING, as its end or a
-// RESET_STREAM (section 3.5). One that never sends it keeps the stream as
-// one of its H3_STREAMS.
+// final size is known, and the client has this side's RESET_STREAM, if one
+// went, which is sent again while it may be lost: whether it closed. The
+// client has charged the size to the connection (RFC 9000, section 4.5), some
+// of it perhaps lost for good, and owes it to a STOP_SENDING, as its end or a
+// RESET_STREAM (section 3.5). One that sends or acknowledges neither keeps
+// the stream as one of its H3_STREAMS.
 fn h3_ended<S>(q: H3ServerOf<S>&, ci: i64, k: i64) -> bool {
     let st .= h3strms[k];
-    let over = st.rx.fin >= 0;
+    let over = st.rx.fin >= 0 && (!st.tx_stopped || st.reset_acked);
     if q.ex.len > k {
         let e .= q.ex[k];
         run_free(e.rq);
@@ -3692,6 +3706,7 @@ fn h3_ended<S>(q: H3ServerOf<S>&, ci: i64, k: i64) -> bool {
     h3conns[ci].queued -= max(st.tx.end - st.tx.next, 0);
     st.tx.end = min(st.tx.end, st.tx.next);
     run_drop(st.tx.data);
+    st.spent = true;
     return false;
 }
 
@@ -3759,7 +3774,6 @@ fn h3_serve_conn<S, H>(q: H3ServerOf<S>&, ci: i64, cfg: const Config&, fresh: co
     }
     while h3conns[ci].ready.len > w { h3conns[ci].ready.pop(); }
     let c .= h3conns[ci];
-    let requests = c.bidi_next - c.bidi_closed;
     // GOAWAY, once a handler ended its connection or the worker stops
     // (section 5.2): the streams already opened finish.
     if (c.goaway_owed || h3stopping) && !c.goaway_sent && c.control_out >= 0 {
@@ -3769,9 +3783,16 @@ fn h3_serve_conn<S, H>(q: H3ServerOf<S>&, ci: i64, cfg: const Config&, fresh: co
         h3_queue_frame(c.control_out, H3F_GOAWAY, b);
     }
     let c2 .= h3conns[ci];
-    if c2.goaway_sent && requests == 0 && (h3stopping || c2.goaway_owed) && tx_done_or_empty(c2) {
+    if c2.goaway_sent && (h3stopping || c2.goaway_owed) && tx_done_or_empty(c2) && h3_all_spent(c2) {
         h3_close_conn(ci, true, H3_NO_ERROR, 0, now);
     }
+}
+
+// Whether every request of connection c is over. One that waits only for the
+// client's word on its stream doesn't hold the connection open.
+fn h3_all_spent(c: const H3Conn&) -> bool {
+    for k in c.streams { if h3strms[k].kind == K_REQUEST && !h3strms[k].spent { return false; } }
+    return true;
 }
 
 // Whether connection ci's control stream has nothing left to send.
