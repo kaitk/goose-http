@@ -2,7 +2,7 @@
 // client whose response fills the connection's queue (it gives no stream
 // credit) opens request streams and resets and stops each in the same packet:
 // each waits in the list while the queue is full, and closes there. Its
-// slot's next stream must not be listed beside it, or the list's 512 entries
+// slot's next stream must not be listed beside it, or the list's entries
 // overflow and the process aborts.
 import std;
 import http from "../../";

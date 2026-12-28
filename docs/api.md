@@ -1870,6 +1870,9 @@ fn main() {
   takes the bytes, and the connection's grows with them to 16 MiB
   ([decision](decision-history.md#http3s-receive-windows-grow-with-what-the-client-sent)). A worker holds at most `Config.max_conns` QUIC connections, and
   an idle one closes after 30 s.
+- A connection has at most 4 MiB unacknowledged, which bounds one client's speed by its
+  round trip: about 840 Mbit/s at 40 ms, 335 at 100 ms, and 170 at 200 ms. It queues
+  about 1 MiB more, over all its streams, before their `MORE` waits.
 - A QUIC client may write any address as its own until it answers from there. A
   connection whose client hasn't closes 10 s after its first packet. Once a worker
   holds a quarter of `max_conns` of them, or 1,024, a new client is sent a Retry first,

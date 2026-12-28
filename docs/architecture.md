@@ -472,7 +472,8 @@ Two layers:
   header protection and opens and seals each packet in place; a flush's datagrams
   are queued unsealed and sealed in one `tls::quic_seal_all` before any is sent, at
   the flush's end or when the queue is sent mid-flush. ACKs, loss detection,
-  the PTO, and NewReno are RFC 9002's, each connection's timer in a heap. Datagrams
+  the PTO, and NewReno are RFC 9002's, each connection's timer in a heap; the window
+  stops at 4 MiB (`H3_MAX_WINDOW`), since what's in flight is kept to send again. Datagrams
   are at most 1,200 bytes until the connection's path MTU probe (RFC 8899), a PING
   padded to 1,452 bytes or the client's `max_udp_payload_size`, is acknowledged; the
   socket sets DF, so a path that can't carry it drops or refuses it, and a lost probe
@@ -498,8 +499,8 @@ Two layers:
   `Request`, its DATA as the body, and the client's control and QPACK streams. It
   calls the handler as h2 does, a stream per exchange, and turns its HTTP/1.1
   response into HEADERS, through QPACK, and DATA frames on the stream. A response
-  begun with `begin` gets `MORE` while its stream has less than 128 KB unsent. This
-  side's control stream carries its SETTINGS, and GOAWAY when the worker stops or a
+  begun with `begin` gets `MORE` while its stream has less than 128 KB unsent and its
+  connection less than 1 MiB (`H3_QUEUE_MAX`), the streams in turn. This side's control stream carries its SETTINGS, and GOAWAY when the worker stops or a
   handler ends its connection.
 
 A request stream closes once its request is read, or stopped, and its response's end,

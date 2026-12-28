@@ -71,6 +71,9 @@ let H3_TX_MAX = 256;
 // H3_POOLED counts the streams.
 let H3_STREAMS = 128;
 let H3_UNI_STREAMS = 8;
+// The most streams a connection has open: those, and this side's control
+// stream.
+let H3_LIVE = H3_STREAMS + H3_UNI_STREAMS + 1;
 let H3_FIRST_STREAM_WINDOW: i64 = 1 << 20;
 let H3_FIRST_CONN_WINDOW:   i64 = 2 << 20;
 let H3_STREAM_WINDOW:       i64 = 1 << 20;
@@ -84,6 +87,9 @@ let H3_SEND_AHEAD = 131072;
 // server's reads wait on a full socket: what a server holds is then a
 // connection's queue, not every stream's whole response.
 let H3_QUEUED: i64 = 65536;
+// The most a connection queues unsent before its responses begun with begin
+// wait for MORE, over all its streams (h3_serve_conn).
+let H3_QUEUE_MAX: i64 = 1 << 20;
 // RFC 9002's constants: the RTT before a sample, the timer granularity, the
 // packet reordering threshold, and NewReno's windows.
 let H3_INITIAL_RTT = 333;
@@ -91,6 +97,9 @@ let H3_GRANULARITY = 1;
 let H3_PACKET_THRESHOLD = 3;
 let H3_INITIAL_WINDOW: i64 = 10 * 1200;
 let H3_MIN_WINDOW:     i64 = 2 * 1200;
+// The most a connection has unacknowledged, which this side keeps to send
+// again: 840 Mbit/s at a round trip of 40 ms, 335 at 100 ms, and 170 at 200.
+let H3_MAX_WINDOW: i64 = 4 << 20;
 // AES-GCM's confidentiality limit, packets under one key (RFC 9001, section
 // 6.6): past it a connection closes rather than update its keys.
 let H3_AEAD_PACKETS: i64 = 1 << 23;
@@ -669,15 +678,15 @@ struct H3Conn {
     goaway_sent: bool = false,
     goaway_owed: bool = false,
     // When its budget for resets is whole again (h3_fault).
-    resets_until: i64        = 0,
-    streams:      i32[..512] = [],
+    resets_until: i64            = 0,
+    streams:      i32[..H3_LIVE] = [],
     // The streams with work for the connection's next turn, so that a turn
     // doesn't visit every stream: readable, or a request that may close or
     // take MORE since its bytes went out or were acknowledged (strm_due).
-    ready: i32[..512] = [],
+    ready: i32[..H3_LIVE] = [],
     // The streams that may have bytes or their end to send, in the order
     // they're served in turn; a packet visits these, not every stream.
-    sending: i32[..512] = [],
+    sending: i32[..H3_LIVE] = [],
     // The bytes queued on its streams and not yet sent once (H3_QUEUED).
     queued: i64 = 0,
     turn:   i64 = 0,
@@ -1412,8 +1421,8 @@ fn on_ack(ci: i64, s: i64, ranges: const QRange[:], largest: i64, delay: i64, no
             c.in_flight -= p.size;
             // NewReno grows outside recovery (section 7.3.2).
             if p.time > c.recovery_start {
-                if c.cwnd < c.ssthresh { c.cwnd += p.size; }
-                else { c.cwnd += c.dg_max * p.size / c.cwnd; }
+                let more = if c.cwnd < c.ssthresh { p.size } else { c.dg_max * p.size / c.cwnd };
+                c.cwnd = min(c.cwnd + more, H3_MAX_WINDOW);
             }
         }
         // The probe's datagram, one packet, is the path's size now.
@@ -3742,17 +3751,21 @@ fn h3_serve_conn<S, H>(q: H3ServerOf<S>&, ci: i64, cfg: const Config&, fresh: co
     guard h3conns[ci].live && h3conns[ci].state == H3_OPEN else { return; }
     // A stream stays listed while it waits to be read, or would take MORE
     // again: the next turn calls it again, as one with room is called at
-    // every turn.
+    // every turn, while the connection's queue has room too. Those called go
+    // behind those that found it full, so that each has its turn.
     r = 0;
     var w = 0;
+    var called: i32[..H3_LIVE] = [];
     while r < h3conns[ci].ready.len {
         let k: i64 = h3conns[ci].ready[r];
         r++;
         let st .= h3strms[k];
         if st.conn != ci { continue; }
         st.due = false;
+        var more = false;
         if st.kind == K_REQUEST {
-            if h3_wants_more(q, k) {
+            if h3_wants_more(q, k) && h3conns[ci].queued < H3_QUEUE_MAX {
+                more = true;
                 let wrote = h3_call(q, ci, k, Event { kind: MORE, req: gone, data: "", whole: false, trailers: "" },
                                     common, H);
                 let e2 .= q.ex[k];
@@ -3767,11 +3780,16 @@ fn h3_serve_conn<S, H>(q: H3ServerOf<S>&, ci: i64, cfg: const Config&, fresh: co
         let st2 .= h3strms[k];
         if !st2.due && (st2.readable || (st2.kind == K_REQUEST && h3_wants_more(q, k))) {
             st2.due = true;
-            h3conns[ci].ready[w] = k as i32;
-            w++;
+            if more { called.push(k as i32); }
+            else {
+                h3conns[ci].ready[w] = k as i32;
+                w++;
+            }
         }
     }
+    // What a call made due besides is past r already, or among those kept.
     while h3conns[ci].ready.len > w { h3conns[ci].ready.pop(); }
+    for k in called { h3conns[ci].ready.push(k); }
     let c .= h3conns[ci];
     // GOAWAY, once a handler ended its connection or the worker stops
     // (section 5.2): the streams already opened finish.

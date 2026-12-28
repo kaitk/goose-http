@@ -1,0 +1,3 @@
+20 round trips in slow start: a window of 4096 KiB
+20 past it: 4096 KiB
+128 responses: at most 16 pieces of 64 KiB queued, and each called at least 5 times true
