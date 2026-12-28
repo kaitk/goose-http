@@ -610,8 +610,8 @@ fn take_input(out: Reply) {
 // close. Past Config.max_drain bytes thrown away, the loop stops reading
 // the client, and the response goes on. On HTTP/2 the client's DATA is
 // thrown away as flow control lets it come, and the stream is reset with
-// NO_ERROR after the response. HTTP/3 ignores it: MORE waits for the body's
-// end there.
+// NO_ERROR after the response. On HTTP/3 it's told to stop at once, with
+// STOP_SENDING of H3_NO_ERROR, and goes on taking the response.
 fn drop_input(out: Reply) {
     out.stream.dropped = true;
     if out.minor != H2_MINOR { out.keep_alive = false; }

@@ -2084,17 +2084,16 @@ fn h3_frames(ci: i64, s: i64, b: const u8[:], now: i64) -> bool, bool {
             let len = if t & 0x02 != 0 { qv(b, r) } else { b.len - r.at };
             let data = qtake(b, r, len);
             guard !r.bad else { fail(QE_FRAME_ENCODING_ERROR, t); break; }
-            let before = h3conns[ci].rx_total;
             var arrived: i64 = 0;
             let e = h3_stream_in(ci, id, off, data, t & 0x01 != 0, arrived);
             if e == H3_NO_ROOM { return eliciting, false; }
             guard e == 0 else { fail(e, t); break; }
-            // New bytes on a request stream, not those sent again.
-            if id & 2 == 0 && h3conns[ci].rx_total > before {
+            // The bytes that newly came on a request stream move it: not those
+            // sent again, nor how far ahead they are, nor what's thrown away.
+            if id & 2 == 0 && arrived > 0 {
                 h3conns[ci].moved_at = now;
+                h3_paced(h3conns[ci], arrived, now);
             }
-            // Its pace counts the bytes that came, not how far ahead they are.
-            if id & 2 == 0 && arrived > 0 { h3_paced(h3conns[ci], arrived, now); }
         } else if t == QF_RESET_STREAM {
             let id = qv(b, r);
             qv(b, r);
@@ -3170,6 +3169,16 @@ fn h3_call<S, H>(q: H3ServerOf<S>&, ci: i64, k: i64, ev: Event, common: const u8
     strm_waits(k, e.x.stream.waiting);
     if !e.x.answered && !e.x.stream.open && (any || was_open) { e.x.answered = true; }
     if any || (was_open && !e.x.stream.open) { h3_emit(q, k, out); }
+    // The handler dropped the rest of the body (drop_input): none of it comes,
+    // nor END, and the client is told to stop at once. RFC 9114, section 4.1,
+    // lets that go before the response, which the client must take whole.
+    if e.x.stream.dropped && !e.x.skip {
+        e.x.skip = true;
+        e.over = true;
+        h3conns[ci].kept -= e.held.cap;
+        run_drop(e.held);
+        h3_stop_request(k);
+    }
     if !e.x.keep_alive { h3conns[ci].goaway_owed = true; }
     return any;
 }
@@ -3546,9 +3555,16 @@ fn h3_body<S, H>(q: H3ServerOf<S>&, ci: i64, k: i64, piece: const u8[:], cfg: co
         return;
     }
     h3_call(q, ci, k, Event { kind: BODY, req: gone, data: piece, whole: false, trailers: "" }, common, H);
-    // A response that ended before the request needs none of the rest, as
-    // h2's local_end resets the stream (RFC 9114, section 4.1).
-    if q.ex[k].ended { h3_stop_request(k); }
+    h3_body_called(q, k, common, H);
+}
+
+// After a call at which the body goes on. A response that ended before the
+// request needs none of the rest, as h2's local_end resets the stream (RFC
+// 9114, section 4.1); one that dropped it (drop_input) owes an answer.
+fn h3_body_called<S, H>(q: H3ServerOf<S>&, k: i64, common: const u8[:]) {
+    let e .= q.ex[k];
+    if e.ended { h3_stop_request(k); }
+    else if e.over { h3_owe_answer(q, k, common, H); }
 }
 
 // Whether n more bytes make e's body too long to gather: past max_head, or
@@ -3567,7 +3583,7 @@ fn h3_begin_body<S, H>(q: H3ServerOf<S>&, ci: i64, k: i64, common: const u8[:]) 
     e.called = true;
     let req = h3_kept_request(e);
     h3_call(q, ci, k, Event { kind: REQUEST, req: req, data: "", whole: false, trailers: "" }, common, H);
-    if q.ex[k].ended { h3_stop_request(k); }
+    h3_body_called(q, k, common, H);
 }
 
 fn h3_gathered<S, H>(q: H3ServerOf<S>&, ci: i64, k: i64, common: const u8[:]) {
@@ -3578,7 +3594,7 @@ fn h3_gathered<S, H>(q: H3ServerOf<S>&, ci: i64, k: i64, common: const u8[:]) {
     let e .= q.ex[k];
     h3conns[ci].kept -= e.held.cap;
     run_drop(e.held);
-    if e.ended { h3_stop_request(k); }
+    h3_body_called(q, k, common, H);
 }
 
 // The client's end of stream k's request: REQUEST with the body gathered,
@@ -3622,7 +3638,8 @@ fn h3_request_in<S, H>(q: H3ServerOf<S>&, ci: i64, k: i64, cfg: const Config&, f
     let st .= h3strms[k];
     if st.rx_stopped || st.tx_stopped {
         // Reset by the client, or its response stopped: the exchange is over.
-        if !h3_ex(q, k).ended { h3_fault(q, k, H3_REQUEST_CANCELLED, now, H); }
+        // A dropped body (drop_input) is reset because this side asked.
+        if !h3_ex(q, k).ended && (st.tx_stopped || !q.ex[k].x.skip) { h3_fault(q, k, H3_REQUEST_CANCELLED, now, H); }
         return;
     }
     // A request after GOAWAY, or while the worker stops, is rejected
@@ -3926,13 +3943,13 @@ fn h3_ended<S>(q: H3ServerOf<S>&, ci: i64, k: i64) -> bool {
 }
 
 // Whether request stream k's response, begun with begin, takes MORE: its
-// request read, and room on its stream.
+// request read or dropped, and room on its stream.
 fn h3_wants_more<S>(q: H3ServerOf<S>&, k: i64) -> bool {
     guard q.ex.len > k else { return false; }
     let e .= q.ex[k];
     let st .= h3strms[k];
     return e.called && e.x.stream.open && !e.x.stream.waiting && !e.ended && !st.tx_stopped &&
-           st.tx.end - st.tx.next < H3_SEND_AHEAD && st.rx.fin >= 0 && st.rx.read >= st.rx.fin;
+           st.tx.end - st.tx.next < H3_SEND_AHEAD && (e.x.skip || st.rx.fin >= 0 && st.rx.read >= st.rx.fin);
 }
 
 // The HTTP/3 layer's turn on connection ci, after its datagrams, over its

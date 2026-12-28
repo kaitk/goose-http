@@ -1,0 +1,54 @@
+serve
+  /early, the client resets: ended, whole true, reset -1, STOP_SENDING 256
+   none
+  /early, the client goes on: ended, whole true, reset -1, STOP_SENDING 256
+    credit back for the rest true
+   none
+  /long, the client cancels: not ended, whole false, reset 268, STOP_SENDING 256
+    CLOSED 0
+  /early, the client whole: ended, whole true, reset -1, STOP_SENDING -1
+    whole
+  /body, the client resets: ended, whole true, reset -1, STOP_SENDING 256
+   none
+  /wait, the client resets: ended, whole true, reset -1, STOP_SENDING 256
+   none
+  /held, the client resets: ended, whole true, reset -1, STOP_SENDING 256
+   none
+  /nothing, the client resets: ended, whole false, reset -1, STOP_SENDING 256
+    CLOSED 500
+serve, emulated
+  /early, the client resets: ended, whole true, reset -1, STOP_SENDING 256
+   none
+  /early, the client goes on: ended, whole true, reset -1, STOP_SENDING 256
+    credit back for the rest true
+   none
+  /long, the client cancels: not ended, whole false, reset 268, STOP_SENDING 256
+    CLOSED 0
+  /early, the client whole: ended, whole true, reset -1, STOP_SENDING -1
+    whole
+  /body, the client resets: ended, whole true, reset -1, STOP_SENDING 256
+   none
+  /wait, the client resets: ended, whole true, reset -1, STOP_SENDING 256
+   none
+  /held, the client resets: ended, whole true, reset -1, STOP_SENDING 256
+   none
+  /nothing, the client resets: ended, whole false, reset -1, STOP_SENDING 256
+    CLOSED 500
+serve_epoll
+  /early, the client resets: ended, whole true, reset -1, STOP_SENDING 256
+   none
+  /early, the client goes on: ended, whole true, reset -1, STOP_SENDING 256
+    credit back for the rest true
+   none
+  /long, the client cancels: not ended, whole false, reset 268, STOP_SENDING 256
+    CLOSED 0
+  /early, the client whole: ended, whole true, reset -1, STOP_SENDING -1
+    whole
+  /body, the client resets: ended, whole true, reset -1, STOP_SENDING 256
+   none
+  /wait, the client resets: ended, whole true, reset -1, STOP_SENDING 256
+   none
+  /held, the client resets: ended, whole true, reset -1, STOP_SENDING 256
+   none
+  /nothing, the client resets: ended, whole false, reset -1, STOP_SENDING 256
+    CLOSED 500

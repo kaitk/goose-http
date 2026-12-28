@@ -2909,7 +2909,11 @@ before it forwards the rest of the upload, isn't affected. On h2 the stream's DA
 window lets it come, the stream's window isn't opened again, and the stream ends with
 `RST_STREAM(NO_ERROR)` after the response, as RFC 9113 section 8.1 asks. The call is
 explicit, rather than implied by beginning a response while a body comes, so a handler
-that echoes a body while it answers keeps working. HTTP/3 ignores it for now.
+that echoes a body while it answers keeps working. On HTTP/3, since 2026-12-28, the
+client gets `STOP_SENDING(H3_NO_ERROR)` at the call rather than after the response: QUIC
+stops one side of a stream without the other, where h2's reset would end the response
+too, and RFC 9114 section 4.1 has the client keep the response. Stopping early saves the
+upload's bytes. What comes after isn't parsed, so its length can't be checked.
 
 The trade-off: a client that writes its whole upload before it reads stalls past the
 allowance until `Config.write_ms`, and a client that keeps sending can lose the tail of

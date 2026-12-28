@@ -347,7 +347,7 @@ thread_fn worker(cfg: http::Config) {
 | `BODY` | A piece of a longer body, decoded if chunked, up to `Config.max_body`, with chunk size lines of up to `http::MAX_CHUNK_LINE` bytes, as for `body`. |
 | `END` | The body is complete. Request trailers are in `ev.trailers`, here or at a whole body's `REQUEST`; `http::field_in` finds one. |
 | `MORE` | A response is open, the body has ended or was dropped (`drop_input`), and the connection has room to send. |
-| `CLOSED` | The connection closed while the handler was owed a call. Release what `st` holds. `ev.status` is the status of the refusal the loop wrote in the handler's place for the exchange, or 0 when it wrote none, as for a client that left: 413 for a body past `Config.max_body`, 400 for a bad chunk, 408 for a body that stopped coming, and 500 for an h2 or HTTP/3 stream the handler left unanswered, as after `drop_input` on h2, or at `END` on HTTP/3. HTTP/1.x's 500 for a request left unanswered owes no `CLOSED`. On h2 and HTTP/3 `CLOSED` comes just before the refusal is written; on HTTP/1.x, as the connection closes after it. |
+| `CLOSED` | The connection closed while the handler was owed a call. Release what `st` holds. `ev.status` is the status of the refusal the loop wrote in the handler's place for the exchange, or 0 when it wrote none, as for a client that left: 413 for a body past `Config.max_body`, 400 for a bad chunk, 408 for a body that stopped coming, and 500 for an h2 or HTTP/3 stream the handler left unanswered, as after `drop_input`, or at `END` on HTTP/3. HTTP/1.x's 500 for a request left unanswered owes no `CLOSED`. On h2 and HTTP/3 `CLOSED` comes just before the refusal is written; on HTTP/1.x, as the connection closes after it. |
 | `WAKE` | A message came to the address `later` returned: its bytes in `ev.data`, its tag in `ev.tag`. ([Answers that wait](#answers-that-wait)) |
 | `REPLY` | A message came to the address `later_reply` returned, rather than to the exchange's own: as `WAKE` otherwise. |
 | `TIMEOUT` | `later`'s time limit passed first. |
@@ -402,7 +402,11 @@ thread_fn worker(cfg: http::Config) {
   sent then isn't, though one sent before a body gathered for `REQUEST` has gone. A
   body dropped while `send_file`'s file goes gets `MORE` after the file, with no `BODY`
   or `END`. It applies to a request's body, not to an upgraded connection's bytes:
-  don't call it with `upgrade`. On HTTP/3 it does nothing yet
+  don't call it with `upgrade`. On HTTP/3 the client is told to stop at once, with
+  `STOP_SENDING` of `H3_NO_ERROR`, unless its whole request was read; what still comes
+  is thrown away unread, so a body that then doesn't match its content-length is no
+  error, and gives the connection its credit back but not the stream. The response goes
+  on, also past a client's `RESET_STREAM` that answers, and the connection stays
   ([decision](decision-history.md#a-handler-may-drop-a-requests-body)).
 - A plain HTTP/1.x client that shuts its sending side after its requests, as OpenBSD's
   `nc -N` does, gets the responses its handler writes at once, whole or at `MORE`, and

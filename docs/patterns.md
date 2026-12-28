@@ -65,7 +65,7 @@ Pick by how large a route's bodies get:
 - **Answered before it ends**, as a proxy passes on its upstream's early answer to an
   upload: call `out.drop_input()` before `out.begin`. The rest of the body is thrown
   away, `MORE` comes as the client takes the response, and the connection closes, or
-  on h2 the stream resets, after it. Shown in the server's `/upload?drop=N`
+  on h2 the stream resets, after it; on HTTP/3 the client is told to stop at once. Shown in the server's `/upload?drop=N`
   (`server/routes.goose`).
 
   ```rust

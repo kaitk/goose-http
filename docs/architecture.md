@@ -512,6 +512,9 @@ but its slot, and stays until the client acknowledges the reset, sent again if i
 lost, and until the client's end or RESET_STREAM says how long the request was
 (`h3_ended`): the client has charged that many bytes to the connection's window,
 whether or not they came. Such a stream doesn't hold up a graceful stop.
+A handler that drops the rest of a body (`drop_input`) stops the request's side alone, in
+`h3_call`: the client's RESET_STREAM that answers cancels nothing, and `h3_wants_more`
+doesn't wait for the body.
 While its exchange waits and holds its body, the body's bytes stay unread in
 the stream's window. A connection that begins to close or drain gives `CLOSED` to each
 exchange owed one and frees their streams at once, so their addresses are `STALE`; its

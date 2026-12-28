@@ -83,7 +83,7 @@ each proves its cell is part of the audit.
 | Stream cap | `h2_max_streams`, 128, up to `H2_STREAM_CAP` | `H3_STREAMS`, `H3_UNI_STREAMS` | none found by name |
 | Control and reset floods | `H2_CONTROL_BURST`, `H2_RESET_BURST`, `H2_CONTINUATION_CAP` | `H3_RESET_MS` | `h2_continuation_cap`, `h3_floods`, `h3_resets` |
 | Amplification and spoofing | Not applicable: TCP proves the address | 3 times what came, `h3_crowded`, `h3_retry` | `h3_retry`, `short_initial` |
-| Backpressure to handlers | `h2_offers_more`; the loops' MORE rule for HTTP/1.1 | `h3_wants_more` | `stream`, `h2_paused_output` |
+| Backpressure to handlers | `h2_offers_more`; the loops' MORE rule for HTTP/1.1; `drop_input` | `h3_wants_more`; `drop_input` stops the client at once | `stream`, `h2_paused_output`, `drop_input`, `h3_drop` |
 | A turn's share of the loop | `max_read` on epoll, no limit on the ring; `TIMERS_A_PASS` on the ring, all due timers on epoll | `H3_BATCH` datagrams, a bounded number of batches | none found |
 | CLOSED exactly once | `close_conn`, `h2_abandon` | `h3_abandon`, `h3_kill` | `closed_status`, `waits_closed` |
 | Graceful stop | `begin_stop` | `h3_stop`, `h3_end` | `stop_first`, `cgroup_and_stops`, `h3_stops` |
@@ -142,20 +142,15 @@ Start with the first three.
    `H2_CONTROL_BURST` lists it. `nghttp -a -w 14 -W 16` sent 149 to 317 of them in task
    014.01, "Flood budgets", so charging each would end real connections. Correct the
    comment, or bound them another way.
-6. **An HTTP/3 client can seem to move without sending anything new.** `moved_at` in
-   `h3_frames` follows the highest offset, so an empty STREAM frame further on, or bytes
-   on a stopped stream, restart the 30 seconds a request has to move, while bytes that
-   fill a gap don't. `h3_paced` beside it counts what newly arrived. It gains a client
-   little, since one real byte does the same.
-7. **epoll's sweep lacks a test the ring's has.** `epoll.goose:736` skips a waiting
+6. **epoll's sweep lacks a test the ring's has.** `epoll.goose:736` skips a waiting
    exchange with nothing unsent. `uring.goose:1099` also requires `c.state == OPEN`,
    added for a `close_notify` that arrives during a wait. Find out whether epoll can
    reach that state. If it can't, say why in a comment.
-8. **TLS output that no plaintext caused, on the ring.** `received` (`uring.goose:934`)
+7. **TLS output that no plaintext caused, on the ring.** `received` (`uring.goose:934`)
    flushes what OpenSSL has to send without passing `pump`, where `blocked` stops
    reading. A client that causes such output and doesn't read might grow the queue.
    Confidence is low: OpenSSL may hold a KeyUpdate's reply until the next write.
-9. **Input that nothing counts.** A stream past h2's limit gets REFUSED_STREAM and
+8. **Input that nothing counts.** A stream past h2's limit gets REFUSED_STREAM and
    appears to spend no reset budget (`field_block`, `h2.goose:1103`). A ring connection
    that is CLOSING drops input without counting it (`take`, `uring.goose:902`). Both cost
    the client about what they cost the server, so measure before changing either.
