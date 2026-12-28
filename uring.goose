@@ -1263,7 +1263,15 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             wake_all() { key, tag => delivered(key, tag, ""); };
             // After the timeouts and the wakes, so that what their HTTP/3
             // exchanges answered goes out now.
-            if h3_serves(tls) { h3_tick(tls, cfg, fresh, common, now, H); }
+            if h3_serves(tls) {
+                h3_tick(tls, cfg, fresh, common, now, H);
+                while h3_over(tls) {
+                    let i, at = charge_stillest(charges) { conns[it].deadline - (if conns[it].h2 >= 0 { cfg.idle_ms } else { cfg.write_ms }) };
+                    guard h3_make_room(tls, at, now, H) else { break; }
+                    release_blocked(charges, i);
+                    shedding.push(conns[i].tag);
+                }
+            }
             let tick = now >= next_sweep;
             if tick {
                 sweep();

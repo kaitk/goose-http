@@ -1,6 +1,7 @@
 // A client that sends ack-eliciting packets and never acknowledges this
 // side's: every second one is answered with an ACK-only packet, which this
-// side keeps no record of, so its records stay what's in flight. The
+// side keeps no record of, so its records stay what's in flight, and the timers
+// its packets move are dropped. The
 // connection's 1-RTT keys are one secret each way, set as goose-tls's RFC
 // 9001 test sets them, so the test seals the client's packets itself.
 import std;
@@ -105,10 +106,11 @@ fn main() {
         now++;
         deliver(ci, "\x01", now);
         answers += flush(ci, now);
+        http::h3_arm(ci, now);
     }
     let c .= http::h3conns[ci];
     print("2000 PINGs: ", answers, " ACK-only answers, records ", records(ci), ", open ", c.state == http::H3_OPEN,
-          ", largest sent ", c.sp[2].largest_sent);
+          ", largest sent ", c.sp[2].largest_sent, ", timers under 100 ", http::h3timers.len < 100);
     // An ACK of the newest answer, which has no record, still moves
     // largest_acked, and shows the one in flight before it lost.
     var ack: u8[>..] = [1, 2];

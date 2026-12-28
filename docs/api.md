@@ -1418,7 +1418,9 @@ full send buffer, uncharged.
 The charge returns when the writer falls below the threshold on `serve`, empties
 its buffer on `serve_epoll`, or closes. When the share is full, the worker resets
 the connection that has held its charge longest to free its socket buffers at once;
-with `Config.ring_direct`, it gets an ordinary close. A positive budget whose share is
+with `Config.ring_direct`, it gets an ordinary close. A worker that serves HTTP/3 counts
+what its HTTP/3 clients hold against the same share, so either protocol's clients can
+cost the other's a connection ([below](#http3-under-a-memory-budget)). A positive budget whose share is
 too small for one charge stops the loop at its start with call `memory_budget` and
 `EINVAL`; a cgroup limit that small means no budget, with a line on stderr that says why.
 Under a budget, on Linux, each TCP listener's `SO_RCVBUF` is 32 KiB, so every connection
@@ -1872,7 +1874,8 @@ fn main() {
   an idle one closes after 30 s.
 - A connection has at most 4 MiB unacknowledged, which bounds one client's speed by its
   round trip: about 840 Mbit/s at 40 ms, 335 at 100 ms, and 170 at 200 ms. It queues
-  about 1 MiB more, over all its streams, before their `MORE` waits.
+  about 1 MiB more, over all its streams, before their `MORE` waits. A memory budget
+  lowers both.
 - A QUIC client may write any address as its own until it answers from there. A
   connection whose client hasn't closes 10 s after its first packet. Once a worker
   holds a quarter of `max_conns` of them, or 1,024, a new client is sent a Retry first,
@@ -1907,4 +1910,35 @@ fn main() {
 
 `scripts/test-h3.sh` checks `examples/h3` with aioquic, an HTTP/3 client with a QUIC
 and TLS of its own, in a container.
+
+### HTTP/3 under a memory budget
+
+`Config.memory_budget` covers what HTTP/3's clients make a worker hold: responses not yet
+acknowledged, uploads not yet read, the state of connections and streams, and the UDP
+sockets' buffers. HTTP/3 counts the bytes in memory, where TCP counts 3 MiB for each
+blocked connection, and the two share one amount. Past it, connections end until the rest
+fits:
+
+- The protocol that has more than half the share gives way. **So a TCP client that has
+  stalled, or, where none has, one that reads slowly, can be reset because HTTP/3's
+  clients need the room**, and an HTTP/3 client ended because TCP's do. A lone charge of
+  TCP's, and an eighth of the share for HTTP/3, stay.
+- A stalled connection goes before one that moves, on either side, and the one stalled
+  longest first. An HTTP/3 connection has stalled 2 s after it last moved an eighth of
+  what it has outstanding, or 16 KiB if that's more, so a client can't keep its place by
+  acknowledging a packet now and then. A TCP one has 2 s after its client last took
+  something, as `write_ms` counts it.
+- An HTTP/3 connection that's ended gets `H3_EXCESSIVE_LOAD`, its exchanges get `CLOSED`
+  once, and its memory is free at once. Only one that holds 64 KiB, or the mean if that's
+  less, is ended, and never the only one that does: a single response larger than the
+  share is still sent.
+- A connection has at most an eighth of the share unacknowledged, and a sixteenth queued,
+  where that's less than 4 MiB and 1 MiB. A worker takes as many QUIC connections as fit
+  a quarter of the share, about 18 KB each, where that's fewer than `Config.max_conns`:
+  500 with a share of 36 MiB, which one worker has in a container of 64 MB.
+- On Linux what's freed goes back to the system. On macOS, and where a page is larger than
+  16 KiB, HTTP/3's memory stays at its highest and counts so, and TCP may be left half the
+  share.
+
+Without a budget nothing bounds the sum over connections, only each one's.
 

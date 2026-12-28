@@ -296,6 +296,8 @@ fn h3_wait<C>(t: TlsServerOf<C>&, now: i64, limit: i32) -> i32 { limit }
 fn h3_tick<C, S, H>(t: TlsServerOf<C>&, cfg: const Config&, fresh: const S&, common: const u8[:], now: i64) {}
 fn h3_delivered<C, H>(t: TlsServerOf<C>&, key: u64, tag: i32, bytes: const u8[:], common: const u8[:], now: i64) -> bool { false }
 fn h3_timed_out<C, H>(t: TlsServerOf<C>&, key: u64, common: const u8[:], now: i64) -> bool { false }
+fn h3_over<C>(t: TlsServerOf<C>&) -> bool { false }
+fn h3_make_room<C, H>(t: TlsServerOf<C>&, tcp_at: i64, now: i64) -> bool { false }
 fn h3_stop<C>(t: TlsServerOf<C>&, now: i64) {}
 fn h3_count<C>(t: TlsServerOf<C>&) -> i64 { 0 }
 fn h3_end<C, H>(t: TlsServerOf<C>&) {}

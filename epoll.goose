@@ -93,6 +93,8 @@ fn h3_wait(t: NoTls&, now: i64, limit: i32) -> i32 { limit }
 fn h3_tick<S, H>(t: NoTls&, cfg: const Config&, fresh: const S&, common: const u8[:], now: i64) {}
 fn h3_delivered<H>(t: NoTls&, key: u64, tag: i32, bytes: const u8[:], common: const u8[:], now: i64) -> bool { false }
 fn h3_timed_out<H>(t: NoTls&, key: u64, common: const u8[:], now: i64) -> bool { false }
+fn h3_over(t: NoTls&) -> bool { false }
+fn h3_make_room<H>(t: NoTls&, tcp_at: i64, now: i64) -> bool { false }
 fn h3_stop(t: NoTls&, now: i64) {}
 fn h3_count(t: NoTls&) -> i64 { 0 }
 fn h3_end<H>(t: NoTls&) {}
@@ -1058,7 +1060,15 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         if waiting && wait_timers.count > 0 { expire(wait_timers, timer_clock()) { key => timed_out(key); }; }
         // After the wakes and the timeouts, so that what their HTTP/3
         // exchanges answered goes out now.
-        if h3_serves(tls) { h3_tick(tls, cfg, fresh, common, now, H); }
+        if h3_serves(tls) {
+            h3_tick(tls, cfg, fresh, common, now, H);
+            while h3_over(tls) {
+                let i, at = charge_stillest(charges) { conns[it].deadline - (if conns[it].h2 >= 0 { cfg.idle_ms } else { cfg.write_ms }) };
+                guard h3_make_room(tls, at, now, H) else { break; }
+                net_reset(conns[i].fd);
+                close_conn(i);
+            }
+        }
         if now >= next_sweep {
             sweep();
             next_sweep = now + 1000;

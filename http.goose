@@ -188,13 +188,15 @@ struct Config {
     // three quarters of it, less what the process holds as it starts, over
     // the workers, worked out once by run. A connection is charged 3 MiB
     // (BLOCKED_RESERVE) for blocked dynamic output. When the share is full,
-    // the oldest charged writer is reset, or closed with ring_direct. A
-    // positive budget whose share is too small for one charge stops the loop
-    // with call "memory_budget"; a cgroup limit that small means no budget,
-    // with a warning on stderr. Under a budget, Linux listeners get a 32 KiB
-    // SO_RCVBUF, which ends receive autotuning on their connections, and a 16
-    // KiB TCP_NOTSENT_LOWAT, so that what a client doesn't read waits in the
-    // loop, where it's charged.
+    // the oldest charged writer is reset, or closed with ring_direct. What
+    // HTTP/3's clients hold counts against the same share, in bytes, and the
+    // side with more than half gives way, a stalled connection first
+    // (h3_make_room). A positive budget whose share is too small for one
+    // charge stops the loop with call "memory_budget"; a cgroup limit that
+    // small means no budget, with a warning on stderr. Under a budget, Linux
+    // listeners get a 32 KiB SO_RCVBUF, which ends receive autotuning on their
+    // connections, and a 16 KiB TCP_NOTSENT_LOWAT, so that what a client
+    // doesn't read waits in the loop, where it's charged.
     memory_budget: i64 = 0,
     // On io_uring, about the most bytes an h2 connection answers before it
     // sends them: a burst of streams goes out in sends of about this many, as

@@ -1,0 +1,15 @@
+16 stalled beside one that moves: ended 0 1 2 3 4 5 6; CLOSED true; the other's responses whole; held at most the share true
+packets that come late: connections more 0, answered false
+a packet acknowledged every 100 ms, beside a slow client: open both true, the slow one took more than 2 MB true
+  room needed: the first ended true, the slow one false
+one of 14 MB alone: whole true, held past the share true
+TCP over half the share:
+  TCP's stalled: TCP gives way true, ended 
+  HTTP/3's stalled: TCP gives way false, ended the first 
+  both stalled: TCP gives way true, ended 
+  both moving: TCP gives way true, ended 
+HTTP/3 over half:
+  TCP's stalled: TCP gives way true, ended 
+  HTTP/3's stalled: TCP gives way false, ended the first 
+  both stalled: TCP gives way false, ended the first 
+  both moving: TCP gives way false, ended the first 

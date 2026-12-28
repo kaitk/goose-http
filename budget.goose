@@ -164,6 +164,25 @@ fn charge_blocked(charges: Charge[>..]&, i: i64) -> i64 {
     return victim;
 }
 
+// Of the charged connections, the slot of the one that moved longest ago, and
+// when, which AT gives for a slot; or -1 and -1. For room that HTTP/3 needs
+// (h3_make_room): among themselves the oldest charge goes.
+fn charge_stillest<AT>(charges: const Charge[>..]&) -> i64, i64 {
+    var found: i64 = -1;
+    var since: i64 = -1;
+    var i = oldest;
+    while i >= 0 {
+        let at = AT(i);
+        if found < 0 || at < since {
+            found = i;
+            since = at;
+        }
+        i = charges[i].next;
+        if i == oldest { break; }
+    }
+    return found, since;
+}
+
 fn release_blocked(charges: Charge[>..]&, i: i64) {
     guard i < charges.len && charges[i].next >= 0 else { return; }
     let link = charges[i];

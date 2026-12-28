@@ -130,7 +130,7 @@ fn x25519(scalar: const u8[:], point: const u8[:]) -> u8[32] {
 
 // A request stream: the bytes the server sent, in order, whether they ended,
 // and the codes of its RESET_STREAM and STOP_SENDING, or -1.
-struct Got { id: i64, bytes: u8[..8192] = [], fin: bool = false, reset: i64 = -1, stop: i64 = -1 }
+struct Got { id: i64, bytes: u8[..8192] = [], len: i64 = 0, fin: bool = false, reset: i64 = -1, stop: i64 = -1 }
 
 // What the ClientHello says and how it goes. split sends it in two Initial
 // packets, the second twice.
@@ -183,6 +183,11 @@ struct Client {
     // deaf acknowledges only PINGs.
     pings: i64  = 0,
     mute:  bool = false,
+    // Whether it takes what comes and acknowledges none of it; and whether
+    // it only counts a stream's bytes, in len, for a response past what bytes
+    // holds.
+    silent: bool = false,
+    skim:   bool = false,
     // The connection's credit for what it sends, and the last a stream got.
     credit:        i64 = 0,
     stream_credit: i64 = 0,
@@ -496,7 +501,7 @@ fn datagram(c: Client&, d: u8[:]) {
         let old = s == 2 && ((first >> 2) & 1) as! u8 != c.phase;
         let len = tls::quic_open(conn, if old { tls::QUIC_PREV } else { key }, pkt, pn_at + n, pn);
         guard len >= 0 && http::quic_ranges_add(c.recv[s], pn) else { continue; }
-        if frames(c, s, pkt[pn_at + n..pn_at + n + len]) && !c.closed {
+        if frames(c, s, pkt[pn_at + n..pn_at + n + len]) && !c.closed && !c.silent {
             var ack: u8[>..] = [];
             http::quic_write_ack(ack, c.recv[s], 0);
             send(c, s, ack);
@@ -550,8 +555,11 @@ fn frames(c: Client&, s: i64, b: const u8[:]) -> bool {
             let off = if t & 4 != 0 { http::qv(b, r) } else { 0 };
             let data = http::qtake(b, r, if t & 2 != 0 { http::qv(b, r) } else { b.len - r.at });
             let g .= stream(c, id);
-            assert(off <= g.bytes.len);
-            if off + data.len > g.bytes.len { g.bytes.append(data[g.bytes.len - off..]); }
+            assert(off <= g.len);
+            if off + data.len > g.len {
+                if !c.skim { g.bytes.append(data[g.len - off..]); }
+                g.len = off + data.len;
+            }
             if t & 1 != 0 { g.fin = true; }
         } else if t == http::QF_RESET_STREAM {
             let id = http::qv(b, r);

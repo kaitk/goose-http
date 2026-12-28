@@ -129,6 +129,9 @@ struct UdpPeer { len: i32, addr: u8[28] }
 // SO_REUSEPORT under REUSEPORT, where one that net_prepare opened there comes
 // first, and V6ONLY as for a listener.
 extern fn net_udp_open(addr: const u8[:], port: i32, flags: i32) -> i32;
+// Asks for size bytes for each of fd's two buffers, in place of the most the
+// system gives, and returns what they may hold together.
+extern fn net_udp_buffers(fd: i32, size: i32) -> i64;
 // Receives up to sizes.len datagrams, the i-th into buf[i * slot..], with
 // its size into sizes[i], 0 for one cut short, and its peer into peers[i]:
 // how many, or -EAGAIN once none waits.

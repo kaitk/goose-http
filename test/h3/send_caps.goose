@@ -33,6 +33,16 @@ fn window(ci: i64) {
     http::h3conns[ci].ssthresh = http::h3conns[ci].cwnd / 2;
     for i in 20 { round(ci, http::h3conns[ci].cwnd / 1200, 3000 + 50 * i); }
     print("20 past it: ", http::h3conns[ci].cwnd / KIB, " KiB");
+    // A share of a memory budget, an eighth of which is less.
+    let cfg = http::Config { .. };
+    http::blocked_share = 16384 * KIB;
+    http::h3_budget(cfg);
+    http::h3conns[ci].cwnd = 12000;
+    http::h3conns[ci].ssthresh = 1 << 40;
+    for i in 20 { round(ci, http::h3conns[ci].cwnd / 1200, 5000 + 50 * i); }
+    print("with a share of 16 MiB: ", http::h3conns[ci].cwnd / KIB, " KiB");
+    http::blocked_share = -1;
+    http::h3_budget(cfg);
 }
 
 fn main() {

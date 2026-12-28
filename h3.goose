@@ -90,6 +90,7 @@ let H3_QUEUED: i64 = 65536;
 // The most a connection queues unsent before its responses begun with begin
 // wait for MORE, over all its streams (h3_serve_conn).
 let H3_QUEUE_MAX: i64 = 1 << 20;
+var h3queue: i64 = H3_QUEUE_MAX;
 // RFC 9002's constants: the RTT before a sample, the timer granularity, the
 // packet reordering threshold, and NewReno's windows.
 let H3_INITIAL_RTT = 333;
@@ -100,6 +101,7 @@ let H3_MIN_WINDOW:     i64 = 2 * 1200;
 // The most a connection has unacknowledged, which this side keeps to send
 // again: 840 Mbit/s at a round trip of 40 ms, 335 at 100 ms, and 170 at 200.
 let H3_MAX_WINDOW: i64 = 4 << 20;
+var h3window_max: i64 = H3_MAX_WINDOW;
 // AES-GCM's confidentiality limit, packets under one key (RFC 9001, section
 // 6.6): past it a connection closes rather than update its keys.
 let H3_AEAD_PACKETS: i64 = 1 << 23;
@@ -263,9 +265,15 @@ struct H3Apart { at: i64 = 0, cap: i64 = 0, n: i64 = 0 }
 // bytes, every other one lost, makes 437.
 let H3_APART = 512;
 reusable[] var h3apart: H3Span[>..] = [];
+// The elements of h3apart, h3refs, h3sent, and h3strms in use (h3_short).
+var h3apart_live: i64 = 0;
+var h3refs_live:  i64 = 0;
+var h3sent_live:  i64 = 0;
+var h3strms_live: i64 = 0;
 
 fn apart_drop(a: H3Apart&) {
     if a.cap > 0 { h3apart.free_slice(h3apart[a.at..a.at + a.cap]); }
+    h3apart_live -= a.cap;
     a = H3Apart { .. };
 }
 
@@ -324,6 +332,7 @@ fn rx_note(r: H3Rx&, lo: i64, end: i64) {
         let cap = max(2 * a.cap, 8);
         let s = if a.cap == 0 { h3apart.alloc_slice(cap) } else { h3apart.realloc_slice(h3apart[a.at..a.at + a.cap], cap) };
         a.at = h3apart.index_of(s[0]);
+        h3apart_live += cap - a.cap;
         a.cap = cap;
     }
     h3apart[a.at + i + 1..a.at + a.n + 1].move_from(h3apart[a.at + i..a.at + a.n]);
@@ -352,8 +361,9 @@ let H3_LONG: i64 = 16384;
 // The bytes of h3long's runs in use, and the length past which it gives back
 // what's freed, or -1 while it doesn't: without a budget, and where the
 // system can't take it (long_gives).
-var h3long_live: i64 = 0;
-var h3long_keep: i64 = -1;
+var h3long_live:  i64 = 0;
+var h3short_live: i64 = 0;
+var h3long_keep:  i64 = -1;
 var h3long_even = false;
 
 // The page calls (shim/shared.c): the bytes from s's start to a multiple of
@@ -391,7 +401,10 @@ fn long_span(cap: i64) -> i64 {
 // A run of cap bytes, all zero.
 fn run_new(cap: i64) -> H3Run {
     guard cap > 0 else { return H3Run { .. }; }
-    if cap < H3_LONG { return H3Run { at: h3short.index_of(h3short.alloc_slice(cap)[0]), cap: cap }; }
+    if cap < H3_LONG {
+        h3short_live += cap;
+        return H3Run { at: h3short.index_of(h3short.alloc_slice(cap)[0]), cap: cap };
+    }
     let was = h3long.len;
     let s = h3long.alloc_slice(long_span(cap));
     h3long_live += s.len;
@@ -434,7 +447,10 @@ fn run_drop(r: H3Run&) {
         if h3long_keep >= 0 && h3long.len > h3long_keep && !pages_give_back(s) { h3long_even = false; h3long_keep = -1; }
         h3long_live -= s.len;
         h3long.free_slice(s);
-    } else if r.cap > 0 { h3short.free_slice(h3short[r.at..r.at + r.cap]); }
+    } else if r.cap > 0 {
+        h3short_live -= r.cap;
+        h3short.free_slice(h3short[r.at..r.at + r.cap]);
+    }
     r = H3Run { .. };
 }
 
@@ -492,6 +508,18 @@ fn tx_ack(t: H3Tx&, lo: i64, hi: i64) -> bool {
     // start past it.
     spans_remove(t.lost, 0, t.base);
     return kept;
+}
+
+// Moves what's left of t's bytes, once they're under an eighth of a long run,
+// to one of their size: a response keeps its room while it goes out, which a
+// client could make the most of by leaving its last bytes.
+fn tx_slim(t: H3Tx&) {
+    let left = t.end - t.base;
+    guard t.data.cap >= 2 * H3_LONG && left * 8 < t.data.cap else { return; }
+    let to = run_of(tx_bytes(t, t.base, t.end));
+    run_drop(t.data);
+    t.data = to;
+    t.start = t.base;
 }
 
 // Bytes [lo, hi), sent, are lost: what of them isn't acknowledged is sent
@@ -788,6 +816,13 @@ struct H3Conn {
     // acknowledged. Past the handshake, a connection closes H3_IDLE_MS after
     // it, whatever other packets keep idle_at.
     moved_at: i64 = 0,
+    // Since when it has taken or sent little for what's outstanding, and how
+    // much that is (h3_paced); the request bytes kept for its exchanges; and
+    // what it holds, at the worker's last count (h3_count).
+    paced_at: i64 = 0,
+    paced:    i64 = 0,
+    kept:     i64 = 0,
+    holds:    i64 = 0,
     // The request streams whose exchange waits (later): h3_rests.
     waits: i64 = 0,
     // TLS paused at the ClientHello, for the program's chooser (h3_hello).
@@ -895,6 +930,7 @@ fn h3_space_key(s: i64) -> i64 { if s == 0 { tls::QUIC_INITIAL } else if s == 1 
 fn strm_alloc(ci: i64, id: i64, kind: u8) -> i64 {
     let s = H3Strm { conn: ci as i32, id: id, kind: kind, rx: H3Rx { .. }, tx: H3Tx { .. }, .. };
     let k = h3strms.alloc_index(s);
+    h3strms_live++;
     h3strms[k].gen = h3_next_gen();
     let c .= h3conns[ci];
     h3strms[k].at = c.streams.len as i32;
@@ -976,6 +1012,7 @@ fn strm_close(ci: i64, k: i64) {
         if at < c.ready.len { c.ready.remove_at(at); }
     }
     h3strms.free(k);
+    h3strms_live--;
 }
 
 // ---- Connections ----
@@ -1165,6 +1202,7 @@ fn h3_accept(ctx: tls::Context, k: i64, h: const QHeader&, peer: const UdpPeer&,
     if !c.validated { h3unproven++; }
     c.idle_at = now + (if c.validated { H3_IDLE_MS } else { H3_PROVE_MS });
     c.moved_at = now;
+    c.paced_at = now;
     // A ClientHello and the client's Handshake flight need a few KB, and an
     // Initial from any address can have this held until the idle timeout
     // (RFC 9000, section 7.5, asks for 4,096 bytes).
@@ -1238,6 +1276,26 @@ fn h3_touch(ci: i64) {
 
 // The timers' heap, by time, in h3timers[..h3timers_n].
 fn h3_timer_push(t: H3Timer) {
+    // Every packet moves its connection's timer, up to 30 s ahead, so those
+    // passed over would come to far more than the connections.
+    if h3timers_n >= 64 + 4 * h3open {
+        let all = h3timers_n;
+        h3timers_n = 0;
+        for i in all {
+            let x = h3timers[i];
+            if h3_timer_stands(x) { h3_timer_add(x); }
+        }
+    }
+    h3_timer_add(t);
+}
+
+// Whether t is still its connection's timer.
+fn h3_timer_stands(t: H3Timer) -> bool {
+    let c .= h3conns[t.conn];
+    return c.live && c.gen == t.gen && c.timer_at == t.at;
+}
+
+fn h3_timer_add(t: H3Timer) {
     if h3timers_n < h3timers.len { h3timers[h3timers_n] = t; } else { h3timers.push(t); }
     var i = h3timers_n;
     h3timers_n++;
@@ -1300,6 +1358,7 @@ fn rtt_sample(c: H3Conn&, latest: i64, ack_delay: i64, now: i64) {
 // Appends sent packet p to the end of its space's list.
 fn sent_add(ci: i64, s: i64, p: H3Sent) {
     let k = h3sent.alloc_index(p) as i32;
+    h3sent_live++;
     let sp .= h3conns[ci].sp[s];
     if sp.tail >= 0 { h3sent[sp.tail].next = k; } else { sp.head = k; }
     sp.tail = k;
@@ -1313,8 +1372,10 @@ fn sent_unlink(ci: i64, s: i64, prev: i32, k: i32) {
     if sp.tail == k { sp.tail = prev; }
     let p .= h3sent[k];
     if p.refs_n > 0 { h3refs.free_slice(h3refs[p.refs_at..p.refs_at + p.refs_n]); }
+    h3refs_live -= p.refs_n;
     p.refs_n = 0;
     h3sent.free(k);
+    h3sent_live--;
 }
 
 // Discards space s's sent packets, as its keys go: they no longer count in
@@ -1343,6 +1404,7 @@ fn refs_acked(ci: i64, s: i64, refs: const H3Ref[:]) -> bool {
             let st .= h3strms[r.stream];
             if st.conn == ci && st.gen == r.gen {
                 if !tx_ack(st.tx, r.off, r.off + r.len) { strm_sends(r.stream); }
+                if blocked_share >= 0 { tx_slim(st.tx); }
                 if r.fin { st.tx.fin_acked = true; }
                 if st.kind == K_REQUEST && (r.len > 0 || r.fin) {
                     moved = true;
@@ -1499,7 +1561,7 @@ fn on_ack(ci: i64, s: i64, ranges: const QRange[:], largest: i64, delay: i64, no
             // NewReno grows outside recovery (section 7.3.2).
             if p.time > c.recovery_start {
                 let more = if c.cwnd < c.ssthresh { p.size } else { c.dg_max * p.size / c.cwnd };
-                c.cwnd = min(c.cwnd + more, H3_MAX_WINDOW);
+                c.cwnd = min(c.cwnd + more, h3window_max);
             }
         }
         // The probe's datagram, one packet, is the path's size now.
@@ -1510,7 +1572,10 @@ fn on_ack(ci: i64, s: i64, ranges: const QRange[:], largest: i64, delay: i64, no
             c.probe_at = 0x7fffffffffffffff;
         }
         if p.eliciting { sp.eliciting_in_flight--; }
-        if refs_acked(ci, s, sent_refs(p)) { c.moved_at = now; }
+        if refs_acked(ci, s, sent_refs(p)) {
+            c.moved_at = now;
+            h3_paced(c, p.size, now);
+        }
         let next = p.next;
         sent_unlink(ci, s, prev, k);
         k = next;
@@ -1536,6 +1601,30 @@ fn on_ack(ci: i64, s: i64, ranges: const QRange[:], largest: i64, delay: i64, no
     // the PTO's reset (section 6.2.1); a server's address needs no proof.
     c.pto_count = 0;
     return true;
+}
+
+// What connection c has outstanding: the bytes of its responses unsent or
+// unacknowledged, and of its requests unread or kept.
+fn h3_outstanding(c: const H3Conn&) -> i64 { c.queued + c.in_flight + c.rx_total - c.rx_read + c.kept }
+
+// n bytes of a request or a response of connection c's moved. Its pace starts
+// again once an eighth of what's outstanding has, and at least H3_PACE: one
+// that takes a few bytes now and then counts as the one that takes none does,
+// and what a client must move grows with what it has this side hold.
+let H3_PACE: i64 = 16384;
+fn h3_paced(c: H3Conn&, n: i64, now: i64) {
+    c.paced += n;
+    if c.paced >= max(H3_PACE, h3_outstanding(c) / 8) {
+        c.paced = 0;
+        c.paced_at = now;
+    }
+}
+
+// Connection c's turn: next to nothing outstanding, it owes no pace yet.
+fn h3_rested(c: H3Conn&, now: i64) {
+    guard h3_outstanding(c) < H3_PACE else { return; }
+    c.paced = 0;
+    c.paced_at = now;
 }
 
 // The idle timeout, from the last packet received: the shorter of the two
@@ -1967,7 +2056,10 @@ fn h3_frames(ci: i64, s: i64, b: const u8[:], now: i64) -> bool, bool {
             if e == H3_NO_ROOM { return eliciting, false; }
             guard e == 0 else { fail(e, t); break; }
             // New bytes on a request stream, not those sent again.
-            if id & 2 == 0 && h3conns[ci].rx_total > before { h3conns[ci].moved_at = now; }
+            if id & 2 == 0 && h3conns[ci].rx_total > before {
+                h3conns[ci].moved_at = now;
+                h3_paced(h3conns[ci], h3conns[ci].rx_total - before, now);
+            }
         } else if t == QF_RESET_STREAM {
             let id = qv(b, r);
             qv(b, r);
@@ -2132,6 +2224,7 @@ fn h3_packet(ci: i64, h: const QHeader&, pkt: u8[:], pn_at: i64, now: i64) {
         h3_close_conn(ci, false, QE_PROTOCOL_VIOLATION, 0, now);
         return;
     }
+    h3_rested(c, now);
     if updating {
         // The client updated its keys: this side follows (RFC 9001, section
         // 6.2), keeping the old phase's for late packets for three PTOs. A
@@ -2235,6 +2328,7 @@ fn h3_datagram<C>(h3tx: u8[>..]&, t: TlsServerOf<C>&, k: i64, d: u8[:], peer: co
                     h3_retry(h3tx, k, h, peer, now);
                     break;
                 }
+                if h3_was_shed(h.dcid) { break; }
                 ci = h3_accept(t.ctx, k, h, peer, now, odcid);
                 guard ci >= 0 else { break; }
                 fresh = true;
@@ -2620,6 +2714,7 @@ fn h3_record(h3tx: u8[>..]&, ci: i64, built: H3Built[..3]&, refs: const H3Ref[:]
         var at: i64 = 0;
         if b.refs_len > 0 {
             let r = h3refs.alloc_slice(b.refs_len);
+            h3refs_live += b.refs_len;
             r.move_from(refs[used..used + b.refs_len]);
             at = h3refs.index_of(r[0]);
         }
@@ -3044,6 +3139,15 @@ fn h3_call<S, H>(q: H3ServerOf<S>&, ci: i64, k: i64, ev: Event, common: const u8
     return any;
 }
 
+// Drops the runs stream k's exchange e keeps.
+fn h3_unkeep<S>(k: i64, e: H3Ex<S>&) {
+    h3conns[h3strms[k].conn].kept -= e.rq.cap + e.held.cap + e.trailers.cap;
+    run_drop(e.rq);
+    run_drop(e.held);
+    run_drop(e.trailers);
+    run_drop(e.head);
+}
+
 // Calls H with CLOSED for stream k's exchange, if it was owed another call,
 // with status, the refusal the loop writes in the handler's place, or 0, and
 // gives back what it held.
@@ -3062,10 +3166,7 @@ fn h3_abandon<S, H>(q: H3ServerOf<S>&, k: i64, status: i32) {
           Reply { buf: sink, common: "", keep_alive: x.keep_alive, minor: H2_MINOR, head: x.head, stream: x.stream,
                   fd: h3_reply_fd(h3strms[k].conn) });
     }
-    run_drop(e.rq);
-    run_drop(e.held);
-    run_drop(e.trailers);
-    run_drop(e.head);
+    h3_unkeep(k, e);
     q.ex[k] = H3Ex<S> { .. };
 }
 
@@ -3177,6 +3278,7 @@ fn h3_resume<S, H>(q: H3ServerOf<S>&, k: i64, ev: Event, common: const u8[:], no
     // A socket still armed for the wait would wake the next one.
     net_disarm(q.ex[k].x.stream.later.key);
     if h3_rests(h3conns[ci]) { h3conns[ci].moved_at = now; }
+    h3_rested(h3conns[ci], now);
     h3_call(q, ci, k, ev, common, H);
     if q.ex[k].over {
         h3_owe_answer(q, k, common, H);
@@ -3310,6 +3412,7 @@ fn h3_field_section<S, H>(q: H3ServerOf<S>&, ci: i64, k: i64, fb: const u8[:], e
         let e .= q.ex[k];
         e.trailed = true;
         e.trailers = run_of(fields[..]);
+        h3conns[h3strms[k].conn].kept += e.trailers.cap;
         return;
     }
     let connect = m0 >= 0 && pseudo[m0..m1] == "CONNECT";
@@ -3373,6 +3476,7 @@ fn h3_field_section<S, H>(q: H3ServerOf<S>&, ci: i64, k: i64, fb: const u8[:], e
     e.method_len = method.len;
     e.target_len = target.len;
     e.rq = run_new(method.len + target.len + fields.len);
+    h3conns[h3strms[k].conn].kept += e.rq.cap;
     let rq = run_bytes(e.rq);
     rq[..method.len].move_from(method);
     rq[method.len..method.len + target.len].move_from(target);
@@ -3403,6 +3507,7 @@ fn h3_body<S, H>(q: H3ServerOf<S>&, ci: i64, k: i64, piece: const u8[:], cfg: co
     }
     if e.gathering {
         run_append(e.held, piece);
+        h3conns[ci].kept += piece.len;
         return;
     }
     h3_call(q, ci, k, Event { kind: BODY, req: gone, data: piece, whole: false, trailers: "" }, common, H);
@@ -3436,6 +3541,7 @@ fn h3_gathered<S, H>(q: H3ServerOf<S>&, ci: i64, k: i64, common: const u8[:]) {
         h3_call(q, ci, k, Event { kind: BODY, req: gone, data: run_bytes(q.ex[k].held), whole: false, trailers: "" }, common, H);
     }
     let e .= q.ex[k];
+    h3conns[ci].kept -= e.held.cap;
     run_drop(e.held);
     if e.ended { h3_stop_request(k); }
 }
@@ -3462,6 +3568,7 @@ fn h3_request_end<S, H>(q: H3ServerOf<S>&, ci: i64, k: i64, common: const u8[:],
         let req = h3_kept_request(e);
         h3_call(q, ci, k, Event { kind: REQUEST, req: req, data: run_bytes(e.held), whole: true, trailers: run_bytes(e.trailers) }, common, H);
         let e2 .= q.ex[k];
+        h3conns[ci].kept -= e2.held.cap;
         run_drop(e2.held);
         h3_owe_answer(q, k, common, H);
         return;
@@ -3767,10 +3874,7 @@ fn h3_ended<S>(q: H3ServerOf<S>&, ci: i64, k: i64) -> bool {
     let over = st.rx.fin >= 0 && (!st.tx_stopped || st.reset_acked);
     if q.ex.len > k {
         let e .= q.ex[k];
-        run_drop(e.rq);
-        run_drop(e.held);
-        run_drop(e.trailers);
-        run_drop(e.head);
+        h3_unkeep(k, e);
         q.ex[k] = H3Ex<S> { ended: !over, .. };
     }
     if over {
@@ -3802,6 +3906,7 @@ fn h3_wants_more<S>(q: H3ServerOf<S>&, k: i64) -> bool {
 fn h3_serve_conn<S, H>(q: H3ServerOf<S>&, ci: i64, cfg: const Config&, fresh: const S&,
                        common: const u8[:], now: i64) {
     let gone = Request { .. };
+    h3_rested(h3conns[ci], now);
     var r = 0;
     while r < h3conns[ci].ready.len {
         guard h3conns[ci].live && h3conns[ci].state == H3_OPEN else { return; }
@@ -3832,7 +3937,7 @@ fn h3_serve_conn<S, H>(q: H3ServerOf<S>&, ci: i64, cfg: const Config&, fresh: co
         st.due = false;
         var more = false;
         if st.kind == K_REQUEST {
-            if h3_wants_more(q, k) && h3conns[ci].queued < H3_QUEUE_MAX {
+            if h3_wants_more(q, k) && h3conns[ci].queued < h3queue {
                 more = true;
                 let wrote = h3_call(q, ci, k, Event { kind: MORE, req: gone, data: "", whole: false, trailers: "" },
                                     common, H);
@@ -3886,6 +3991,212 @@ fn tx_done_or_empty(c: const H3Conn&) -> bool {
     let t .= h3strms[c.control_out].tx;
     return t.base >= t.end;
 }
+
+// ---- The memory budget ----
+//
+// Under Config.memory_budget, what HTTP/3 holds counts against the worker's
+// share (budget.goose) with the TCP connections blocked on their clients:
+// what this module's pools have in memory, in bytes, where TCP counts
+// BLOCKED_RESERVE for each. When they come to more than the share, the side
+// with more than half of it gives way, and on each side the one whose client
+// has gone longest without moving. HTTP/3 keeps h3_part for its long runs, as
+// TCP keeps a charge.
+
+// How long without its pace (h3_paced) makes a connection stalled: past a few
+// round trips and a PTO or two.
+let H3_STALL_MS: i64 = 2000;
+// What goose-tls and OpenSSL keep for a QUIC connection, and its places in
+// h3by_cid and h3by_odcid: 11 KB, measured on Linux arm64.
+let H3_TLS_BYTES: i64 = 12288;
+// What a connection holds that makes it one to end, unless all hold less.
+let H3_HOLDS: i64 = 65536;
+// What the kernel gave the worker's UDP sockets for their buffers.
+var h3udp: i64 = 0;
+
+// An eighth of the share: the most that the streams come to, the short runs,
+// and what's noted of packets and gaps, each of which keeps its most for good,
+// as the connections do, which may come to two; and what the long runs may
+// always have.
+fn h3_part() -> i64 { blocked_share / 8 }
+
+// Sizes this worker's HTTP/3 for its share, or for none.
+fn h3_budget(cfg: const Config&) {
+    let under = blocked_share >= 0;
+    let part = h3_part();
+    let conn = bytes_of([H3Conn { sp: [H3Space { crypto_tx: H3Tx { .. }, crypto_rx: H3Rx { .. }, .. }; 3], .. }]).len;
+    h3window_max = if under { clamp(part, H3_HOLDS, H3_MAX_WINDOW) } else { H3_MAX_WINDOW };
+    h3queue = if under { clamp(part / 2, H3_HOLDS, H3_QUEUE_MAX) } else { H3_QUEUE_MAX };
+    h3max_conns = if under { clamp(2 * part / (conn + H3_TLS_BYTES), 1, cfg.max_conns) } else { cfg.max_conns };
+    long_gives(if under { part / 2 } else { -1 });
+}
+
+// The size of one of n elements of all together.
+fn h3_each(all: i64, n: i64) -> i64 { all / max(n, 1) }
+
+// What a stream takes beside its runs: its transport, and its exchange.
+fn h3_strm_bytes<S>(q: const H3ServerOf<S>&) -> i64 {
+    return h3_each(bytes_of(h3strms).len, h3strms.len) + h3_each(bytes_of(q.ex).len, q.ex.len);
+}
+
+fn h3_note_bytes(sent: i64, refs: i64, apart: i64) -> i64 {
+    return sent * h3_each(bytes_of(h3sent).len, h3sent.len) + refs * h3_each(bytes_of(h3refs).len, h3refs.len) +
+           apart * h3_each(bytes_of(h3apart).len, h3apart.len);
+}
+
+// What HTTP/3 has in memory but for its long runs. What's free in these pools
+// stays in memory.
+fn h3_fixed<S>(q: const H3ServerOf<S>&) -> i64 {
+    return h3udp + h3rx.len + h3q.len + bytes_of(h3seal).len + bytes_of(h3timers).len +
+           h3memo_head.len + h3memo_block.len +
+           bytes_of(h3conns).len + h3conns.len * H3_TLS_BYTES +
+           h3strms.len * h3_strm_bytes(q) + h3_note_bytes(h3sent.len, h3refs.len, h3apart.len) + h3short.len;
+}
+
+// Whether one of the kinds that keep their most is past its part.
+fn h3_crammed<S>(q: const H3ServerOf<S>&) -> bool {
+    let part = h3_part();
+    return h3short_live > part || h3strms_live * h3_strm_bytes(q) > part ||
+           h3_note_bytes(h3sent_live, h3refs_live, h3apart_live) > part;
+}
+
+// Whether HTTP/3's long runs and slack more, with all else it holds and TCP's
+// charges, are past the share. Its free room counts as far as it's kept, so
+// that ending a connection makes as much room as its runs took.
+fn h3_past<S>(q: const H3ServerOf<S>&, slack: i64) -> bool {
+    return blocked_held + h3_fixed(q) + h3long_live + min(h3long.len, h3_part() / 2) + slack > blocked_share;
+}
+
+// Whether all that is in memory is past the share: where the system takes no
+// pages back, the long runs' whole pool, which ending a connection doesn't
+// shorten.
+fn h3_full<S>(q: const H3ServerOf<S>&) -> bool { blocked_held + h3_fixed(q) + long_held() > blocked_share }
+
+// What connection ci holds.
+fn h3_holding<S>(q: const H3ServerOf<S>&, ci: i64) -> i64 {
+    let c .= h3conns[ci];
+    var sum = c.kept + c.streams.len * h3_strm_bytes(q);
+    for s in 3 {
+        sum += c.sp[s].crypto_tx.data.cap + c.sp[s].crypto_rx.data.cap + c.sp[s].crypto_rx.apart.cap * 16;
+        var sent = 0;
+        var refs = 0;
+        var k = c.sp[s].head;
+        while k >= 0 {
+            sent++;
+            refs += h3sent[k].refs_n;
+            k = h3sent[k].next;
+        }
+        sum += h3_note_bytes(sent, refs, 0);
+    }
+    for k in c.streams {
+        let st .= h3strms[k];
+        sum += st.tx.data.cap + st.rx.data.cap + st.rx.apart.cap * 16;
+        if k < q.ex.len { sum += q.ex[k].head.cap; }
+    }
+    return sum;
+}
+
+// Counts what each connection holds, for h3_stillest. Returns what makes one
+// to end: H3_HOLDS, or their mean where that's less.
+fn h3_holdings<S>(q: const H3ServerOf<S>&) -> i64 {
+    var sum: i64 = 0;
+    var n = 0;
+    for ci in h3conns.len {
+        guard h3conns[ci].live else { continue; }
+        h3conns[ci].holds = h3_holding(q, ci);
+        sum += h3conns[ci].holds;
+        n++;
+    }
+    return min(H3_HOLDS, sum / max(n, 1));
+}
+
+// The connection that has gone longest without its pace, of those that hold
+// enough, or -1. The only one that does stays, however much that is, as a
+// lone TCP charge does: it may be one large response.
+fn h3_stillest(enough: i64) -> i64 {
+    var found: i64 = -1;
+    var n = 0;
+    for ci in h3conns.len {
+        let c .= h3conns[ci];
+        guard c.live && c.holds >= enough else { continue; }
+        n++;
+        if found < 0 || c.paced_at < h3conns[found].paced_at { found = ci; }
+    }
+    return if n > 1 { found } else { -1 };
+}
+
+// The first Connection IDs of the connections ended for the budget: an
+// Initial of one's that comes late would open another (h3_datagram).
+var h3shed:    u64[64] = [0; 64];
+var h3shed_at: i64     = 0;
+
+// Ends connection ci to free what it holds at once: told so, with
+// H3_EXCESSIVE_LOAD, it answers nothing after, where a close would keep it for
+// three PTOs.
+fn h3_shed<S, H>(q: H3ServerOf<S>&, ci: i64, now: i64) {
+    let shaken = h3conns[ci].shaken;
+    h3_close_conn(ci, shaken, if shaken { H3_EXCESSIVE_LOAD } else { QE_CONNECTION_REFUSED }, 0, now);
+    h3_flush(ci, now);
+    h3shed[h3shed_at] = h3conns[ci].odcid_key;
+    h3shed_at = (h3shed_at + 1) % h3shed.len;
+    h3_kill(q, ci, H);
+}
+
+fn h3_was_shed(dcid: const u8[:]) -> bool { blocked_share >= 0 && contains(h3shed, h3_odcid_key(dcid)) }
+
+// When h3_make_room last counted and found none to end, and the bytes of the
+// runs in use then.
+var h3stuck_at:   i64 = -1;
+var h3stuck_live: i64 = 0;
+
+// Whether h3_make_room has anything to do.
+fn h3_over<C, S>(p: H3Pair<C, S>&) -> bool {
+    return blocked_share >= 0 && (h3_past(p.h, 0) || h3_crammed(p.h) || h3_full(p.h));
+}
+
+// Ends connections until what HTTP/3 holds and TCP's charges fit the share,
+// or until a TCP connection is to go instead, which is true. tcp_at is when
+// the TCP connection that would last moved, or -1 for none. The side with more
+// than half the share gives way, but a stalled connection goes before one that
+// moves on either. Once a stalled one goes, more do, to leave a sixteenth
+// free, so that a flood isn't counted again for each packet.
+fn h3_make_room<S, H>(q: H3ServerOf<S>&, tcp_at: i64, now: i64) -> bool {
+    guard blocked_share >= 0 else { return false; }
+    let slack = blocked_share / 16;
+    let tcp = tcp_at >= 0 && blocked_held > BLOCKED_RESERVE;
+    let ours = 2 * blocked_held < blocked_share;
+    guard h3_past(q, 0) || h3_crammed(q) else { return tcp && !ours && h3_full(q); }
+    // Counted a moment ago, with none to end.
+    if tcp_at < 0 && h3stuck_at == now && h3long_live + h3short_live < h3stuck_live + slack / 2 { return false; }
+    var enough: i64 = -1;
+    loop {
+        let crammed = h3_crammed(q);
+        let past = h3_past(q, 0);
+        var ci: i64 = -1;
+        if crammed || h3long_live > h3_part() {
+            if enough < 0 { enough = h3_holdings(q); }
+            ci = h3_stillest(enough);
+        }
+        let still = ci >= 0 && now - h3conns[ci].paced_at >= H3_STALL_MS;
+        // A TCP connection may be the one to go, which the loop knows, unless
+        // HTTP/3 alone is past the share.
+        if past && !crammed && tcp_at < 0 && blocked_held > BLOCKED_RESERVE && !(ours && still) &&
+           !h3_past(q, -blocked_held) { return false; }
+        if past && !crammed && tcp {
+            let tcp_still = now - tcp_at >= H3_STALL_MS;
+            if ci < 0 { return !ours; }
+            if (if ours { tcp_still && !still } else { tcp_still || !still }) { return true; }
+        }
+        if ci < 0 {
+            h3stuck_at = now;
+            h3stuck_live = h3long_live + h3short_live;
+            return false;
+        }
+        guard past || crammed || still && h3_past(q, slack) else { return false; }
+        h3_shed(q, ci, now, H);
+    }
+}
+
+fn h3_make_room<C, S, H>(p: H3Pair<C, S>&, tcp_at: i64, now: i64) -> bool { h3_make_room(p.h, tcp_at, now, H) }
 
 // ---- The loops' side ----
 
@@ -3945,7 +4256,7 @@ fn h3_listen<C, S>(p: H3Pair<C, S>&, cfg: const Config&, k: i64) -> Error {
         h3odcid_k = [random_seed(), random_seed()];
         guard random_bytes(h3token_key) else { return Error { call: "random", code: EINVAL }; }
         h3unproven = 0;
-        h3max_conns = cfg.max_conns;
+        h3_budget(cfg);
         h3stopping = false;
     }
     while h3fds.len <= k { h3fds.push(-1); }
@@ -3955,6 +4266,7 @@ fn h3_listen<C, S>(p: H3Pair<C, S>&, cfg: const Config&, k: i64) -> Error {
     let port = listener_port(cfg, k);
     let fd = net_udp_open(addr, port, flags);
     guard fd >= 0 else { return Error { call: "udp", code: -fd, port: port }; }
+    if blocked_share >= 0 { h3udp += net_udp_buffers(fd, clamp(blocked_share / 32, H3_HOLDS, 4 << 20) as i32); }
     h3fds[k] = fd;
     let r = net_arm(fd, EPOLLIN, h3_key(k));
     guard r == 0 else {
@@ -3989,6 +4301,7 @@ fn h3_pass<S, H>(q: H3ServerOf<S>&, cfg: const Config&, fresh: const S&, common:
         // Closing or draining, it answers nothing more: its exchanges hear so
         // now, rather than as it's freed, three PTOs on.
         if h3conns[ci].live && h3conns[ci].state != H3_OPEN { h3_drop_streams(q, ci, H); }
+        h3_make_room(q, -1, now, H);
     }
     for j in h3touched_n {
         let ci: i64 = h3touched[j];
@@ -4030,8 +4343,7 @@ fn h3_wait<C, S>(p: H3Pair<C, S>&, now: i64, limit: i32) -> i32 {
     if h3tx_count > 0 || h3touched_n > 0 { return 0; }
     while h3timers_n > 0 {
         let t = h3timers[0];
-        let c .= h3conns[t.conn];
-        if c.live && c.gen == t.gen && c.timer_at == t.at { return min(max(t.at - now, 0), limit as i64) as i32; }
+        if h3_timer_stands(t) { return min(max(t.at - now, 0), limit as i64) as i32; }
         h3_timer_pop();
     }
     return limit;
@@ -4143,6 +4455,7 @@ fn h3_end<C, S, H>(p: H3Pair<C, S>&) {
             fd = -1;
         }
     }
+    h3udp = 0;
     h3q_len = 0;
     h3tx_count = 0;
     h3timers_n = 0;

@@ -2659,6 +2659,36 @@ so there's no shared ledger or atomic operation.
   cgroup limit, or a limit too small to budget) the buffers autotune as before, so
   benchmarks without a limit are unchanged. HTTP/3's UDP sockets keep their own sizes.
 
+## HTTP/3 shares TCP's memory budget, in bytes
+
+Decided 2026-12-28. What HTTP/3 clients hold is in the worker's own pools rather than the
+kernel's buffers, so it's counted as it is, and against the same share of
+`Config.memory_budget` as TCP's fixed charges. Before this, a client that asked for large
+responses and acknowledged little had a worker hold 3.3 MB for each connection: 740
+connections took it to 1.1 GB, and a 64 MB container was killed after about 40.
+
+- **One share, not two.** A fixed part for each protocol would waste one's while the other
+  runs out, and a server's mix isn't known. The side with more than half gives way, so
+  neither can push the other below half while that one uses it.
+- **The longest without its pace goes.** TCP's oldest charge isn't a guide here: an
+  HTTP/3 connection holds something all the time it's busy. Ordering by the last movement
+  alone let a client that acknowledged a packet every 100 ms outlast a slow one that took
+  all it was sent, so a connection has to move an eighth of what it has outstanding.
+- **Ended without a closing period.** RFC 9000 (section 10.2) suggests three PTOs in which
+  late packets are answered with the close again. They'd keep the connection's state at
+  the moment it's needed, and unanswered packets do no harm: the client has been told
+  once, or times out.
+- **Long runs apart, given back page by page.** Goose's pools don't shrink. Runs of 16 KiB
+  and more are most of what's held, and in a pool of their own they're whole pages, which
+  `MADV_DONTNEED` returns as each is freed. The stdlib's `slice_pool` has a `trim`, but a
+  worker can't have one among its globals.
+- **A window of 4 MiB with or without a budget.** A constant: no caller has needed another,
+  and it allows 335 Mbit/s to one client at 100 ms.
+
+Measured in containers of 64 MB with one worker, attacked by four clients that open
+connections without end, on io_uring and on epoll: resident memory stayed under 50 MB, and
+an ordinary client beside them got every response whole.
+
 ## A wait doesn't keep a client that takes nothing
 
 Decided 2026-12-19.

@@ -382,6 +382,11 @@ int32_t net_udp_open(net_bytes addr, int32_t port, int32_t flags) {
     return -38;
 }
 
+int64_t net_udp_buffers(int32_t fd, int32_t size) {
+    (void)fd, (void)size;
+    return 0;
+}
+
 int32_t net_udp_recv(int32_t fd, net_bytes buf, int32_t slot, net_i32s sizes, net_udp_peers peers) {
     (void)fd, (void)buf, (void)slot, (void)sizes, (void)peers;
     return -38;

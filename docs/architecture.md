@@ -519,6 +519,18 @@ slot goes at the timer that ends its closing, or after 30 seconds idle. With an
 exchange that waits, `h3_ping_at` keeps the connection from the idle timeout, and
 `h3_rests` its streams from the 30 seconds they have to move.
 
+Under a memory budget (`budget.goose`), `h3_make_room` keeps what the pools have in memory
+and TCP's charges within the worker's share
+([decision](decision-history.md#http3-shares-tcps-memory-budget-in-bytes)). It runs after
+each connection's turn, where it ends HTTP/3's own, and once a pass in the loops, which
+know the TCP connection that moved longest ago (`charge_stillest`) and end it when
+`h3_make_room` says so. `h3_paced` keeps the time each connection last moved enough for
+what it has outstanding. What each connection holds is counted only when room is needed
+(`h3_holdings`). `h3_shed` tells the client and frees the connection at once; packets that
+come for it later find none, and its Initial, should one come late, is remembered
+(`h3shed`), so that it opens no other. The pools of connections, streams, packets, and
+short runs never shrink, so each is held to a part of the share (`h3_part`).
+
 ## Mail between threads
 
 A handler that waits for another thread calls `http::later`, which needs a time limit

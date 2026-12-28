@@ -432,6 +432,21 @@ static int32_t net_open_udp(const struct sockaddr_storage *ss, socklen_t len, in
     return fd;
 }
 
+/* Asks for size bytes for each of fd's buffers. Returns what the two may hold
+   together, as the system counts it: Linux doubles what's asked, for its own
+   overhead, and caps it at net.core's rmem_max and wmem_max. */
+int64_t net_udp_buffers(int32_t fd, int32_t size) {
+    static const int which[2] = {SO_RCVBUF, SO_SNDBUF};
+    int64_t sum = 0;
+    for (int i = 0; i < 2; i++) {
+        int got = 0;
+        socklen_t len = sizeof got;
+        setsockopt(fd, SOL_SOCKET, which[i], &size, sizeof size);
+        sum += getsockopt(fd, SOL_SOCKET, which[i], &got, &len) == 0 ? got : size;
+    }
+    return sum;
+}
+
 int32_t net_udp_open(net_bytes addr, int32_t port, int32_t flags) {
     struct sockaddr_storage ss;
     socklen_t len;
