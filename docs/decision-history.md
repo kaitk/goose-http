@@ -3036,6 +3036,15 @@ up to 0.5% more instructions an h2 request, and within 0.1% for HTTP/1.1, which 
 none of it. As with any reset of the server's, a client's late DATA or trailers for a
 stream reset this way are ignored, as RFC 9113 §5.1 requires (below).
 
+HTTP/3 has the same limit since 2026-12-28 (`h3_sweep`): its 30 seconds without a move
+are the connection's, so a stream held at a shut window stayed for as long as another
+moved. What clears the mark is the client's acknowledgment of the response's bytes rather
+than DATA sent, since QUIC sends lost bytes again: a client that acknowledged every packet
+but one stream's would otherwise hold that stream. The time such a stream waits counts
+only while the connection moves, so an outage of 10 s, which ends no stream today, still
+ends none. A stream that waits for the congestion window with nothing sent isn't held:
+the streams take turns at each packet, so no client can keep one from its turn alone.
+
 Rejected: closing the connection, which ends the streams that move; and a timer for each
 held stream, which the sampled limit makes unneeded.
 

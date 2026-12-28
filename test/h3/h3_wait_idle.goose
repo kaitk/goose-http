@@ -4,8 +4,8 @@
 // past the 30 s a stream gets to move and past the idle timeout, 10 minutes
 // here, and PINGs keep the connection; a client that stops answering is
 // dropped at the idle timeout, its own when that's shorter, and the exchange
-// gets CLOSED once. A client that takes no more of a response for 30 s has
-// that stream reset, and the exchanges beside it wait on. A connection whose
+// gets CLOSED once. A client that takes no more of a response for write_ms,
+// 10 s, has that stream reset, and the exchanges beside it wait on. A connection whose
 // exchange waits no longer has the 30 s again. Past the handshake, one with
 // nothing to do leaves the loop asleep.
 import std;
@@ -196,11 +196,11 @@ fn main() {
     var c = client(l, ctx, h3client::Hello { window: 1000, .. });
     let w = ask(l, c, 0, "/wait");
     let b = ask(l, c, 4, "/big");
-    pass(l, c, 25000);
-    print("a response stalled for 25 s: ", h3client::answer(c, 4), ", events", events());
-    pass(l, c, 10000);
+    pass(l, c, 9000);
+    print("a response stalled for 9 s: ", h3client::answer(c, 4), ", events", events());
+    pass(l, c, 4000);
     let g .= h3client::stream(c, 4);
-    print("  for 35 s: reset ", g.reset, ", events", events(), ", STALE ", !http::mail_live(b));
+    print("  for 13 s: reset ", g.reset, ", events", events(), ", STALE ", !http::mail_live(b));
     pass(l, c, 100000);
     print("  the one beside it: open ", http::h3open, ", STALE ", !http::mail_live(w));
     wake(l, w);

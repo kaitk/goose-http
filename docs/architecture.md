@@ -517,7 +517,9 @@ the stream's window. A connection that begins to close or drain gives `CLOSED` t
 exchange owed one and frees their streams at once, so their addresses are `STALE`; its
 slot goes at the timer that ends its closing, or after 30 seconds idle. With an
 exchange that waits, `h3_ping_at` keeps the connection from the idle timeout, and
-`h3_rests` its streams from the 30 seconds they have to move.
+`h3_rests` its streams from the 30 seconds they have to move. Those are the
+connection's, so `h3_sweep`, once a second, finds each response its client holds beside
+streams that move, and resets it after `write_ms`.
 
 Under a memory budget (`budget.goose`), `h3_make_room` keeps what the pools have in memory
 and TCP's charges within the worker's share

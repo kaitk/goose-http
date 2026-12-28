@@ -141,6 +141,8 @@ struct Hello {
     idle_ms: i64      = 30000,
     // What the server may send on each request stream.
     window: i64 = 1 << 20,
+    // And on the connection.
+    credit: i64 = 1 << 24,
     // From ::1, to ::1.
     v6: bool = false,
 }
@@ -188,6 +190,12 @@ struct Client {
     // holds.
     silent: bool = false,
     skim:   bool = false,
+    // The request stream whose packets it takes and never acknowledges, or
+    // -1; and the packets its ACKs name then.
+    shun: i64           = -1,
+    told: http::QRanges = http::QRanges { .. },
+    // How many STREAM frames of shun's came.
+    shunned: i64 = 0,
     // The connection's credit for what it sends, and the last a stream got.
     credit:        i64 = 0,
     stream_credit: i64 = 0,
@@ -325,7 +333,7 @@ fn open(ctx: tls::Context, port: i32, hello: Hello) -> Client {
     b.clear();
     http::quic_param_bytes(b, http::QT_INITIAL_SCID, c.scid);
     http::quic_param_int(b, http::QT_MAX_IDLE_TIMEOUT, hello.idle_ms);
-    http::quic_param_int(b, http::QT_INITIAL_MAX_DATA, 1 << 24);
+    http::quic_param_int(b, http::QT_INITIAL_MAX_DATA, hello.credit);
     http::quic_param_int(b, http::QT_INITIAL_MAX_STREAM_DATA_BIDI_LOCAL, hello.window);
     http::quic_param_int(b, http::QT_INITIAL_MAX_STREAM_DATA_UNI, 1 << 20);
     http::quic_param_int(b, http::QT_INITIAL_MAX_STREAMS_UNI, 8);
@@ -501,9 +509,12 @@ fn datagram(c: Client&, d: u8[:]) {
         let old = s == 2 && ((first >> 2) & 1) as! u8 != c.phase;
         let len = tls::quic_open(conn, if old { tls::QUIC_PREV } else { key }, pkt, pn_at + n, pn);
         guard len >= 0 && http::quic_ranges_add(c.recv[s], pn) else { continue; }
-        if frames(c, s, pkt[pn_at + n..pn_at + n + len]) && !c.closed && !c.silent {
+        let had = c.shunned;
+        let eliciting = frames(c, s, pkt[pn_at + n..pn_at + n + len]);
+        if s == 2 && c.shunned == had { http::quic_ranges_add(c.told, pn); }
+        if eliciting && !c.closed && !c.silent && (c.shun < 0 || c.told.r.len > 0) {
             var ack: u8[>..] = [];
-            http::quic_write_ack(ack, c.recv[s], 0);
+            http::quic_write_ack(ack, if s == 2 && c.shun >= 0 { c.told } else { c.recv[s] }, 0);
             send(c, s, ack);
         }
         if s < 2 { handshake(c, s); }
@@ -554,6 +565,7 @@ fn frames(c: Client&, s: i64, b: const u8[:]) -> bool {
             let id = http::qv(b, r);
             let off = if t & 4 != 0 { http::qv(b, r) } else { 0 };
             let data = http::qtake(b, r, if t & 2 != 0 { http::qv(b, r) } else { b.len - r.at });
+            if id == c.shun { c.shunned++; }
             let g .= stream(c, id);
             assert(off <= g.len);
             if off + data.len > g.len {
@@ -746,6 +758,14 @@ fn param(c: const Client&, id: i64) -> const u8[:] {
         if t == id { return v; }
     }
     return c.params[..0];
+}
+
+// Opens the window of stream id, or for -1 the connection's, to max.
+fn open_window(c: Client&, id: i64, max: i64) {
+    var f: u8[>..] = [];
+    if id < 0 { http::quic_write_frame1(f, http::QF_MAX_DATA, max); }
+    else { http::quic_write_frame2(f, http::QF_MAX_STREAM_DATA, id, max); }
+    send(c, 2, f);
 }
 
 fn send_ping(c: Client&) { send(c, 2, "\x01"); }

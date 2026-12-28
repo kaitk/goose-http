@@ -77,7 +77,7 @@ each proves its cell is part of the audit.
 | Output queue | `Config.max_queued` on the ring; the write buffer's limit on epoll | `H3_QUEUED`, `H3_QUEUE_MAX`, `H3_SEND_AHEAD` | `paused_readers`, `h2_paused_output`, `send_stall` |
 | Receive windows | `h2_stream_window`, `h2_conn_window`, `give_back` | `h3_consumed`, `H3_STREAM_WINDOW`, `H3_CONN_WINDOW` | `window_credit`, `window_growth`; none found for h2 |
 | Head, body and idle deadlines | `busy_ms`, `idle`, `quiet_since`; `h2_waits`, `h2_moves` | `H3_IDLE_MS`, a constant, not `Config` | `h2_stream_idle`, `h2_moves`, `h3_stream_idle`, `h3_wait_idle` |
-| Write progress | `sampled`, `acked_step`, 16 KiB each `write_ms`, on Linux; `h2_stalled` for an h2 stream | `h3_paced`, `H3_STALL_MS`, read under a budget | `write_progress`, `acked_step`, `slow_readers`, `h2_stream_stall` |
+| Write progress | `sampled`, `acked_step`, 16 KiB each `write_ms`, on Linux; `h2_stalled` for an h2 stream | `h3_sweep` for a stream; `h3_paced`, `H3_STALL_MS`, read under a budget | `write_progress`, `acked_step`, `slow_readers`, `h2_stream_stall`, `h3_stream_stall` |
 | Handshake deadline | The sweep, with no 408 before `tls_ready` | `H3_PROVE_MS` | `handshake_idle`, `h3_failed_admission` |
 | Connection cap | `max_conns`; the quietest gives way (`roomy`, `quiet_at`, `give_way`) | `h3max_conns` in `h3_accept`; see lead 4 | `scripts/test-http.sh`'s `many` |
 | Stream cap | `h2_max_streams`, 128, up to `H2_STREAM_CAP` | `H3_STREAMS`, `H3_UNI_STREAMS` | none found by name |
@@ -132,8 +132,9 @@ Start with the first three.
    (`data_frames`, `h2.goose:729`, and `schedule`), so a client that opens its window a
    byte at a time keeps the response. `test/h2/h2_stream_stall` keeps such a client on
    purpose, so this is a decision to revisit, not only a bug. HTTP/1.1 on Linux needs
-   16 KiB each `write_ms`. On HTTP/3, without a budget, any acknowledged stream data
-   restarts the idle period (`moved_at` in `on_ack`).
+   16 KiB each `write_ms`. HTTP/3 is as h2: a byte of a response acknowledged keeps its
+   stream (`h3_sweep`), which `test/h3/h3_stream_stall` keeps on purpose too, and
+   restarts the connection's idle period (`moved_at` in `on_ack`).
 4. **An idle QUIC connection doesn't give way at the cap.** `h3_accept` (`h3.goose:1179`)
    refuses at `h3max_conns`, where TCP closes its quietest connection. Under a budget
    that cap can be a few hundred, so idle clients could keep new ones out.

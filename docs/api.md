@@ -1896,6 +1896,17 @@ fn main() {
   client's, goose-http sends such a connection a PING, so a wait lasts to its own limit
   with a client that answers, and a client that's gone is dropped at the timeout
   ([why](decision-history.md#only-a-streams-progress-keeps-an-h2-or-h3-connection)).
+- A stream whose client holds its response for `Config.write_ms` is reset with
+  `H3_REQUEST_CANCELLED`, as on h2, whatever moves beside it: bytes wait for the
+  stream's window or the connection's, or went out and aren't acknowledged while the
+  client moves other streams. Its handler gets `CLOSED` if it was owed a call. Any byte
+  of the response acknowledged starts the time again, so a slow client that takes a
+  little within each `write_ms` keeps its stream. A stream that waits with nothing
+  unacknowledged isn't held, nor is one whose `MORE` the connection's full queue
+  delays; a request that the full queue keeps from its handler has its own `write_ms`
+  once it's answered. The limit is sampled about once a second, and at most 8 streams of
+  a connection are reset each time, as on h2
+  ([why](decision-history.md#an-h2-stream-that-flow-control-holds-for-write_ms-is-reset)).
 - On Linux each worker has its own socket, with `SO_REUSEPORT`, and the kernel keeps
   a client's datagrams on one worker; runs of datagrams to one client go out
   together with GSO where the kernel can segment them. On macOS, `SO_REUSEPORT` gives

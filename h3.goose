@@ -79,6 +79,8 @@ let H3_FIRST_CONN_WINDOW:   i64 = 2 << 20;
 let H3_STREAM_WINDOW:       i64 = 1 << 20;
 let H3_CONN_WINDOW:         i64 = 16 << 20;
 let H3_IDLE_MS = 30000;
+// How often h3_sweep looks for stalled responses.
+let H3_SWEEP_MS = 1000;
 let H3_MAX_ACK_DELAY = 25;
 // The most of a response a stream queues before the handler is asked for
 // more (MORE).
@@ -661,6 +663,9 @@ struct H3Strm {
     listed: bool = false,
     // Its exchange waits (later): counted in its connection's waits.
     waits: bool = false,
+    // How long its client has held its response, in ms, as the sweeps found
+    // it (h3_sweep), or -1: since the client last acknowledged some of it.
+    stalled: i64 = -1,
     // This side sent STOP_SENDING, or the client RESET_STREAM: the rest of
     // the request is dropped; and the client STOP_SENDING: the response is.
     rx_stopped: bool = false,
@@ -840,6 +845,9 @@ struct H3Conn {
     holds:    i64 = 0,
     // The request streams whose exchange waits (later): h3_rests.
     waits: i64 = 0,
+    // When h3_sweep last saw it, and its moved_at then.
+    swept_at: i64 = -1,
+    swept_to: i64 = 0,
     // TLS paused at the ClientHello, for the program's chooser (h3_hello).
     hello: bool = false,
     // Listed for a flush after this pass's datagrams, and its timer.
@@ -889,7 +897,9 @@ var h3seal_count: i64  = 0;
 var h3tx_fd:      i32  = -1;
 var h3gso:        bool = true;
 var h3rng = rng { 0 };
-var h3open:     i64  = 0;
+var h3open: i64 = 0;
+// When h3_sweep is due.
+var h3sweep_at: i64  = 0;
 var h3stopping: bool = false;
 // The listeners' UDP sockets, Config.port's first; -1 for one without h3.
 var h3fds: i32[..MAX_LISTENERS + 1] = [];
@@ -1423,6 +1433,7 @@ fn refs_acked(ci: i64, s: i64, refs: const H3Ref[:]) -> bool {
                 if r.fin { st.tx.fin_acked = true; }
                 if st.kind == K_REQUEST && (r.len > 0 || r.fin) {
                     moved = true;
+                    st.stalled = -1;
                     if tx_done(st.tx) { strm_due(ci, r.stream); }
                 }
             }
@@ -4002,6 +4013,54 @@ fn h3_serve_conn<S, H>(q: H3ServerOf<S>&, ci: i64, cfg: const Config&, fresh: co
     }
 }
 
+// Resets, with CLOSED to the handler it owes one, each response whose client
+// has held it for write_ms with nothing of it acknowledged, whatever moves
+// beside it: moved_at, the connection's, keeps none of them (h2_stalled). At
+// most 8 a sweep on each connection. A response is held while
+//
+// - bytes of it wait for the client's flow control, the stream's or the
+//   connection's; or
+// - what went of it isn't acknowledged, for as long as the client moves
+//   others: one that's silent has H3_IDLE_MS (h3_expire).
+//
+// One with nothing sent that waits for the congestion window isn't: the
+// streams take turns at it (h3_packet_out). Nor is one that owes nothing,
+// because its exchange waits or its MORE does (H3_QUEUED, h3queue). A sweep
+// that comes late, as after a long call, counts for no more than two.
+fn h3_sweep<S, H>(q: H3ServerOf<S>&, cfg: const Config&, now: i64) {
+    let most: i64 = 2 * H3_SWEEP_MS;
+    for ci in h3conns.len {
+        let c .= h3conns[ci];
+        guard c.live && c.state == H3_OPEN && c.shaken else { continue; }
+        let passed = if c.swept_at < 0 { 0 } else { min(now - c.swept_at, most) };
+        let moving = clamp(c.moved_at - c.swept_to, 0, most);
+        c.swept_at = now;
+        c.swept_to = c.moved_at;
+        var left = 8;
+        let order = c.streams;
+        for k in order {
+            let st .= h3strms[k];
+            guard strm_owed(st) else {
+                st.stalled = -1;
+                continue;
+            }
+            if st.stalled < 0 {
+                st.stalled = 0;
+                continue;
+            }
+            let t .= st.tx;
+            if t.next < t.end && (t.next >= t.max || c.tx_total >= c.tx_max) { st.stalled += passed; }
+            else if t.base < t.next || t.fin_sent { st.stalled += moving; }
+            else { continue; }
+            if st.stalled >= cfg.write_ms && left > 0 {
+                h3_reset(q, k, H3_REQUEST_CANCELLED, H);
+                h3_touch(ci);
+                left--;
+            }
+        }
+    }
+}
+
 // Whether every request of connection c is over. One that waits only for the
 // client's word on its stream doesn't hold the connection open.
 fn h3_all_spent(c: const H3Conn&) -> bool {
@@ -4391,6 +4450,10 @@ fn h3_tick<C, S, H>(p: H3Pair<C, S>&, cfg: const Config&, fresh: const S&, commo
         h3_expire(ci, now);
         if h3conns[ci].live { h3_touch(ci); }
     }
+    if now >= h3sweep_at {
+        h3sweep_at = now + H3_SWEEP_MS;
+        h3_sweep(p.h, cfg, now, H);
+    }
     if h3touched_n > 0 { h3_pass(p.h, cfg, fresh, common, now, H); }
     h3_send_now();
 }
@@ -4487,6 +4550,7 @@ fn h3_end<C, S, H>(p: H3Pair<C, S>&) {
     }
     // The next serve on this thread sets HTTP/3 up again (h3_listen).
     h3fds.clear();
+    h3sweep_at = 0;
     h3udp = 0;
     h3q_len = 0;
     h3tx_count = 0;

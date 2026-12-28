@@ -1,0 +1,27 @@
+serve:
+  begun, held by its stream's window: reset 1 of 1, CLOSED 1, upload answered
+  whole, held by its stream's window: reset 1 of 1, CLOSED 0, upload answered
+  whole, held by the connection's window: reset 1 of 1, CLOSED 0, upload not answered
+  begun, its packets not acknowledged: reset 1 of 1, CLOSED 1, upload answered
+  begun, its window opened a byte every 500 ms: reset 0 of 1, CLOSED 0, upload answered
+  begun, waiting with nothing unsent: reset 0 of 1, CLOSED 0, upload answered
+  two, the connection's window opened 16 KiB every 200 ms: reset 0 of 2, CLOSED 0, moved 2, upload answered
+  eight, answered every 400 ms: reset 0 of 8, CLOSED 0, moved 8, upload answered
+serve, emulated:
+  begun, held by its stream's window: reset 1 of 1, CLOSED 1, upload answered
+  whole, held by its stream's window: reset 1 of 1, CLOSED 0, upload answered
+  whole, held by the connection's window: reset 1 of 1, CLOSED 0, upload not answered
+  begun, its packets not acknowledged: reset 1 of 1, CLOSED 1, upload answered
+  begun, its window opened a byte every 500 ms: reset 0 of 1, CLOSED 0, upload answered
+  begun, waiting with nothing unsent: reset 0 of 1, CLOSED 0, upload answered
+  two, the connection's window opened 16 KiB every 200 ms: reset 0 of 2, CLOSED 0, moved 2, upload answered
+  eight, answered every 400 ms: reset 0 of 8, CLOSED 0, moved 8, upload answered
+serve_epoll:
+  begun, held by its stream's window: reset 1 of 1, CLOSED 1, upload answered
+  whole, held by its stream's window: reset 1 of 1, CLOSED 0, upload answered
+  whole, held by the connection's window: reset 1 of 1, CLOSED 0, upload not answered
+  begun, its packets not acknowledged: reset 1 of 1, CLOSED 1, upload answered
+  begun, its window opened a byte every 500 ms: reset 0 of 1, CLOSED 0, upload answered
+  begun, waiting with nothing unsent: reset 0 of 1, CLOSED 0, upload answered
+  two, the connection's window opened 16 KiB every 200 ms: reset 0 of 2, CLOSED 0, moved 2, upload answered
+  eight, answered every 400 ms: reset 0 of 8, CLOSED 0, moved 8, upload answered
