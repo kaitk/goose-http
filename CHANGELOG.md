@@ -2,6 +2,71 @@
 
 What each tag adds. Each release names the Goose compiler it was built and tested with.
 
+## v0.9.0 (2026-12-28)
+
+HTTP/3 does what HTTP/1.1 and h2 do: exchanges wait, a chooser picks each connection's
+certificate, and its clients' memory is under the budget. Listeners can be opened before
+the workers start, and a stop is final. Goose `v2026.6`, goose-hash `v0.0.10`, goose-tls
+`v0.0.12`, from `v0.0.11`, and goose-compress `v0.1.8`.
+
+Breaking:
+
+- `http::tls_hello` returns whether to go on: true for the connection as the chooser left
+  it, and false to refuse the client with an `unrecognized_name` alert. To migrate, a
+  chooser returns true where it returned nothing.
+- `http::h3_server()` and `http::h3_server(fresh)` take no context, and there is no
+  `h3.release()`: HTTP/3's connections use the `TlsServer`'s context, and its chooser. To
+  migrate, drop the argument and the call. The context's ALPN list must include `h3`,
+  and a chooser is now asked for QUIC's connections too.
+- A stop is final. A loop that starts after `http::stop()` returns at once, where it
+  served until the next stop, so a signal during the start isn't lost. A program can't
+  stop its loops and serve again in the same process.
+
+Added:
+
+- HTTP/3 exchanges wait: `later`, `later_reply`, `wait_socket`, `take_input` and
+  `hold_input` work as on h2, and PINGs keep a waiting connection open
+  ([API](docs/api.md#http3)).
+- `http::open_listeners(cfg)`, called in main, opens the TCP and UDP ports of all workers
+  before any starts, and returns the call, the port and the code of one that can't be
+  had. A port that another program has, or a second copy of this one, is `EADDRINUSE`.
+  `http::close_listeners()` closes what no loop took ([API](docs/api.md#running-a-server)).
+- `http::Error` has the `port` of a listener that failed, which `http::report` prints.
+- On HTTP/3, `out.drop_input()` tells the client to stop its upload, and `out.peer()` and
+  `req.client(...)` give the client's address.
+- `http::H3_BODY_MAX`, 65,535 bytes, is the most that one `BODY` holds on HTTP/3, where it
+  could hold the stream's whole window of 1 MiB.
+
+Changed:
+
+- `Config.memory_budget` covers what HTTP/3's clients hold, in one share with TCP's, so
+  either protocol's stalled clients can cost the other's a connection
+  ([API](docs/api.md#http3-under-a-memory-budget)). In a 64 MB container under attack, a
+  worker stays under 50 MB; without this, clients that took nothing had it killed.
+- An HTTP/3 connection has at most 4 MiB unacknowledged and queues about 1 MiB more.
+- An HTTP/3 stream whose client holds its response for `Config.write_ms` is reset, as on h2.
+- An HTTP/3 client that resets more than 512 requests at once, or 32 a second after that,
+  before they're answered is disconnected, as on h2.
+- Once a quarter of `Config.max_conns`, or 1,024, QUIC connections wait for their clients
+  to show their addresses, new ones get a Retry first. Such a connection closes after 10 s.
+- A connection whose ALPN chose `acme-tls/1` closes once its handshake is done, and no
+  request on it reaches the handler.
+
+Fixed, on HTTP/3:
+
+- An upload that loses many packets goes on. More gaps than a stream could note closed the
+  connection.
+- Requests answered before their bodies were read give their bytes back to the
+  connection's credit, so a client can keep sending them.
+- A `RESET_STREAM` or `STOP_SENDING` whose packet is lost is sent again.
+- Packets sent before an acknowledged ACK-only packet are found lost at once.
+- A client that updates its keys before the last update is acknowledged is closed with
+  `KEY_UPDATE_ERROR`.
+- A serve that follows a failed one on the same thread goes by its own `Config`.
+
+Fixed, in `http.client`: a TLS handshake whose deadline passed can go on with a later
+deadline. It had lost the bytes it was sending.
+
 ## v0.8.32 (2026-12-27)
 
 Tests only: a program behaves as on v0.8.31, and needn't move. Goose `v2026.6`, goose-hash
