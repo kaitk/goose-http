@@ -24,6 +24,10 @@ let UPLOAD_MS = 5000;
 let RUN_MS = 7000;
 let TICK_MS = 100;
 let UPLOAD = 400;
+// What SLOW's client takes between two answers at most: it opens the
+// connection's window by what came, so that no speed of the server's shuts it
+// for good, and its socket's buffer holds this much.
+let SLOW_CREDIT = 2 << 20;
 
 let BEGUN = 0;
 let WHOLE = 1;
@@ -100,6 +104,7 @@ fn open(ctx: tls::Context, port: i32, kind: i64) -> h3client::Client {
     var hello = h3client::Hello { window: 1 << 24, .. };
     if kind == BEGUN || kind == WHOLE || kind == TRICKLE { hello.window = 100; }
     if kind == CONN || kind == SHARED { hello.credit = 5000; }
+    if kind == SLOW { hello.credit = SLOW_CREDIT; }
     var c = h3client::connected(ctx, port, hello);
     c.skim = true;
     if kind == SHUNNED { c.shun = 0; }
@@ -113,6 +118,11 @@ fn open(ctx: tls::Context, port: i32, kind: i64) -> h3client::Client {
 fn tick(c: h3client::Client&, kind: i64, n: i64) {
     if kind != SLOW || n % 4 == 0 { h3client::take(c, 0); }
     guard !c.closed else { return; }
+    if kind == SLOW && n % 4 == 0 {
+        var came = 0;
+        for &g in c.streams { came += g.len; }
+        h3client::open_window(c, -1, came + SLOW_CREDIT);
+    }
     if n * TICK_MS <= UPLOAD_MS { h3client::body(c, UPLOAD, 'u', 10, n * TICK_MS == UPLOAD_MS); }
     if kind == TRICKLE && n % 5 == 0 { h3client::open_window(c, 0, 100 + n / 5); }
     if kind == SHARED && n % 2 == 0 { h3client::open_window(c, -1, 5000 + n / 2 * 16384); }

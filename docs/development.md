@@ -199,8 +199,8 @@ scripts, and `CC` the C compiler, as for `goose build --cc`. In Git Bash, run it
 
 On Linux, the tests in `test/h3/` need UDP buffers of 4 MiB, which a socket asks for and
 `net.core.rmem_max` caps. At Ubuntu's 208 KiB the kernel drops part of what they send at
-once, and `h3/h3_budget`, `h3/h3_stream_stall`, or `h3/h3_pieces` can fail, since their
-client takes no lost datagram: a gap in a stream could be the server's (2026-12-28).
+once, and `h3/h3_budget` or `h3/h3_pieces` can fail, since their client takes no lost
+datagram: a gap in a stream could be the server's (2026-12-28).
 `sudo sysctl -w net.core.rmem_max=4194304` raises the limit until reboot.
 
 ### Linux
