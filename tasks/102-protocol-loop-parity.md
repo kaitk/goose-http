@@ -1,0 +1,314 @@
+# 102: The same protections on every protocol and loop
+
+Status: todo
+
+`Config.memory_budget` covered HTTP/1.1 and h2, but not HTTP/3. A client that asked for
+large responses over QUIC and vanished held about 1.5 MB for 30 s, and about 740 such
+connections held 1.1 GB. Several reviews had missed it, because each read the new code
+alone and none asked whether every protection exists on every path. The gap is closed
+([decision](../docs/decision-history.md#http3-shares-tcps-memory-budget-in-bytes)), but
+nothing stops the next one.
+
+This task has three parts, in this order:
+
+1. Audit every protection on every protocol and loop, and fix the gaps that reproduce.
+2. Add tests that run one contract through every protocol and loop, so a new path can't
+   miss a protection without a failing test.
+3. Research whether the code paths could be composed better, and unify only where that
+   costs no meaningful instructions and weakens nothing.
+
+A good answer to the third part may be that most of it stays apart, with the reasons
+written down.
+
+Line numbers here are those of commit `576e3267`. Names outlast them.
+
+## What other tasks own
+
+Read these first. Record a finding that belongs to one of them there, and link to it.
+
+| Task | It owns | This task adds |
+|---|---|---|
+| 099 | Speed since v0.8.8, a duplication read of the loops, a whole-server security review | The comparison between paths. If both are open, do the loop simplification once, here or there, and say so in both |
+| 084 | What each protocol checks in a request (authority, `max_fields`, method length, 100 Continue on HTTP/3) | Nothing on those: link to it from the matrix |
+| 081 | The resilience attacks, the budget's design, its clean Windows and macOS runs | Cells for what the budget doesn't charge |
+| 095 | Write progress | Its equivalent on h2 and HTTP/3, and on loops that don't sample |
+| 063, 065 | Drain credits; the worker floor and timers | Cells only |
+| 062 | io_uring's request cost and gcc's inlining | The constraint it found: see [Bars](#bars) |
+| 067, 073, 078 | HTTP/3 as built and tuned, send records, migration | Cells only |
+| 079, 082 | Memory per connection, the read buffer | Cells for a bound that is missing, not for one that is large |
+
+## 1. Audit
+
+Fill one matrix. The rows are the protections below. The columns are HTTP/1.1, h2c, h2
+over TLS and HTTP/3, each on:
+
+- `serve` on native io_uring, with and without `ring_direct`;
+- `serve` on the emulated ring, over epoll and over kqueue;
+- `serve` on Windows, over IOCP;
+- `serve_epoll` on Linux and on macOS.
+
+HTTP/1.1 over TLS is a column too where TLS changes the path, as it does for closes and
+buffering. Windows has no TLS, HTTP/3 or `serve_epoll`, and takes one listener.
+
+Each cell is one of:
+
+- **covered**: the function that enforces it, and the test that fails without it;
+- **missing**: a reproduction, then the fix's commit;
+- **not applicable**: the reason, in a few words;
+- **unverified**: the platform it needs, where it couldn't be run.
+
+A test counts only if it fails with the protection removed. Check that by removing it,
+because a test's name doesn't prove what it covers. A gap counts only once it reproduces
+through the ordinary API with a real client, not from reading. Record what it costs the
+server (bytes, seconds, descriptors) and what it costs the client.
+
+Put the finished matrix in `docs/architecture.md`, or in a file it links to, so that a
+change to a protection updates it.
+
+### Rows, and what the code has today
+
+This comes from reading the code. The tests are the ones whose subject matches; whether
+each proves its cell is part of the audit.
+
+| Protection | HTTP/1.1 and h2 | HTTP/3 | Tests |
+|---|---|---|---|
+| Memory budget | `charge_blocked` in `budget.goose`, 3 MiB a blocked connection, called by `watch` (`epoll.goose`) and `queue` (`uring.goose`) | Bytes counted: `h3_fixed`, `h3_holding`, `h3_make_room` | `budget_shed`, `memory_budget`, `unsent_mark`, `h3_budget`, `budget_both`, `send_caps` |
+| Gather pool | A budget of promised bytes for each worker | The same pool | `gather_pool`, `gather_budget` |
+| Output queue | `Config.max_queued` on the ring; the write buffer's limit on epoll | `H3_QUEUED`, `H3_QUEUE_MAX`, `H3_SEND_AHEAD` | `paused_readers`, `h2_paused_output`, `send_stall` |
+| Receive windows | `h2_stream_window`, `h2_conn_window`, `give_back` | `h3_consumed`, `H3_STREAM_WINDOW`, `H3_CONN_WINDOW` | `window_credit`, `window_growth`; none found for h2 |
+| Head, body and idle deadlines | `busy_ms`, `idle`, `quiet_since`; `h2_waits`, `h2_moves` | `H3_IDLE_MS`, a constant, not `Config` | `h2_stream_idle`, `h2_moves`, `h3_stream_idle`, `h3_wait_idle` |
+| Write progress | `sampled`, `acked_step`, 16 KiB each `write_ms`, on Linux; `h2_stalled` for an h2 stream | `h3_paced`, `H3_STALL_MS`, read under a budget | `write_progress`, `acked_step`, `slow_readers`, `h2_stream_stall` |
+| Handshake deadline | The sweep, with no 408 before `tls_ready` | `H3_PROVE_MS` | `handshake_idle`, `h3_failed_admission` |
+| Connection cap | `max_conns`; the quietest gives way (`roomy`, `quiet_at`, `give_way`) | `h3max_conns` in `h3_accept`; see lead 4 | `scripts/test-http.sh`'s `many` |
+| Stream cap | `h2_max_streams`, 128, up to `H2_STREAM_CAP` | `H3_STREAMS`, `H3_UNI_STREAMS` | none found by name |
+| Control and reset floods | `H2_CONTROL_BURST`, `H2_RESET_BURST`, `H2_CONTINUATION_CAP` | `H3_RESET_MS` | `h2_continuation_cap`, `h3_floods`, `h3_resets` |
+| Amplification and spoofing | Not applicable: TCP proves the address | 3 times what came, `h3_crowded`, `h3_retry` | `h3_retry`, `short_initial` |
+| Backpressure to handlers | `h2_offers_more`; the loops' MORE rule for HTTP/1.1 | `h3_wants_more` | `stream`, `h2_paused_output` |
+| A turn's share of the loop | `max_read` on epoll, no limit on the ring; `TIMERS_A_PASS` on the ring, all due timers on epoll | `H3_BATCH` datagrams, a bounded number of batches | none found |
+| CLOSED exactly once | `close_conn`, `h2_abandon` | `h3_abandon`, `h3_kill` | `closed_status`, `waits_closed` |
+| Graceful stop | `begin_stop` | `h3_stop`, `h3_end` | `stop_first`, `cgroup_and_stops`, `h3_stops` |
+| A second serve on the same thread | `budget_blocked` resets TCP's charges | `h3_end` clears `h3fds`, so `h3_listen` sets up again | `serve_again` |
+| Resource exhaustion | Descriptors, connection slots, mailboxes, provided buffers | Descriptors, send records, slots | `sys_errors`, `ring_buffers`, `open_files` |
+
+Add a row for any other limit in `Config` or named as a constant in `http.goose`,
+`h2.goose`, `h3.goose`, `epoll.goose`, `uring.goose` or `budget.goose`. For each buffer
+that grows with what a client sends or fails to read, find its bound and what charges it.
+That question would have found the original gap.
+
+### Known differences
+
+These are documented. Put them in cells, and reopen one only with new evidence.
+
+- HTTP/3 uses its own idle and handshake constants, not `Config`'s.
+- `Config.max_requests` limits HTTP/1.x only (`docs/api.md`).
+- On `serve_epoll`, a response sent directly from a file can outlive `write_ms` while its
+  exchange waits, and a wait's event behind a file is lost. The ring counts files in
+  `queued`.
+- `ring_direct`, macOS and Windows don't sample acknowledgements. With `ring_direct`
+  there is no low-water mark either, and a shed connection gets an ordinary close.
+- `NET_SMALL_BUFFERS` is applied in `shim/net.c` only, and `cgroup_limit` and `resident`
+  work on Linux only.
+
+### Leads
+
+**None of these has been reproduced.** Each comes from reading the code and may be wrong.
+Start with the first three.
+
+1. **h2 responses that the client's window holds aren't charged to the budget.** `queue`
+   (`h2.goose:773`) copies what the windows don't allow into `st.out`. The loops charge
+   only output the socket didn't take. A client that keeps its window at 0 and asks for
+   large whole responses on 128 streams would make the worker hold them all, uncharged,
+   until `h2_stalled` (`h2.goose:324`) finds them held for `write_ms`. Resets go out 8 a
+   sweep, so the last wait longer. This is the closest match to the HTTP/3 gap, whose
+   comparable bytes are now counted. Measure the resident size with many connections.
+2. **h2 uploads may hold more than the connection window.** `data_take`
+   (`h2.goose:1618`) adds every byte received to `h.taken`, and `give_back`
+   (`h2.goose:1649`) returns the connection's window from it, whether or not a handler
+   took the bytes. Its comment says "and the handlers took". The bound would then be the
+   streams times `h2_stream_window`, 8 MiB at the defaults, not `h2_conn_window`'s 1 MiB,
+   and the budget charges none of it. HTTP/3 returns credit as bytes are taken
+   (`h3_consumed`, `h3.goose:1986`). Test with 128 uploads to handlers that wait.
+3. **A slow h2 reader has no minimum rate.** Any DATA frame clears `stalled_at`
+   (`data_frames`, `h2.goose:729`, and `schedule`), so a client that opens its window a
+   byte at a time keeps the response. `test/h2/h2_stream_stall` keeps such a client on
+   purpose, so this is a decision to revisit, not only a bug. HTTP/1.1 on Linux needs
+   16 KiB each `write_ms`. On HTTP/3, without a budget, any acknowledged stream data
+   restarts the idle period (`moved_at` in `on_ack`).
+4. **An idle QUIC connection doesn't give way at the cap.** `h3_accept` (`h3.goose:1179`)
+   refuses at `h3max_conns`, where TCP closes its quietest connection. Under a budget
+   that cap can be a few hundred, so idle clients could keep new ones out.
+5. **WINDOW_UPDATE spends no control budget** (`h2.goose:1526`), though the comment on
+   `H2_CONTROL_BURST` lists it. `nghttp -a -w 14 -W 16` sent 149 to 317 of them in task
+   014.01, "Flood budgets", so charging each would end real connections. Correct the
+   comment, or bound them another way.
+6. **An HTTP/3 client can seem to move without sending anything new.** `moved_at` in
+   `h3_frames` follows the highest offset, so an empty STREAM frame further on, or bytes
+   on a stopped stream, restart the 30 seconds a request has to move, while bytes that
+   fill a gap don't. `h3_paced` beside it counts what newly arrived. It gains a client
+   little, since one real byte does the same.
+7. **epoll's sweep lacks a test the ring's has.** `epoll.goose:736` skips a waiting
+   exchange with nothing unsent. `uring.goose:1099` also requires `c.state == OPEN`,
+   added for a `close_notify` that arrives during a wait. Find out whether epoll can
+   reach that state. If it can't, say why in a comment.
+8. **TLS output that no plaintext caused, on the ring.** `received` (`uring.goose:934`)
+   flushes what OpenSSL has to send without passing `pump`, where `blocked` stops
+   reading. A client that causes such output and doesn't read might grow the queue.
+   Confidence is low: OpenSSL may hold a KeyUpdate's reply until the next write.
+9. **Input that nothing counts.** A stream past h2's limit gets REFUSED_STREAM and
+   appears to spend no reset budget (`field_block`, `h2.goose:1103`). A ring connection
+   that is CLOSING drops input without counting it (`take`, `uring.goose:902`). Both cost
+   the client about what they cost the server, so measure before changing either.
+
+## 2. Contract tests
+
+Build one table of cases that runs the same behavior through every protocol and loop. A
+case says what the client does and what must hold, such as "a client that stops reading is
+closed or its stream reset within this time, and the worker's memory stays under this". A
+driver for each protocol supplies the client's part: connect, ask, stop reading, read
+slowly, upload slowly, vanish, reset.
+
+- Start from what exists. `h2_stream_stall` and `h2_paused_output` already run one
+  behavior on both loops over h2c and TLS. `test/check.goose` and `test/h3client.goose`
+  hold the shared helpers.
+- List every combination in one place. One that doesn't apply says why there, so that
+  leaving out a new protocol or loop fails the test rather than passing silently.
+- Test outcomes that a client or the handler can see: closed, reset, refused, CLOSED once
+  with its status, bytes held. Don't require the same mechanism: h2 resets a stream where
+  HTTP/1.1 closes a connection.
+- Prove which loop ran. `require_ring` does it for native io_uring, and `emulate_ring`
+  chooses the emulation.
+- Watch the running time. The deadlines need short `Config` values, but
+  HTTP/3's are constants. See how `h3_stream_idle` and `handshake_idle` get past them.
+
+Decide with evidence whether one table works. If the drivers come out larger than the
+tests they replace, keep separate tests, and keep the list of combinations as the check
+that none is missing.
+
+## 3. Composition
+
+Find each policy that is written more than once, and decide whether the copies are
+accidental or reflect a real difference. Write the decision down either way.
+
+A pattern that already works here is a plain function over a small state, which each loop
+calls with its own numbers and which is resolved at compile time: `busy_ms`, `idle`,
+`owes_408`, `sampled`, `acked_step`, `notifies`, `roomy`, `spared`, `quiet_since`,
+`h2_moves`, `h2_queued`, `h2_stalled`, `h2_waits` and `charge_blocked`. `answer` and
+`h2_answer` serve both loops already. The first question is how far that pattern extends:
+policy as functions, with each loop supplying only its I/O.
+
+### Candidates
+
+| Seam | Where it repeats |
+|---|---|
+| Connection lifecycle | `quiet_at`, `give_way`, `acked`, `stalls`, `sweep`, `begin_stop`, `delivered` and `timed_out` in both loops |
+| Deadlines | `wait` and `time_h2` in `epoll.goose`, `touch` in `uring.goose` |
+| Shedding | The `h3_over` and `charge_stillest` block: `epoll.goose:1063`, `uring.goose:1266`. One closes at once, the other at the end of the pass |
+| Teardown | The end of `ring_loop` repeats part of `close_conn` |
+| Exchange, h2 and HTTP/3 | `h2_abandon` and `h3_abandon`; `owe_answer` and `h3_owe_answer`; `refuse_stream` and `h3_refuse`; `emit` and `h3_emit`; `call` and `h3_call`; `body` and `h3_body`; `kept_request` and `h3_kept_request` |
+| Request and response heads | `field_block` and `h3_field_section`; `h2_head_block` and `h3_head_block` |
+| MORE | `h2_offers_more` and `h3_wants_more` |
+| Optional modules | `NoTls` (`epoll.goose:75`) stubs every `tls_*` and `h3_*` hook, `TlsServerOf` (`tls.goose:291`) stubs the `h3_*` ones again, and `H3Pair` (`h3.goose:4233`) forwards every `tls_*`. A new hook is written in three places |
+| Shims | `net_open_listener`, `net_open_udp`, `net_udp_buffers`, the shared listeners, name lookup and `net_file_*` in `shim/net.c`, `shim/kqueue.c` and `shim/net_win.c` |
+
+Look beyond the table too. For example, could one description of "what this connection
+owes and since when" feed the deadlines, the shedding and the give-way choice on all
+three protocols? See how other servers divide this, and note the source and version of
+anything that informs a decision.
+
+### Real differences
+
+Don't unify across these without a new argument:
+
+- epoll reads and writes until `EAGAIN` (`advance`). The ring submits and completes
+  (`received`, `sent`, `pump`, `rearm`).
+- A socket holds h2's output. HTTP/3 keeps each stream's bytes until they are
+  acknowledged, and may send them again.
+- epoll holds unsent bytes in `c.out`. The ring counts `queued`, with sends in flight that
+  a close must outlive.
+- epoll leaves connections in the backlog at the cap. The ring holds accepted ones.
+
+### Rules for a seam
+
+- It removes a place where a protection can be forgotten. Fewer lines alone isn't a
+  reason.
+- It needs no flag or callback for one caller, and no larger shared struct on the request
+  path. If it needs either, leave the copies apart.
+- Goose can't store function values and has no `noinline`, so a shared function is
+  specialized or inlined where it is called. Check what the compiler made of it.
+- The copies behave the same first. Where they differ, the audit decides which is right,
+  in its own commit, before the merge.
+
+## Bars
+
+**Security comes first.** A merge never weakens a protection on any path. The contract
+tests for the paths a seam touches exist and pass before it is changed.
+
+**Speed.** Measure user instructions and cycles for each request before and after, for
+each protocol and loop a change touches, by the method in `agents/benchmarks.md`.
+
+- For HTTP/1.1 and h2c on epoll, `bench/gate.sh BASE HEAD` fails past 1%, and a commit
+  compared with itself differs by at most 0.02%. It covers neither the ring, TLS nor
+  HTTP/3.
+- For those, use `bench/count.sh` where perf has a counter, or cachegrind or callgrind as
+  `docs/development.md` and `docs/known-issues.md` describe. If a path can't be measured,
+  don't unify it.
+- Proposed limits, since the repository states only the gate's 1%: a seam may add at most
+  0.1% on HTTP/1.1 and 0.5% on h2 and HTTP/3, and the sum of all seams stays within them
+  too. A refactor has no benefit to a request that would pay for more. Measure each
+  method's own noise first, and raise a limit that is below it.
+- A security fix reports its cost separately. Past 1%, record why it is worth it.
+- Small layout changes alter gcc's inlining. Sharing one `advance` between both drivers
+  cost HTTP/1.1 about 170 instructions, and one call of `go` from the sweep about 250
+  (comments in `epoll.goose`). Compare the generated code with `bench/codegen.sh`, and
+  see task 062.
+
+**Pay for what you use.** A program without TLS or HTTP/3 pays for neither, in
+instructions or in size. Record the code size and compile time of a plain, a TLS and an
+HTTP/3 build before the first change and after the last.
+
+## Order
+
+1. Record the baseline: tests, instructions, code size and compile time.
+2. Fill the matrix. Try the leads, then every empty cell.
+3. Fix each gap that reproduced, one small commit each, with a test that fails without
+   the fix. Update the matrix in the same commit.
+4. Add the contract tests.
+5. Write the composition decisions, including what stays apart, before changing any code
+   for them.
+6. Unify one seam at a time. Each is its own commit, measured and easy to revert. Revert
+   one that misses a limit, and record its numbers.
+
+Steps 1 to 4 are worth shipping without the rest.
+
+## Where it can be checked
+
+| Platform | What it can verify |
+|---|---|
+| macOS arm64 | `serve` on the emulated ring over kqueue, `serve_epoll` over kqueue, TLS and HTTP/3. `/usr/bin/time -l` counts instructions, with the kernel's in them |
+| Linux arm64 in a container | Native io_uring with `--security-opt seccomp=unconfined`, else the emulation; `serve_epoll`; TLS and HTTP/3; callgrind and cachegrind. Docker Desktop's VM has no instruction counter for perf |
+| Linux x86-64 | perf counts, real NICs, h2spec without emulation. CI's Linux runner has io_uring |
+| Windows | IOCP. MinGW can check that the shims compile, not how they behave. CI runs the tests on `main` and by manual dispatch |
+
+Report what only Windows or x86-64 can show as unverified, with the command to run there.
+Don't infer it from another platform.
+
+## Acceptance criteria
+
+- [ ] The matrix is in the docs. Every cell is covered with a function and a test, not
+      applicable with a reason, or unverified with the platform it needs. None is missing.
+- [ ] Each test the matrix names was seen to fail with its protection removed.
+- [ ] Each lead above is marked reproduced, with its fix's commit, or refuted, with the
+      reason.
+- [ ] Each fixed gap has its own commit, a test that fails without it, and its cost.
+- [ ] The contract tests run in `scripts/test.sh`, and leaving out a protocol or loop
+      fails them. If one table didn't work out, the reason is recorded and the list of
+      combinations is still checked.
+- [ ] `docs/decision-history.md` says, for each candidate seam, whether it was unified or
+      left apart, and why.
+- [ ] Each unified seam has before and after instructions and cycles for every protocol
+      and loop it touches, within the limits, and no test was weakened for it.
+- [ ] Code size and compile time are recorded for plain, TLS and HTTP/3 builds, and the
+      plain build pays for neither module.
+- [ ] `scripts/test.sh` passes on Linux and macOS, with `H3=1`, and on Windows through CI
+      or is listed as unverified.
+- [ ] Tasks 081, 084, 095 and 099 link to the findings that belong to them.
