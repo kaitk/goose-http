@@ -263,6 +263,14 @@ Content-Length body, is followed by `END` in the same pass, while a chunked body
 `END` and h2's wait for the release; and on h2 the stall reset at `Config.write_ms`
 can still reset a held stream whose output flow control also holds.
 
+**HTTP/3 gives a body in pieces of at most 65,535 bytes (2026-12-28).** Its stream window
+is 1 MiB, and everything ready came as one `BODY`, so a held upload gave a proxy up to
+1 MiB at once, which a bounded buffer can't take. The limit, `H3_BODY_MAX`, is h2's
+default stream window, the most a handler already has to allow for on h2, and above
+HTTP/1.1's read buffer. It holds for every `BODY`, since one that nothing held can be as
+long. Rejected: a smaller stream window, which would slow every upload over a long path;
+and a `Config` field, which no caller needs yet.
+
 ## Tests follow Goose's convention
 
 Decided 2026-10-15, task 041, for goose-http, goose-rest, and goose-compress alike.

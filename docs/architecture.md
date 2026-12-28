@@ -516,7 +516,9 @@ A handler that drops the rest of a body (`drop_input`) stops the request's side 
 `h3_call`: the client's RESET_STREAM that answers cancels nothing, and `h3_wants_more`
 doesn't wait for the body.
 While its exchange waits and holds its body, the body's bytes stay unread in
-the stream's window. A connection that begins to close or drain gives `CLOSED` to each
+the stream's window. They come as `BODY` in pieces of at most `H3_BODY_MAX`, as do
+gathered ones (`h3_gathered`), and `h3_request_in` looks between two whether the
+exchange holds again. A connection that begins to close or drain gives `CLOSED` to each
 exchange owed one and frees their streams at once, so their addresses are `STALE`; its
 slot goes at the timer that ends its closing, or after 30 seconds idle. With an
 exchange that waits, `h3_ping_at` keeps the connection from the idle timeout, and

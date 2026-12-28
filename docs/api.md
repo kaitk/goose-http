@@ -344,7 +344,7 @@ thread_fn worker(cfg: http::Config) {
 | Event | When |
 |---|---|
 | `REQUEST` | Head parsed, in `ev.req`. With `ev.whole`, the body is in `ev.data`, as it always is when it fits in the read buffer with the head. |
-| `BODY` | A piece of a longer body, decoded if chunked, up to `Config.max_body`, with chunk size lines of up to `http::MAX_CHUNK_LINE` bytes, as for `body`. |
+| `BODY` | A piece of a longer body, decoded if chunked, up to `Config.max_body`, on HTTP/3 at most `http::H3_BODY_MAX` bytes, with chunk size lines of up to `http::MAX_CHUNK_LINE` bytes, as for `body`. |
 | `END` | The body is complete. Request trailers are in `ev.trailers`, here or at a whole body's `REQUEST`; `http::field_in` finds one. |
 | `MORE` | A response is open, the body has ended or was dropped (`drop_input`), and the connection has room to send. |
 | `CLOSED` | The connection closed while the handler was owed a call. Release what `st` holds. `ev.status` is the status of the refusal the loop wrote in the handler's place for the exchange, or 0 when it wrote none, as for a client that left: 413 for a body past `Config.max_body`, 400 for a bad chunk, 408 for a body that stopped coming, and 500 for an h2 or HTTP/3 stream the handler left unanswered, as after `drop_input`, or at `END` on HTTP/3. HTTP/1.x's 500 for a request left unanswered owes no `CLOSED`. On h2 and HTTP/3 `CLOSED` comes just before the refusal is written; on HTTP/1.x, as the connection closes after it. |
@@ -705,13 +705,18 @@ if !out.stream.waiting { out.respond(504, "text/plain", "timeout"); return; }
   handler that waits again with `take_input`, or goes on without waiting or answering
   in full; a whole response then drops it, as an early answer does. A `BODY` can't be
   taken in part: one released after a hold may be as large as the read buffer on
-  HTTP/1.1, or the stream's window (`Config.h2_stream_window`) on h2, so a proxy whose
+  HTTP/1.1, the stream's window (`Config.h2_stream_window`) on h2, or
+  `http::H3_BODY_MAX`, 65,535 bytes, on HTTP/3, so a proxy whose
   upstream takes only part of it keeps the rest, and that is its memory per stream. Two
   edges: on HTTP/1.1, the piece that ends a Content-Length body is followed by `END`
   in the same pass, held or not, and on h2 the DATA held comes as one `BODY`, which
   the stream's window bounds, since held DATA gets the client no stream credit. The
   connection's credit still goes back, so other streams move, and `Config.max_body`
-  is still checked as DATA arrives. On HTTP/3 a held body gives back neither
+  is still checked as DATA arrives. On HTTP/3 no `BODY` is longer than
+  `http::H3_BODY_MAX`, whether the body was held, gathered, or neither, though the
+  stream's window holds 1 MiB, and `later` or `hold_input` at one holds the next: the
+  limit is h2's default stream window, so a buffer that takes what h2 releases there
+  takes this. A whole body, `REQUEST` with `ev.whole`, isn't cut. A held body gives back neither
   credit until the handler takes it, so held uploads that fill the connection's
   window, 2 MiB at first, stop that client's other uploads. A body that
   fits the read buffer with its head, on h2 `Config.max_head` and half the

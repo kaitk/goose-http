@@ -580,8 +580,9 @@ var wait_timers = timer_table(0);
 // hold_input and take_input counts. The next wait takes an upgraded
 // exchange's bytes again, and holds a body, unless asked otherwise. On
 // HTTP/1.1 the piece that ends a Content-Length body is still followed by
-// END; on h2 the DATA held comes as one BODY. Does nothing when the exchange
-// doesn't wait.
+// END; on h2 the DATA held comes as one BODY, and on HTTP/3 in pieces of at
+// most H3_BODY_MAX, each of which may hold the next. Does nothing when the
+// exchange doesn't wait.
 fn hold_input(out: Reply) {
     let s .= out.stream;
     if s.waiting && (s.wait_ms >= 0) == raw(s) { s.wait_ms = -1 - s.wait_ms; }

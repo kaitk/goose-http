@@ -82,6 +82,12 @@ let H3_IDLE_MS = 30000;
 // How often h3_sweep looks for stalled responses.
 let H3_SWEEP_MS = 1000;
 let H3_MAX_ACK_DELAY = 25;
+// The most of a body one BODY carries: h2's default stream window
+// (Config.h2_stream_window), as much as a held body gives at once there,
+// which a handler with a bounded buffer allows for already. What a held body
+// leaves in the stream's window, or a gathered one, comes in such pieces, and
+// the exchange may hold again after each.
+let H3_BODY_MAX: i64 = 65535;
 // The most of a response a stream queues before the handler is asked for
 // more (MORE).
 let H3_SEND_AHEAD = 131072;
@@ -2965,6 +2971,7 @@ struct H3Ex<S> {
     target_len:   i64   = 0,
     rq:           H3Run = H3Run { .. },
     held:         H3Run = H3Run { .. },
+    held_at:      i64   = 0,     // how much of held went as BODY
     trailers:     H3Run = H3Run { .. },
     head:         H3Run = H3Run { .. },
     headers_sent: bool  = false,
@@ -3586,14 +3593,22 @@ fn h3_begin_body<S, H>(q: H3ServerOf<S>&, ci: i64, k: i64, common: const u8[:]) 
     h3_body_called(q, k, common, H);
 }
 
+// The next piece of what was gathered, as BODY. The last gives its run back,
+// as a response that ended does.
 fn h3_gathered<S, H>(q: H3ServerOf<S>&, ci: i64, k: i64, common: const u8[:]) {
     let gone = Request { .. };
     if h3_takes_body(q.ex[k]) {
-        h3_call(q, ci, k, Event { kind: BODY, req: gone, data: run_bytes(q.ex[k].held), whole: false, trailers: "" }, common, H);
+        let e .= q.ex[k];
+        let at = e.held_at;
+        let to = min(at + H3_BODY_MAX, e.held.cap);
+        e.held_at = to;
+        h3_call(q, ci, k, Event { kind: BODY, req: gone, data: run_bytes(e.held)[at..to], whole: false, trailers: "" }, common, H);
     }
     let e .= q.ex[k];
-    h3conns[ci].kept -= e.held.cap;
-    run_drop(e.held);
+    if e.held_at >= e.held.cap || !h3_takes_body(e) {
+        h3conns[ci].kept -= e.held.cap;
+        run_drop(e.held);
+    }
     h3_body_called(q, k, common, H);
 }
 
@@ -3660,11 +3675,12 @@ fn h3_request_in<S, H>(q: H3ServerOf<S>&, ci: i64, k: i64, cfg: const Config&, f
             continue;
         }
         if e.data_left > 0 && bytes.len > 0 {
-            let n = min(e.data_left, bytes.len);
+            var n = min(e.data_left, bytes.len);
             if e.gathering && h3_outgrows(e, n, cfg) {
                 h3_begin_body(q, ci, k, common, H);
                 continue;
             }
+            if !e.gathering { n = min(n, H3_BODY_MAX); }
             var piece: u8[>..] = [];
             piece.append(bytes[..n]);
             rx_take(h3strms[k].rx, n);

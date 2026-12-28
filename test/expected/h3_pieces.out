@@ -1,0 +1,18 @@
+serve
+  /held 900000: 200 900000 bytes, no piece over 65535, one of it
+  /again 900000: 200 900000 bytes, no piece over 65535, one of it, 1 a wait
+  /hold 900000: 200 900000 bytes, no piece over 65535, one of it, 1 a wait
+  /flows 900000: 200 900000 bytes, no piece over 65535
+  /held 250000: 200 whole 250000
+serve, emulated
+  /held 900000: 200 900000 bytes, no piece over 65535, one of it
+  /again 900000: 200 900000 bytes, no piece over 65535, one of it, 1 a wait
+  /hold 900000: 200 900000 bytes, no piece over 65535, one of it, 1 a wait
+  /flows 900000: 200 900000 bytes, no piece over 65535
+  /held 250000: 200 whole 250000
+serve_epoll
+  /held 900000: 200 900000 bytes, no piece over 65535, one of it
+  /again 900000: 200 900000 bytes, no piece over 65535, one of it, 1 a wait
+  /hold 900000: 200 900000 bytes, no piece over 65535, one of it, 1 a wait
+  /flows 900000: 200 900000 bytes, no piece over 65535
+  /held 250000: 200 whole 250000

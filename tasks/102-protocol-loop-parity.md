@@ -83,7 +83,7 @@ each proves its cell is part of the audit.
 | Stream cap | `h2_max_streams`, 128, up to `H2_STREAM_CAP` | `H3_STREAMS`, `H3_UNI_STREAMS` | none found by name |
 | Control and reset floods | `H2_CONTROL_BURST`, `H2_RESET_BURST`, `H2_CONTINUATION_CAP` | `H3_RESET_MS` | `h2_continuation_cap`, `h3_floods`, `h3_resets` |
 | Amplification and spoofing | Not applicable: TCP proves the address | 3 times what came, `h3_crowded`, `h3_retry` | `h3_retry`, `short_initial` |
-| Backpressure to handlers | `h2_offers_more`; the loops' MORE rule for HTTP/1.1; `drop_input` | `h3_wants_more`; `drop_input` stops the client at once | `stream`, `h2_paused_output`, `drop_input`, `h3_drop` |
+| Backpressure to handlers | `h2_offers_more`; the loops' MORE rule for HTTP/1.1; `drop_input` | `h3_wants_more`; `drop_input` stops the client at once; `BODY` of at most `H3_BODY_MAX` | `stream`, `h2_paused_output`, `drop_input`, `h3_drop`, `h3_pieces` |
 | A turn's share of the loop | `max_read` on epoll, no limit on the ring; `TIMERS_A_PASS` on the ring, all due timers on epoll | `H3_BATCH` datagrams, a bounded number of batches | none found |
 | CLOSED exactly once | `close_conn`, `h2_abandon` | `h3_abandon`, `h3_kill` | `closed_status`, `waits_closed` |
 | Graceful stop | `begin_stop` | `h3_stop`, `h3_end` | `stop_first`, `cgroup_and_stops`, `h3_stops` |
