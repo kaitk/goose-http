@@ -4477,15 +4477,16 @@ fn h3_end<C, S, H>(p: H3Pair<C, S>&) {
         h3_kill(p.h, ci, H);
     }
     h3_send_now();
-    for &fd in h3fds {
+    for fd in h3fds {
         if fd >= 0 {
             // io_uring's poll would hold the port past the ring's end, for a
             // moment in which a successor's open_listeners finds it taken.
             net_unarm(fd);
             net_close(fd);
-            fd = -1;
         }
     }
+    // The next serve on this thread sets HTTP/3 up again (h3_listen).
+    h3fds.clear();
     h3udp = 0;
     h3q_len = 0;
     h3tx_count = 0;

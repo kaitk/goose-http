@@ -1,0 +1,8 @@
+serve: fails at udp, the first's port true
+  one client 200 hello; another past max_conns taken false
+serve: fails at udp, the first's port false
+  one client 200 hello; another past max_conns taken false
+serve_epoll: fails at udp, the first's port true
+  one client 200 hello; another past max_conns taken false
+serve_epoll: fails at udp, the first's port false
+  one client 200 hello; another past max_conns taken false
