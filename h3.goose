@@ -4119,9 +4119,9 @@ fn h3_holding<S>(q: const H3ServerOf<S>&, ci: i64) -> i64 {
     return sum;
 }
 
-// Counts what each connection holds, for h3_stillest. Returns what makes one
-// to end: H3_HOLDS, or their mean where that's less.
-fn h3_holdings<S>(q: const H3ServerOf<S>&) -> i64 {
+// Counts what each connection holds, for h3_stillest: the sum, and how many
+// they are.
+fn h3_holdings<S>(q: const H3ServerOf<S>&) -> i64, i64 {
     var sum: i64 = 0;
     var n = 0;
     for ci in h3conns.len {
@@ -4130,7 +4130,7 @@ fn h3_holdings<S>(q: const H3ServerOf<S>&) -> i64 {
         sum += h3conns[ci].holds;
         n++;
     }
-    return min(H3_HOLDS, sum / max(n, 1));
+    return sum, n;
 }
 
 // The connection that has gone longest without its pace, of those that hold
@@ -4191,14 +4191,18 @@ fn h3_make_room<S, H>(q: H3ServerOf<S>&, tcp_at: i64, now: i64) -> bool {
     guard h3_past(q, 0) || h3_crammed(q) else { return tcp && !ours && h3_full(q); }
     // Counted a moment ago, with none to end.
     if tcp_at < 0 && h3stuck_at == now && h3long_live + h3short_live < h3stuck_live + slack / 2 { return false; }
-    var enough: i64 = -1;
+    // What the connections hold together, and how many they are: counted once,
+    // and less each one that's ended.
+    var sum: i64 = 0;
+    var n:   i64 = -1;
     loop {
         let crammed = h3_crammed(q);
         let past = h3_past(q, 0);
         var ci: i64 = -1;
         if crammed || h3long_live > h3_part() {
-            if enough < 0 { enough = h3_holdings(q); }
-            ci = h3_stillest(enough);
+            if n < 0 { sum, n = h3_holdings(q); }
+            // One to end holds H3_HOLDS, or the mean where that's less.
+            ci = h3_stillest(min(H3_HOLDS, sum / max(n, 1)));
         }
         let still = ci >= 0 && now - h3conns[ci].paced_at >= H3_STALL_MS;
         // A TCP connection may be the one to go, which the loop knows, unless
@@ -4216,6 +4220,8 @@ fn h3_make_room<S, H>(q: H3ServerOf<S>&, tcp_at: i64, now: i64) -> bool {
             return false;
         }
         guard past || crammed || still && h3_past(q, slack) else { return false; }
+        sum -= h3conns[ci].holds;
+        n--;
         h3_shed(q, ci, now, H);
     }
 }

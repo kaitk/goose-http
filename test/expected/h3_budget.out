@@ -3,6 +3,10 @@ packets that come late: connections more 0, answered false
 a packet acknowledged every 100 ms, beside a slow client: open both true, the slow one took more than 2 MB true
   room needed: the first ended true, the slow one false
 one of 14 MB alone: whole true, held past the share true
+one large, and others of less: fits after true; ended
+  0: true
+  1: true
+  2: true
 TCP over half the share:
   TCP's stalled: TCP gives way true, ended 
   HTTP/3's stalled: TCP gives way false, ended the first 

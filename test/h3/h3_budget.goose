@@ -4,8 +4,9 @@
 // one that takes its responses stays. A client that acknowledges a packet
 // now and then goes before a slow one that takes all it's sent. What comes
 // later for a connection ended opens none and gets no answer. The only
-// connection that holds much stays, and between HTTP/3 and TCP the side with
-// more than half the share gives way, a stalled connection first.
+// connection that holds much stays, and what counts as much falls as others
+// go. Between HTTP/3 and TCP the side with more than half the share gives
+// way, a stalled connection first.
 import std;
 import http from "../../";
 import check from "../";
@@ -213,6 +214,37 @@ fn sides(l: Loop&, ctx: tls::Context, what: const u8[:], n: const u8[:], tcp: i6
     over(l);
 }
 
+// One client that holds much, one that holds 70 KB, and others with less, all
+// stalled, the first the longest: what's enough to be ended falls with each
+// that goes, so that one after another does until the rest fits.
+fn falling(l: Loop&, ctx: tls::Context) {
+    var cs: h3client::Client[>..] = [];
+    for path in ["/1500000", "/100000", "/40000", "/40000", "/40000", "/40000", "/4000", "/4000", "/4000", "/4000", "/4000", "/4000"] {
+        cs.push(client(l, ctx));
+        let c .= cs[cs.len - 1];
+        c.silent = true;
+        h3client::request(c, 0, "GET", path);
+        step(l, c, 10);
+    }
+    l.now += 3000;
+    // Room for 280 KB of what they hold, some 1.9 MB: the two largest alone
+    // hold 64 KB, and their mean is more, until the first is gone.
+    let share = http::blocked_share;
+    http::blocked_share = (http::h3_fixed(l.h3) + 280000) * 16 / 15;
+    var p = http::H3Pair<http::OneContext, bool> { t: l.srv, h: l.h3 };
+    assert(http::h3_past(l.h3, 0) && !http::h3_crammed(l.h3));
+    http::h3_make_room(p, -1, l.now) { ev, st, out => handle(ev, out); };
+    http::h3_send_now();
+    print("one large, and others of less: fits after ", !http::h3_past(l.h3, 0), "; ended");
+    http::blocked_share = share;
+    for i in cs.len {
+        h3client::take(cs[i], 0);
+        if cs[i].closed { print("  ", i, ": ", cs[i].code == http::H3_EXCESSIVE_LOAD); }
+        h3client::close(cs[i]);
+    }
+    over(l);
+}
+
 fn main() {
     var chain: u8[>..] = [];
     var key:   u8[>..] = [];
@@ -254,6 +286,8 @@ fn main() {
     print("one of 14 MB alone: whole ", h3client::stream(c, 0).fin && got(c, 0) > 14000000, ", held past the share ", l.most > SHARE);
     h3client::close(c);
     over(l);
+
+    falling(l, ctx);
 
     http::blocked_share = 24 * MIB;
     http::h3_budget(l.cfg);
