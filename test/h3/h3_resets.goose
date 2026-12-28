@@ -130,7 +130,7 @@ fn main() {
             // Stream 14 opens those below it.
             if t.id == 10 { stream(l, c, 14, 0, "\x21"); }
             if t.first.len > 0 { stream(l, c, t.id, 0, t.first); }
-            assert(final > http::h3bytes.len || final == 65536);
+            assert(final > http::h3short.len + http::h3long.len || final == 65536);
             reset(l, c, t.id, final);
             print(t.name, ", reset at ", final, ": ", after(l, c, 4));
             if !c.closed {

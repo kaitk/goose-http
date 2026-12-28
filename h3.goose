@@ -216,9 +216,10 @@ fn spans_remove(sp: H3Spans&, lo: i64, hi: i64) {
     }
 }
 
-// A run of the worker's byte pool, h3bytes[at..at + cap], by its place
-// rather than a slice: the transport's pools are globals, which a worker
-// copies, so they hold no references (spec §11.2).
+// A run of cap bytes at at in one of the worker's byte pools, h3long's from
+// H3_LONG bytes on and else h3short's, by its place rather than a slice: the
+// transport's pools are globals, which a worker copies, so they hold no
+// references (spec §11.2).
 struct H3Run { at: i64 = 0, cap: i64 = 0 }
 
 // The bytes this side sends on a stream, or as CRYPTO at a level, kept until
@@ -341,29 +342,107 @@ fn rx_skip(r: H3Rx&, final: i64) {
     r.high = final;
 }
 
-// The worker's byte pool: every stream's and level's bytes, as runs.
-reusable[] var h3bytes: u8[>..] = [];
+// The worker's byte pools: every stream's and level's bytes, as runs. The
+// long runs, most of what clients hold, are apart, in whole multiples of
+// H3_LONG: under a budget what's free among them goes back to the system, and
+// no short run keeps a page of it.
+reusable[] var h3short: u8[>..] = [];
+reusable[] var h3long: u8[>..] = [];
+let H3_LONG: i64 = 16384;
+// The bytes of h3long's runs in use, and the length past which it gives back
+// what's freed, or -1 while it doesn't: without a budget, and where the
+// system can't take it (long_gives).
+var h3long_live: i64 = 0;
+var h3long_keep: i64 = -1;
+var h3long_even = false;
 
-fn run_free(r: u8[:]) { if r.len > 0 { h3bytes.free_slice(r); } }
+// The page calls (shim/shared.c): the bytes from s's start to a multiple of
+// unit, or -1 where runs of whole units can't be given back; s, such a run,
+// given back, to read as zeros, or false; and s kept to pages of the smallest
+// size, which a run gives back at once.
+extern fn pages_align(s: const u8[:], unit: i64) -> i64;
+extern fn pages_give_back(s: u8[:]) -> bool;
+extern fn pages_small(s: u8[:]);
 
-fn run_bytes(r: H3Run) -> u8[:] { h3bytes[r.at..r.at + r.cap] }
+// Has h3long give memory back once it's longer than keep, or never, for -1.
+// Its runs start where the system's pages do from its first use on, or never.
+fn long_gives(keep: i64) {
+    if h3long.len == 0 && keep >= 0 {
+        let skip = pages_align(h3long.alloc_slice(H3_LONG), H3_LONG);
+        if skip > 0 { h3long.alloc_slice(skip); }
+        h3long_live = h3long.len;
+        h3long_even = skip >= 0;
+    }
+    h3long_keep = if h3long_even { keep } else { -1 };
+}
 
-// Moves r to a run of cap bytes, keeping its bytes.
+// The most of h3long that's in memory: its length, or the runs in use and
+// what it keeps.
+fn long_held() -> i64 { if h3long_keep < 0 { h3long.len } else { min(h3long.len, h3long_live + h3long_keep) } }
+
+// What a run of cap bytes takes of h3long: up to a quarter more, or
+// H3_LONG, so that a run that grows a little at a time moves seldom.
+fn long_span(cap: i64) -> i64 {
+    var step = H3_LONG;
+    while step * 8 < cap { step *= 2; }
+    return (cap + step - 1) / step * step;
+}
+
+// A run of cap bytes, all zero.
+fn run_new(cap: i64) -> H3Run {
+    guard cap > 0 else { return H3Run { .. }; }
+    if cap < H3_LONG { return H3Run { at: h3short.index_of(h3short.alloc_slice(cap)[0]), cap: cap }; }
+    let was = h3long.len;
+    let s = h3long.alloc_slice(long_span(cap));
+    h3long_live += s.len;
+    if h3long_keep >= 0 && h3long.len > was { pages_small(h3long[was..]); }
+    return H3Run { at: h3long.index_of(s[0]), cap: cap };
+}
+
+fn run_of(bytes: const u8[:]) -> H3Run {
+    let r = run_new(bytes.len);
+    run_bytes(r).move_from(bytes);
+    return r;
+}
+
+fn run_bytes(r: H3Run) -> u8[:] {
+    return if r.cap < H3_LONG { h3short[r.at..r.at + r.cap] } else { h3long[r.at..r.at + r.cap] };
+}
+
+// Moves r to a run of cap bytes, no fewer, keeping its bytes.
 fn run_grow(r: H3Run&, cap: i64) {
-    let s = if r.cap == 0 { h3bytes.alloc_slice(cap) } else { h3bytes.realloc_slice(h3bytes[r.at..r.at + r.cap], cap) };
-    r.at = h3bytes.index_of(s[0]);
-    r.cap = cap;
+    if r.cap >= H3_LONG && long_span(cap) == long_span(r.cap) {
+        r.cap = cap;
+        return;
+    }
+    let to = run_new(cap);
+    run_bytes(to)[..r.cap].move_from(run_bytes(r));
+    run_drop(r);
+    r = to;
+}
+
+// Adds bytes at r's end.
+fn run_append(r: H3Run&, bytes: const u8[:]) {
+    let had = r.cap;
+    run_grow(r, had + bytes.len);
+    run_bytes(r)[had..].move_from(bytes);
 }
 
 fn run_drop(r: H3Run&) {
-    if r.cap > 0 { h3bytes.free_slice(h3bytes[r.at..r.at + r.cap]); }
+    if r.cap >= H3_LONG {
+        let s = h3long[r.at..r.at + long_span(r.cap)];
+        if h3long_keep >= 0 && h3long.len > h3long_keep && !pages_give_back(s) { h3long_even = false; h3long_keep = -1; }
+        h3long_live -= s.len;
+        h3long.free_slice(s);
+    } else if r.cap > 0 { h3short.free_slice(h3short[r.at..r.at + r.cap]); }
     r = H3Run { .. };
 }
 
 // Moves bytes [from, from + n) of r to its front.
 fn run_shift(r: H3Run, from: i64, n: i64) {
     guard n > 0 else { return; }
-    h3bytes[r.at..r.at + n].move_from(h3bytes[r.at + from..r.at + from + n]);
+    let b = run_bytes(r);
+    b[..n].move_from(b[from..from + n]);
 }
 
 // Room in t for its offsets up to need: what's acknowledged goes from the
@@ -383,14 +462,13 @@ fn tx_room(t: H3Tx&, need: i64) {
 fn tx_put(t: H3Tx&, bytes: const u8[:]) {
     guard bytes.len > 0 else { return; }
     tx_room(t, t.end + bytes.len);
-    let at = t.data.at + t.end - t.start;
-    h3bytes[at..at + bytes.len].move_from(bytes);
+    run_bytes(t.data)[t.end - t.start..][..bytes.len].move_from(bytes);
     t.end += bytes.len;
 }
 
 // t's bytes [lo, hi), which it holds.
 fn tx_bytes(t: const H3Tx&, lo: i64, hi: i64) -> u8[:] {
-    return h3bytes[t.data.at + lo - t.start..t.data.at + hi - t.start];
+    return run_bytes(t.data)[lo - t.start..hi - t.start];
 }
 
 // Bytes [lo, hi) acknowledged: false where there's no room to record them
@@ -457,15 +535,14 @@ fn rx_put(r: H3Rx&, off: i64, bytes: const u8[:]) -> bool {
             run_grow(r.data, min(max(max(end - r.start, 2 * r.data.cap), 512), r.max - r.start));
         }
     }
-    let at = r.data.at + lo - r.start;
-    h3bytes[at..at + end - lo].move_from(bytes[lo - off..]);
+    run_bytes(r.data)[lo - r.start..end - r.start].move_from(bytes[lo - off..]);
     rx_note(r, lo, end);
     return true;
 }
 
 // The bytes in r from read on that arrived without a gap: start <= read <=
 // upto <= start + data.cap.
-fn rx_ready(r: const H3Rx&) -> const u8[:] { h3bytes[r.data.at + r.read - r.start..r.data.at + r.upto - r.start] }
+fn rx_ready(r: const H3Rx&) -> const u8[:] { run_bytes(r.data)[r.read - r.start..r.upto - r.start] }
 
 // Marks n of rx_ready's bytes taken.
 fn rx_take(r: H3Rx&, n: i64) { r.read += n; }
@@ -2746,23 +2823,23 @@ fn h3_flush(ci: i64, now: i64) {
 // h3strms: the frame being read, the request kept while its body gathers,
 // as h2 gathers one, and the response's head while begin keeps it open.
 struct H3Ex<S> {
-    data_left:    i64  = 0,
-    skip_left:    i64  = 0,
-    headers:      bool = false,
-    trailed:      bool = false, // its trailers came, which may be empty
-    called:       bool = false,
-    over:         bool = false, // the handler has had the request's end
-    gathering:    bool = false,
-    length:       i64  = -1,
-    received:     i64  = 0,
-    method_len:   i64  = 0,
-    target_len:   i64  = 0,
-    rq:           u8[:],
-    held:         u8[:],
-    trailers:     u8[:],
-    head:         u8[:],
-    headers_sent: bool = false,
-    ended:        bool = false,
+    data_left:    i64   = 0,
+    skip_left:    i64   = 0,
+    headers:      bool  = false,
+    trailed:      bool  = false, // its trailers came, which may be empty
+    called:       bool  = false,
+    over:         bool  = false, // the handler has had the request's end
+    gathering:    bool  = false,
+    length:       i64   = -1,
+    received:     i64   = 0,
+    method_len:   i64   = 0,
+    target_len:   i64   = 0,
+    rq:           H3Run = H3Run { .. },
+    held:         H3Run = H3Run { .. },
+    trailers:     H3Run = H3Run { .. },
+    head:         H3Run = H3Run { .. },
+    headers_sent: bool  = false,
+    ended:        bool  = false,
     x:            Exchange<S>,
 }
 
@@ -2916,19 +2993,13 @@ fn h3_emit<S>(q: H3ServerOf<S>&, k: i64, all: u8[:]) {
         return;
     }
     if !e.headers_sent {
-        if e.head.len > 0 {
-            let had = e.head.len;
-            e.head = h3bytes.realloc_slice(e.head, had + bytes.len);
-            e.head[had..].move_from(bytes);
-            guard h3_emit_head(k, e.head) else { return; }
-            run_free(e.head);
-            e.head = h3bytes[..0];
+        if e.head.cap > 0 {
+            run_append(e.head, bytes);
+            guard h3_emit_head(k, run_bytes(e.head)) else { return; }
+            run_drop(e.head);
         } else if !h3_emit_head(k, bytes) {
             // begin's head, open until the first send.
-            if bytes.len > 0 {
-                e.head = h3bytes.alloc_slice(bytes.len);
-                e.head.move_from(bytes);
-            }
+            e.head = run_of(bytes);
             return;
         }
         e.headers_sent = true;
@@ -2991,10 +3062,10 @@ fn h3_abandon<S, H>(q: H3ServerOf<S>&, k: i64, status: i32) {
           Reply { buf: sink, common: "", keep_alive: x.keep_alive, minor: H2_MINOR, head: x.head, stream: x.stream,
                   fd: h3_reply_fd(h3strms[k].conn) });
     }
-    run_free(e.rq);
-    run_free(e.held);
-    run_free(e.trailers);
-    run_free(e.head);
+    run_drop(e.rq);
+    run_drop(e.held);
+    run_drop(e.trailers);
+    run_drop(e.head);
     q.ex[k] = H3Ex<S> { .. };
 }
 
@@ -3082,8 +3153,9 @@ fn h3_stop_tx(k: i64, code: i64) -> bool {
 fn h3_kept_request<S>(e: H3Ex<S>&) -> Request {
     let m = e.method_len;
     let t = m + e.target_len;
-    return Request { method: e.rq[..m], target: e.rq[m..t], minor: 1, keep_alive: true,
-                     body: max(e.length, 0), chunked: e.length < 0, fields: e.rq[t..], .. };
+    let rq = run_bytes(e.rq);
+    return Request { method: rq[..m], target: rq[m..t], minor: 1, keep_alive: true,
+                     body: max(e.length, 0), chunked: e.length < 0, fields: rq[t..], .. };
 }
 
 // After a call that leaves the exchange owing an answer: one that did
@@ -3237,8 +3309,7 @@ fn h3_field_section<S, H>(q: H3ServerOf<S>&, ci: i64, k: i64, fb: const u8[:], e
         // The handler gets them at the request's end, which may come later.
         let e .= q.ex[k];
         e.trailed = true;
-        e.trailers = h3bytes.alloc_slice(fields.len);
-        e.trailers.move_from(fields[..]);
+        e.trailers = run_of(fields[..]);
         return;
     }
     let connect = m0 >= 0 && pseudo[m0..m1] == "CONNECT";
@@ -3301,10 +3372,11 @@ fn h3_field_section<S, H>(q: H3ServerOf<S>&, ci: i64, k: i64, fb: const u8[:], e
     e.gathering = true;
     e.method_len = method.len;
     e.target_len = target.len;
-    e.rq = h3bytes.alloc_slice(method.len + target.len + fields.len);
-    e.rq[..method.len].move_from(method);
-    e.rq[method.len..method.len + target.len].move_from(target);
-    e.rq[method.len + target.len..].move_from(fields[..]);
+    e.rq = run_new(method.len + target.len + fields.len);
+    let rq = run_bytes(e.rq);
+    rq[..method.len].move_from(method);
+    rq[method.len..method.len + target.len].move_from(target);
+    rq[method.len + target.len..].move_from(fields[..]);
 }
 
 // Whether the handler still takes the body: not once its response has ended,
@@ -3330,9 +3402,7 @@ fn h3_body<S, H>(q: H3ServerOf<S>&, ci: i64, k: i64, piece: const u8[:], cfg: co
         return;
     }
     if e.gathering {
-        let had = e.held.len;
-        e.held = if had == 0 { h3bytes.alloc_slice(piece.len) } else { h3bytes.realloc_slice(e.held, had + piece.len) };
-        e.held[had..].move_from(piece);
+        run_append(e.held, piece);
         return;
     }
     h3_call(q, ci, k, Event { kind: BODY, req: gone, data: piece, whole: false, trailers: "" }, common, H);
@@ -3345,7 +3415,7 @@ fn h3_body<S, H>(q: H3ServerOf<S>&, ci: i64, k: i64, piece: const u8[:], cfg: co
 // half the stream's window. One that's longer than it said, or than max_body,
 // is refused first (h3_body).
 fn h3_outgrows<S>(e: H3Ex<S>&, n: i64, cfg: const Config&) -> bool {
-    return e.held.len + n > min(cfg.max_head, H3_STREAM_WINDOW / 2) && e.received + n <= cfg.max_body &&
+    return e.held.cap + n > min(cfg.max_head, H3_STREAM_WINDOW / 2) && e.received + n <= cfg.max_body &&
            (e.length < 0 || e.received + n <= e.length);
 }
 
@@ -3363,11 +3433,10 @@ fn h3_begin_body<S, H>(q: H3ServerOf<S>&, ci: i64, k: i64, common: const u8[:]) 
 fn h3_gathered<S, H>(q: H3ServerOf<S>&, ci: i64, k: i64, common: const u8[:]) {
     let gone = Request { .. };
     if h3_takes_body(q.ex[k]) {
-        h3_call(q, ci, k, Event { kind: BODY, req: gone, data: q.ex[k].held, whole: false, trailers: "" }, common, H);
+        h3_call(q, ci, k, Event { kind: BODY, req: gone, data: run_bytes(q.ex[k].held), whole: false, trailers: "" }, common, H);
     }
     let e .= q.ex[k];
-    run_free(e.held);
-    e.held = h3bytes[..0];
+    run_drop(e.held);
     if e.ended { h3_stop_request(k); }
 }
 
@@ -3391,15 +3460,14 @@ fn h3_request_end<S, H>(q: H3ServerOf<S>&, ci: i64, k: i64, common: const u8[:],
         e.gathering = false;
         e.called = true;
         let req = h3_kept_request(e);
-        h3_call(q, ci, k, Event { kind: REQUEST, req: req, data: e.held, whole: true, trailers: e.trailers }, common, H);
+        h3_call(q, ci, k, Event { kind: REQUEST, req: req, data: run_bytes(e.held), whole: true, trailers: run_bytes(e.trailers) }, common, H);
         let e2 .= q.ex[k];
-        run_free(e2.held);
-        e2.held = h3bytes[..0];
+        run_drop(e2.held);
         h3_owe_answer(q, k, common, H);
         return;
     }
     if e.called && !e.x.answered || e.x.stream.open {
-        h3_call(q, ci, k, Event { kind: END, req: gone, data: "", whole: false, trailers: e.trailers }, common, H);
+        h3_call(q, ci, k, Event { kind: END, req: gone, data: "", whole: false, trailers: run_bytes(e.trailers) }, common, H);
         h3_owe_answer(q, k, common, H);
     }
 }
@@ -3428,7 +3496,7 @@ fn h3_request_in<S, H>(q: H3ServerOf<S>&, ci: i64, k: i64, cfg: const Config&, f
         let bytes = rx_ready(st2.rx);
         let e .= q.ex[k];
         if h3_holds(e) { return; }
-        if e.called && e.held.len > 0 {
+        if e.called && e.held.cap > 0 {
             h3_gathered(q, ci, k, common, H);
             continue;
         }
@@ -3699,10 +3767,10 @@ fn h3_ended<S>(q: H3ServerOf<S>&, ci: i64, k: i64) -> bool {
     let over = st.rx.fin >= 0 && (!st.tx_stopped || st.reset_acked);
     if q.ex.len > k {
         let e .= q.ex[k];
-        run_free(e.rq);
-        run_free(e.held);
-        run_free(e.trailers);
-        run_free(e.head);
+        run_drop(e.rq);
+        run_drop(e.held);
+        run_drop(e.trailers);
+        run_drop(e.head);
         q.ex[k] = H3Ex<S> { ended: !over, .. };
     }
     if over {

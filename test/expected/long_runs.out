@@ -1,0 +1,9 @@
+a run of 314250 bytes, grown in pieces: whole true
+none in use after: true
+1000 runs of 100 KB: between 95 and 120 MiB true, held true
+all but 10 dropped: held true
+the system's count agrees: true
+those kept are whole: true
+4 MiB more: zero true, in the same length true
+part of a page: refused true, kept true
+from inside one: refused true, kept true

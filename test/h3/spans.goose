@@ -76,7 +76,7 @@ fn main() {
     // stream's would find.
     var other = http::H3Run { .. };
     http::run_grow(other, 1024);
-    for i in other.cap { http::h3bytes[other.at + i] = '#'; }
+    for &b in http::run_bytes(other) { b = '#'; }
     var t = http::H3Tx { max: 1 << 40, .. };
     var bytes: u8[>..] = [];
     push_n(bytes, 's', 4000);

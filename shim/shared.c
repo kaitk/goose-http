@@ -26,13 +26,16 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdatomic.h>
+#include <stdbool.h>
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <winsock2.h>
 #else
 #include <errno.h>
+#include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/uio.h>
+#include <unistd.h>
 #endif
 
 #include "goose.h"
@@ -589,7 +592,46 @@ int32_t shared_claim_wsabuf(const shared_claim *c, int64_t off, WSABUF *v, int32
 }
 #endif
 
-/* Not a blob, but the one other value the workers share: each one's share of
+/* Not blobs either: the pages of a byte pool of HTTP/3's (h3.goose), which
+   under a budget gives back what's freed, in runs of whole units from a
+   multiple of unit on. That takes madvise as Linux has it, whose
+   MADV_DONTNEED frees the pages at once, and pages that divide unit; elsewhere
+   pages_align says -1, and the pool keeps what it had. */
+int64_t pages_align(shared_bytes buf, int64_t unit) {
+#ifdef __linux__
+    int64_t page = sysconf(_SC_PAGESIZE);
+    if (page > 0 && unit % page == 0) return (int64_t)(-(uintptr_t)buf.data % (uintptr_t)unit);
+#endif
+    (void)buf;
+    (void)unit;
+    return -1;
+}
+
+bool pages_give_back(shared_bytes buf) {
+#ifdef __linux__
+    /* The kernel refuses a start inside a page, but would round the length up,
+       over the neighbor's bytes. */
+    if (buf.len % sysconf(_SC_PAGESIZE) != 0) return false;
+    return madvise((void *)buf.data, (size_t)buf.len, MADV_DONTNEED) == 0;
+#else
+    (void)buf;
+    return false;
+#endif
+}
+
+/* Without this, the kernel could back a run's room with a huge page, and keep
+   all of it for as long as any of it is in use. The part of a page at either
+   end is the neighbors' too, which it serves as well. */
+void pages_small(shared_bytes buf) {
+#ifdef __linux__
+    uintptr_t in = (uintptr_t)buf.data % (uintptr_t)sysconf(_SC_PAGESIZE);
+    madvise((void *)(buf.data - in), (size_t)buf.len + in, MADV_NOHUGEPAGE);
+#else
+    (void)buf;
+#endif
+}
+
+/* Nor this, the one other value the workers share: each one's share of
    Config.memory_budget, which http::run works out once and sets before it
    spawns them, and each loop reads as it starts (budget.goose); -2 outside
    run. The spawn orders the write before the reads. */

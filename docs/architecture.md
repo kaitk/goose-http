@@ -466,7 +466,9 @@ Two layers:
 - **The QUIC transport** keeps each worker's connections, streams, sent packets, and
   the bytes they send and receive in pools that are the worker's globals: a worker
   copies a program's globals, which may then hold no references, so a stream's bytes
-  are a run of the worker's byte pool by its place, not a slice. A connection is found
+  are a run of one of the worker's two byte pools by its place, not a slice. Runs of 16 KiB and more
+  have a pool of their own, in multiples of that, so that what's free in it is whole
+  pages, which it gives back to the system under a budget (`long_gives`). A connection is found
   by the 8-byte Connection ID this side gave it, or by the client's first one until
   the client uses it. Its packets go through goose-tls, which removes and applies
   header protection and opens and seals each packet in place; a flush's datagrams
