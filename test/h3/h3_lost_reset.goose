@@ -102,18 +102,19 @@ fn main() {
     assert(ok && http::h3fds[0] >= 0);
 
     fn begin(c: h3client::Client&, what: const u8[:]) {
-        if what == "malformed" { h3client::request(c, 0, "G T", "/", false); }
+        if starts_with(what, "malformed, and reset") || what == "malformed" { h3client::request(c, 0, "G T", "/", false); }
         else if what == "malformed, and whole" { h3client::request(c, 0, "G T", "/"); }
         else if what == "reset by the client" { client_reset(c, 0, 0); }
         else { h3client::request(c, 0, "GET", "/cut"); }
     }
 
-    for what in ["malformed", "malformed, and whole", "reset by the client", "cut"] {
+    for what in ["malformed", "malformed, and whole", "malformed, and reset by the client", "reset by the client", "cut"] {
         var c = client(l, ctx);
         // What comes while it's mute is lost.
         c.mute = true;
         begin(c, what);
         rounds(l, c, 5);
+        if what == "malformed, and reset by the client" { client_reset(c, 0, 1000); }
         // Another packet, so that the server has a turn before its probe.
         h3client::send_ping(c);
         rounds(l, c, 2);

@@ -5,6 +5,9 @@ malformed: its RESET_STREAM lost, open
 malformed, and whole: its RESET_STREAM lost, open
   sent again: 270, STOP_SENDING -1, closed
   then 200 hello, closed
+malformed, and reset by the client: its RESET_STREAM lost, open
+  sent again: 270, STOP_SENDING -1, closed
+  then 200 hello, closed
 reset by the client: its RESET_STREAM lost, open
   sent again: 268, STOP_SENDING -1, closed
   then 200 hello, closed

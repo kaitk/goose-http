@@ -1884,10 +1884,10 @@ fn h3_frames(ci: i64, s: i64, b: const u8[:], now: i64) -> bool, bool {
             if id & 2 == 0 && h3conns[ci].rx_total > before { h3conns[ci].moved_at = now; }
         } else if t == QF_RESET_STREAM {
             let id = qv(b, r);
-            let code = qv(b, r);
+            qv(b, r);
             let final = qv(b, r);
             guard !r.bad else { fail(QE_FRAME_ENCODING_ERROR, t); break; }
-            let e = h3_reset_in(ci, id, code, final);
+            let e = h3_reset_in(ci, id, final);
             guard e == 0 else { fail(e, t); break; }
         } else if t == QF_STOP_SENDING {
             let id = qv(b, r);
@@ -1973,7 +1973,7 @@ fn h3_frames(ci: i64, s: i64, b: const u8[:], now: i64) -> bool, bool {
 
 // A client's RESET_STREAM: the rest of the request won't come. A transport
 // error code, or 0.
-fn h3_reset_in(ci: i64, id: i64, code: i64, final: i64) -> i64 {
+fn h3_reset_in(ci: i64, id: i64, final: i64) -> i64 {
     guard id & 1 == 0 else { return QE_STREAM_STATE_ERROR; }
     var k = strm_find(h3conns[ci], id);
     if k < 0 {
@@ -1991,7 +1991,6 @@ fn h3_reset_in(ci: i64, id: i64, code: i64, final: i64) -> i64 {
     h3_drop_rest(ci, k, final);
     st.rx.fin = final;
     st.rx_stopped = true;
-    st.reset_code = code;
     strm_readable(ci, k);
     return 0;
 }

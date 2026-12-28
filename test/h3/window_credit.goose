@@ -20,7 +20,7 @@ fn main() {
         http::h3_stop_request(k);
         assert(http::h3_stream_in(ci, id, window / 2, "x", false) == 0);
         assert(http::h3_stream_in(ci, id, window - 1, "x", false) == 0);
-        assert(http::h3_reset_in(ci, id, 0, window) == 0);
+        assert(http::h3_reset_in(ci, id, window) == 0);
         http::strm_close(ci, k);
     }
     let c .= http::h3conns[ci];

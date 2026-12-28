@@ -142,7 +142,7 @@ fn main() {
         } else if op < 995 {
             // A reset, whose size may be far past what came.
             let final = if m.fin >= 0 { m.fin } else { m.high + below(3) * below(500000) };
-            assert(http::h3_reset_in(ci, m.id, 0, final) == 0);
+            assert(http::h3_reset_in(ci, m.id, final) == 0);
             total += final - m.high;
             read += final - m.read;
             m.high = final;

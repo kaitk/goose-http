@@ -47,7 +47,7 @@ fn main() {
     ci = connection();
     for j in 100 {
         assert(http::h3_stream_in(ci, 4 * j, 0, "x", false) == 0);
-        assert(http::h3_reset_in(ci, 4 * j, 0, http::H3_FIRST_STREAM_WINDOW) == 0);
+        assert(http::h3_reset_in(ci, 4 * j, http::H3_FIRST_STREAM_WINDOW) == 0);
         http::strm_close(ci, http::strm_find(http::h3conns[ci], 4 * j));
     }
     let c .= http::h3conns[ci];
