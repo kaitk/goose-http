@@ -197,6 +197,12 @@ with the change that changed it. `GOOSE` and `GOOSE_COMMIT` pick the compiler, a
 scripts, and `CC` the C compiler, as for `goose build --cc`. In Git Bash, run it as
 `python3 test/run_tests.py`.
 
+On Linux, the tests in `test/h3/` need UDP buffers of 4 MiB, which a socket asks for and
+`net.core.rmem_max` caps. At Ubuntu's 208 KiB the kernel drops part of what they send at
+once, and `h3/h3_budget`, `h3/h3_stream_stall`, or `h3/h3_pieces` can fail, since their
+client takes no lost datagram: a gap in a stream could be the server's (2026-12-28).
+`sudo sysctl -w net.core.rmem_max=4194304` raises the limit until reboot.
+
 ### Linux
 
 **OS:** tested only on Ubuntu 26.04.1 LTS so far (2026-10-10).
@@ -661,7 +667,8 @@ minutes on Linux. The Linux runner has io_uring, so the uring loop runs on a rea
 there, and the macOS runner has Rosetta 2, so h2spec runs there too. A pull request gets
 only `test/run_tests.py` on Linux. The runners fetch Goose through `scripts/goose.sh`,
 and cache it under a key made from that script's hash, so moving the pin needs no
-change to the workflow (2026-12-10). Only a pull request shares a concurrency group
+change to the workflow (2026-12-10). The Linux job raises `net.core.rmem_max`
+([above](#run-the-tests-in-test)). Only a pull request shares a concurrency group
 (a newer push cancels the older run); every other run has its own, because GitHub keeps
 one pending run per group and cancels the waiting one when a third push to `main`
 arrives, which left commits without a full run (2026-12-10).
