@@ -1,0 +1,7 @@
+in order, 20 KB: true
+one byte 60 KB ahead: false
+  on the first stream too: false
+  the gap filled: true
+the same bytes again: false
+what's held counts whole: true
+a stopped stream's rest: false, false

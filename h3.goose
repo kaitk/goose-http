@@ -304,29 +304,38 @@ fn rx_fits(r: const H3Rx&, lo: i64, end: i64) -> bool {
     return i < r.apart.n && h3apart[r.apart.at + i].lo <= end;
 }
 
-// Notes that [lo, end), which fits, arrived.
-fn rx_note(r: H3Rx&, lo: i64, end: i64) {
+// Notes that [lo, end), which fits, arrived. Returns how many of its bytes
+// hadn't before.
+fn rx_note(r: H3Rx&, lo: i64, end: i64) -> i64 {
     let a .= r.apart;
     if lo <= r.upto {
+        var had = r.upto;
         r.upto = max(r.upto, end);
         var n = 0;
         while n < a.n && h3apart[a.at + n].lo <= r.upto {
-            r.upto = max(r.upto, h3apart[a.at + n].hi);
+            let g = h3apart[a.at + n];
+            r.upto = max(r.upto, g.hi);
+            had += g.hi - g.lo;
             n++;
         }
         apart_remove(a, 0, n);
-        return;
+        return r.upto - had;
     }
     let i = apart_find(a, lo);
     if i < a.n && h3apart[a.at + i].lo <= end {
         // One range takes the place of those it touches.
         var last = i;
-        while last + 1 < a.n && h3apart[a.at + last + 1].lo <= end { last++; }
+        var had = h3apart[a.at + i].hi - h3apart[a.at + i].lo;
+        while last + 1 < a.n && h3apart[a.at + last + 1].lo <= end {
+            last++;
+            had += h3apart[a.at + last].hi - h3apart[a.at + last].lo;
+        }
+        let from = min(lo, h3apart[a.at + i].lo);
         let hi = max(end, h3apart[a.at + last].hi);
-        h3apart[a.at + i].lo = min(lo, h3apart[a.at + i].lo);
+        h3apart[a.at + i].lo = from;
         h3apart[a.at + i].hi = hi;
         apart_remove(a, i + 1, last - i);
-        return;
+        return hi - from - had;
     }
     if a.n == a.cap {
         let cap = max(2 * a.cap, 8);
@@ -338,6 +347,7 @@ fn rx_note(r: H3Rx&, lo: i64, end: i64) {
     h3apart[a.at + i + 1..a.at + a.n + 1].move_from(h3apart[a.at + i..a.at + a.n]);
     h3apart[a.at + i] = H3Span { lo: lo, hi: end };
     a.n++;
+    return end - lo;
 }
 
 // The rest of r, up to final, won't be read: its bytes go, so that read and
@@ -545,8 +555,8 @@ fn tx_free(t: H3Tx&) {
 
 // Stores bytes at offset off in r; false, and r as it was, where they reach
 // past r.max, or would leave more gaps than it notes (rx_fits). Bytes before
-// read, or there already, are dropped.
-fn rx_put(r: H3Rx&, off: i64, bytes: const u8[:]) -> bool {
+// read, or there already, are dropped; arrived counts the others.
+fn rx_put(r: H3Rx&, off: i64, bytes: const u8[:], arrived: i64&) -> bool {
     let end = off + bytes.len;
     guard end <= r.max && rx_fits(r, max(off, r.read), end) else { return false; }
     r.high = max(r.high, end);
@@ -564,8 +574,13 @@ fn rx_put(r: H3Rx&, off: i64, bytes: const u8[:]) -> bool {
         }
     }
     run_bytes(r.data)[lo - r.start..end - r.start].move_from(bytes[lo - off..]);
-    rx_note(r, lo, end);
+    arrived += rx_note(r, lo, end);
     return true;
+}
+
+fn rx_put(r: H3Rx&, off: i64, bytes: const u8[:]) -> bool {
+    var arrived: i64 = 0;
+    return rx_put(r, off, bytes, arrived);
 }
 
 // The bytes in r from read on that arrived without a gap: start <= read <=
@@ -1604,7 +1619,9 @@ fn on_ack(ci: i64, s: i64, ranges: const QRange[:], largest: i64, delay: i64, no
 }
 
 // What connection c has outstanding: the bytes of its responses unsent or
-// unacknowledged, and of its requests unread or kept.
+// unacknowledged, and of its requests unread or kept. A request's gaps
+// count, though h3_paced counts only what came: a stream's run reaches to
+// its furthest byte, so this side holds their room.
 fn h3_outstanding(c: const H3Conn&) -> i64 { c.queued + c.in_flight + c.rx_total - c.rx_read + c.kept }
 
 // n bytes of a request or a response of connection c's moved. Its pace starts
@@ -1921,9 +1938,9 @@ fn strm_open(ci: i64, id: i64) -> i64, i64 {
 // limit allows, its final size and flow control checked (RFC 9000, sections
 // 4 and 4.5), and its bytes kept for the HTTP/3 layer. A transport error
 // code, 0, or H3_NO_ROOM, with nothing kept of the frame, where the stream
-// has too many gaps.
+// has too many gaps. arrived counts the bytes kept that hadn't come before.
 let H3_NO_ROOM = -1;
-fn h3_stream_in(ci: i64, id: i64, off: i64, data: const u8[:], fin: bool) -> i64 {
+fn h3_stream_in(ci: i64, id: i64, off: i64, data: const u8[:], fin: bool, arrived: i64&) -> i64 {
     let c .= h3conns[ci];
     // The server's own streams are send-only here; it opens no bidirectional
     // one.
@@ -1944,7 +1961,7 @@ fn h3_stream_in(ci: i64, id: i64, off: i64, data: const u8[:], fin: bool) -> i64
     guard !fin || end >= st.rx.high else { return QE_FINAL_SIZE_ERROR; }
     let grew = max(end - st.rx.high, 0);
     guard c3.rx_total + grew <= c3.rx_max && end <= st.rx.max else { return QE_FLOW_CONTROL_ERROR; }
-    guard st.rx_stopped || rx_put(st.rx, off, data) else { return H3_NO_ROOM; }
+    guard st.rx_stopped || rx_put(st.rx, off, data, arrived) else { return H3_NO_ROOM; }
     if fin { st.rx.fin = end; }
     c3.rx_total += grew;
     if st.rx_stopped {
@@ -1955,6 +1972,11 @@ fn h3_stream_in(ci: i64, id: i64, off: i64, data: const u8[:], fin: bool) -> i64
     }
     strm_readable(ci, k);
     return 0;
+}
+
+fn h3_stream_in(ci: i64, id: i64, off: i64, data: const u8[:], fin: bool) -> i64 {
+    var arrived: i64 = 0;
+    return h3_stream_in(ci, id, off, data, fin, arrived);
 }
 
 // The window of a stream or a connection that has had taken bytes taken. A
@@ -2052,14 +2074,16 @@ fn h3_frames(ci: i64, s: i64, b: const u8[:], now: i64) -> bool, bool {
             let data = qtake(b, r, len);
             guard !r.bad else { fail(QE_FRAME_ENCODING_ERROR, t); break; }
             let before = h3conns[ci].rx_total;
-            let e = h3_stream_in(ci, id, off, data, t & 0x01 != 0);
+            var arrived: i64 = 0;
+            let e = h3_stream_in(ci, id, off, data, t & 0x01 != 0, arrived);
             if e == H3_NO_ROOM { return eliciting, false; }
             guard e == 0 else { fail(e, t); break; }
             // New bytes on a request stream, not those sent again.
             if id & 2 == 0 && h3conns[ci].rx_total > before {
                 h3conns[ci].moved_at = now;
-                h3_paced(h3conns[ci], h3conns[ci].rx_total - before, now);
             }
+            // Its pace counts the bytes that came, not how far ahead they are.
+            if id & 2 == 0 && arrived > 0 { h3_paced(h3conns[ci], arrived, now); }
         } else if t == QF_RESET_STREAM {
             let id = qv(b, r);
             qv(b, r);

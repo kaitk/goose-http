@@ -109,8 +109,12 @@ fn main() {
                 for i in lo..end { if m.have[i] { touches = true; } }
                 if have == http::H3_APART && !touches { want = http::H3_NO_ROOM; }
             }
-            let e = http::h3_stream_in(ci, m.id, off, buf, fin);
-            assert(e == want);
+            // The bytes it says arrived are those that hadn't.
+            var new = 0;
+            if want == 0 && !m.stopped { for i in lo..end { if !m.have[i] { new++; } } }
+            var arrived: i64 = 0;
+            let e = http::h3_stream_in(ci, m.id, off, buf, fin, arrived);
+            assert(e == want && arrived == new);
             if want == http::H3_NO_ROOM {
                 refused++;
                 if m.sparse > 0 { m.sparse--; }
