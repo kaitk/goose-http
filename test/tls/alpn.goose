@@ -7,7 +7,7 @@
 // against goose-tls's client, with a certificate made here.
 import std;
 import http from "../../";
-import tls from "github.com/kaitk/goose-tls@bf2d6f471fd79b9391834226e51a39e3b308cf2d";
+import tls from "github.com/kaitk/goose-tls@v0.0.12";
 import http.tls;
 
 // The driver slot k of server chose for a client of cctx, after their

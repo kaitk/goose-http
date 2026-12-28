@@ -6,7 +6,7 @@
 // alone lets through, as it does under a deadline it ends before.
 import std;
 import http from "../../";
-import tls from "github.com/kaitk/goose-tls@bf2d6f471fd79b9391834226e51a39e3b308cf2d";
+import tls from "github.com/kaitk/goose-tls@v0.0.12";
 import http.client;
 
 // Each byte of a drip comes this long after the last.

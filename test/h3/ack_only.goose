@@ -4,7 +4,7 @@
 // leave the list, so that later ACKs don't pass them again.
 import std;
 import http from "../../";
-import tls from "github.com/kaitk/goose-tls@bf2d6f471fd79b9391834226e51a39e3b308cf2d";
+import tls from "github.com/kaitk/goose-tls@v0.0.12";
 import http.tls;
 import http.h3;
 

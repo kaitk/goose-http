@@ -4,7 +4,7 @@
 // it is held, and bytes sent again, or for a stream that's stopped, are none.
 import std;
 import http from "../../";
-import tls from "github.com/kaitk/goose-tls@bf2d6f471fd79b9391834226e51a39e3b308cf2d";
+import tls from "github.com/kaitk/goose-tls@v0.0.12";
 import http.quic;
 import http.tls;
 import http.h3;

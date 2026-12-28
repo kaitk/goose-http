@@ -3,7 +3,7 @@
 // h2c is h2 by prior knowledge, and over TLS ALPN chooses h2 (alpn.goose).
 import std;
 import http from "../../";
-import tls from "github.com/kaitk/goose-tls@bf2d6f471fd79b9391834226e51a39e3b308cf2d";
+import tls from "github.com/kaitk/goose-tls@v0.0.12";
 import http.tls;
 
 fn main() {

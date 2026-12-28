@@ -8,7 +8,7 @@ import http from "../../";
 import check from "../";
 import http.hpack;
 import http.h2frame;
-import tls from "github.com/kaitk/goose-tls@bf2d6f471fd79b9391834226e51a39e3b308cf2d";
+import tls from "github.com/kaitk/goose-tls@v0.0.12";
 import http.tls;
 
 let LINGER_MS = 300;

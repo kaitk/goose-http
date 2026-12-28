@@ -5,7 +5,7 @@
 //   tls server.crt server.key
 import std;
 import http from "../../";
-import tls from "github.com/kaitk/goose-tls@bf2d6f471fd79b9391834226e51a39e3b308cf2d";
+import tls from "github.com/kaitk/goose-tls@v0.0.12";
 import http.tls;
 
 thread_fn worker(cfg: http::Config, ctx: tls::Context) {
