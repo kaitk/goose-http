@@ -4084,8 +4084,9 @@ fn h3_crammed<S>(q: const H3ServerOf<S>&) -> bool {
 }
 
 // Whether HTTP/3's long runs and slack more, with all else it holds and TCP's
-// charges, are past the share. Its free room counts as far as it's kept, so
-// that ending a connection makes as much room as its runs took.
+// charges, are past the share. A margin comes on top, half a part or the
+// pool's length if that's less, for the free room the pool keeps, even while
+// none of it is free: ending a connection makes as much room as its runs took.
 fn h3_past<S>(q: const H3ServerOf<S>&, slack: i64) -> bool {
     return blocked_held + h3_fixed(q) + h3long_live + min(h3long.len, h3_part() / 2) + slack > blocked_share;
 }
