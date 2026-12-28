@@ -36,7 +36,7 @@ namespace http;
 import std;
 import os;
 import dictionary;
-import tls from "github.com/kaitk/goose-tls@05807d55ed493c47ff70e686040b8aac9680e09f";
+import tls from "github.com/kaitk/goose-tls@bf2d6f471fd79b9391834226e51a39e3b308cf2d";
 import sys;
 import message;
 import quic;

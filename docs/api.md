@@ -1864,7 +1864,8 @@ fn main() {
 - A `TlsServer` with a chooser asks it for each QUIC connection too, once per
   ClientHello, however many packets carry it: the one chooser value the worker's TCP
   connections ask. The context the chooser leaves the connection on gives the
-  certificate, and its ALPN list must include `h3`; the context the connection was
+  certificate, and its ALPN list must include `h3`, which one list for both may do: a
+  TCP client that offers `h3` gets the next protocol it shares. The context the connection was
   accepted from needs neither to fit. A `false` closes the connection with
   `CRYPTO_ERROR` 0x170, unrecognized_name, and a context without `h3`, as one for
   `acme-tls/1`, with 0x178, no_application_protocol.

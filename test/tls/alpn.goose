@@ -1,11 +1,13 @@
 // The driver a TLS connection gets, by ALPN, once its handshake is done:
 // h2 where the server's context lists "h2" and the client offers it, and
 // HTTP/1.1 otherwise; a client that offers ALPN with nothing in common is
-// refused (RFC 7301 §3.2). Each handshake runs in memory, a TlsServer slot
+// refused (RFC 7301 §3.2). A list with h3, as one context for TCP and QUIC
+// has, gives a TCP client h2 or HTTP/1.1, and refuses one that offers h3
+// alone. Each handshake runs in memory, a TlsServer slot
 // against goose-tls's client, with a certificate made here.
 import std;
 import http from "../../";
-import tls from "github.com/kaitk/goose-tls@05807d55ed493c47ff70e686040b8aac9680e09f";
+import tls from "github.com/kaitk/goose-tls@bf2d6f471fd79b9391834226e51a39e3b308cf2d";
 import http.tls;
 
 // The driver slot k of server chose for a client of cctx, after their
@@ -59,6 +61,8 @@ fn serve(chain: const u8[:], key: const u8[:], label: const u8[:], protocols: co
     offer(server, chain, "http/1.1 then h2", ["http/1.1", "h2"]);
     offer(server, chain, "nothing", []);
     offer(server, chain, "spdy/3", ["spdy/3"]);
+    offer(server, chain, "h3 then h2", ["h3", "h2"]);
+    offer(server, chain, "h3", ["h3"]);
     http::release(server);
 }
 
@@ -74,4 +78,5 @@ fn main() {
     assert(failed.len == 0);
     serve(chain, key, "h2, http/1.1", ["h2", "http/1.1"]);
     serve(chain, key, "http/1.1", ["http/1.1"]);
+    serve(chain, key, "h3, h2, http/1.1", ["h3", "h2", "http/1.1"]);
 }
