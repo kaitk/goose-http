@@ -4066,7 +4066,8 @@ fn h3_sweep<S, H>(q: H3ServerOf<S>&, cfg: const Config&, now: i64) {
         let c .= h3conns[ci];
         guard c.live && c.state == H3_OPEN && c.shaken else { continue; }
         let passed = if c.swept_at < 0 { 0 } else { min(now - c.swept_at, most) };
-        let moving = clamp(c.moved_at - c.swept_to, 0, most);
+        // An outage before the move that ended it isn't time the client moved.
+        let moving = clamp(c.moved_at - c.swept_to, 0, passed);
         c.swept_at = now;
         c.swept_to = c.moved_at;
         var left = 8;
@@ -4077,14 +4078,16 @@ fn h3_sweep<S, H>(q: H3ServerOf<S>&, cfg: const Config&, now: i64) {
                 st.stalled = -1;
                 continue;
             }
+            let t .= st.tx;
+            let shut = t.next < t.end && (t.next >= t.max || c.tx_total >= c.tx_max);
+            guard shut || t.base < t.next || t.fin_sent else { continue; }
+            // The time starts at the sweep that first finds it held: what
+            // passed before may have been its wait for the congestion window.
             if st.stalled < 0 {
                 st.stalled = 0;
                 continue;
             }
-            let t .= st.tx;
-            if t.next < t.end && (t.next >= t.max || c.tx_total >= c.tx_max) { st.stalled += passed; }
-            else if t.base < t.next || t.fin_sent { st.stalled += moving; }
-            else { continue; }
+            st.stalled += if shut { passed } else { moving };
             if st.stalled >= cfg.write_ms && left > 0 {
                 h3_reset(q, k, H3_REQUEST_CANCELLED, H);
                 h3_touch(ci);

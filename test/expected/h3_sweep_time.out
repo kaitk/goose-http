@@ -1,0 +1,5 @@
+none sent: -1 -1 -1
+sent just before a sweep: 0 1000
+an outage: 1000 1000 1000 1000
+one packet: 2000 2000
+held by its window, with nothing moving: 3000 4000
