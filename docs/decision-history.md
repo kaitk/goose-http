@@ -2663,9 +2663,9 @@ so there's no shared ledger or atomic operation.
 
 Decided 2026-12-28. What HTTP/3 clients hold is in the worker's own pools rather than the
 kernel's buffers, so it's counted as it is, and against the same share of
-`Config.memory_budget` as TCP's fixed charges. Before this, a client that asked for large
-responses and acknowledged little had a worker hold 3.3 MB for each connection: 740
-connections took it to 1.1 GB, and a 64 MB container was killed after about 40.
+`Config.memory_budget` as TCP's fixed charges. Before this, clients that asked for large
+responses and acknowledged little took a worker to 1.1 GB with 740 connections, up to
+3.3 MB for one, and a 64 MB container was killed after about 40.
 
 - **One share, not two.** A fixed part for each protocol would waste one's while the other
   runs out, and a server's mix isn't known. The side with more than half gives way, so
