@@ -11,6 +11,8 @@ import check from "../";
 import http.hpack;
 import http.h2frame;
 
+extern fn test_unbuffered(fd: i32) -> i32;
+
 let HALF = "GET / HTTP/1.1\r\nHo";
 let BIG: i64 = 32 << 20;
 
@@ -20,6 +22,7 @@ fn handle(ev: http::Event, out: http::Reply) {
     else if ev.req.target == "/big" {
         var b: u8[>..] = [];
         b.resize(BIG, 'b');
+        assert(test_unbuffered(out.fd) == 0);
         http::respond(out, 200, "text/plain", b);
     } else { http::respond(out, 200, "text/plain", "answered"); }
 }

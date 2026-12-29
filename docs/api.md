@@ -1684,7 +1684,9 @@ every change. So a place may be taken up to about 20 ms after it could be, and t
 above holds among the connections that the last look found or that were answered since.
 On Windows the loop's clock moves every 15.6 ms: a place may take up to about 35 ms, a
 silent client gives way at the next step after it was accepted, and of those accepted in
-one step, any may go first.
+one step, any may go first. A client there that reads slowly can also
+[lose the rest of its answer](known-issues.md#on-windows-a-close-can-lose-an-answer-that-was-sent)
+as its connection gives way.
 
 It doesn't help where:
 

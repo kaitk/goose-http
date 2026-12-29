@@ -472,6 +472,21 @@ suite's last stage fails with "h3 isn't listening after 10 s". Run
   serves h2c on its only port (`Config.h2c`) passed all 146 tests on IOCP
   (2026-10-22).
 
+### On Windows, a close can lose an answer that was sent
+
+Windows takes a send of any size into its own buffers when they're empty, so the loop
+takes the answer for sent while the client has read little of it. A close then can cut
+the answer short. On the GitHub runner, a client that hadn't read its 32 MiB gave way to
+another at `Config.max_conns`, and got less than all of it (`test/http/trusted_turns`,
+2026-12-29). It isn't about `Config.max_trusted`: a quiet connection that gives way
+without it is closed in the same way. On Linux and macOS the kernel still sends what it
+took. Leave `max_conns` room for slow readers.
+
+For the same reason a client that doesn't read isn't counted in `Config.memory_budget`
+there: 32 MiB for each of three clients met no limit that two should have. The two tests
+set `SO_SNDBUF` to 0 on Windows, which has a send wait for its client.
+[Task 104](../tasks/104-close-after-send-on-windows.md) has what to do about the close.
+
 ### Line endings on Windows
 
 With `core.autocrlf=true`, `.c`, `.goose`, and `.md` files are CRLF on disk and LF in

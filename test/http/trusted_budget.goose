@@ -6,6 +6,8 @@ import std;
 import http from "../../";
 import check from "../";
 
+extern fn test_unbuffered(fd: i32) -> i32;
+
 let SIZE: i64 = 32 << 20;
 
 fn handle(ev: http::Event, out: http::Reply) {
@@ -13,6 +15,7 @@ fn handle(ev: http::Event, out: http::Reply) {
     if ev.req.target == "/known" { assert(out.trust()); }
     var b: u8[>..] = [];
     b.resize(SIZE, 'b');
+    assert(test_unbuffered(out.fd) == 0);
     http::respond(out, 200, "text/plain", b);
 }
 

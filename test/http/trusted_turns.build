@@ -1,0 +1,2 @@
+// The send buffer trusted_turns.goose takes away on Windows.
+c_sources = ["unbuffered.c"];
