@@ -30,7 +30,7 @@ thread_fn worker(cfg: http::Config, loop_kind: i64) {
         ring.emulate_ring = loop_kind == EMULATED;
         http::serve(ring, false) { ev, st, out => handle(ev, out); }
     };
-    if e.code != 0 { http::report(e); }
+    http::exit_on_error(e);
 }
 
 fn dial(port: i32) -> http::Socket {
@@ -112,7 +112,7 @@ fn run(port: i32) {
 
 fn main() {
     let port = check::ports(3);
-    let kinds = [EPOLL, RING, EMULATED];
+    let kinds = check::loops();
     var ids: i64[>..] = [];
     for kind, i: i32 in kinds {
         let cfg = http::Config { address: "127.0.0.1", port: port + i, workers: 1, max_conns: PLACES, max_trusted: PLACES - 1,

@@ -53,7 +53,7 @@ thread_fn worker(cfg: http::Config, loop_kind: i64) {
         ring.emulate_ring = loop_kind == EMULATED;
         http::serve(ring, St { .. }) { ev, st, out => handle(ev, st, out); }
     };
-    if e.code != 0 { http::report(e); }
+    http::exit_on_error(e);
 }
 
 fn dial(port: i32) -> http::Socket {
@@ -235,25 +235,27 @@ fn run(port: i32, h2_port: i32, wait: i64, head_first: bool) {
 
 fn main() {
     let port = check::ports(8);
-    let kinds = [EPOLL, RING, EMULATED];
+    let kinds = check::loops();
+    // Where a loop takes one listener, its port serves h2 too.
+    let h2_at: i32 = if check::on_windows() { 0 } else { 4 };
     var cfg = http::Config { address: "127.0.0.1", port: port, workers: 1, head_first: true, body_ms: 20000, .. };
-    cfg.listeners.push(http::Listener { port: port + 4, h2c: true });
+    if h2_at > 0 { cfg.listeners.push(http::Listener { port: port + 4, h2c: true }); }
     var ids: i64[>..] = [];
     for kind, i: i32 in kinds {
         cfg.port = port + i;
-        cfg.listeners[0].port = port + 4 + i;
+        if h2_at > 0 { cfg.listeners[0].port = port + h2_at + i; }
         ids.push(thread_spawn(worker, cfg, kind));
     }
     cfg.port = port + 3;
-    cfg.listeners[0].port = port + 7;
+    if h2_at > 0 { cfg.listeners[0].port = port + h2_at + 3; }
     cfg.head_first = false;
-    ids.push(thread_spawn(worker, cfg, EPOLL));
+    ids.push(thread_spawn(worker, cfg, kinds[0]));
     for kind, i: i32 in kinds {
         print(["serve_epoll", "serve", "serve, emulated"][kind]);
-        run(port + i, port + 4 + i, 3000, true);
+        run(port + i, port + h2_at + i, 3000, true);
     }
     print("without head_first");
-    run(port + 3, port + 7, 300, false);
+    run(port + 3, port + h2_at + 3, 300, false);
 
     cfg.head_first = true;
     let whole = http::serve(cfg) { req, body, out => http::respond(out, 200, "text/plain", ""); };

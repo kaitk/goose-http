@@ -28,7 +28,7 @@ thread_fn worker(cfg: http::Config, ctx: tls::Context, epoll: bool) {
     var q = http::h3_server(fresh);
     let e = if epoll { http::serve_epoll(cfg, fresh, t, q) { ev, st, out => handle(ev, st, out); } }
             else { http::serve(cfg, fresh, t, q) { ev, st, out => handle(ev, st, out); } };
-    if e.code != 0 { http::report(e); }
+    http::exit_on_error(e);
     http::release(t);
 }
 

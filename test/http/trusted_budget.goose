@@ -2,7 +2,6 @@
 // set to take two blocked writers: a third ends the oldest one the handler
 // hasn't marked, itself if it's the only one, and a marked one only where all
 // are.
-// Windows lacks serve_epoll.
 import std;
 import http from "../../";
 import check from "../";
@@ -20,7 +19,7 @@ fn handle(ev: http::Event, out: http::Reply) {
 thread_fn worker(cfg: http::Config, epoll: bool) {
     let e = if epoll { http::serve_epoll(cfg, false) { ev, st, out => handle(ev, out); } }
             else { http::serve(cfg, false) { ev, st, out => handle(ev, out); } };
-    if e.code != 0 { http::report(e); }
+    http::exit_on_error(e);
 }
 
 // A client that asks for path and reads nothing yet, charged by the time this
@@ -46,7 +45,8 @@ fn end(s: http::Socket) -> const u8[:] {
     while got < SIZE {
         let n = http::recv(s, buf, 10000);
         if n == -http::EINTR { continue; }
-        if n == -http::ECONNRESET { return "reset"; }
+        // Windows can call a reset an abort.
+        if n == -http::ECONNRESET || n == -http::ECONNABORTED { return "reset"; }
         guard n > 0 else { return "closed"; }
         got += n;
     }
@@ -79,11 +79,14 @@ fn main() {
     let port = check::ports(2);
     var ids: i64[>..] = [];
     for i: i32 in 2 {
+        guard i > 0 || !check::on_windows() else { continue; }
         let cfg = http::Config { address: "127.0.0.1", port: port + i, workers: 1, max_conns: 16, max_trusted: 8, .. };
         ids.push(thread_spawn(worker, cfg, i == 0));
     }
-    print("serve_epoll");
-    run(port);
+    if !check::on_windows() {
+        print("serve_epoll");
+        run(port);
+    }
     print("serve");
     run(port + 1);
     http::stop();

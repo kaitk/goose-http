@@ -50,7 +50,7 @@ thread_fn worker(cfg: http::Config, loop_kind: i64) {
         ring.emulate_ring = loop_kind == EMULATED;
         http::serve(ring, false) { ev, st, out => handle(ev, app, out); }
     };
-    if e.code != 0 { http::report(e); }
+    http::exit_on_error(e);
 }
 
 fn dial(port: i32) -> http::Socket {
@@ -88,7 +88,7 @@ fn gone(s: http::Socket, ms: i64) -> const u8[:] {
     let by = http::net_clock_ms() + ms;
     while http::net_clock_ms() < by {
         let n = http::recv(s, buf, by - http::net_clock_ms());
-        if n == 0 || n == -http::ECONNRESET { return "gone"; }
+        if n == 0 || n < 0 && n != -http::EAGAIN && n != -http::ETIMEDOUT && n != -http::EINTR { return "gone"; }
     }
     return "stays";
 }
@@ -134,7 +134,7 @@ fn run(port: i32) {
 
 fn main() {
     let port = check::ports(3);
-    let kinds = [EPOLL, RING, EMULATED];
+    let kinds = check::loops();
     var ids: i64[>..] = [];
     for kind, i: i32 in kinds {
         let cfg = http::Config { address: "127.0.0.1", port: port + i, workers: 1, max_conns: 4, max_trusted: 2,

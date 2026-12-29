@@ -36,7 +36,7 @@ thread_fn worker(cfg: http::Config, loop_kind: i64) {
         ring.emulate_ring = loop_kind == EMULATED;
         http::serve(ring, false) { ev, st, out => handle(ev, out); }
     };
-    if e.code != 0 { http::report(e); }
+    http::exit_on_error(e);
 }
 
 fn dial(port: i32, first: const u8[:]) -> http::Socket {
@@ -45,7 +45,7 @@ fn dial(port: i32, first: const u8[:]) -> http::Socket {
         if e.code == 0 {
             if first.len > 0 { assert(http::send_all(s, first, 1000).code == 0); }
             // The loop takes them in this order, at times of their own.
-            sleep_ms(5);
+            check::apart(5);
             return s;
         }
         sleep_ms(10);
@@ -202,17 +202,17 @@ fn run(port: i32, h2_port: i32) {
 
 fn main() {
     let port = check::ports(6);
-    let kinds = [EPOLL, RING, EMULATED];
+    let kinds = check::loops();
     var ids: i64[>..] = [];
     for kind, i: i32 in kinds {
         var cfg = http::Config { address: "127.0.0.1", port: port + 2 * i, workers: 1, max_conns: 4, max_trusted: 2,
                                  head_first: true, request_ms: 30000, body_ms: 30000, linger_ms: 30000, .. };
-        cfg.listeners.push(http::Listener { port: port + 2 * i + 1, h2c: true });
+        if !check::on_windows() { cfg.listeners.push(http::Listener { port: port + 2 * i + 1, h2c: true }); }
         ids.push(thread_spawn(worker, cfg, kind));
     }
     for kind, i: i32 in kinds {
         print(["serve_epoll", "serve", "serve, emulated"][kind]);
-        run(port + 2 * i, port + 2 * i + 1);
+        run(port + 2 * i, if check::on_windows() { port + 2 * i } else { port + 2 * i + 1 });
     }
     http::stop();
     for id in ids { thread_wait(id); }

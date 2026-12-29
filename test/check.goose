@@ -41,6 +41,24 @@ fn ports(n: i32) -> i32 {
     return 0;
 }
 
+// Whether this is Windows, whose IOCP takes one listener a loop, with no TLS,
+// and which has neither serve_epoll nor the emulated ring. Its plaintext port
+// serves h2 by prior knowledge too.
+fn on_windows() -> bool { return http::ring_listeners() == 1; }
+
+// The loops a test runs on, by what it calls serve_epoll (0), serve's ring (1),
+// and the emulated ring (2). The runner leaves the others' parts out of the
+// golden file on Windows, where a line of the loop's name begins each.
+fn loops() -> i64[..3] {
+    var all: i64[..3] = [];
+    if on_windows() { all.push(1); } else { for k in 3 { all.push(k); } }
+    return all;
+}
+
+// Sleeps ms, and on Windows until its clock, which moves every 15.6 ms, has
+// moved, so that the loop takes two clients at times of their own.
+fn apart(ms: i64) { sleep_ms(if on_windows() { 40 } else { ms }); }
+
 // The status parse gives text.
 fn status(text: const u8[:]) -> i32 {
     let r, s = http::parse(text);

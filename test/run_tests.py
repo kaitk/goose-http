@@ -121,6 +121,18 @@ def arg(test):
     return test.relative_to(ROOT).as_posix()
 
 
+def serve_alone(text):
+    """A golden text without what Windows lacks: each line that names
+    serve_epoll or the emulated ring, and the indented lines under it."""
+    kept, skips = [], False
+    for line in text.splitlines():
+        if not line.startswith(" "):
+            skips = line in ("serve_epoll", "serve, emulated")
+        if not skips:
+            kept.append(line)
+    return "\n".join(kept)
+
+
 class Tests:
     def __init__(self, goose, cc, jobs, levels, bless, verbose):
         self.goose, self.cc, self.levels = goose, cc, levels
@@ -227,6 +239,8 @@ class Tests:
         if not expected.exists():
             return self.report(test, label, f"no {expected.relative_to(ROOT).as_posix()}")
         want = joined(expected.read_text(encoding="utf-8").replace("\r\n", "\n"))
+        if WINDOWS:
+            want = serve_alone(want)
         got = joined(out)
         if got != want:
             diff = difflib.unified_diff(want.splitlines(), got.splitlines(),
@@ -259,6 +273,7 @@ def find_tests(names):
     # server/second_process, which forks, h3/open_udp, and tls/acme_close
     # run both loops too.
     # The rest of h3/ from budget_both on opens UDP sockets, as send_stall.
+    # server/listener_turns is about serve_epoll's listeners.
     if WINDOWS:
         skip = {"outbound_loop", "proxy_loop", "later_waits_epoll", "client",
                 "ws_client", "choose", "tls_config", "send_stall",
@@ -272,7 +287,8 @@ def find_tests(names):
                 "acme_close",
                 "budget_both", "h3_budget", "h3_choose", "h3_drop", "h3_floods", "h3_gaps",
                 "h3_lost_reset", "h3_peer", "h3_pieces", "h3_resets", "h3_retry", "h3_stops",
-                "h3_stream_stall", "h3_update", "h3_wait", "h3_wait_idle", "serve_again"}
+                "h3_stream_stall", "h3_update", "h3_wait", "h3_wait_idle", "serve_again",
+                "h3_head_first", "listener_turns"}
         tests = [t for t in tests if t.stem not in skip]
     # Only Linux samples a socket's unacknowledged bytes (net_unacked), which
     # write_progress tests, and has the listener's options unsent_mark tests.

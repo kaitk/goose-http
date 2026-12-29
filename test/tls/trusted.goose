@@ -5,7 +5,8 @@
 // answers every request, an idle one, over HTTP/1.1, TLS and h2c, is there
 // after the flood, and new clients get in. A connection whose client the
 // handler no longer knows, or whose mark it takes off, gives way. On
-// serve_epoll, serve's ring, and the emulated ring.
+// serve_epoll, serve's ring, and the emulated ring; on Windows without TLS, and
+// with HTTP/1.1 and h2c on one port.
 import std;
 import http from "../../";
 import check from "../";
@@ -45,7 +46,7 @@ thread_fn worker(cfg: http::Config, ctx: tls::Context, loop_kind: i64) {
         ring.emulate_ring = loop_kind == EMULATED;
         http::serve(ring, false, server) { ev, st, out => handle(ev, out); }
     };
-    if e.code != 0 { http::report(e); }
+    http::exit_on_error(e);
     http::release(server);
 }
 
@@ -59,10 +60,13 @@ fn dial(port: i32) -> http::Socket {
     return http::Socket { .. };
 }
 
+// Where the server at port serves TLS, or on Windows HTTP/1.1.
+fn second(port: i32) -> i32 { return if check::on_windows() { port } else { port + 1 }; }
+
 // A stranger of kind k at port, which its server's TLS listener follows. One
 // that doesn't connect, as once the server stops, has a socket that's closed.
 fn stranger(port: i32, k: i64) -> http::Socket {
-    let s, e = http::connect("127.0.0.1", if k % 5 < 3 { port } else { port + 1 }, 1000);
+    let s, e = http::connect("127.0.0.1", if k % 5 < 3 { port } else { second(port) }, 1000);
     guard e.code == 0 else { return s; }
     if k % 5 == 1 { http::send_all(s, "GET /known HTTP/1.1\r\nHo", 1000); }
     if k % 5 == 2 { http::send_all(s, "POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 100\r\n\r\n", 1000); }
@@ -152,7 +156,7 @@ fn ask(c: Client&, path: const u8[:]) -> u8[>..] {
 }
 
 fn open(port: i32, chain: const u8[:]) -> Client {
-    guard chain.len > 0 else { return Client { s: dial(port), .. }; }
+    guard chain.len > 0 && !check::on_windows() else { return Client { s: dial(port), .. }; }
     let ctx, ok = tls::client_trusting(chain, ["http/1.1"]);
     assert(ok);
     let c = Client { s: dial(port + 1), conn: tls::connect(ctx, "localhost"), secure: true };
@@ -202,7 +206,7 @@ fn run(port: i32, chain: const u8[:]) -> i64 {
     var busy = enter(port, "");
     var idle = enter(port, "");
     var idle_tls = enter(port, chain);
-    let h2 = dial(port + 2);
+    let h2 = dial(if check::on_windows() { port } else { port + 2 });
     var enc = http::hpack_table();
     print("  before: ", ask(busy, "/known"), ", h2c ", ask_h2(h2, enc, 1));
     var fifth = open(port, "");
@@ -216,7 +220,7 @@ fn run(port: i32, chain: const u8[:]) -> i64 {
         sleep_ms(20);
     }
     print("  a marked connection in the flood: ", good, " of 100");
-    print("  idle ones after it: ", ask(idle, "/known"), ", TLS ", ask(idle_tls, "/known"), ", h2c ", ask_h2(h2, enc, 3));
+    print("  idle ones after it: ", ask(idle, "/known"), ", ", ask(idle_tls, "/known"), ", h2c ", ask_h2(h2, enc, 3));
 
     // Places for new ones.
     http::hangup(h2);
@@ -270,13 +274,15 @@ fn main() {
     let ctx, ok = tls::server(chain, key, ["h2", "http/1.1"]);
     assert(ok);
     let port = check::ports(9);
-    let kinds = [EPOLL, RING, EMULATED];
+    let kinds = check::loops();
     var ids: i64[>..] = [];
     for kind, i: i32 in kinds {
         var cfg = http::Config { address: "127.0.0.1", port: port + 3 * i, workers: 1, max_conns: 12, max_trusted: 4,
                                  head_first: true, request_ms: 30000, body_ms: 30000, linger_ms: 30000, .. };
-        cfg.listeners.push(http::Listener { port: port + 3 * i + 1, tls: true, .. });
-        cfg.listeners.push(http::Listener { port: port + 3 * i + 2, h2c: true, .. });
+        if !check::on_windows() {
+            cfg.listeners.push(http::Listener { port: port + 3 * i + 1, tls: true, .. });
+            cfg.listeners.push(http::Listener { port: port + 3 * i + 2, h2c: true, .. });
+        }
         ids.push(thread_spawn(worker, cfg, ctx, kind));
     }
     for kind, i: i32 in kinds {

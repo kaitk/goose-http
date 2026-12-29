@@ -1682,6 +1682,9 @@ second, and 300 waiting ahead take about 5 s.
 A full worker looks through its connections about every 10 ms while clients wait, not at
 every change. So a place may be taken up to about 20 ms after it could be, and the order
 above holds among the connections that the last look found or that were answered since.
+On Windows the loop's clock moves every 15.6 ms: a place may take up to about 35 ms, a
+silent client gives way at the next step after it was accepted, and of those accepted in
+one step, any may go first.
 
 It doesn't help where:
 
