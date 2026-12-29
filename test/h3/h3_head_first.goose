@@ -71,6 +71,7 @@ fn main() {
     for i in 2 {
         let cfg = http::Config { address: "127.0.0.1", port: port + i as i32, tls: true, h3: true, workers: 1,
                                  max_trusted: 4, head_first: true, .. };
+        http::exit_on_error(http::open_listeners(cfg));
         threads.push(thread_spawn(worker, cfg, ctx, i == 0));
     }
     print("serve_epoll");
