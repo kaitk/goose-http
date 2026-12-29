@@ -780,6 +780,8 @@ fn open_waiting(cfg: const Config&, waker: i64) -> Box, Error {
     trusted_n = 0;
     guest_turns_n = 0;
     for &noted in guest_noted { noted = false; }
+    // Marks of a loop that ran before on this thread have ended.
+    for &at in guests { at = 0; }
     h3_keys = h3_live_keys(cfg);
     h3_first = if h3_keys > 0 { cfg.max_conns + 1 + h2_live_keys(cfg) } else { 1 << 20 };
     guard boxed else { return Box { .. }, Error { call: "", code: 0 }; }
@@ -1495,6 +1497,9 @@ var guest_look_ms: i64 = 10;
 // which trusted_most holds; and how many are marked.
 var guests: i64[>..] = [];
 let TRUSTED: i64 = -1;
+// The number of each marked one's mark (Mark), and the last one given.
+var guest_marks: i64[>..] = [];
+var marks_given: i64      = 0;
 var trusted_most = 0;
 var trusted_n = 0;
 // Added to the time of a guest that goes before the oldest.
@@ -1519,14 +1524,44 @@ fn trust(out: Reply, on: bool = true) -> bool {
     else if guests[i] != TRUSTED && trusted_n < trusted_most {
         guests[i] = TRUSTED;
         trusted_n++;
+        marks_given++;
+        guest_marks[i] = marks_given;
     }
     return guests[i] == TRUSTED;
+}
+
+// One mark of a connection, by its number, which no other mark of the worker
+// ever has: a slot is used again once its connection has closed.
+struct Mark { place: i64 = -1, n: i64 = 0 }
+
+// The mark of the request's connection, for a handler that keeps count of
+// whose are marked: marked and unmark take it at any later event on the same
+// worker, whatever became of the connection. It ends as the mark does, so the
+// connection's next one is another. Without a mark, one that has ended.
+//
+//   if http::trust(out) { app.marks.push(http::mark(out)); }
+fn mark(out: Reply) -> Mark {
+    let i = out.stream.place as i64;
+    return if guest_marked(i) { Mark { place: i, n: guest_marks[i] } } else { Mark { .. } };
+}
+
+// Whether m still holds: its connection is open, and no request's head has
+// come on it since.
+fn marked(m: Mark) -> bool { return guest_marked(m.place) && guest_marks[m.place] == m.n; }
+
+// Takes m off its connection, which may give way from then on, whatever it's
+// doing. Returns whether it still held.
+fn unmark(m: Mark) -> bool {
+    guard marked(m) else { return false; }
+    guest_unmark(m.place, net_clock_ms());
+    return true;
 }
 
 // A new connection, at place i, is a guest.
 fn guest_new(i: i64, now: i64) {
     while guests.len <= i {
         guests.push(0);
+        guest_marks.push(0);
         guest_turns.push(0);
         guest_noted.push(false);
     }

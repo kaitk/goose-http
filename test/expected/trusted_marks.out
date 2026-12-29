@@ -1,0 +1,39 @@
+serve_epoll
+  the second: marked true.
+  the third: marked false. It asks for the first's: took true, again false, marked true.
+  the marks: holds no yes, own no.
+  the third: gone
+  the first: gone; the second: stays
+  the second again: marked true. holds no no no, own no.
+  one in a slot used before: marked true. holds no no no yes, own no.
+    once more: holds no no no yes, own no. holds no no no no, own no.
+  one in a slot used before: marked true. holds no no no no yes, own no.
+    once more: holds no no no no yes, own no. holds no no no no no, own no.
+  one in a slot used before: marked true. holds no no no no no yes, own no.
+    once more: holds no no no no no yes, own no. holds no no no no no no, own no.
+serve
+  the second: marked true.
+  the third: marked false. It asks for the first's: took true, again false, marked true.
+  the marks: holds no yes, own no.
+  the third: gone
+  the first: gone; the second: stays
+  the second again: marked true. holds no no no, own no.
+  one in a slot used before: marked true. holds no no no yes, own no.
+    once more: holds no no no yes, own no. holds no no no no, own no.
+  one in a slot used before: marked true. holds no no no no yes, own no.
+    once more: holds no no no no yes, own no. holds no no no no no, own no.
+  one in a slot used before: marked true. holds no no no no no yes, own no.
+    once more: holds no no no no no yes, own no. holds no no no no no no, own no.
+serve, emulated
+  the second: marked true.
+  the third: marked false. It asks for the first's: took true, again false, marked true.
+  the marks: holds no yes, own no.
+  the third: gone
+  the first: gone; the second: stays
+  the second again: marked true. holds no no no, own no.
+  one in a slot used before: marked true. holds no no no yes, own no.
+    once more: holds no no no yes, own no. holds no no no no, own no.
+  one in a slot used before: marked true. holds no no no no yes, own no.
+    once more: holds no no no no yes, own no. holds no no no no no, own no.
+  one in a slot used before: marked true. holds no no no no no yes, own no.
+    once more: holds no no no no no yes, own no. holds no no no no no no, own no.

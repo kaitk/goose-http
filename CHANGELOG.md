@@ -14,6 +14,9 @@ Added:
   the others do, busy or not. The mark ends with the head of the connection's next
   request. HTTP/3's connections can't be marked
   ([API](docs/api.md#clients-a-handler-knows)).
+- `http::mark(out)`, `http::marked(m)`, and `http::unmark(m)`: a handler asks after a mark it
+  gave another connection of its worker, and takes it back
+  ([API](docs/api.md#clients-a-handler-knows)).
 - `Config.head_first`: the handler gets `REQUEST` with the head, before a body that fits
   in the read buffer, and can refuse at once, on HTTP/1.1, h2 and HTTP/3. Over HTTP/3, a
   request with `Expect: 100-continue` then gets `100 Continue`

@@ -1626,6 +1626,28 @@ one the loop refuses itself, and its handler marks it again or doesn't:
 - **Without `head_first`**, a client whose body is still coming isn't marked yet, since the
   handler hasn't been called.
 
+A handler can take back a mark it gave another connection, to hold each client to a share
+or to make room once a credential ends:
+
+- **`http::mark(out)`** is the `http::Mark` of the request's connection, a small value to
+  keep in the worker's state.
+- **`http::marked(m)`** says whether that mark still holds, and **`http::unmark(m)`** takes
+  it off and returns whether it held. The connection stays open, and may give way from then
+  on, whatever it's doing.
+
+```rust
+// At most 4 for each client, whose oldest gives way to the new one.
+retain(app.marks) { http::marked(it) };
+if app.marks.len == 4 { http::unmark(remove_at(app.marks, 0)); }
+if http::trust(out) { app.marks.push(http::mark(out)); }
+```
+
+A `Mark` is one mark, not the connection: it ends with the head of the connection's next
+request, with `trust(out, false)`, or as the connection closes, and marking the connection
+again makes another. A place is used again once its connection has closed, but a `Mark` never
+matches a later one, so it's safe to keep for as long as the worker runs: once it has ended,
+`marked` and `unmark` return false. It means nothing on another worker, so don't send it to one.
+
 #### Who gives way
 
 With `max_trusted` set, a full worker makes room for a client it accepts by closing a
