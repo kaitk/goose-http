@@ -115,7 +115,10 @@ takes
 ([decision](decision-history.md#at-max_conns-idle-connections-give-way-to-waiting-clients)).
 With none quiet, or after `EMFILE` or `ENFILE`, it pauses accepting and retries after a
 close or at the next sweep; waiting clients stay in the backlog, or, those the ring's
-accepts took already, held by the worker until a place frees.
+accepts took already, held by the worker until a place frees. On epoll, the listeners with
+waiting clients take turns. With `Config.max_trusted`, the connections the handler hasn't
+marked give way, busy ones too: each loop keeps, beside its slots, when each was accepted,
+or that it's marked ([API](api.md#clients-a-handler-knows)). HTTP/3's have no marks.
 
 The epoll loop reads at most `Config.max_read` bytes, 16 KB by default, from one
 connection per turn, and puts a connection left readable on a deferred list, so a

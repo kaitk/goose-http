@@ -1,0 +1,15 @@
+serve_epoll
+  with part of a second head: stays; an older busy one: gone
+  marked once, with part of a body: stays; an older busy one: gone
+  h2, with part of a frame: stays; an older busy one: gone
+  behind many turns, a busy one: gone; the slow reader, with all of its answer true: gone; the other busy one: stays
+serve
+  with part of a second head: stays; an older busy one: gone
+  marked once, with part of a body: stays; an older busy one: gone
+  h2, with part of a frame: stays; an older busy one: gone
+  behind many turns, a busy one: gone; the slow reader, with all of its answer true: gone; the other busy one: stays
+serve, emulated
+  with part of a second head: stays; an older busy one: gone
+  marked once, with part of a body: stays; an older busy one: gone
+  h2, with part of a frame: stays; an older busy one: gone
+  behind many turns, a busy one: gone; the slow reader, with all of its answer true: gone; the other busy one: stays

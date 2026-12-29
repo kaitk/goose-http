@@ -2,6 +2,32 @@
 
 What each tag adds. Each release names the Goose compiler it was built and tested with.
 
+## Unreleased
+
+Clients that a handler doesn't know can't shut out those it does, with two options that
+are off by default. Two fixes apply without them.
+
+Added:
+
+- `Config.max_trusted` and `http::trust(out)`: a handler marks the TCP connections of
+  clients it has checked, up to that many. They don't give way at `Config.max_conns`, and
+  the others do, busy or not. The mark ends with the head of the connection's next
+  request. HTTP/3's connections can't be marked
+  ([API](docs/api.md#clients-a-handler-knows)).
+- `Config.head_first`: the handler gets `REQUEST` with the head, before a body that fits
+  in the read buffer, and can refuse at once, on HTTP/1.1, h2 and HTTP/3. Over HTTP/3, a
+  request with `Expect: 100-continue` then gets `100 Continue`
+  ([API](docs/api.md#clients-a-handler-knows)).
+
+Fixed:
+
+- On h2, a handler that answered before the request's body ended got the rest of it in
+  `BODY` and `END` while the response waited for the client's window. It gets neither after
+  its answer now, as on HTTP/1.1 and HTTP/3.
+- At `Config.max_conns`, `serve_epoll` with several listeners takes waiting clients from
+  each in turn. Before, a later listener's clients waited until an earlier one's had all
+  been served.
+
 ## v0.9.0 (2026-12-28)
 
 HTTP/3 does what HTTP/1.1 and h2 do: exchanges wait, a chooser picks each connection's

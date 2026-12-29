@@ -1,0 +1,16 @@
+serve_epoll
+  whole: 200 yes, trusted false, bytes 0
+  refused before its body: 401 no, trusted false
+  before 100 Continue: 401 no, trusted false
+  let in: 100  ...
+  and then: 100 200 yes, trusted false, bytes 5
+  let in: 100  ...
+  and then: 100 200 yes, trusted false, bytes 5
+serve
+  whole: 200 yes, trusted false, bytes 0
+  refused before its body: 401 no, trusted false
+  before 100 Continue: 401 no, trusted false
+  let in: 100  ...
+  and then: 100 200 yes, trusted false, bytes 5
+  let in: 100  ...
+  and then: 100 200 yes, trusted false, bytes 5

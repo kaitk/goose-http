@@ -75,6 +75,7 @@ struct RingConn<S> {
 // or stop ends it, and returns its error, with every socket it opened
 // closed.
 fn serve<H>(cfg: Config) -> Error {
+    guard !cfg.head_first else { return Error { call: "head_first", code: EINVAL }; }
     return serve(cfg, false) { ev, st, out => whole(ev, out, H); };
 }
 
@@ -221,6 +222,8 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     var spare: Quiet[>..<] = [];
     var known = false;
     var unread = false;
+    // With cfg.max_trusted, connections give way in guests' order.
+    let guarded = cfg.max_trusted > 0;
     // Clients accepted at the cap, from held_at, placed after the pass's
     // other completions, which may hold a request from one that seemed
     // quiet, and while none gives way, held, as epoll leaves them in the
@@ -228,6 +231,8 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     var held: Held[>..<] = [];
     var held_at = 0;
     var rescan_at: i64 = 0;
+    // How many connections gave way since the last scan (look_paid).
+    var given = 0;
     // The generation of each connection, in its tag.
     var generation: u64 = 0;
     var closed = false;
@@ -307,7 +312,7 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     // its send completes: held clients look again every 10 ms, not at the
     // sweep.
     fn place_held() {
-        if known && now >= rescan_at {
+        if !guarded && known && now >= rescan_at {
             known = false;
             rescan_at = now + 10;
         }
@@ -333,6 +338,8 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         let c .= conns[i];
         c.tag = (generation << 32) | (i as u64);
         c.x.stream.direct = true;
+        c.x.stream.place = i as i32;
+        if guarded { guest_new(i, now); }
         c.x.stream.later = MailAddress { box: box.handle, key: later_base(i) };
         if tls_at[k] {
             let t = tls_open(tls);
@@ -369,15 +376,66 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         return quiet_since(c, c.x.served == 0, cfg);
     }
 
-    fn room() -> bool { roomy(spare, known, unread, conns.len) { i => quiet_at(i) } }
-    fn kept() -> bool { spared(spare, conns.len) { i => quiet_at(i) } }
+    // As quiet_at, with cfg.max_trusted: any connection that isn't marked, in
+    // guest_since's order.
+    fn guest_at(i: i64) -> i64 {
+        let c .= conns[i];
+        guard c.fd >= 0 else { return NOT_QUIET; }
+        let over = if c.h2 < 0 { guest_over(c) } else { c.state != OPEN || c.held.len == 0 && h2_calm(h2conns[c.h2]) && h2conns[c.h2].last_stream > 0 };
+        return guest_since(guests[i], over && c.queued == 0, quiet_at(i), now);
+    }
+
+    // Puts the guests answered since the last call (guest_turns) first in
+    // spare, which a scan before that may have filled with busy ones.
+    fn take_turns() {
+        // One answered again and again is in spare as often.
+        if spare.len >= SPARE_MOST {
+            spare.clear();
+            known = false;
+        }
+        for j in guest_turns_n {
+            let i = guest_turns[j];
+            guest_noted[i] = false;
+            let at = guest_at(i);
+            if at < 0 && at > NOT_YET { spare.push(Quiet { at: at, i: i }); }
+        }
+        guest_turns_n = 0;
+    }
+
+    fn room() -> bool {
+        guard guarded else { return roomy(spare, known, unread, conns.len) { i => quiet_at(i) }; }
+        take_turns();
+        if now >= rescan_at {
+            spare.clear();
+            known = false;
+            rescan_at = now + guest_look_ms;
+            given = ROOM;
+        }
+        let found = spared(spare, conns.len) { i => guest_at(i) };
+        if found { return true; }
+        guard !known && look_paid(given, conns.len) else { return false; }
+        given = 0;
+        guest_looks++;
+        return roomy(spare, known, unread, conns.len) { i => guest_at(i) };
+    }
+    fn kept() -> bool {
+        guard guarded else { return spared(spare, conns.len) { i => quiet_at(i) }; }
+        take_turns();
+        return spared(spare, conns.len) { i => guest_at(i) };
+    }
 
     // Closes quiet connection i for a client accepted past cfg.max_conns,
     // after GOAWAY on h2 and close_notify on TLS, sent at once, as nginx
     // does: a lingering close would keep the slot. Nothing is queued before
     // them. A direct descriptor, which send(2) refuses, sends through the
-    // ring, whose send goes out as it's issued, before the close's cancel.
+    // ring, whose send goes out as it's issued, before the close's cancel. A
+    // guest that isn't quiet just closes.
     fn give_way(i: i64) {
+        given++;
+        if quiet_at(i) <= NOT_YET {
+            close_conn(i);
+            return;
+        }
         let c .= conns[i];
         wbuf.clear();
         if c.h2 >= 0 && h2conns[c.h2].started { h2_write_goaway(wbuf, h2conns[c.h2].last_stream, H2_NO_ERROR); }
@@ -425,6 +483,7 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         if c.held.len > 0 { spill.free_slice(c.held); }
         if i < file_bytes.len { file_bytes[i] = 0; }
         if i < unacked.len { unacked[i] = -1; }
+        if guarded { guest_unmark(i, 0); }
         release_blocked(charges, i);
         conns.free(i);
         open--;
@@ -1027,6 +1086,7 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             if bytes >= cfg.max_queued && bytes - res as i64 < cfg.max_queued { release_blocked(charges, i); }
         }
         c.queued -= res as i64;
+        if guarded && c.queued == 0 { guest_turn(i); }
         progress = true;
         drain(c);
         if was && !blocked(c) && c.x.body == BodyReader.Discard && c.state == OPEN && c.x.stream.open &&
@@ -1205,7 +1265,9 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             // mail and a stop.
             var timeout = if woken_n > 0 { 0 } else { wait_for(wait_timers) };
             if h3_serves(tls) { timeout = min(timeout, h3_wait(tls, now, 1000) as i64 * 1000); }
-            if held.len > 0 { timeout = min(timeout, 10000); }
+            // Clients wait for a connection to fall quiet, or a guest's time to
+            // end.
+            if held.len > 0 || guarded && open >= cfg.max_conns && !kept() { timeout = min(timeout, 10000); }
             let n = ring_wait(r, done, timeout as i32, cfg.ring_batch_us);
             if n == -EINTR { continue; }
             guard n >= 0 else { return Error { call: "wait", code: -n }; }
@@ -1266,8 +1328,8 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             if h3_serves(tls) {
                 h3_tick(tls, cfg, fresh, common, now, H);
                 while h3_over(tls) {
-                    let i, at = charge_stillest(charges) { conns[it].deadline - (if conns[it].h2 >= 0 { cfg.idle_ms } else { cfg.write_ms }) };
-                    guard h3_make_room(tls, at, now, H) else { break; }
+                    let i, at, marked = charge_stillest(charges) { conns[it].deadline - (if conns[it].h2 >= 0 { cfg.idle_ms } else { cfg.write_ms }) };
+                    guard h3_make_room(tls, at, now, marked, H) else { break; }
                     release_blocked(charges, i);
                     shedding.push(conns[i].tag);
                 }

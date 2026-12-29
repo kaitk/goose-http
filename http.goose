@@ -95,6 +95,21 @@ struct Config {
     // so near the bound they have few or none, and a stream past them is
     // refused (REFUSED_STREAM, H3_REQUEST_REJECTED).
     max_conns: i64 = 16384,
+    // The most TCP connections of a worker that its handler may mark (trust),
+    // below max_conns; 0, the default, for none. With it, a marked connection
+    // never gives way to a client at max_conns, and one that isn't does, busy or
+    // not: first one that was answered, and then the oldest that's quiet or past
+    // GUEST_MS. So the clients the handler doesn't know leave max_trusted places
+    // alone, and none of them holds one of the others while more wait. A value
+    // out of range stops the loop with EINVAL. HTTP/3 has no marks.
+    max_trusted: i64 = 0,
+    // Whether the handler gets REQUEST once a request's head is there, whatever
+    // of its body has come, rather than wait for one that fits in the read
+    // buffer: it can refuse before the body, and before 100 Continue. Its body
+    // then comes as a longer one's does, in BODY and END, with Event.whole
+    // false, unless all of it came with the head. Only for a handler given
+    // state: a loop with any other stops with EINVAL.
+    head_first: bool = false,
     // The longest request head. A worker's read buffer holds 16 KiB, or
     // max_head if that's longer (read_buffer). A body that fits in it with its
     // head goes to the handler whole; a longer one in pieces, or dropped as it
@@ -758,6 +773,13 @@ fn open_waiting(cfg: const Config&, waker: i64) -> Box, Error {
     guard cfg.max_conns > 0 && cfg.max_conns <= (1 << 20) - (if boxed { 1 } else { 0 }) else {
         return Box { .. }, Error { call: "max_conns", code: EINVAL };
     }
+    guard cfg.max_trusted >= 0 && cfg.max_trusted < cfg.max_conns else {
+        return Box { .. }, Error { call: "max_trusted", code: EINVAL };
+    }
+    trusted_most = cfg.max_trusted;
+    trusted_n = 0;
+    guest_turns_n = 0;
+    for &noted in guest_noted { noted = false; }
     h3_keys = h3_live_keys(cfg);
     h3_first = if h3_keys > 0 { cfg.max_conns + 1 + h2_live_keys(cfg) } else { 1 << 20 };
     guard boxed else { return Box { .. }, Error { call: "", code: 0 }; }
@@ -991,11 +1013,21 @@ fn answer<S, H, DISCARDED, ROOM, C>(c: C&, rbuf: u8[:], rlen: i64, wbuf: u8[>..]
     let write_buffer = cfg.write_buffer;
     let max_requests = cfg.max_requests;
     let log = cfg.log;
+    let guarded = cfg.max_trusted > 0;
 
     // Sends what wbuf holds, and closes.
     fn close() {
         c.state = CLOSING;
         off = rlen;
+        if guarded { guest_turn(x.stream.place); }
+    }
+
+    // Refuses with status a request whose handler wasn't called, and closes.
+    // Its head ends the mark.
+    fn turn_down(status: i32) {
+        if guarded { guest_unmark(x.stream.place, now); }
+        refuse(wbuf, status, common);
+        close();
     }
 
     // Calls H with DONE for the request in x, whose response of sent bytes
@@ -1051,6 +1083,7 @@ fn answer<S, H, DISCARDED, ROOM, C>(c: C&, rbuf: u8[:], rlen: i64, wbuf: u8[>..]
         if x.stream.file >= 0 { x.sent += x.stream.file_left; }
         if !x.answered && !x.stream.open && (wrote || was_open) {
             x.answered = true;
+            if guarded { guest_turn(x.stream.place); }
             if log { log_done(gone, x.stream.status, x.sent, x.began); }
         }
         return wrote;
@@ -1218,8 +1251,7 @@ fn answer<S, H, DISCARDED, ROOM, C>(c: C&, rbuf: u8[:], rlen: i64, wbuf: u8[>..]
                 c.state = PREFACE;
                 break;
             }
-            refuse(wbuf, status, common);
-            close();
+            turn_down(status);
             break;
         }
         // A body that fits in rbuf with its head is answered once it's whole,
@@ -1231,19 +1263,20 @@ fn answer<S, H, DISCARDED, ROOM, C>(c: C&, rbuf: u8[:], rlen: i64, wbuf: u8[>..]
         var wire = 0;
         if req.chunked || (req.body > 0 && whole) {
             let n, s = frame_body(rbuf[b0..rlen], req, room);
-            if s == INCOMPLETE {
+            if s == INCOMPLETE && !cfg.head_first {
                 // The client may wait for this before it sends the body.
                 if req.expect && !x.continued {
                     wbuf.append(INTERIM);
                     x.continued = true;
                 }
+                // The head ends the mark, though its handler waits for the body.
+                if guarded { guest_unmark(x.stream.place, now); }
                 break;
             }
-            if s == 413 && req.chunked {
+            if s == INCOMPLETE || s == 413 && req.chunked {
                 whole = false;
             } else if s != 200 {
-                refuse(wbuf, s, common);
-                close();
+                turn_down(s);
                 break;
             } else {
                 whole = true;
@@ -1259,8 +1292,7 @@ fn answer<S, H, DISCARDED, ROOM, C>(c: C&, rbuf: u8[:], rlen: i64, wbuf: u8[>..]
             let n, t = dechunk(rbuf[b0..b0 + wire]);
             // frame_body measured it against rbuf's room, not max_body.
             if n > max_body {
-                refuse(wbuf, 413, common);
-                close();
+                turn_down(413);
                 break;
             }
             trailers = data[t..wire - 2];
@@ -1276,6 +1308,10 @@ fn answer<S, H, DISCARDED, ROOM, C>(c: C&, rbuf: u8[:], rlen: i64, wbuf: u8[>..]
         // where nothing waits, the connection's slot alone.
         if x.stream.later.box.slot >= 0 { x.stream.later.key = later_draw(later_slot(x.stream.later.key)); }
         let before = wbuf.len;
+        if guarded {
+            guest_unmark(x.stream.place, now);
+            guest_turn(x.stream.place);
+        }
         H(Event { kind: REQUEST, req: req, data: data, whole: whole, trailers: trailers }, &x.state,
           Reply { buf: wbuf, common: common, keep_alive: x.keep_alive, minor: req.minor,
                   head: req.method == "HEAD", stream: x.stream, fd: c.fd });
@@ -1442,6 +1478,118 @@ fn roomy<F>(spare: Quiet[>..<]&, known: bool&, unread: bool&, n: i64) -> bool {
     sort(spare) { a, b => a.at > b.at };
     known = spare.len < ROOM;
     return spare.len > 0;
+}
+
+// With Config.max_trusted, connections come in two kinds: those the handler
+// marked (trust), which keep their places, and guests. A guest that's quiet
+// may give way at once, as any does without the option. One that has begun a
+// TLS handshake or a request has GUEST_MS from its accept to show what the
+// handler marks it for, and may go after that, whatever it's doing.
+let GUEST_MS: i64 = 500;
+// How often a full worker that needs places looks for them again: a guest whose
+// time has ended since the last look may be older than those it found. A
+// variable for the tests, which look less often.
+var guest_look_ms: i64 = 10;
+// When each connection was accepted or lost its mark, or TRUSTED for a marked
+// one, by the loop's slots (Stream.place). Empty without Config.max_trusted,
+// which trusted_most holds; and how many are marked.
+var guests: i64[>..] = [];
+let TRUSTED: i64 = -1;
+var trusted_most = 0;
+var trusted_n = 0;
+// Added to the time of a guest that goes before the oldest.
+let ANSWERED: i64 = -(1 << 40);
+
+// Marks the connection of the request being handled, so that it doesn't give
+// way to other clients at Config.max_conns (Config.max_trusted): for a handler
+// that has checked who the client is. The head of the connection's next
+// request ends the mark, and its handler marks it again or doesn't, so a
+// client refused since loses it. In a long exchange, as an upgraded one, on
+// false takes it off. On HTTP/2 the mark is the connection's, not the
+// stream's: the last new head, or the last call here, decides. Returns
+// whether the connection is marked: false past max_trusted marked ones, which
+// changes nothing else, on HTTP/3, and at CLOSED, DONE and WORKER.
+//
+//   guard known(req) else { http::respond(out, 401, "text/plain", ""); return; }
+//   http::trust(out);
+fn trust(out: Reply, on: bool = true) -> bool {
+    let i = out.stream.place as i64;
+    guard trusted_most > 0 && i >= 0 && out.stream.timer.slot != OVER else { return false; }
+    if !on { guest_unmark(i, net_clock_ms()); }
+    else if guests[i] != TRUSTED && trusted_n < trusted_most {
+        guests[i] = TRUSTED;
+        trusted_n++;
+    }
+    return guests[i] == TRUSTED;
+}
+
+// A new connection, at place i, is a guest.
+fn guest_new(i: i64, now: i64) {
+    while guests.len <= i {
+        guests.push(0);
+        guest_turns.push(0);
+        guest_noted.push(false);
+    }
+    guests[i] = now;
+}
+
+// Takes connection i's mark, if it has one: it's a guest as if accepted now.
+fn guest_unmark(i: i64, now: i64) {
+    guard guests[i] == TRUSTED else { return; }
+    guests[i] = now;
+    trusted_n--;
+}
+
+// Whether the connection in slot i, if any, is marked.
+fn guest_marked(i: i64) -> bool { return i >= 0 && i < guests.len && guests[i] == TRUSTED; }
+
+// roomy's time for a guest: from at, its guests, whether it was answered
+// (over), and quiet, its quiet_since. NOT_QUIET for one that stays: a marked
+// one, and a busy one within GUEST_MS.
+fn guest_since(at: i64, over: bool, quiet: i64, now: i64) -> i64 {
+    guard at != TRUSTED else { return NOT_QUIET; }
+    if over { return at + ANSWERED; }
+    if quiet == NOT_YET { return NOT_YET; }
+    return if quiet != NOT_QUIET || now - at >= GUEST_MS { at } else { NOT_QUIET };
+}
+
+// The slots of guests that asked something, whose exchange ended, or whose
+// blocked output the socket took, since the loop last looked for room: those
+// among them that were answered, with all of it sent, go first. The drivers
+// note them (guest_turn), not the loops' turns, where even a branch not taken
+// cost 1-2% of a request's instructions. A slot is in the list once
+// (guest_noted), so the list has room for all. One still sending is noted again
+// once it has sent. An array and its length, since a loop that refers to
+// globals can't shrink one.
+var guest_turns:   i64[>..]  = [];
+var guest_noted:   bool[>..] = [];
+var guest_turns_n: i64       = 0;
+
+fn guest_turn(i: i64) {
+    guard !guest_noted[i] else { return; }
+    guest_noted[i] = true;
+    guest_turns[guest_turns_n] = i;
+    guest_turns_n++;
+}
+
+// The most candidates a loop keeps before it forgets them and starts over with
+// those answered since.
+let SPARE_MOST = 128;
+
+// Whether a loop with guests may scan its n slots sooner than guest_look_ms
+// after the last scan, once given connections gave way since: each pays for 64
+// slots, and ROOM, which is what a scan finds, for all. Requests alone never
+// cause a scan, however many come.
+fn look_paid(given: i64, n: i64) -> bool { return given >= ROOM || given * 64 >= n; }
+
+// The scans of a loop with guests, for the tests.
+var guest_looks: i64 = 0;
+
+// Whether connection c was answered: it's between requests, with none of the
+// next one's bytes, or its client sends the rest of a refused one, or it closes.
+fn guest_over(c) -> bool {
+    return c.state != OPEN || c.x.served > 0 && !c.x.stream.open && !c.x.stream.waiting &&
+        (if c.x.body == BodyReader.None { c.held.len == 0 } else { c.x.answered });
 }
 
 // Whether spare's last is still quiet, after dropping those that aren't.

@@ -1,0 +1,6 @@
+serve_epoll
+  a marked one whole, the others: reset, whole
+  behind two marked ones: reset; three marked: reset, whole, whole
+serve
+  a marked one whole, the others: reset, whole
+  behind two marked ones: reset; three marked: reset, whole, whole

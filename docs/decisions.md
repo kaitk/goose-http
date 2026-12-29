@@ -31,6 +31,16 @@ KB from its first one. Let few clients hold one before they answer from their ad
 and for less time than a handshake gets. Send a Retry only past that, since it costs
 every client a round trip.
 
+Whether a client may keep a connection is the handler's to say, since only it can check a
+credential. Its mark is about places alone, and ends with the next request's head, so no
+revocation has to find connections. Clients without one share what's left. One that has
+shown nothing gives way at once, and one that has begun keeps its place for long enough to
+show itself: letting the newest push that one out would let none through a handshake while
+strangers reconnect. A memory budget still comes before a mark, or marked clients could
+take the process down. HTTP/3 has no marks until a server needs them there. A limit for
+each address doesn't bound a flood from many, and counts the clients of one proxy as one,
+so it's left to the firewall or proxy.
+
 A stop is final, so one that comes while the workers start ends them too. No loop of the
 process serves again, and nothing needs to tell an old stop from a new one.
 

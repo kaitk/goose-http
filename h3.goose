@@ -3435,7 +3435,7 @@ fn h3_field_section<S, H>(q: H3ServerOf<S>&, ci: i64, k: i64, fb: const u8[:], e
             fields.append(cookie);
             fields.append("\r\n");
         }
-        if !trailers && !bad && size <= cfg.max_head && fb.len <= H3_FIELDS_MEMO &&
+        if !trailers && !bad && !expect && size <= cfg.max_head && fb.len <= H3_FIELDS_MEMO &&
            fields.len <= 2 * H3_FIELDS_MEMO && pseudo.len <= 2 * H3_FIELDS_MEMO {
             mo.section.clear();
             mo.section.append(fb);
@@ -3532,6 +3532,16 @@ fn h3_field_section<S, H>(q: H3ServerOf<S>&, ci: i64, k: i64, fb: const u8[:], e
     rq[..method.len].move_from(method);
     rq[method.len..method.len + target.len].move_from(target);
     rq[method.len + target.len..].move_from(fields[..]);
+    guard cfg.head_first else { return; }
+    // The handler may refuse before any of the body. One that didn't gets it,
+    // which the client may hold back until it's told to go on.
+    h3_begin_body(q, ci, k, common, H);
+    let e2 .= q.ex[k];
+    guard expect && !e2.ended && !e2.over && !e2.x.answered && !e2.x.stream.open else { return; }
+    var go_on: u8[>..] = [];
+    qpack_begin(go_on);
+    qpack_status(go_on, 100);
+    h3_queue_frame(k, H3F_HEADERS, go_on);
 }
 
 // Whether the handler still takes the body: not once its response has ended,
@@ -4231,8 +4241,8 @@ fn h3_holdings<S>(q: const H3ServerOf<S>&) -> i64, i64 {
 
 // The connection that has gone longest without its pace, of those that hold
 // enough, or -1. The only one that does stays, however much that is, as a
-// lone TCP charge does: it may be one large response.
-fn h3_stillest(enough: i64) -> i64 {
+// lone TCP charge does: it may be one large response. With lone, it's given too.
+fn h3_stillest(enough: i64, lone: bool) -> i64 {
     var found: i64 = -1;
     var n = 0;
     for ci in h3conns.len {
@@ -4241,7 +4251,7 @@ fn h3_stillest(enough: i64) -> i64 {
         n++;
         if found < 0 || c.paced_at < h3conns[found].paced_at { found = ci; }
     }
-    return if n > 1 { found } else { -1 };
+    return if n > 1 || lone { found } else { -1 };
 }
 
 // The first Connection IDs of the connections ended for the budget: an
@@ -4278,13 +4288,15 @@ fn h3_over<C, S>(p: H3Pair<C, S>&) -> bool {
 // the TCP connection that would last moved, or -1 for none. The side with more
 // than half the share gives way, but a stalled connection goes before one that
 // moves on either. Once a stalled one goes, more do, to leave a sixteenth
-// free, so that a flood isn't counted again for each packet.
-fn h3_make_room<S, H>(q: H3ServerOf<S>&, tcp_at: i64, now: i64) -> bool {
+// free, so that a flood isn't counted again for each packet. With marked, the
+// TCP connection is one the handler marked (trust), as they all are then, and
+// goes only once HTTP/3 has none to end.
+fn h3_make_room<S, H>(q: H3ServerOf<S>&, tcp_at: i64, now: i64, marked: bool = false) -> bool {
     guard blocked_share >= 0 else { return false; }
     let slack = blocked_share / 16;
     let tcp = tcp_at >= 0 && blocked_held > BLOCKED_RESERVE;
     let ours = 2 * blocked_held < blocked_share;
-    guard h3_past(q, 0) || h3_crammed(q) else { return tcp && !ours && h3_full(q); }
+    guard h3_past(q, 0) || h3_crammed(q) else { return tcp && !ours && !marked && h3_full(q); }
     // Counted a moment ago, with none to end.
     if tcp_at < 0 && h3stuck_at == now && h3long_live + h3short_live < h3stuck_live + slack / 2 { return false; }
     // What the connections hold together, and how many they are: counted once,
@@ -4295,10 +4307,10 @@ fn h3_make_room<S, H>(q: H3ServerOf<S>&, tcp_at: i64, now: i64) -> bool {
         let crammed = h3_crammed(q);
         let past = h3_past(q, 0);
         var ci: i64 = -1;
-        if crammed || h3long_live > h3_part() {
+        if crammed || marked || h3long_live > h3_part() {
             if n < 0 { sum, n = h3_holdings(q); }
             // One to end holds H3_HOLDS, or the mean where that's less.
-            ci = h3_stillest(min(H3_HOLDS, sum / max(n, 1)));
+            ci = h3_stillest(min(H3_HOLDS, sum / max(n, 1)), marked);
         }
         let still = ci >= 0 && now - h3conns[ci].paced_at >= H3_STALL_MS;
         // A TCP connection may be the one to go, which the loop knows, unless
@@ -4308,7 +4320,7 @@ fn h3_make_room<S, H>(q: H3ServerOf<S>&, tcp_at: i64, now: i64) -> bool {
         if past && !crammed && tcp {
             let tcp_still = now - tcp_at >= H3_STALL_MS;
             if ci < 0 { return !ours; }
-            if (if ours { tcp_still && !still } else { tcp_still || !still }) { return true; }
+            if !marked && (if ours { tcp_still && !still } else { tcp_still || !still }) { return true; }
         }
         if ci < 0 {
             h3stuck_at = now;
@@ -4322,7 +4334,7 @@ fn h3_make_room<S, H>(q: H3ServerOf<S>&, tcp_at: i64, now: i64) -> bool {
     }
 }
 
-fn h3_make_room<C, S, H>(p: H3Pair<C, S>&, tcp_at: i64, now: i64) -> bool { h3_make_room(p.h, tcp_at, now, H) }
+fn h3_make_room<C, S, H>(p: H3Pair<C, S>&, tcp_at: i64, now: i64, marked: bool = false) -> bool { h3_make_room(p.h, tcp_at, now, marked, H) }
 
 // ---- The loops' side ----
 
@@ -4339,6 +4351,7 @@ fn serve_epoll<S, C, H>(cfg: Config, fresh: S, t: TlsServerOf<C>&, q: H3ServerOf
 // serve_epoll(cfg, t), with the listeners with h3 serving it with q.
 fn serve_epoll<H>(cfg: Config, t: TlsServer&, q: H3Server&) -> Error {
     var p = H3Pair<OneContext, bool> { t: t, h: q };
+    guard !cfg.head_first else { return Error { call: "head_first", code: EINVAL }; }
     return epoll_loop(cfg, false, p) { ev, st, out => whole(ev, out, H); };
 }
 
@@ -4352,6 +4365,7 @@ fn serve<S, C, H>(cfg: Config, fresh: S, t: TlsServerOf<C>&, q: H3ServerOf<S>&) 
 
 fn serve<H>(cfg: Config, t: TlsServer&, q: H3Server&) -> Error {
     var p = H3Pair<OneContext, bool> { t: t, h: q };
+    guard !cfg.head_first else { return Error { call: "head_first", code: EINVAL }; }
     return ring_loop(cfg, false, p) { ev, st, out => whole(ev, out, H); };
 }
 

@@ -1,4 +1,6 @@
 serve: HTTP/3 needs room: TCP's first reset, second whole, third whole; HTTP/3's ended false false
 serve: TCP does: HTTP/3's first ended true, last false; TCP's whole
+serve: and three marked: whole, whole, whole; HTTP/3's ended true
 serve_epoll: HTTP/3 needs room: TCP's first reset, second whole, third whole; HTTP/3's ended false false
 serve_epoll: TCP does: HTTP/3's first ended true, last false; TCP's whole
+serve_epoll: and three marked: whole, whole, whole; HTTP/3's ended true

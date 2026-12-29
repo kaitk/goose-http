@@ -303,7 +303,8 @@ loop answers or closes rather than grow:
 | A client that stops taking its response, one paused with `later` included | `write_ms`, 10 s; on h2, `idle_ms` from when its socket last took some | the connection closes |
 | An h2 client whose flow-control window holds a stream's response | `write_ms`, 10 s, sampled at each sweep | the stream is reset with `CANCEL` |
 | Responses queued and not yet sent | `max_queued`, 64 KB | the loop stops reading from the connection until the client takes them |
-| Connections | `max_conns`, 16,384 per worker | new ones are refused |
+| Connections | `max_conns`, 16,384 per worker | the one idle longest closes for a new client; with none idle, clients wait in the backlog |
+| Clients the handler hasn't marked | `max_trusted`, off | they leave that many places to those it marks, and give way to new TCP clients ([API](api.md#clients-a-handler-knows)) |
 | Routes waiting at once | `max_waiting` | `later` finds no room in the call, and the handler answers, such as 503 |
 | Jobs waiting for a thread | the slots its box opened with | `FULL`: the handler answers, such as 503 |
 

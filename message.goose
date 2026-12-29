@@ -879,6 +879,8 @@ struct Stream {
     file:      i64  = -1,
     file_off:  i64  = 0,
     file_left: i64  = 0,
+    // Which of the worker's TCP connections the exchange is on (trust), or -1.
+    place: i32 = -1,
 }
 
 // The writers below are inline, so that a handler's constant status picks

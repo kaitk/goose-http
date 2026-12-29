@@ -343,7 +343,7 @@ thread_fn worker(cfg: http::Config) {
 
 | Event | When |
 |---|---|
-| `REQUEST` | Head parsed, in `ev.req`. With `ev.whole`, the body is in `ev.data`, as it always is when it fits in the read buffer with the head. |
+| `REQUEST` | Head parsed, in `ev.req`. With `ev.whole`, the body is in `ev.data`, as it always is when it fits in the read buffer with the head, but for [`Config.head_first`](#clients-a-handler-knows). |
 | `BODY` | A piece of a longer body, decoded if chunked, up to `Config.max_body`, on HTTP/3 at most `http::H3_BODY_MAX` bytes, with chunk size lines of up to `http::MAX_CHUNK_LINE` bytes, as for `body`. |
 | `END` | The body is complete. Request trailers are in `ev.trailers`, here or at a whole body's `REQUEST`; `http::field_in` finds one. |
 | `MORE` | A response is open, the body has ended or was dropped (`drop_input`), and the connection has room to send. |
@@ -417,7 +417,8 @@ thread_fn worker(cfg: http::Config) {
   `wait_socket`), whose deferred answer is lost when the loop sees the shutdown before
   the answer is ready, an upgraded connection, a body still to come, TLS, and h2. Node and
   nginx do the same; Go's `net/http` sends a deferred answer too.
-- `Expect: 100-continue` gets `100 Continue` unless the handler answers at `REQUEST`.
+- `Expect: 100-continue` gets `100 Continue` unless the handler answers at `REQUEST`. Over
+  HTTP/3 it does only with [`Config.head_first`](#clients-a-handler-knows).
 - `req.upgrade_of()`: the protocol asked for, such as `websocket`.
   `out.upgrade(protocol)` answers 101. After that, bytes come as `BODY`,
   `http::send` writes them raw, and `http::end` closes. `BODY` keeps coming while the
@@ -1426,7 +1427,8 @@ data. A file over TLS goes out as sealed dynamic bytes and is charged. With
 full send buffer, uncharged.
 The charge returns when the writer falls below the threshold on `serve`, empties
 its buffer on `serve_epoll`, or closes. When the share is full, the worker resets
-the connection that has held its charge longest to free its socket buffers at once;
+the connection that has held its charge longest, one [marked](#clients-a-handler-knows)
+last, to free its socket buffers at once;
 with `Config.ring_direct`, it gets an ordinary close. A worker that serves HTTP/3 counts
 what its HTTP/3 clients hold against the same share, so either protocol's clients can
 cost the other's a connection ([below](#http3-under-a-memory-budget)). A positive budget whose share is
@@ -1545,6 +1547,8 @@ longest, idle or silent, which closes, an h2 one with GOAWAY and a TLS one with
 close_notify. With none quiet, clients wait in the backlog, or, those `serve`'s
 accepts took already, held by the worker
 ([decision](decision-history.md#at-max_conns-idle-connections-give-way-to-waiting-clients)).
+A server whose clients show who they are can keep places for them
+([below](#clients-a-handler-knows)).
 `http::raise_open_files(need)` raises the soft limit to `need`, or as far as the hard
 limit lets it (on macOS, also `kern.maxfilesperproc`), and, called from one thread,
 never lowers it. It returns the soft limit then in force, so a result below `need` is
@@ -1573,6 +1577,102 @@ fn main() {
 A server on io_uring that a signal kills instead leaves its listener open briefly after
 it exits, and a successor on the same port can lose connections to it
 ([known issues](known-issues.md#a-killed-io_uring-servers-listener-outlives-it)).
+
+### Clients a handler knows
+
+Clients that show nothing can take every connection of a worker, and hold each for
+`request_ms` or `body_ms`. Two options, off by default, keep them from shutting out
+those a handler knows:
+
+- **`Config.max_trusted`** is how many of a worker's `max_conns` TCP connections the
+  handler may mark, below `max_conns`. A marked connection never gives way to another
+  client.
+- **`Config.head_first`** calls the handler with `REQUEST` once a request's head is there,
+  before a body that fits in the read buffer has come, and before `100 Continue`. The
+  body then comes in `BODY` and `END`, with `ev.whole` false, unless all of it came with
+  the head. It needs a handler given state: `http::serve(cfg)` with one that takes whole
+  requests stops with `EINVAL`. `http::gather` works with it.
+
+```rust
+fn handle(ev: http::Event, st: St&, out: http::Reply) {
+    if ev.kind == http::REQUEST {
+        guard known(ev.req) else {
+            http::respond(out, 401, "text/plain", "");
+            return;
+        }
+        http::trust(out);
+    }
+    http::gather(ev, st.body, out, 1 << 20) { req, body, o => store(body, o); };
+}
+
+let cfg = http::Config { max_conns: 64, max_trusted: 32, head_first: true, .. };
+```
+
+`http::trust(out)` marks the request's connection, and returns whether it's marked: false
+with `max_trusted` marked already, which leaves it as it was. Mark once the credential is
+checked. The connection's next request ends the mark as soon as its head has come, even
+one the loop refuses itself, and its handler marks it again or doesn't:
+
+- **A client whose credential was revoked** loses its mark at its next request. Until then
+  its connection keeps the place as long as the loop keeps the connection: an idle one for
+  `idle_ms`, and one in an exchange for that exchange's limits.
+- **A long exchange**, such as a WebSocket, keeps the mark while it lasts.
+  `http::trust(out, false)` takes it off, at any of its events, and ending the exchange
+  closes the connection.
+- **On HTTP/2** the mark is the connection's, not a stream's. A new request's head ends it,
+  whatever the other streams do, and any stream's call of `trust` sets it, one begun
+  earlier included. A proxy that sends many clients' requests over one connection has the
+  mark of whichever came last.
+- **Without `head_first`**, a client whose body is still coming isn't marked yet, since the
+  handler hasn't been called.
+
+#### Who gives way
+
+With `max_trusted` set, a full worker makes room for a client it accepts by closing a
+connection that isn't marked, the first there is of:
+
+1. One that was answered in full, with the answer sent and nothing of a next request
+   received.
+2. The one accepted, or that lost its mark, longest ago, of those that are quiet, as
+   without the option, and those that began a handshake or a request and have had 500 ms
+   (`http::GUEST_MS`).
+
+So **a long download or upload of a client you don't mark can be cut short** while the
+worker is full. As for a client that leaves, the handler gets `CLOSED` if it was owed a
+call.
+
+#### What it guarantees
+
+- A marked connection doesn't give way to a waiting client. It still ends at the usual
+  limits, and under a [memory budget](#config-and-shutdown) that nothing else can meet: blocked
+  responses of unmarked connections, and HTTP/3's connections, are ended first, and then
+  those of marked ones, since the budget is a hard limit.
+- `max_conns - max_trusted` places or more can be taken over. After 500 ms, whatever an
+  unmarked client does there no longer keeps its place.
+
+It doesn't bound how long a new client waits. That depends on how many are ahead of it in
+the listener's backlog, how many come to the server's other listeners, and how busy the
+worker is. To plan for it: silent clients give way as soon as they're found, and so do ones
+refused at the head, once the refusal has been sent. Those that stop in a handshake or a request, or
+don't take their refusal, hold a place for 500 ms, so 32 places take about 64 of them a
+second, and 300 waiting ahead take about 5 s.
+
+A full worker looks through its connections about every 10 ms while clients wait, not at
+every change. So a place may be taken up to about 20 ms after it could be, and the order
+above holds among the connections that the last look found or that were answered since.
+
+It doesn't help where:
+
+- A new client's handshake and head take longer than 500 ms, as over a slow link. It can
+  lose its place while others wait, and has to connect again.
+- A flood fills the backlog or the network, and never reaches the worker. To limit each
+  address, use the firewall or a proxy.
+- A known client is past `max_trusted`: it's treated as a stranger. Leave room for
+  connections that known clients left behind, which last for `idle_ms`.
+
+**HTTP/3 has no marks.** `http::trust` returns false there, `max_trusted` leaves its
+connections alone, and a worker with `max_conns` of them takes no more until one ends.
+`head_first` works there, and only with it does the loop send `100 Continue` over HTTP/3.
 
 ### Event loops
 
@@ -1653,8 +1753,8 @@ request gets, and the response a handler writes, head and body, is sent as HEADE
 DATA frames under HTTP/2's flow control. Trailers given to `http::end` follow as a
 HEADERS frame that ends the stream, in place of END_STREAM on the last DATA
 ([why](decision-history.md#h2-and-http3-send-a-responses-trailers)). A body that fits in
-`Config.max_head` and in half the stream window comes whole at `REQUEST`; a longer one
-comes in pieces, and one without a `content-length` is chunked, as HTTP/1.1's body of
+`Config.max_head` and in half the stream window comes whole at `REQUEST`; a longer one,
+or any with `Config.head_first`, comes in pieces, and one without a `content-length` is chunked, as HTTP/1.1's body of
 unknown length is. A stream
 that waits (`later`) holds back no other. A handler that clears `out.keep_alive` ends
 the connection with a GOAWAY once its open streams are done, and at a stop each h2c

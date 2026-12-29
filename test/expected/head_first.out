@@ -1,0 +1,82 @@
+serve_epoll
+  refused before its body: HTTP/1.1 401 Unauthorized
+  chunked: HTTP/1.1 401 Unauthorized
+  before 100 Continue: HTTP/1.1 401 Unauthorized
+  let in: nothing
+  let in: HTTP/1.1 200 OK, 5 whole false
+  chunked, let in: nothing
+  chunked, let in: HTTP/1.1 200 OK, 5 whole false
+  let in after 100 Continue: HTTP/1.1 100 Continue
+  let in after 100 Continue: HTTP/1.1 200 OK, 5 whole false
+  with its body: HTTP/1.1 200 OK, 5 whole true
+  h2, refused before its body: 401
+  h2, let in: 200
+  refused, then its body and another request: HTTP/1.1 401 Unauthorized
+  refused, then its body and another request: HTTP/1.1 200 OK, whole, late 0
+  chunked with trailers: HTTP/1.1 401 Unauthorized
+  chunked with trailers: HTTP/1.1 200 OK, whole, late 0
+  all at once: HTTP/1.1 401 Unauthorized
+  all at once: HTTP/1.1 200 OK, whole, late 0
+  h2, a refusal its window holds: 401, 0 bytes; another stream: whole, late 0
+    once the window opens: refused
+serve
+  refused before its body: HTTP/1.1 401 Unauthorized
+  chunked: HTTP/1.1 401 Unauthorized
+  before 100 Continue: HTTP/1.1 401 Unauthorized
+  let in: nothing
+  let in: HTTP/1.1 200 OK, 5 whole false
+  chunked, let in: nothing
+  chunked, let in: HTTP/1.1 200 OK, 5 whole false
+  let in after 100 Continue: HTTP/1.1 100 Continue
+  let in after 100 Continue: HTTP/1.1 200 OK, 5 whole false
+  with its body: HTTP/1.1 200 OK, 5 whole true
+  h2, refused before its body: 401
+  h2, let in: 200
+  refused, then its body and another request: HTTP/1.1 401 Unauthorized
+  refused, then its body and another request: HTTP/1.1 200 OK, whole, late 0
+  chunked with trailers: HTTP/1.1 401 Unauthorized
+  chunked with trailers: HTTP/1.1 200 OK, whole, late 0
+  all at once: HTTP/1.1 401 Unauthorized
+  all at once: HTTP/1.1 200 OK, whole, late 0
+  h2, a refusal its window holds: 401, 0 bytes; another stream: whole, late 0
+    once the window opens: refused
+serve, emulated
+  refused before its body: HTTP/1.1 401 Unauthorized
+  chunked: HTTP/1.1 401 Unauthorized
+  before 100 Continue: HTTP/1.1 401 Unauthorized
+  let in: nothing
+  let in: HTTP/1.1 200 OK, 5 whole false
+  chunked, let in: nothing
+  chunked, let in: HTTP/1.1 200 OK, 5 whole false
+  let in after 100 Continue: HTTP/1.1 100 Continue
+  let in after 100 Continue: HTTP/1.1 200 OK, 5 whole false
+  with its body: HTTP/1.1 200 OK, 5 whole true
+  h2, refused before its body: 401
+  h2, let in: 200
+  refused, then its body and another request: HTTP/1.1 401 Unauthorized
+  refused, then its body and another request: HTTP/1.1 200 OK, whole, late 0
+  chunked with trailers: HTTP/1.1 401 Unauthorized
+  chunked with trailers: HTTP/1.1 200 OK, whole, late 0
+  all at once: HTTP/1.1 401 Unauthorized
+  all at once: HTTP/1.1 200 OK, whole, late 0
+  h2, a refusal its window holds: 401, 0 bytes; another stream: whole, late 0
+    once the window opens: refused
+without head_first
+  refused before its body: nothing
+  chunked: nothing
+  before 100 Continue: HTTP/1.1 100 Continue
+  let in: nothing
+  let in: HTTP/1.1 200 OK, 5 whole true
+  chunked, let in: nothing
+  chunked, let in: HTTP/1.1 200 OK, 5 whole true
+  let in after 100 Continue: HTTP/1.1 100 Continue
+  let in after 100 Continue: HTTP/1.1 200 OK, 5 whole true
+  with its body: HTTP/1.1 200 OK, 5 whole true
+  h2, refused before its body: 0
+  h2, let in: 200
+  all at once: HTTP/1.1 401 Unauthorized
+  all at once: HTTP/1.1 200 OK, whole, late 0
+  h2, a refusal its window holds: 401, 0 bytes; another stream: whole, late 0
+    once the window opens: refused
+a handler of whole requests: head_first true
+max_trusted at max_conns: max_trusted true

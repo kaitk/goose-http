@@ -1,0 +1,6 @@
+serve_epoll
+  looks for requests of one connection: 0; of all: 0
+serve
+  looks for requests of one connection: 0; of all: 0
+serve, emulated
+  looks for requests of one connection: 0; of all: 0

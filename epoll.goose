@@ -60,6 +60,7 @@ struct EpollTurn {
 // or stop ends it, and returns its error, with every socket it opened
 // closed. On Windows it fails at once with ENOSYS.
 fn serve_epoll<H>(cfg: Config) -> Error {
+    guard !cfg.head_first else { return Error { call: "head_first", code: EINVAL }; }
     return serve_epoll(cfg, false) { ev, st, out => whole(ev, out, H); };
 }
 
@@ -94,7 +95,7 @@ fn h3_tick<S, H>(t: NoTls&, cfg: const Config&, fresh: const S&, common: const u
 fn h3_delivered<H>(t: NoTls&, key: u64, tag: i32, bytes: const u8[:], common: const u8[:], now: i64) -> bool { false }
 fn h3_timed_out<H>(t: NoTls&, key: u64, common: const u8[:], now: i64) -> bool { false }
 fn h3_over(t: NoTls&) -> bool { false }
-fn h3_make_room<H>(t: NoTls&, tcp_at: i64, now: i64) -> bool { false }
+fn h3_make_room<H>(t: NoTls&, tcp_at: i64, now: i64, marked: bool = false) -> bool { false }
 fn h3_stop(t: NoTls&, now: i64) {}
 fn h3_count(t: NoTls&) -> i64 { 0 }
 fn h3_end<H>(t: NoTls&) {}
@@ -212,12 +213,19 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     var paused_at: bool[..MAX_LISTENERS + 1] = [];
     for fd in lfds { paused_at.push(false); }
     var paused = false;
+    var accept_first = 0;
     // At cfg.max_conns, the connections that may give way (Quiet), the one
     // quiet longest last, whether a scan found them all, and whether it saw
     // one not read yet (roomy).
     var spare: Quiet[>..<] = [];
     var known = false;
     var unread = false;
+    // With cfg.max_trusted, connections give way in guests' order, and when to
+    // look for one that may again.
+    let guarded = cfg.max_trusted > 0;
+    var rescan_at: i64 = 0;
+    // How many connections gave way since the last scan (look_paid).
+    var given = 0;
     // h2c's connections and streams, empty unless a listener serves h2c;
     // the worker's scratch for them; and the stream a WAKE or TIMEOUT is
     // for, while go hands it on.
@@ -260,19 +268,25 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     // follows is plaintext still to seal.
     var sealed = 0;
 
-    // Accepts from each listener that paused.
+    // Accepts from each listener that paused, first from the one after the
+    // last that got a client: of a full worker's few places, one listener's
+    // clients could take all.
     fn accept_all() {
         paused = false;
-        for k in lfds.len {
-            if paused_at[k] { accept_from(k, true); }
+        let first = accept_first;
+        for j in lfds.len {
+            let k = (first + j) % lfds.len;
+            if paused_at[k] && accept_from(k, true) { accept_first = k + 1; }
             paused = paused || paused_at[k];
         }
     }
 
     // Past cfg.max_conns, accepts only while a quiet connection can give
     // way, and only late, after the pass's events, which may hold a request
-    // from one that seemed quiet: the rest wait in the backlog.
-    fn accept_from(k: i64, late: bool) {
+    // from one that seemed quiet: the rest wait in the backlog. Whether it
+    // accepted any.
+    fn accept_from(k: i64, late: bool) -> bool {
+        var any = false;
         let retry = paused_at[k];
         paused_at[k] = true;
         paused = true;
@@ -280,17 +294,20 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             let fd = net_accept(lfds[k], NONBLOCK);
             if fd == -EAGAIN {
                 paused_at[k] = false;
-                return;
+                return any;
             }
             if fd == -EINTR || fd == -ECONNABORTED { continue; }
             guard fd >= 0 else {
                 // EMFILE, ENFILE, or out of memory: try again later.
                 if !retry { report(Error { call: "accept", code: -fd }); }
-                return;
+                return any;
             }
+            any = true;
             if open >= cfg.max_conns { give_way(spare.pop().i); }
             let i = conns.alloc_index(EpollConn<S> { fd: fd, pass: pass, deadline: now + cfg.request_ms, .. });
             conns[i].x.stream.direct = direct;
+            conns[i].x.stream.place = i as i32;
+            if guarded { guest_new(i, now); }
             let r = net_epoll_ctl(ep, EPOLL_CTL_ADD, fd, EPOLLIN | EPOLLRDHUP | EPOLLET, i as u64);
             if r < 0 {
                 report(Error { call: "epoll_ctl", code: -r });
@@ -316,6 +333,7 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             }
             open++;
         }
+        return any;
     }
 
     fn close_conn(i: i64) {
@@ -347,6 +365,7 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         if c.held.len > 0 { spill.free_slice(c.held); }
         if c.out.len > 0 { spill.free_slice(c.out); }
         if i < unacked.len { unacked[i] = -1; }
+        if guarded { guest_unmark(i, 0); }
         release_blocked(charges, i);
         conns.free(i);
         open--;
@@ -454,6 +473,7 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
                 return false;
             }
             c.watch_out = want;
+            if guarded && !want { guest_turn(i); }
         }
         // OUT can stay armed as a buffered write gives way to a file or
         // the next response queues behind it.
@@ -784,13 +804,59 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         return quiet_since(c, c.x.served == 0, cfg);
     }
 
-    fn room() -> bool { roomy(spare, known, unread, conns.len) { i => quiet_at(i) } }
+    // As quiet_at, with cfg.max_trusted: any connection that isn't marked, in
+    // guest_since's order.
+    fn guest_at(i: i64) -> i64 {
+        let c .= conns[i];
+        guard c.fd >= 0 else { return NOT_QUIET; }
+        let over = if c.h2 < 0 { guest_over(c) } else { c.state != OPEN || c.held.len == 0 && h2_calm(h2conns[c.h2]) && h2conns[c.h2].last_stream > 0 };
+        return guest_since(guests[i], over && c.out.len == 0 && c.x.stream.file < 0, quiet_at(i), now);
+    }
+
+    // Puts the guests answered since the last call (guest_turns) first in
+    // spare, which a scan before that may have filled with busy ones.
+    fn take_turns() {
+        // One answered again and again is in spare as often.
+        if spare.len >= SPARE_MOST {
+            spare.clear();
+            known = false;
+        }
+        for j in guest_turns_n {
+            let i = guest_turns[j];
+            guest_noted[i] = false;
+            let at = guest_at(i);
+            if at < 0 && at > NOT_YET { spare.push(Quiet { at: at, i: i }); }
+        }
+        guest_turns_n = 0;
+    }
+
+    fn room() -> bool {
+        guard guarded else { return roomy(spare, known, unread, conns.len) { i => quiet_at(i) }; }
+        take_turns();
+        if now >= rescan_at {
+            spare.clear();
+            known = false;
+            rescan_at = now + guest_look_ms;
+            given = ROOM;
+        }
+        let found = spared(spare, conns.len) { i => guest_at(i) };
+        if found { return true; }
+        guard !known && look_paid(given, conns.len) else { return false; }
+        given = 0;
+        guest_looks++;
+        return roomy(spare, known, unread, conns.len) { i => guest_at(i) };
+    }
 
     // Closes quiet connection i for a client accepted past cfg.max_conns,
     // after GOAWAY on h2 and close_notify on TLS, sent at once, as nginx
     // does: a lingering close would keep the slot. Nothing waits to go
-    // before them.
+    // before them. A guest that isn't quiet just closes.
     fn give_way(i: i64) {
+        given++;
+        if quiet_at(i) <= NOT_YET {
+            close_conn(i);
+            return;
+        }
         let c .= conns[i];
         wbuf.clear();
         if c.h2 >= 0 && h2conns[c.h2].started { h2_write_goaway(wbuf, h2conns[c.h2].last_stream, H2_NO_ERROR); }
@@ -994,6 +1060,8 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         // epoll_wait takes; the waker ends it for mail and a stop.
         var timeout: i32 = if hot || turns.len > 0 || woken_n > 0 { 0 } else { ((wait_for(wait_timers) + 999) / 1000) as i32 };
         if h3_serves(tls) { timeout = h3_wait(tls, now, timeout); }
+        // Clients wait for a guest's time to end.
+        if guarded && paused && open >= cfg.max_conns { timeout = min(timeout, guest_look_ms as i32); }
         let n = net_epoll_wait(ep, events, timeout);
         pass++;
         if n == -EINTR { continue; }
@@ -1063,8 +1131,8 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         if h3_serves(tls) {
             h3_tick(tls, cfg, fresh, common, now, H);
             while h3_over(tls) {
-                let i, at = charge_stillest(charges) { conns[it].deadline - (if conns[it].h2 >= 0 { cfg.idle_ms } else { cfg.write_ms }) };
-                guard h3_make_room(tls, at, now, H) else { break; }
+                let i, at, marked = charge_stillest(charges) { conns[it].deadline - (if conns[it].h2 >= 0 { cfg.idle_ms } else { cfg.write_ms }) };
+                guard h3_make_room(tls, at, now, marked, H) else { break; }
                 net_reset(conns[i].fd);
                 close_conn(i);
             }

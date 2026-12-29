@@ -159,28 +159,44 @@ fn charge_blocked(charges: Charge[>..]&, i: i64) -> i64 {
     }
     blocked_held += BLOCKED_RESERVE;
     if blocked_held <= blocked_share { return -1; }
-    let victim = oldest;
+    let victim = charge_first(charges);
     release_blocked(charges, victim);
     return victim;
 }
 
+// The slot whose charge goes first: the oldest that the handler hasn't marked
+// (trust), or the oldest where it marked them all.
+fn charge_first(charges: const Charge[>..]&) -> i64 {
+    guard trusted_n > 0 else { return oldest; }
+    var i = oldest;
+    while guest_marked(i) {
+        i = charges[i].next;
+        if i == oldest { break; }
+    }
+    return i;
+}
+
 // Of the charged connections, the slot of the one that moved longest ago, and
-// when, which AT gives for a slot; or -1 and -1. For room that HTTP/3 needs
-// (h3_make_room): among themselves the oldest charge goes.
-fn charge_stillest<AT>(charges: const Charge[>..]&) -> i64, i64 {
+// when, which AT gives for a slot; or -1 and -1. One the handler marked
+// (trust), which the last result says, only where it marked them all. For room
+// that HTTP/3 needs (h3_make_room): among themselves the oldest charge goes.
+fn charge_stillest<AT>(charges: const Charge[>..]&) -> i64, i64, bool {
     var found: i64 = -1;
     var since: i64 = -1;
+    var marked = false;
     var i = oldest;
     while i >= 0 {
         let at = AT(i);
-        if found < 0 || at < since {
+        let m = guest_marked(i);
+        if found < 0 || (if m == marked { at < since } else { marked }) {
             found = i;
             since = at;
+            marked = m;
         }
         i = charges[i].next;
         if i == oldest { break; }
     }
-    return found, since;
+    return found, since, marked;
 }
 
 fn release_blocked(charges: Charge[>..]&, i: i64) {

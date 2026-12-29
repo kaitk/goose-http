@@ -1,0 +1,21 @@
+serve_epoll
+  a client while four are busy: marked true, after their 500 ms true
+  a marked one the loop refused: 200, 413, gone; the client in its place: marked true
+  over HTTP/1.1: marked true, HTTP/1.1 413; the client in its place: marked true; the oldest busy one: stays
+  one refused before its body: gone; the oldest busy one: stays
+  of four busy ones, the first: gone; the third, answered since: gone; the second: stays
+  one that comes once, behind 100 silent: marked true, in time true
+serve
+  a client while four are busy: marked true, after their 500 ms true
+  a marked one the loop refused: 200, 413, gone; the client in its place: marked true
+  over HTTP/1.1: marked true, HTTP/1.1 413; the client in its place: marked true; the oldest busy one: stays
+  one refused before its body: gone; the oldest busy one: stays
+  of four busy ones, the first: gone; the third, answered since: gone; the second: stays
+  one that comes once, behind 100 silent: marked true, in time true
+serve, emulated
+  a client while four are busy: marked true, after their 500 ms true
+  a marked one the loop refused: 200, 413, gone; the client in its place: marked true
+  over HTTP/1.1: marked true, HTTP/1.1 413; the client in its place: marked true; the oldest busy one: stays
+  one refused before its body: gone; the oldest busy one: stays
+  of four busy ones, the first: gone; the third, answered since: gone; the second: stays
+  one that comes once, behind 100 silent: marked true, in time true

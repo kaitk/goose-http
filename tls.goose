@@ -98,6 +98,7 @@ fn release<C>(t: TlsServerOf<C>&) {
 
 // serve_epoll(cfg), whose listeners with tls serve it with t.
 fn serve_epoll<H>(cfg: Config, t: TlsServer&) -> Error {
+    guard !cfg.head_first else { return Error { call: "head_first", code: EINVAL }; }
     return epoll_loop(cfg, false, t) { ev, st, out => whole(ev, out, H); };
 }
 
@@ -111,6 +112,7 @@ fn serve_epoll<S, C, H>(cfg: Config, fresh: S, t: TlsServerOf<C>&) -> Error {
 // serve(cfg), whose listeners with tls serve it with t. On Windows it fails
 // with ENOSYS on a TLS listener.
 fn serve<H>(cfg: Config, t: TlsServer&) -> Error {
+    guard !cfg.head_first else { return Error { call: "head_first", code: EINVAL }; }
     return ring_loop(cfg, false, t) { ev, st, out => whole(ev, out, H); };
 }
 
@@ -297,7 +299,7 @@ fn h3_tick<C, S, H>(t: TlsServerOf<C>&, cfg: const Config&, fresh: const S&, com
 fn h3_delivered<C, H>(t: TlsServerOf<C>&, key: u64, tag: i32, bytes: const u8[:], common: const u8[:], now: i64) -> bool { false }
 fn h3_timed_out<C, H>(t: TlsServerOf<C>&, key: u64, common: const u8[:], now: i64) -> bool { false }
 fn h3_over<C>(t: TlsServerOf<C>&) -> bool { false }
-fn h3_make_room<C, H>(t: TlsServerOf<C>&, tcp_at: i64, now: i64) -> bool { false }
+fn h3_make_room<C, H>(t: TlsServerOf<C>&, tcp_at: i64, now: i64, marked: bool = false) -> bool { false }
 fn h3_stop<C>(t: TlsServerOf<C>&, now: i64) {}
 fn h3_count<C>(t: TlsServerOf<C>&) -> i64 { 0 }
 fn h3_end<C, H>(t: TlsServerOf<C>&) {}

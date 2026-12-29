@@ -1,0 +1,30 @@
+serve_epoll
+  before: 200 true, h2c true
+  past max_trusted: 200 false
+  a marked connection in the flood: 100 of 100
+  idle ones after it: 200 true, TLS 200 true, h2c true
+  new ones in the flood: in time true
+    and stay: 20 of 20
+  a client known once: 200 true, and then revoked
+  revoked: 401 then closed
+  its mark taken off: 200 false, then closed
+serve
+  before: 200 true, h2c true
+  past max_trusted: 200 false
+  a marked connection in the flood: 100 of 100
+  idle ones after it: 200 true, TLS 200 true, h2c true
+  new ones in the flood: in time true
+    and stay: 20 of 20
+  a client known once: 200 true, and then revoked
+  revoked: 401 then closed
+  its mark taken off: 200 false, then closed
+serve, emulated
+  before: 200 true, h2c true
+  past max_trusted: 200 false
+  a marked connection in the flood: 100 of 100
+  idle ones after it: 200 true, TLS 200 true, h2c true
+  new ones in the flood: in time true
+    and stay: 20 of 20
+  a client known once: 200 true, and then revoked
+  revoked: 401 then closed
+  its mark taken off: 200 false, then closed

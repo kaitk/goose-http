@@ -713,7 +713,8 @@ fn frame(w: u8[>..]&, kind: i64, payload: const u8[:]) {
 
 // The HEADERS of a request on stream id, with an X-Forwarded-For where via
 // names one, and its end where fin.
-fn request(c: Client&, id: i64, method: const u8[:], path: const u8[:], fin: bool = true, via: const u8[:] = "") {
+fn request(c: Client&, id: i64, method: const u8[:], path: const u8[:], fin: bool = true, via: const u8[:] = "",
+           expect: bool = false) {
     var fb: u8[>..] = [];
     http::qpack_begin(fb);
     http::qpack_encode(fb, ":method", method);
@@ -721,6 +722,7 @@ fn request(c: Client&, id: i64, method: const u8[:], path: const u8[:], fin: boo
     http::qpack_encode(fb, ":path", path);
     http::qpack_encode(fb, ":authority", "localhost");
     if via.len > 0 { http::qpack_encode(fb, "x-forwarded-for", via); }
+    if expect { http::qpack_encode(fb, "expect", "100-continue"); }
     var w: u8[>..] = [];
     frame(w, 1, fb);
     send_stream(c, id, w, fin);
@@ -779,7 +781,7 @@ fn leave(c: Client&) {
 
 fn over(g: const Got&) -> bool { g.fin || g.reset >= 0 }
 
-// Stream id's response so far: its status, its body, and its trailers, and
+// Stream id's response so far: its status, after any interim one, its body, and its trailers, and
 // how it ended.
 fn answer(c: Client&, id: i64) -> u8[>..] {
     let g .= stream(c, id);
@@ -793,12 +795,15 @@ fn answer(c: Client&, id: i64) -> u8[>..] {
         guard !r.bad else { break; }
         if kind == 1 {
             let trailers = said;
+            var interim = false;
             http::qpack_decode(payload, huff) { name, value =>
-                if name == ":status" { out.append(value); }
-                else if trailers { format(out, " [", name, ": ", value, "]"); }
+                if name == ":status" {
+                    out.append(value);
+                    interim = starts_with(value, "1");
+                } else if trailers { format(out, " [", name, ": ", value, "]"); }
             };
             if !said { out.push(' '); }
-            said = true;
+            said = !interim;
         } else if payload.len > 200 { format(out, "<", payload.len, " of ", payload[..1], ">"); } else { out.append(payload); }
     }
     if g.reset >= 0 { format(out, " reset ", g.reset); }

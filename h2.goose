@@ -899,9 +899,10 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
         let ending = !st.x.keep_alive;
         if wrote || (was_open && !st.x.stream.open) { emit(k, bout); }
         bout.clear();
-        // The handler dropped the rest of the body (drop_input): it's thrown
+        // The handler dropped the rest of the body (drop_input), or answered
+        // before its end, with DATA that still waits for a window: it's thrown
         // away from here, and no END is owed (pump).
-        if st.x.stream.dropped && st.id > 0 && !st.local_closed {
+        if (st.x.stream.dropped || st.x.answered) && st.id > 0 && !st.local_closed {
             st.x.skip = true;
             st.end_owed = false;
         }
@@ -1207,6 +1208,8 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
             return;
         }
         guard trailers || fresh else { return; }
+        // A new request's head, refused below or not, ends the mark.
+        if !trailers && cfg.max_trusted > 0 { guest_unmark(slot, now); }
         if bcookie.len > 0 {
             bfields.append("cookie: ");
             bfields.append(bcookie);
@@ -1332,6 +1335,7 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
         st.x.since = now;
         st.x.began = now;
         st.x.stream.direct = false;
+        st.x.stream.place = slot as i32;
         st.x.stream.later = MailAddress { box: c.x.stream.later.box, key: h2_key(cfg.max_conns, k2, c.x.stream.later.box.slot >= 0) };
         if end_stream {
             st.remote_closed = true;
@@ -1348,8 +1352,22 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
         st.rq[..method.len].move_from(method);
         st.rq[method.len..method.len + target.len].move_from(target);
         st.rq[method.len + target.len..].move_from(bfields[..]);
-        // The client may wait for this before it sends the body; the
-        // handler is called only once some of it has come.
+        // The handler may refuse before any of the body (Config.head_first).
+        if cfg.head_first {
+            st.gathering = false;
+            st.called = true;
+            let req = kept_request(st);
+            call(k2, Event { kind: REQUEST, req: req, data: "", whole: false, trailers: "" });
+            let s2 .= streams[k2];
+            guard s2.id == id else { return; }
+            if s2.x.skip {
+                pump(k2);
+                return;
+            }
+            if s2.x.answered || s2.x.stream.open { return; }
+        }
+        // The client may wait for this before it sends the body; without
+        // head_first, the handler is called only once some of it has come.
         if expect {
             bfb.clear();
             hpack_encode(h.enc, bfb, ":status", "100");
@@ -1832,5 +1850,6 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
     }
     let rest = if dead { 0 } else { rlen - off };
     if rest > 0 && off > 0 { rbuf[..rest].move_from(rbuf[off..rlen]); }
+    if cfg.max_trusted > 0 { guest_turn(slot); }
     return rest, full, streamed || h.wrote;
 }

@@ -1,7 +1,8 @@
 // A worker's share between HTTP/3 and TCP (Config.memory_budget), on both
 // loops, which end the TCP connections HTTP/3's growth takes the place of. A
 // TCP client that reads nothing is reset once HTTP/3's clients need the room,
-// and an HTTP/3 client that acknowledges nothing is ended once TCP's do.
+// and an HTTP/3 client that acknowledges nothing is ended once TCP's do. A TCP
+// connection the handler marked (Config.max_trusted) outlasts HTTP/3's.
 import std;
 import http from "../../";
 import check from "../";
@@ -12,28 +13,32 @@ import http.h3;
 
 let MIB: i64 = 1048576;
 
-fn handle(req: http::Request, out: http::Reply) {
+fn handle(ev: http::Event, out: http::Reply) {
+    guard ev.kind == http::REQUEST else { return; }
+    let req = ev.req;
+    if req.target == "/huge/known" { assert(out.trust()); }
     var b: u8[>..] = [];
-    b.resize(if req.target == "/huge" { 8 * MIB } else { MIB }, 'b');
+    b.resize(if starts_with(req.target, "/huge") { 8 * MIB } else { MIB }, 'b');
     http::respond(out, 200, "text/plain", b);
 }
 
 thread_fn worker(cfg: http::Config, ctx: tls::Context, epoll: bool) {
     var t = http::tls_server(ctx);
-    var q = http::h3_server();
-    let e = if epoll { http::serve_epoll(cfg, t, q) { req, body, out => handle(req, out); } }
-            else { http::serve(cfg, t, q) { req, body, out => handle(req, out); } };
+    var fresh = false;
+    var q = http::h3_server(fresh);
+    let e = if epoll { http::serve_epoll(cfg, fresh, t, q) { ev, st, out => handle(ev, out); } }
+            else { http::serve(cfg, fresh, t, q) { ev, st, out => handle(ev, out); } };
     if e.code != 0 { http::report(e); }
     http::release(t);
 }
 
 // A TCP connection that asks for 8 MiB and reads none of it, charged by the
 // time this returns.
-fn blocked(port: i32) -> http::Socket {
+fn blocked(port: i32, path: const u8[:] = "/huge") -> http::Socket {
     for i in 500 {
         let s, e = http::connect("127.0.0.1", port, 1000);
         if e.code == 0 {
-            assert(http::send_all(s, "GET /huge HTTP/1.1\r\nHost: x\r\n\r\n", 1000).code == 0);
+            assert(http::send_all(s, str("GET ", path, " HTTP/1.1\r\nHost: x\r\n\r\n"), 1000).code == 0);
             sleep_ms(300);
             return s;
         }
@@ -101,6 +106,19 @@ fn run(name: const u8[:], ctx: tls::Context, port: i32) {
         if !x.closed { h3client::leave(x); }
         h3client::close(x);
     }
+    sleep_ms(500);
+    var known: http::Socket[>..] = [];
+    for i in 3 { known.push(blocked(port + 1, "/huge/known")); }
+    sleep_ms(2000);
+    var g = stalled(ctx, port);
+    var h = stalled(ctx, port);
+    sleep_ms(300);
+    print(name, ": and three marked: ", end(known[0]), ", ", end(known[1]), ", ", end(known[2]), "; HTTP/3's ended ", ended(g) || ended(h));
+    for &s in known { http::hangup(s); }
+    h3client::leave(g);
+    h3client::leave(h);
+    h3client::close(g);
+    h3client::close(h);
 }
 
 fn main() {
@@ -120,7 +138,7 @@ fn main() {
     let port = check::ports(4);
     var threads: i64[>..] = [];
     for i in 2 {
-        var cfg = http::Config { address: "127.0.0.1", port: port + 2 * i as i32, tls: true, h3: true, workers: 1, .. };
+        var cfg = http::Config { address: "127.0.0.1", port: port + 2 * i as i32, tls: true, h3: true, workers: 1, max_trusted: 4, .. };
         cfg.listeners.push(http::Listener { port: port + 2 * i as i32 + 1 });
         threads.push(thread_spawn(worker, cfg, ctx, i == 1));
     }
