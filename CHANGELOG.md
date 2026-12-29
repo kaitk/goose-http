@@ -2,10 +2,11 @@
 
 What each tag adds. Each release names the Goose compiler it was built and tested with.
 
-## Unreleased
+## v0.10.0 (2026-12-29)
 
 Clients that a handler doesn't know can't shut out those it does, with two options that
-are off by default. Two fixes apply without them.
+are off by default. Two fixes apply without them. Goose `v2026.6`, goose-hash `v0.0.10`,
+goose-tls `v0.0.12`, and goose-compress `v0.1.8`, as before.
 
 Added:
 
