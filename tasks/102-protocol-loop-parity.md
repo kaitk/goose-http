@@ -72,12 +72,12 @@ each proves its cell is part of the audit.
 
 | Protection | HTTP/1.1 and h2 | HTTP/3 | Tests |
 |---|---|---|---|
-| Memory budget | `charge_blocked` in `budget.goose`, 3 MiB a blocked connection, called by `watch` (`epoll.goose`) and `queue` (`uring.goose`); `charge_held`, the bytes h2 holds for windows, called by `room_for` in both | Bytes counted: `h3_fixed`, `h3_holding`, `h3_make_room` | `budget_shed`, `memory_budget`, `unsent_mark`, `h3_budget`, `budget_both`, `send_caps`, `h2_held_budget`, `h2_blocked_output` |
+| Memory budget | `charge_blocked` in `budget.goose`, 3 MiB a blocked connection, called by `watch` (`epoll.goose`) and `queue` (`uring.goose`); `charge_held`, the bytes h2 holds for windows and of uploads, called by `room_for` in both | Bytes counted: `h3_fixed`, `h3_holding`, `h3_make_room` | `budget_shed`, `memory_budget`, `unsent_mark`, `h3_budget`, `budget_both`, `send_caps`, `h2_held_budget`, `h2_upload_budget`, `h2_blocked_output` |
 | Gather pool | A budget of promised bytes for each worker | The same pool | `gather_pool`, `gather_budget` |
 | Output queue | `Config.max_queued` on the ring; the write buffer's limit on epoll | `H3_QUEUED`, `H3_QUEUE_MAX`, `H3_SEND_AHEAD` | `paused_readers`, `h2_paused_output`, `send_stall` |
 | Receive windows | `h2_stream_window`, `h2_conn_window`, `give_back` | `h3_consumed`, `H3_STREAM_WINDOW`, `H3_CONN_WINDOW` | `window_credit`, `window_growth`; none found for h2 |
 | Head, body and idle deadlines | `busy_ms`, `idle`, `quiet_since`; `h2_waits`, `h2_moves` | `H3_IDLE_MS`, a constant, not `Config` | `h2_stream_idle`, `h2_moves`, `h3_stream_idle`, `h3_wait_idle` |
-| Write progress | `sampled`, `acked_step`, 16 KiB each `write_ms`, on Linux; `h2_stalled` for an h2 stream | `h3_sweep` for a stream; `h3_paced`, `H3_STALL_MS`, read under a budget | `write_progress`, `acked_step`, `slow_readers`, `h2_stream_stall`, `h3_stream_stall` |
+| Write progress | `sampled`, `acked_step`, 16 KiB each `write_ms`, on Linux; `h2_stalled` for an h2 stream | `h3_sweep` for a stream; `h3_paced`, `H3_STALL_MS`, read under a budget | `write_progress`, `acked_step`, `slow_readers`, `h2_stream_stall`, `h2_unread_credit`, `h3_stream_stall` |
 | Handshake deadline | The sweep, with no 408 before `tls_ready` | `H3_PROVE_MS` | `handshake_idle`, `h3_failed_admission` |
 | Connection cap | `max_conns`; the quietest gives way (`roomy`, `quiet_at`, `give_way`) | `h3max_conns` in `h3_accept`; see lead 4 | `scripts/test-http.sh`'s `many` |
 | Stream cap | `h2_max_streams`, 128, up to `H2_STREAM_CAP` | `H3_STREAMS`, `H3_UNI_STREAMS` | none found by name |
@@ -111,8 +111,9 @@ These are documented. Put them in cells, and reopen one only with new evidence.
 
 ### Leads
 
-**Leads 1, 4, 7 and 9 have been reproduced**, and 6, 12 and 13 are settled. Each of the others
-comes from reading the code and may be wrong.
+All have been tried. **Open: 4, a decision, and 11, 14 and 15.** 14 matters most. The
+numbers of leads 2, 5, 8, 10, 11 and 14 are from Linux on arm64 in Docker, one worker,
+h2c.
 
 1. **h2 responses that the client's window holds aren't charged to the budget.** Reproduced
    and fixed 2026-12-30: the bytes held are charged, and room is made before more is stored
@@ -138,13 +139,27 @@ comes from reading the code and may be wrong.
    until `h2_stalled` (`h2.goose:324`) finds them held for `write_ms`. Resets go out 8 a
    sweep, so the last wait longer. This is the closest match to the HTTP/3 gap, whose
    comparable bytes are now counted. Measure the resident size with many connections.
-2. **h2 uploads may hold more than the connection window.** `data_take`
-   (`h2.goose:1618`) adds every byte received to `h.taken`, and `give_back`
-   (`h2.goose:1649`) returns the connection's window from it, whether or not a handler
-   took the bytes. Its comment says "and the handlers took". The bound would then be the
-   streams times `h2_stream_window`, 8 MiB at the defaults, not `h2_conn_window`'s 1 MiB,
-   and the budget charges none of it. HTTP/3 returns credit as bytes are taken
-   (`h3_consumed`, `h3.goose:1986`). Test with 128 uploads to handlers that wait.
+2. **h2 uploads hold bytes that nothing counts.** Reproduced and fixed 2026-12-31: what a
+   body holds, gathered or while its handler waits, is charged before it's stored, and
+   released with it
+   ([decision](../docs/decision-history.md#what-h2-holds-for-a-window-is-charged-in-bytes)).
+   The connection's credit goes back as bytes come, on purpose, so the streams' windows
+   alone bound what's held. Before, with a budget of 64 MiB and a share of some 46 MiB,
+   `serve_epoll` and `serve` alike held, with none of it charged:
+
+   | Uploads | Held | Process grew by |
+   |---|---|---|
+   | 1 connection, 128 to handlers that wait | 8,388,480 bytes | 9 MiB |
+   | 32 such connections, `max_waiting` 4096 | 256 MiB | 262 MiB |
+   | 64 connections, 128 bodies each being gathered, no waits | 64 MiB | 68 to 70 MiB |
+
+   Now the last two stay at 48 to 51 MiB. HTTP/3 already counted its own: 32 connections
+   that sent 65 MB had 20 of them ended. The copied head and trailers of a request aren't
+   counted. `test/h2/h2_upload_budget` has one connection's bodies, another's that take
+   its place, and a piece that doesn't fit, after which the next connection may have the
+   whole share. Charging a small POST cost nothing that could be told from the noise, 4%,
+   so count it with `bench/count.sh`. `body` is an `inline fn`, since without that gcc moved
+   `advance` and `time_h2` out of both loops' own functions.
 3. **A slow h2 reader has no minimum rate.** Decided 2026-12-30: it stays so. A rate for
    each stream multiplies what a client needs by its streams, one for the connection lets
    a busy stream hide the paused ones, and neither bounds what is stored at once. Lead 1's
@@ -183,10 +198,12 @@ comes from reading the code and may be wrong.
    a decision and a test. It costs a newcomer at the cap a round trip, and requests
    nothing. Against it: a request on its way as its connection ends is lost, as on TCP,
    and strangers can still push each other out, since HTTP/3 has no marks.
-5. **WINDOW_UPDATE spends no control budget** (`h2.goose:1526`), though the comment on
-   `H2_CONTROL_BURST` lists it. `nghttp -a -w 14 -W 16` sent 149 to 317 of them in task
-   014.01, "Flood budgets", so charging each would end real connections. Correct the
-   comment, or bound them another way.
+5. **WINDOW_UPDATE spends no control budget.** Settled 2026-12-31: it stays so, and the
+   comment on `H2_CONTROL_BURST` is corrected. One costs the server 32 to 37 ns, or 102 to
+   108 with 128 streams open. A PING within the budget costs 79 to 90, in smaller batches,
+   and a request for 2 bytes about 600, which nothing limits: 2.5 to 8 ns a byte sent
+   against 22 to 24. `nghttp -a -w 14 -W 16` sent 149 to 317 of them in task 014.01,
+   "Flood budgets", so charging each would end real connections.
 6. **epoll's sweep lacks a test the ring's has.** Refuted 2026-12-31: on `serve_epoll` a
    connection that waits is always `OPEN`, and a comment in `sweep` says why. `answer` ends
    a wait before it closes (`fail`, `call`), `bye` gets none that waits, and a
@@ -210,10 +227,12 @@ comes from reading the code and may be wrong.
    more than 1 MB in all five cases without it, and at most 0.4 MB with it. For that run,
    set `GOOSE_TLS_SERVER=openssl` and a `GOOSE_HOME` of its own, since a configured build
    keeps its server. The cost to a TLS request wasn't measured: two comparisons a receive.
-8. **Input that nothing counts.** A stream past h2's limit gets REFUSED_STREAM and
-   appears to spend no reset budget (`field_block`, `h2.goose:1103`). A ring connection
-   that is CLOSING drops input without counting it (`take`, `uring.goose:902`). Both cost
-   the client about what they cost the server, so measure before changing either.
+8. **Input that nothing counts.** Settled 2026-12-31: both stay, as they cost CPU only. A
+   stream past h2's limit gets REFUSED_STREAM for 255 to 365 ns, less than a small
+   request. A ring connection that is CLOSING drops input for 0.23 ns a byte at full
+   speed, where an ordinary upload costs 0.35. It goes on while the client takes the
+   response: at 50 MB/s for 45 to 75 s that took 1 to 4% of a core. `serve_epoll` doesn't
+   read then.
 9. **h2 responses that the windows allow can pass 3 MiB on one blocked connection.**
    Reproduced and fixed 2026-12-30: new streams and bodies wait while the write buffer is
    full, and answers at `WAKE` past 1 MiB are charged in bytes
@@ -226,13 +245,44 @@ comes from reading the code and may be wrong.
    HTTP/1.1 stopped after 1 to 3 MiB before. What stays: one response larger than 3 MiB is
    undercounted on both protocols, and response headers and trailers, whose size the
    program sets, aren't counted at all.
-10. **Window credit isn't seen while the socket is blocked.** Both loops leave a client's
-    `WINDOW_UPDATE` unread behind blocked output. So a client that takes the write
-    buffer more slowly than once in `write_ms` may have another stream, which it did give
-    credit, reset by `h2_stalled`. Read, not reproduced, and there before lead 9's fix.
-11. **A busy connection may delay its own stored answers.** `schedule` runs only while the
-    write buffer is under its limit, so new requests answered in the same pass may take
-    all of it each time. Suspected, not reproduced; it harms only that connection.
+10. **Window credit isn't seen while the socket is blocked.** Reproduced and fixed
+    2026-12-31: the time a connection's output waits doesn't count toward `write_ms` for
+    its held streams
+    ([decision](../docs/decision-history.md#an-h2-stream-that-flow-control-holds-for-write_ms-is-reset)).
+    A client gave stream B credit at once and read stream A steadily. `serve_epoll` reset
+    B at every speed tried, 1 to 400 MB/s, once A had lasted past `write_ms`. `serve` did
+    so only where a sweep came in the pass that drained the sends: 1 of 120 on io_uring
+    and 9 of 120 on the emulated ring. With a browser's windows and the default
+    `write_ms`, one of 8 runs on `serve_epoll` lost a stream, at 200 KB/s.
+    `test/h2/h2_unread_credit` runs this over h2c and TLS. Accepted, as in lead 3: a
+    client whose output waits at every sweep keeps the streams it holds. That's likelier
+    on the emulated ring, whose sweeps come with its sends: beside downloads of 1 MB, 100
+    ms apart, a held stream stayed for all of 30 s there, and was reset in 3 to 4 s on the
+    other two, with a `write_ms` of 2 s. With a `write_ms` near the sweep's second,
+    `serve` can still lose the race.
+11. **New answers take the connection's window before stored ones.** Confirmed 2026-12-31,
+    but not as suspected; open. The write buffer isn't the cause: both loops answer all
+    the input they hold and then run `schedule` before they read more, and a stored answer
+    beside 100 to 120 requests was whole within 2.5 s. The connection's window is: a
+    request in the same read as the connection's WINDOW_UPDATE is answered from `queue`
+    and takes the credit before `schedule` runs. With a window of 64 KiB, 32 answers of 4
+    KB always outstanding and all credit given back at once, a large answer got 0.17 MB in
+    6 s while some 14,000 small ones went out. With 100 outstanding and a `write_ms` of 1
+    s, 18 to 20 small ones were reset; at the default, none in 30 s. h2load with that
+    window had 60,200 of 60,200 answered. It harms only that connection.
+
+    Running `schedule` as a WINDOW_UPDATE reopens the connection's window helped, and isn't
+    enough:
+
+    - With 100 answers of 16 KB and a `write_ms` of 1 s, `serve_epoll` then reset 40, where
+      today it resets none.
+    - `schedule` takes `h.turn` against a list from which `local_end` removes streams, so a
+      stream that ends moves the turn past another. A first try at mending that made
+      `serve_epoll` worse.
+    - Where both windows are spent, and one read brings the connection's WINDOW_UPDATE, the
+      stream's and new HEADERS, an early `schedule` finds the stream still held.
+    - Leaving `h2_answer` early instead costs a send for each WINDOW_UPDATE of 1 byte: 4.5
+      µs on `serve_epoll`, against 0.3 for `schedule` in place and 0.04 now.
 12. **`head_first` gives a small HTTP/1.1 body more time.** Confirmed 2026-12-31, and
     documented (`docs/api.md`); it stays so. Without the option such a body shares the
     head's `request_ms` in total. With it, it has `body_ms` between its pieces, as a longer
@@ -248,6 +298,27 @@ comes from reading the code and may be wrong.
     second to 92, and 2 to 85 for one that begins 80 ms later. That's some 30 to 50 wakes
     for each such guest. epoll's rule isn't open to the ring, which cancels its accepts at
     the cap and so can't tell whether a client waits.
+14. **Neither loop reads a connection while its output is pending.** Reproduced
+    2026-12-31; open, priority high, needs a design. `serve_epoll` reads only once
+    `h2_answer` has no more to write (`if full { continue; }` in `advance`), and `serve`
+    cancels its receive at `max_queued`. While one h2 response has window and data left,
+    on both loops:
+
+    - A new request waits. Beside a response through `MORE` with its window wide open, one
+      for 2 bytes had no answer in 12 s at 2 and at 50 MB/s. With windows of 6 MiB it took
+      2.15 s at 2 MB/s, and 0.07 s at 50.
+    - A cancel is seen late. After RST_STREAM, 300 MB more came at 50 MB/s, all that the
+      client read until the run ended, and 3.1 MB with windows of 6 MiB.
+    - A client that writes its upload before it reads can deadlock, which RFC 9113 §5.2.2
+      warns of. Read, not reproduced.
+
+    Lead 10 was one effect of it. A design has to bound what's read meanwhile, since lead 9
+    holds back HEADERS and DATA so that they bring no more answers, and control frames
+    behind them wait too.
+15. **`max_queued: 0` stalls every connection on `serve`** after its first answer.
+    Reproduced 2026-12-31 over plain HTTP/1.1: a second request got nothing in 2 s.
+    `blocked` is then true with nothing queued, so no send completes to end the stall.
+    Open: refuse the value with `EINVAL`, or define it.
 
 ## 2. Contract tests
 
