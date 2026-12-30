@@ -1622,6 +1622,9 @@ those a handler knows:
   body then comes in `BODY` and `END`, with `ev.whole` false, unless all of it came with
   the head. It needs a handler given state: `http::serve(cfg)` with one that takes whole
   requests stops with `EINVAL`. `http::gather` works with it.
+  On HTTP/1.1 such a body then has `body_ms` between its pieces, as a longer one does,
+  where without the option it shares the head's `request_ms` in total. So a client the
+  handler lets in can send a small body slowly, and hold its connection for longer.
 
 ```rust
 fn handle(ev: http::Event, st: St&, out: http::Reply) {
