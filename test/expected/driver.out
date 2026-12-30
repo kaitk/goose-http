@@ -222,6 +222,28 @@ trailers past max_head, and a :path and a :method HTTP/1.1 refuses:
   RST_STREAM 5 PROTOCOL_ERROR
   RST_STREAM 7 PROTOCOL_ERROR
   HEADERS 9 :status=404 server=goose content-type=text/plain content-length=0 END_STREAM
+a head past max_head, and a :path of max_line and past it:
+  SETTINGS 0 4 values
+  WINDOW_UPDATE 0 +983041
+  SETTINGS 0 ACK 0 values
+  HEADERS 1 :status=431 server=goose content-length=0 END_STREAM
+  HEADERS 3 :status=404 server=goose content-type=text/plain content-length=0 END_STREAM
+  HEADERS 5 :status=414 server=goose content-length=0 END_STREAM
+four GETs of 100 bytes and a PING, in one read, where 200 bytes unsent hold requests back:
+  SETTINGS 0 4 values
+  WINDOW_UPDATE 0 +983041
+  SETTINGS 0 ACK 0 values
+  HEADERS 1 :status=200 server=goose content-type=text/plain content-length=100
+  DATA 1 100 'abcdefghijklmnopqrstuvwx' END_STREAM
+  HEADERS 3 :status=200 server=goose content-type=text/plain content-length=100
+  DATA 3 100 'abcdefghijklmnopqrstuvwx' END_STREAM
+  sent
+  PING acknowledgments: 1
+  HEADERS 5 :status=200 server=goose content-type=text/plain content-length=100
+  DATA 5 100 'abcdefghijklmnopqrstuvwx' END_STREAM
+  HEADERS 7 :status=200 server=goose content-type=text/plain content-length=100
+  DATA 7 100 'abcdefghijklmnopqrstuvwx' END_STREAM
+  sent
 content-length 0, +0, -0, then :authority and host x:443, u@x, x/y, then host y alone, and neither:
   SETTINGS 0 4 values
   WINDOW_UPDATE 0 +983041

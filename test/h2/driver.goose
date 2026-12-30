@@ -282,7 +282,9 @@ fn session(c: http::Config) {
 
 // Feeds bytes to the driver, a read's worth at a time, and prints what it
 // writes. ev, unless NO_EVENT, is a WAKE or TIMEOUT for stream pool index at.
-fn feed(bytes: const u8[:], ev_kind: u8 = http::NO_EVENT, at: i64 = -1) {
+// Past hold unsent, requests and bodies wait (h2_answer), and each send is
+// marked.
+fn feed(bytes: const u8[:], ev_kind: u8 = http::NO_EVENT, at: i64 = -1, hold: i64 = 1 << 40) {
     var wbuf: u8[>..] = [];
     var o:    u8[>..] = [];
     var f:    u8[>..] = [];
@@ -301,7 +303,7 @@ fn feed(bytes: const u8[:], ev_kind: u8 = http::NO_EVENT, at: i64 = -1) {
         pos += n;
         guard conn.state == http::OPEN else { break; }
         conns[h].wrote = false;
-        let rest, full, m = http::h2_answer(conn, 0, conns[h], streams, spill, rbuf, rlen, wbuf, cfg.write_buffer, 1 << 40, 1 << 40,
+        let rest, full, m = http::h2_answer(conn, 0, conns[h], streams, spill, rbuf, rlen, wbuf, cfg.write_buffer, hold, 1 << 40,
                                             o, f, p, ck, hf, fbuf, check::COMMON, cfg, blank, false, clock, ev, at, handle) { slot, n => true };
         if m { moved = true; }
         assert(conns[h].wrote == has_response(wbuf));
@@ -309,6 +311,7 @@ fn feed(bytes: const u8[:], ev_kind: u8 = http::NO_EVENT, at: i64 = -1) {
         rlen = rest;
         show(wbuf);
         wbuf.clear();
+        if hold < 1 << 40 { print("  sent"); }
         if !full && pos == bytes.len { break; }
     }
 }
@@ -745,6 +748,36 @@ fn field_limits() {
     request(input, 7, "G\x1b[2JET", "/", "", true);
     request(input, 9, "OPTIONS", "*", "", true);
     feed(input);
+    // 32 bytes a field are counted besides its name's and value's.
+    print("a head past max_head, and a :path of max_line and past it:");
+    session(http::Config { max_line: 100, max_head: 4096, .. });
+    input.clear();
+    opening(input, http::H2Settings { .. });
+    var head = str("x-h: ");
+    push_n(head, 'v', 4096);
+    request(input, 1, "GET", "/", head, true);
+    var target: u8[>..] = ['/'];
+    push_n(target, 'p', 99);
+    request(input, 3, "GET", target, "", true);
+    target.push('p');
+    request(input, 5, "GET", target, "", true);
+    feed(input);
+}
+
+// Once what's written and not yet sent reaches hold, HEADERS and DATA wait in
+// what the loop read, and only they: another frame is answered. The requests
+// behind them are answered once that has gone.
+fn held_back() {
+    print("four GETs of 100 bytes and a PING, in one read, where 200 bytes unsent hold requests back:");
+    session(http::Config { .. });
+    var input: u8[>..] = [];
+    opening(input, http::H2Settings { .. });
+    feed(input);
+    input.clear();
+    for i in 2 { request(input, 1 + 2 * i, "GET", "/big", "", true); }
+    http::h2_write_ping(input, "12345678", false);
+    for i in 2 { request(input, 5 + 2 * i, "GET", "/big", "", true); }
+    feed(input, http::NO_EVENT, -1, 200);
 }
 
 // A GET of / with its :authority, none if empty, and with extra fields as
@@ -1861,6 +1894,7 @@ fn main() {
     waiting_streams();
     refusals();
     field_limits();
+    held_back();
     host_and_length();
     connects();
     self_dependent();

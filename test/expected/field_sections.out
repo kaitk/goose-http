@@ -1,6 +1,10 @@
 small trailers: REQUEST GET /a, trailers 12 bytes, status 204
 trailers past max_head: reset 0x10e
 a head past max_head: status 431
+a :path of max_line and 0: REQUEST GET /ppppppppppppppppppp, trailers 0 bytes, status 204
+a content-length of max_body and 0: REQUEST POST /a, trailers 0 bytes, status 204
+a :path of max_line and 1: status 414
+a content-length of max_body and 1: status 413
 :path with an escape character: reset 0x10e
 :path with a space: reset 0x10e
 :path with a byte past ASCII: reset 0x10e

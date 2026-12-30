@@ -1,5 +1,6 @@
 // A request's field sections on HTTP/3: trailers are bound by max_head as
-// the head is, which gets 431 past it, and its :method and :path follow
+// the head is, which gets 431 past it, a :path past max_line 414, and a
+// content-length past max_body 413. Its :method and :path follow
 // HTTP/1.1's request line, a token and visible ASCII from '/'. A
 // content-length is digits only, and :authority and Host are a Host field's
 // value, as HTTP/1.1 takes them; an https request has one of the two. A
@@ -44,7 +45,7 @@ fn request(label: const u8[:], frames: const u8[:], fields: bool = false,
     var fs:  u8[>..] = [];
     http::h3_serve_conn(q, ci, cfg, fresh, "", 0) { ev, st, out =>
         if ev.kind == http::REQUEST {
-            format(got, "REQUEST ", ev.req.method, " ", ev.req.target, ", trailers ", ev.trailers.len, " bytes");
+            format(got, "REQUEST ", ev.req.method, " ", ev.req.target[..min(ev.req.target.len, 20)], ", trailers ", ev.trailers.len, " bytes");
             for c in ev.req.fields {
                 if c == '\r' { fs.append("\\r"); }
                 else if c == '\n' { fs.append("\\n"); }
@@ -92,6 +93,20 @@ fn main() {
     f.clear();
     headers(f, [":method", "GET", ":scheme", "https", ":path", "/a", ":authority", "x", "x-h", big]);
     request("a head past max_head", f);
+    let cfg = http::Config { .. };
+    for over in 2 {
+        var target: u8[>..] = ['/'];
+        push_n(target, 'p', cfg.max_line - 1 + over);
+        var g: u8[>..] = [];
+        headers(g, [":method", "GET", ":scheme", "https", ":path", target, ":authority", "x"]);
+        request(str("a :path of max_line and ", over), g, false, 4 * cfg.max_line);
+        g.clear();
+        headers(g, [":method", "POST", ":scheme", "https", ":path", "/a", ":authority", "x", "content-length", str(cfg.max_body + over)]);
+        http::qv_put(g, 0x00);
+        http::qv_put(g, 20000);
+        push_n(g, 'b', 20000);
+        request(str("a content-length of max_body and ", over), g);
+    }
     let paths = ["/a\x1b[31mb", "an escape character", "/a b", "a space", "/a\xffb", "a byte past ASCII", "a",
                  "no '/' first", "/a%zz", "a broken escape", "*", "* for GET"];
     for i in paths.len / 2 {

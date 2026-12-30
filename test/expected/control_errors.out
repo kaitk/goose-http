@@ -10,3 +10,11 @@ GOAWAY 0, then 4: closed 0x108
 GOAWAY 4, then 0: open
 MAX_PUSH_ID with an octet more: closed 0x106
 GOAWAY without its ID: closed 0x106
+a frame of 65536 bytes: open
+a frame of 65537 bytes: closed 0x107
+HEADERS of 17408 bytes: open
+HEADERS of 17409 bytes: closed 0x107
+request stream 128: open
+request stream 129: closed 0x4
+unidirectional stream 8: open
+unidirectional stream 9: closed 0x4
