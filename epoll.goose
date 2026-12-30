@@ -805,6 +805,10 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             let c .= conns[i];
             if c.fd < 0 { continue; }
             acked(c, i);
+            // The ring's sweep tests for OPEN too, since its notify closes one
+            // that waits. Here a connection that waits is always OPEN: answer
+            // ends a wait before it closes (fail, call), bye gets none that
+            // waits, and a client's close_notify closes at once.
             if c.deadline > now || (c.x.stream.waiting && c.out.len == 0) {
                 if c.h2 >= 0 { stalls(i); }
                 continue;
