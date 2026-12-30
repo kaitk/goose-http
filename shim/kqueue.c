@@ -471,10 +471,17 @@ int32_t net_port(int32_t fd) {
 
 /* ---- UDP, for QUIC (h3.goose): shim/net.c's, a datagram per call ---- */
 
-typedef struct { int32_t len; uint8_t addr[28]; } net_udp_peer;
+typedef struct { int32_t len; uint8_t addr[28]; uint8_t local[16]; } net_udp_peer;
 typedef struct { net_udp_peer *data; int64_t len; } net_udp_peers;
 typedef struct { int32_t *data; int64_t len; } net_i32s;
-_Static_assert(sizeof(net_udp_peer) == 32 && sizeof(struct sockaddr_in6) <= 28, "UdpPeer's layout");
+_Static_assert(sizeof(net_udp_peer) == 48 && sizeof(struct sockaddr_in6) <= 28, "UdpPeer's layout");
+
+/* Whether ss is every address, whose socket asks the kernel which one each
+   datagram came to: a client takes an answer from no other. */
+static int net_any_address(const struct sockaddr_storage *ss) {
+    if (ss->ss_family == AF_INET) return ((const struct sockaddr_in *)ss)->sin_addr.s_addr == htonl(INADDR_ANY);
+    return ss->ss_family == AF_INET6 && IN6_IS_ADDR_UNSPECIFIED(&((const struct sockaddr_in6 *)ss)->sin6_addr);
+}
 
 /* macOS's SO_REUSEPORT gives a unicast datagram to one of the sockets
    bound, so a program serving h3 on macOS runs one worker. */
@@ -491,6 +498,10 @@ static int32_t net_open_udp(const struct sockaddr_storage *ss, socklen_t len, in
        probe too large for the path is refused or dropped, not carried. */
     if (ss->ss_family == AF_INET6) setsockopt(fd, IPPROTO_IPV6, IPV6_DONTFRAG, &one, sizeof one);
     else setsockopt(fd, IPPROTO_IP, IP_DONTFRAG, &one, sizeof one);
+    if (net_any_address(ss)) {
+        if (ss->ss_family == AF_INET6) setsockopt(fd, IPPROTO_IPV6, IPV6_RECVPKTINFO, &one, sizeof one);
+        else setsockopt(fd, IPPROTO_IP, IP_RECVPKTINFO, &one, sizeof one);
+    }
     if (!ok || bind(fd, (const struct sockaddr *)ss, len) < 0) {
         int e = errno;
         close(fd);
@@ -568,6 +579,55 @@ void net_unprepare(net_bytes addr, int32_t port, int32_t flags) {
     pthread_mutex_unlock(&net_shared_lock);
 }
 
+/* Room for a datagram's local address among its control messages. */
+#define NET_PKTINFO_SPACE CMSG_SPACE(sizeof(struct in6_pktinfo))
+
+/* The address of this machine that m came to, into local, or zeros where the
+   kernel didn't say. */
+static void net_udp_local(struct msghdr *m, uint8_t *local) {
+    memset(local, 0, 16);
+    for (struct cmsghdr *cm = CMSG_FIRSTHDR(m); cm; cm = CMSG_NXTHDR(m, cm)) {
+        if (cm->cmsg_level == IPPROTO_IPV6 && cm->cmsg_type == IPV6_PKTINFO) {
+            struct in6_pktinfo info;
+            memcpy(&info, CMSG_DATA(cm), sizeof info);
+            memcpy(local, &info.ipi6_addr, 16);
+        } else if (cm->cmsg_level == IPPROTO_IP && cm->cmsg_type == IP_PKTINFO) {
+            struct in_pktinfo info;
+            memcpy(&info, CMSG_DATA(cm), sizeof info);
+            if (info.ipi_addr.s_addr == 0) continue;
+            local[10] = local[11] = 0xff;
+            memcpy(local + 12, &info.ipi_addr, 4);
+        }
+    }
+}
+
+/* Writes at cm the control message that has a datagram to p go from
+   p->local, and returns the room it takes, or 0 where that isn't known.
+   An IPv4-mapped peer's is IPv4's, on an IPv6 socket too: the kernel would
+   ignore IPv6's. The interface stays 0: one named would override the address,
+   and a link-local peer's address names its own. */
+static size_t net_udp_from(struct cmsghdr *cm, const net_udp_peer *p) {
+    static const uint8_t none[16];
+    if (memcmp(p->local, none, 16) == 0) return 0;
+    if (((const struct sockaddr *)p->addr)->sa_family == AF_INET ||
+        IN6_IS_ADDR_V4MAPPED(&((const struct sockaddr_in6 *)p->addr)->sin6_addr)) {
+        struct in_pktinfo info = { .ipi_ifindex = 0 };
+        memcpy(&info.ipi_spec_dst, p->local + 12, 4);
+        cm->cmsg_level = IPPROTO_IP;
+        cm->cmsg_type = IP_PKTINFO;
+        cm->cmsg_len = CMSG_LEN(sizeof info);
+        memcpy(CMSG_DATA(cm), &info, sizeof info);
+        return CMSG_SPACE(sizeof info);
+    }
+    struct in6_pktinfo info = { .ipi6_ifindex = 0 };
+    memcpy(&info.ipi6_addr, p->local, 16);
+    cm->cmsg_level = IPPROTO_IPV6;
+    cm->cmsg_type = IPV6_PKTINFO;
+    cm->cmsg_len = CMSG_LEN(sizeof info);
+    memcpy(CMSG_DATA(cm), &info, sizeof info);
+    return CMSG_SPACE(sizeof info);
+}
+
 int32_t net_udp_recv(int32_t fd, net_bytes buf, int32_t slot, net_i32s sizes, net_udp_peers peers) {
     int64_t n = sizes.len < peers.len ? sizes.len : peers.len;
     if (slot <= 0) return -net_err(EINVAL);
@@ -575,16 +635,19 @@ int32_t net_udp_recv(int32_t fd, net_bytes buf, int32_t slot, net_i32s sizes, ne
     if (n <= 0) return -net_err(EINVAL);
     int32_t got = 0;
     while (got < n) {
-        socklen_t len = sizeof peers.data[got].addr;
-        ssize_t r = recvfrom(fd, buf.data + (int64_t)got * slot, (size_t)slot, MSG_DONTWAIT | MSG_TRUNC,
-                             (struct sockaddr *)peers.data[got].addr, &len);
+        _Alignas(struct cmsghdr) char cbuf[NET_PKTINFO_SPACE];
+        struct iovec iov = { .iov_base = buf.data + (int64_t)got * slot, .iov_len = (size_t)slot };
+        struct msghdr m = { .msg_name = peers.data[got].addr, .msg_namelen = sizeof peers.data[got].addr,
+                            .msg_iov = &iov, .msg_iovlen = 1, .msg_control = cbuf, .msg_controllen = sizeof cbuf };
+        ssize_t r = recvmsg(fd, &m, MSG_DONTWAIT);
         if (r < 0) {
             if (errno == EINTR) continue;
             if (got > 0) break;
             return -net_err(errno);
         }
-        sizes.data[got] = r > slot ? 0 : (int32_t)r;
-        peers.data[got].len = (int32_t)len;
+        sizes.data[got] = m.msg_flags & MSG_TRUNC ? 0 : (int32_t)r;
+        peers.data[got].len = (int32_t)m.msg_namelen;
+        net_udp_local(&m, peers.data[got].local);
         got++;
     }
     return got;
@@ -597,9 +660,17 @@ int32_t net_udp_send(int32_t fd, net_bytes buf, net_i32s sizes, net_udp_peers pe
     if (sizes.len > peers.len) return -net_err(EINVAL);
     for (int64_t i = 0; i < sizes.len; i++) {
         if (at + sizes.data[i] > buf.len) return -net_err(EINVAL);
+        _Alignas(struct cmsghdr) char cbuf[NET_PKTINFO_SPACE];
+        struct iovec iov = { .iov_base = buf.data + at, .iov_len = (size_t)sizes.data[i] };
+        struct msghdr m = { .msg_name = peers.data[i].addr, .msg_namelen = (socklen_t)peers.data[i].len,
+                            .msg_iov = &iov, .msg_iovlen = 1 };
+        size_t used = net_udp_from((struct cmsghdr *)cbuf, &peers.data[i]);
+        if (used > 0) {
+            m.msg_control = cbuf;
+            m.msg_controllen = (socklen_t)used;
+        }
         ssize_t r;
-        do r = sendto(fd, buf.data + at, (size_t)sizes.data[i], 0, (struct sockaddr *)peers.data[i].addr,
-                      (socklen_t)peers.data[i].len);
+        do r = sendmsg(fd, &m, 0);
         while (r < 0 && errno == EINTR);
         if (r < 0) return sent > 0 ? sent : -net_err(errno);
         at += sizes.data[i];

@@ -459,8 +459,12 @@ the `TlsServer`, so a loop without h3 is the loop it was: its hooks for h3 are a
 h3, each listener's UDP socket is armed for readiness with `net_arm`, as an outbound
 socket's is: on epoll an `EPOLLONESHOT` watch, on io_uring a one-shot poll. When it
 fires, `h3_ready` takes up to 32 datagrams a call with `recvmmsg`, up to eight calls,
-then arms it again; the loop's wait ends at the next QUIC timer (`h3_wait`), and
-`h3_tick` runs the timers due. It comes after the pass's mail and expired waits, which
+then arms it again. On a socket bound to every address, each datagram comes with the
+local address it was sent to (`IP_PKTINFO`, `IPV6_PKTINFO`), which `UdpPeer` keeps beside
+the peer's, and every answer names it as its source, since a client drops one from
+another address. A connection keeps the one its first Initial came to. A socket bound to
+one address asks for none and names none. The loop's wait ends at the next QUIC timer
+(`h3_wait`), and `h3_tick` runs the timers due. It comes after the pass's mail and expired waits, which
 call the handler and mark the connection touched (`h3_resume`), so what a woken
 exchange answers is sent in the same pass.
 

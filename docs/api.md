@@ -1481,7 +1481,7 @@ whose path fits in 104 bytes on macOS and 108 on Linux. The server removes a soc
 left at the path before it binds, and its own when it stops. Where it's empty, an h3
 listener's UDP socket takes every address, IPv6 too: a QUIC client that resolves
 `localhost` to `::1` first doesn't fall back to `127.0.0.1`, as a TCP client does when
-refused.
+refused. On every address, HTTP/3 answers a client from the one it asked.
 
 Each worker opens its own listeners, so a port that can't be had ends it after others
 may have started. `http::open_listeners(cfg)`, called in main before `http::run`, opens

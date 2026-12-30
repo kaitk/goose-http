@@ -123,11 +123,14 @@ extern fn net_unacked(fd: i32) -> i32;
 
 // UDP, for QUIC (h3.goose), on Linux and macOS; ENOSYS on Windows. A
 // datagram's peer: its socket address as the kernel gave it, len bytes of
-// addr.
-struct UdpPeer { len: i32, addr: u8[28] }
+// addr; and local, the address of this machine that the datagram came to, or
+// is to go from, an IPv4 one IPv4-mapped. All zero, it isn't known, as on a
+// socket bound to one address, and the kernel picks what a datagram goes from.
+struct UdpPeer { len: i32, addr: u8[28], local: u8[16] = [0; 16] }
 // A non-blocking UDP socket on addr and port, as net_listen takes them, with
 // SO_REUSEPORT under REUSEPORT, where one that net_prepare opened there comes
-// first, and V6ONLY as for a listener.
+// first, and V6ONLY as for a listener. On every address, it asks for each
+// datagram's local address.
 extern fn net_udp_open(addr: const u8[:], port: i32, flags: i32) -> i32;
 // Asks for size bytes for each of fd's two buffers, in place of the most the
 // system gives, and returns what they may hold together.
@@ -137,10 +140,11 @@ extern fn net_udp_buffers(fd: i32, size: i32) -> i64;
 // how many, or -EAGAIN once none waits.
 extern fn net_udp_recv(fd: i32, buf: u8[:], slot: i32, sizes: i32[:], peers: UdpPeer[:]) -> i32;
 // Sends the datagrams that lie end to end in buf, sizes[i] bytes each, to
-// peers[i]; with gso, those to one peer of one size together where Linux
-// segments them (UDP_SEGMENT). How many the kernel took, in order, or for
-// none the error the first met, negated: -EAGAIN where the socket has no
-// room, and -EINVAL or -EIO where the kernel can't segment them.
+// peers[i], from its local address if that's known; with gso, those of one
+// size to one peer from one address together where Linux segments them
+// (UDP_SEGMENT). How many the kernel took, in order, or for none the error the
+// first met, negated: -EAGAIN where the socket has no room, and -EINVAL or
+// -EIO where the kernel can't segment them.
 extern fn net_udp_send(fd: i32, buf: const u8[:], sizes: const i32[:], peers: const UdpPeer[:], gso: bool) -> i32;
 // A non-blocking TCP socket, or with UNIX a Unix socket's, whose connect to
 // addr and port, as net_listen takes them, has started or finished; an

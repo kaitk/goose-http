@@ -392,11 +392,11 @@ int32_t net_port(int32_t fd) {
 /* ---- UDP, for QUIC (h3.goose) ---- */
 
 /* A datagram's peer, as sys.goose's UdpPeer: its socket address, as the
-   kernel gave it, and that address's length. */
-typedef struct { int32_t len; uint8_t addr[28]; } net_udp_peer;
+   kernel gave it, that address's length, and the local address. */
+typedef struct { int32_t len; uint8_t addr[28]; uint8_t local[16]; } net_udp_peer;
 typedef struct { net_udp_peer *data; int64_t len; } net_udp_peers;
 typedef struct { int32_t *data; int64_t len; } net_i32s;
-_Static_assert(sizeof(net_udp_peer) == 32 && sizeof(struct sockaddr_in6) <= 28, "UdpPeer's layout");
+_Static_assert(sizeof(net_udp_peer) == 48 && sizeof(struct sockaddr_in6) <= 28, "UdpPeer's layout");
 
 /* The most datagrams one call takes or gives, and the most segments one
    UDP_SEGMENT send carries, the kernel's UDP_MAX_SEGMENTS. */
@@ -405,6 +405,13 @@ _Static_assert(sizeof(net_udp_peer) == 32 && sizeof(struct sockaddr_in6) <= 28, 
 #ifndef UDP_SEGMENT
 #define UDP_SEGMENT 103
 #endif
+
+/* Whether ss is every address, whose socket asks the kernel which one each
+   datagram came to: a client takes an answer from no other. */
+static int net_any_address(const struct sockaddr_storage *ss) {
+    if (ss->ss_family == AF_INET) return ((const struct sockaddr_in *)ss)->sin_addr.s_addr == htonl(INADDR_ANY);
+    return ss->ss_family == AF_INET6 && IN6_IS_ADDR_UNSPECIFIED(&((const struct sockaddr_in6 *)ss)->sin6_addr);
+}
 
 /* A non-blocking UDP socket bound to what addr, port, and flags name, as
    net_listen's do, with SO_REUSEPORT under NET_REUSEPORT, so that each
@@ -424,6 +431,10 @@ static int32_t net_open_udp(const struct sockaddr_storage *ss, socklen_t len, in
        IPv4's setting. */
     setsockopt(fd, IPPROTO_IP, IP_MTU_DISCOVER, &pmtu, sizeof pmtu);
     if (ss->ss_family == AF_INET6) setsockopt(fd, IPPROTO_IPV6, IPV6_MTU_DISCOVER, &pmtu, sizeof pmtu);
+    if (net_any_address(ss)) {
+        if (ss->ss_family == AF_INET6) setsockopt(fd, IPPROTO_IPV6, IPV6_RECVPKTINFO, &one, sizeof one);
+        else setsockopt(fd, IPPROTO_IP, IP_PKTINFO, &one, sizeof one);
+    }
     if (!ok || bind(fd, (const struct sockaddr *)ss, len) < 0) {
         int e = errno;
         close(fd);
@@ -516,6 +527,54 @@ void net_unprepare(net_bytes addr, int32_t port, int32_t flags) {
     net_prepared_close(flags & NET_UDP ? SOCK_DGRAM : SOCK_STREAM, all ? NULL : &ss, all ? 0 : len);
 }
 
+/* Room for a datagram's local address among its control messages. */
+#define NET_PKTINFO_SPACE CMSG_SPACE(sizeof(struct in6_pktinfo))
+
+/* The address of this machine that m came to, into local, or zeros where the
+   kernel didn't say. */
+static void net_udp_local(struct msghdr *m, uint8_t *local) {
+    memset(local, 0, 16);
+    for (struct cmsghdr *cm = CMSG_FIRSTHDR(m); cm; cm = CMSG_NXTHDR(m, cm)) {
+        if (cm->cmsg_level == IPPROTO_IPV6 && cm->cmsg_type == IPV6_PKTINFO) {
+            struct in6_pktinfo info;
+            memcpy(&info, CMSG_DATA(cm), sizeof info);
+            memcpy(local, &info.ipi6_addr, 16);
+        } else if (cm->cmsg_level == IPPROTO_IP && cm->cmsg_type == IP_PKTINFO) {
+            struct in_pktinfo info;
+            memcpy(&info, CMSG_DATA(cm), sizeof info);
+            if (info.ipi_spec_dst.s_addr == 0) continue;
+            local[10] = local[11] = 0xff;
+            memcpy(local + 12, &info.ipi_spec_dst, 4);
+        }
+    }
+}
+
+/* Writes at cm the control message that has a datagram to p go from
+   p->local, and returns the room it takes, or 0 where that isn't known.
+   An IPv6 socket's is IPv6's, for an IPv4-mapped peer too. The interface
+   stays 0: one named would override the route, and a link-local peer's
+   address names its own. */
+static size_t net_udp_from(struct cmsghdr *cm, const net_udp_peer *p) {
+    static const uint8_t none[16];
+    if (memcmp(p->local, none, 16) == 0) return 0;
+    if (((const struct sockaddr *)p->addr)->sa_family == AF_INET) {
+        struct in_pktinfo info = { .ipi_ifindex = 0 };
+        memcpy(&info.ipi_spec_dst, p->local + 12, 4);
+        cm->cmsg_level = IPPROTO_IP;
+        cm->cmsg_type = IP_PKTINFO;
+        cm->cmsg_len = CMSG_LEN(sizeof info);
+        memcpy(CMSG_DATA(cm), &info, sizeof info);
+        return CMSG_SPACE(sizeof info);
+    }
+    struct in6_pktinfo info = { .ipi6_ifindex = 0 };
+    memcpy(&info.ipi6_addr, p->local, 16);
+    cm->cmsg_level = IPPROTO_IPV6;
+    cm->cmsg_type = IPV6_PKTINFO;
+    cm->cmsg_len = CMSG_LEN(sizeof info);
+    memcpy(CMSG_DATA(cm), &info, sizeof info);
+    return CMSG_SPACE(sizeof info);
+}
+
 /* Receives up to sizes.len datagrams, each into its slot bytes of buf, from
    slot * i: their sizes into sizes, and their peers into peers, which must be
    as long. A datagram longer than its slot is cut short, and its size given
@@ -528,6 +587,7 @@ int32_t net_udp_recv(int32_t fd, net_bytes buf, int32_t slot, net_i32s sizes, ne
     if (n <= 0) return -EINVAL;
     struct mmsghdr msgs[NET_UDP_BATCH];
     struct iovec iov[NET_UDP_BATCH];
+    _Alignas(struct cmsghdr) char cbuf[NET_UDP_BATCH][NET_PKTINFO_SPACE];
     memset(msgs, 0, sizeof(struct mmsghdr) * (size_t)n);
     for (int64_t i = 0; i < n; i++) {
         iov[i].iov_base = buf.data + i * slot;
@@ -536,6 +596,8 @@ int32_t net_udp_recv(int32_t fd, net_bytes buf, int32_t slot, net_i32s sizes, ne
         msgs[i].msg_hdr.msg_namelen = sizeof peers.data[i].addr;
         msgs[i].msg_hdr.msg_iov = &iov[i];
         msgs[i].msg_hdr.msg_iovlen = 1;
+        msgs[i].msg_hdr.msg_control = cbuf[i];
+        msgs[i].msg_hdr.msg_controllen = sizeof cbuf[i];
     }
     int r;
     do r = recvmmsg(fd, msgs, (unsigned)n, MSG_DONTWAIT, NULL);
@@ -544,21 +606,22 @@ int32_t net_udp_recv(int32_t fd, net_bytes buf, int32_t slot, net_i32s sizes, ne
     for (int i = 0; i < r; i++) {
         sizes.data[i] = (msgs[i].msg_hdr.msg_flags & MSG_TRUNC) ? 0 : (int32_t)msgs[i].msg_len;
         peers.data[i].len = (int32_t)msgs[i].msg_hdr.msg_namelen;
+        net_udp_local(&msgs[i].msg_hdr, peers.data[i].local);
     }
     return r;
 }
 
 /* Sends the datagrams that lie end to end in buf, sizes.len of them, each to
-   its peer in peers. With gso, a run of datagrams to one peer, each as long
-   as the first but the last, which may be shorter, goes as one send with
-   UDP_SEGMENT. Returns how many datagrams the kernel took, in order, or
-   -errno for none: EAGAIN when the socket's buffer is full, and EINVAL or
-   EIO where the kernel or the device can't segment, when the caller sends
-   again without gso. */
+   its peer in peers, from the local address there. With gso, a run of
+   datagrams to one peer from one address, each as long as the first but the
+   last, which may be shorter, goes as one send with UDP_SEGMENT. Returns how
+   many datagrams the kernel took, in order, or -errno for none: EAGAIN when
+   the socket's buffer is full, and EINVAL or EIO where the kernel or the
+   device can't segment, when the caller sends again without gso. */
 int32_t net_udp_send(int32_t fd, net_bytes buf, net_i32s sizes, net_udp_peers peers, uint8_t gso) {
     struct mmsghdr msgs[NET_UDP_BATCH];
     struct iovec iov[NET_UDP_BATCH];
-    char cbuf[NET_UDP_BATCH][CMSG_SPACE(sizeof(uint16_t))];
+    _Alignas(struct cmsghdr) char cbuf[NET_UDP_BATCH][CMSG_SPACE(sizeof(uint16_t)) + NET_PKTINFO_SPACE];
     int counts[NET_UDP_BATCH];
     int64_t i = 0, at = 0;
     int32_t total = 0;
@@ -573,7 +636,8 @@ int32_t net_udp_send(int32_t fd, net_bytes buf, net_i32s sizes, net_udp_peers pe
                 i++;
             } while (gso && i < sizes.len && i - first < NET_GSO_SEGMENTS && sizes.data[i - 1] == seg &&
                      sizes.data[i] <= seg && len + sizes.data[i] <= 65000 && peers.data[i].len == p->len &&
-                     memcmp(peers.data[i].addr, p->addr, (size_t)p->len) == 0);
+                     memcmp(peers.data[i].addr, p->addr, (size_t)p->len) == 0 &&
+                     memcmp(peers.data[i].local, p->local, sizeof p->local) == 0);
             if (at + len > buf.len) return -EINVAL;
             memset(&msgs[m], 0, sizeof msgs[m]);
             iov[m].iov_base = buf.data + at;
@@ -583,15 +647,21 @@ int32_t net_udp_send(int32_t fd, net_bytes buf, net_i32s sizes, net_udp_peers pe
             msgs[m].msg_hdr.msg_iov = &iov[m];
             msgs[m].msg_hdr.msg_iovlen = 1;
             counts[m] = (int)(i - first);
+            /* What isn't used of cbuf stays out of the length: the kernel
+               refuses an empty control message. */
+            size_t used = net_udp_from((struct cmsghdr *)cbuf[m], p);
             if (counts[m] > 1) {
-                msgs[m].msg_hdr.msg_control = cbuf[m];
-                msgs[m].msg_hdr.msg_controllen = sizeof cbuf[m];
-                struct cmsghdr *cm = CMSG_FIRSTHDR(&msgs[m].msg_hdr);
+                struct cmsghdr *cm = (struct cmsghdr *)(cbuf[m] + used);
                 cm->cmsg_level = SOL_UDP;
                 cm->cmsg_type = UDP_SEGMENT;
                 cm->cmsg_len = CMSG_LEN(sizeof(uint16_t));
                 uint16_t s = (uint16_t)seg;
                 memcpy(CMSG_DATA(cm), &s, sizeof s);
+                used += CMSG_SPACE(sizeof s);
+            }
+            if (used > 0) {
+                msgs[m].msg_hdr.msg_control = cbuf[m];
+                msgs[m].msg_hdr.msg_controllen = used;
             }
             at += len;
             m++;

@@ -373,7 +373,7 @@ int32_t net_port(int32_t fd) {
 }
 
 /* UDP, for QUIC: not on Windows yet, where serve fails on an h3 listener. */
-typedef struct { int32_t len; uint8_t addr[28]; } net_udp_peer;
+typedef struct { int32_t len; uint8_t addr[28]; uint8_t local[16]; } net_udp_peer;
 typedef struct { net_udp_peer *data; int64_t len; } net_udp_peers;
 typedef struct { int32_t *data; int64_t len; } net_i32s;
 

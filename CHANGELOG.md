@@ -2,6 +2,14 @@
 
 What each tag adds. Each release names the Goose compiler it was built and tested with.
 
+## Unreleased
+
+Fixed:
+
+- On Linux and macOS, HTTP/3 on every address answers a client from the address it
+  asked. The system picked one before, so on a machine with several a client could get
+  its answer from another, which QUIC drops, and then stayed on TCP.
+
 ## v0.10.0 (2026-12-29)
 
 Clients that a handler doesn't know can't shut out those it does, with two options that
