@@ -319,6 +319,16 @@ h2c.
     Reproduced 2026-12-31 over plain HTTP/1.1: a second request got nothing in 2 s.
     `blocked` is then true with nothing queued, so no send completes to end the stall.
     Open: refuse the value with `EINVAL`, or define it.
+16. **An HTTP/3 request's head has no deadline.** Found by the audit and reproduced
+    2026-12-31. Any new byte on a request's stream sets `moved_at` in `h3_frames`, for the
+    whole connection. A client that announced a HEADERS frame of 1,000 bytes and sent a
+    byte of it every 10 s kept its connection for the 100 s of the run, on both loops.
+    HTTP/1.1 answers it 408 after `request_ms`, and h2 closes it at `idle_ms`.
+
+**CPU time of the fixes for leads 2, 7 and 10**, a request, against `18ae38fe` (Docker,
+arm64, one worker, medians of 7): HTTP/1.1 and h2 GETs didn't change on `serve` or
+`serve_epoll`, within -1.2 and +1.1%. An h2 POST of 500 bytes costs 1.6% more on `serve`
+and 3.3% on `serve_epoll`, which now count its body. TLS wasn't measured.
 
 ## 2. Contract tests
 
