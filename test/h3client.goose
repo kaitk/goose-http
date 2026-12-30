@@ -145,6 +145,8 @@ struct Hello {
     credit: i64 = 1 << 24,
     // From ::1, to ::1.
     v6: bool = false,
+    // From 127.0.0.1, to 127.0.0.host.
+    host: u8 = 1,
 }
 
 struct Client {
@@ -181,6 +183,9 @@ struct Client {
     closed:     bool = false,
     closed_app: bool = false,
     code:       i64  = 0,
+    // The datagrams that came from elsewhere than to, which it drops, as a
+    // client must (RFC 9000, section 9).
+    strays: i64 = 0,
     // The PINGs received; mute answers nothing, as a client that's gone, and
     // deaf acknowledges only PINGs.
     pings: i64  = 0,
@@ -207,9 +212,9 @@ struct Client {
 
 var clients: i64 = 0;
 
-// 127.0.0.1, or ::1, and port as the system's sockaddr_in or sockaddr_in6:
+// 127.0.0.host, or ::1, and port as the system's sockaddr_in or sockaddr_in6:
 // macOS's begins with its length, and its family is a byte.
-fn local(port: i32, v6: bool) -> http::UdpPeer {
+fn local(port: i32, v6: bool, host: u8 = 1) -> http::UdpPeer {
     var p = http::UdpPeer { len: if v6 { 28 } else { 16 }, addr: [0; 28] };
     let linux = file_exists("/proc/version");
     if linux { p.addr[0] = if v6 { 10 } else { 2 }; }
@@ -221,7 +226,7 @@ fn local(port: i32, v6: bool) -> http::UdpPeer {
         return p;
     }
     p.addr[4] = 127;
-    p.addr[7] = 1;
+    p.addr[7] = host;
     return p;
 }
 
@@ -287,7 +292,7 @@ fn open(ctx: tls::Context, port: i32, hello: Hello) -> Client {
     assert(ok && fd >= 0);
     clients++;
     var c = Client {
-        fd:   fd, to: local(port, hello.v6), initial: tls::quic_accept(ctx, "12345678", ""), keys: tls::quic_accept(ctx, "12345678", ""),
+        fd:   fd, to: local(port, hello.v6, hello.host), initial: tls::quic_accept(ctx, "12345678", ""), keys: tls::quic_accept(ctx, "12345678", ""),
         scid: [0x5c; 8], secret: [0; 32], recv: [http::QRanges { .. }; 3], crypto: [[]; 3], ..
     };
     for i in 8 { c.dcid.push((0xd0 + i) as! u8); }
@@ -464,6 +469,10 @@ fn take(c: Client&, ms: i32) -> bool {
         let n = http::net_udp_recv(c.fd, buf, 2048, sizes, from);
         guard n == 1 else { break; }
         any = true;
+        if from[0].addr[..c.to.len] != c.to.addr[..c.to.len] {
+            c.strays++;
+            continue;
+        }
         if !c.mute { datagram(c, buf[..sizes[0]]); }
     }
     return any;

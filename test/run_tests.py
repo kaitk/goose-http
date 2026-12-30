@@ -286,8 +286,8 @@ def find_tests(names):
                 "stop_first", "open_listeners", "second_process", "open_udp",
                 "acme_close",
                 "budget_both", "h3_budget", "h3_choose", "h3_drop", "h3_floods", "h3_gaps",
-                "h3_lost_reset", "h3_peer", "h3_pieces", "h3_resets", "h3_retry", "h3_stops",
-                "h3_stream_stall", "h3_update", "h3_wait", "h3_wait_idle", "serve_again",
+                "h3_lost_reset", "h3_peer", "h3_pieces", "h3_resets", "h3_retry", "h3_source",
+                "h3_stops", "h3_stream_stall", "h3_update", "h3_wait", "h3_wait_idle", "serve_again",
                 "h3_head_first", "listener_turns"}
         tests = [t for t in tests if t.stem not in skip]
     # Only Linux samples a socket's unacknowledged bytes (net_unacked), which

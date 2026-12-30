@@ -1,0 +1,58 @@
+a socket on :::
+  the address it came to: true
+  four in one call: 4
+  one cut short: true
+  over IPv6: true
+  from an address that isn't here: true
+a socket on 0.0.0.0:
+  the address it came to: true
+  four in one call: 4
+  one cut short: true
+serve_epoll, every address:
+  Version Negotiation: true
+  a handshake: true, from elsewhere 0
+  a long response: true, from elsewhere 0
+  and another: true
+  a close: true, code 10
+  a refused ALPN: true, code 376
+  through a Retry: true, retries 1
+serve, every address:
+  Version Negotiation: true
+  a handshake: true, from elsewhere 0
+  a long response: true, from elsewhere 0
+  and another: true
+  a close: true, code 10
+  a refused ALPN: true, code 376
+  through a Retry: true, retries 1
+serve, emulated, every address:
+  Version Negotiation: true
+  a handshake: true, from elsewhere 0
+  a long response: true, from elsewhere 0
+  and another: true
+  a close: true, code 10
+  a refused ALPN: true, code 376
+  through a Retry: true, retries 1
+serve_epoll, 0.0.0.0:
+  Version Negotiation: true
+  a handshake: true, from elsewhere 0
+  a long response: true, from elsewhere 0
+  and another: true
+  a close: true, code 10
+  a refused ALPN: true, code 376
+  through a Retry: true, retries 1
+serve, 0.0.0.0:
+  Version Negotiation: true
+  a handshake: true, from elsewhere 0
+  a long response: true, from elsewhere 0
+  and another: true
+  a close: true, code 10
+  a refused ALPN: true, code 376
+  through a Retry: true, retries 1
+serve, emulated, 0.0.0.0:
+  Version Negotiation: true
+  a handshake: true, from elsewhere 0
+  a long response: true, from elsewhere 0
+  and another: true
+  a close: true, code 10
+  a refused ALPN: true, code 376
+  through a Retry: true, retries 1
