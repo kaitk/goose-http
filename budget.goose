@@ -3,11 +3,12 @@
 // receive buffers, which autotuning grows to megabytes, out of reach of any
 // count the loop keeps. So while it waits on its client, a connection is
 // charged a fixed reservation from its worker's share. An h2 connection is
-// charged besides for the DATA its streams hold for their client's windows,
-// in bytes, since that's in the worker's own pool. The oldest charge gives
-// way first. run works out the share once, before it spawns the
-// workers; each worker's charges are globals, which Goose gives each thread
-// its own copy of.
+// charged besides for the DATA its streams hold, in bytes, since that's in the
+// worker's own pool: of responses, for their client's windows, and of request
+// bodies, while they're gathered or their handler waits. The oldest charge
+// gives way first. run works out the share once, before it spawns the workers;
+// each worker's charges are globals, which Goose gives each thread its own copy
+// of.
 namespace http;
 
 import std;

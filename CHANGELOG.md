@@ -16,6 +16,10 @@ Fixed:
   under memory pressure. One whose responses alone would hold more than a worker's share
   is reset too. Without a budget nothing changes
   ([API](docs/api.md#config-and-shutdown)).
+- It counts the h2 request bodies that a worker holds as well: those gathered for
+  `REQUEST`, and what comes while the handler waits. 128 uploads on one connection held 8
+  MiB uncounted. Under memory pressure a client whose upload waits on a slow handler can
+  now lose its connection ([API](docs/api.md#config-and-shutdown)).
 - An h2 client with large windows that doesn't read its socket can't make a worker hold
   its streams' responses under one 3 MiB charge. New streams and bodies wait once the write
   buffer is full, on `serve_epoll` too, and what handlers woken meanwhile answer past 1

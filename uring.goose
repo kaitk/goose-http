@@ -545,8 +545,8 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     }
 
     // Room in the worker's budget for n bytes more that h2 connection i, which
-    // pump_h2 drives, is to hold for its client's windows (h2_answer). False
-    // where i is to go, which pump_h2 then sheds.
+    // pump_h2 drives, is to hold for its streams (h2_answer). False where i is
+    // to go, which pump_h2 then sheds.
     fn room_for(i: i64, n: i64) -> bool {
         guard charge_held(i, n, shed_now) else { return false; }
         guard h3_serves(tls) && !fit_h3(i) else { return true; }

@@ -1,0 +1,27 @@
+serve_epoll
+  one connection's held bodies: charged true
+  another's: only its own charged true, the first ended true, CLOSED 128
+  gone: charged nothing true
+  bodies being gathered: charged true
+  gone: charged nothing true
+  a body's second piece that doesn't fit: charged before true, ended true, CLOSED 193, charged nothing true
+  one connection has the whole share after: true
+  gone: charged nothing true
+serve
+  one connection's held bodies: charged true
+  another's: only its own charged true, the first ended true, CLOSED 128
+  gone: charged nothing true
+  bodies being gathered: charged true
+  gone: charged nothing true
+  a body's second piece that doesn't fit: charged before true, ended true, CLOSED 193, charged nothing true
+  one connection has the whole share after: true
+  gone: charged nothing true
+serve, emulated
+  one connection's held bodies: charged true
+  another's: only its own charged true, the first ended true, CLOSED 128
+  gone: charged nothing true
+  bodies being gathered: charged true
+  gone: charged nothing true
+  a body's second piece that doesn't fit: charged before true, ended true, CLOSED 193, charged nothing true
+  one connection has the whole share after: true
+  gone: charged nothing true

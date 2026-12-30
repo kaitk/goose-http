@@ -2709,9 +2709,20 @@ blocked writers.
   window's. At `max_queued`, 76 of 80 woken answers of 16 KiB to a client that reads were
   stored, a copy more each, since the ring counts a send until it completes; at 1 MiB, 16
   were. One response still goes out whole, whatever its size, as on HTTP/1.1.
+- **Uploads too (2026-12-31).** The connection's credit goes back as bytes come, so that a
+  held body stops no other upload, and the streams' windows alone bound what one
+  connection holds. One with 128 uploads to handlers that wait held 8 MiB, and under a
+  budget of 64 MiB, 32 of them held 262 MiB of which none was charged. Bodies gathered
+  for their `REQUEST` need no wait: 64 connections held 68 MiB at the defaults. Both are
+  charged now, in the same bytes and order, before the worker stores them, and 32 such
+  connections stay within the share. HTTP/3 already counted its own. Charging only the
+  bodies whose handler waits would spare a small POST the count, but leave the gathered
+  ones open to any client. The copied head and trailers of a request aren't counted.
 
 The cost: an honest h2 client that reads slowly loses all its streams under pressure,
-where an HTTP/1.1 one that drains between responses goes to the back of the order. And
+where an HTTP/1.1 one that drains between responses goes to the back of the order. So does
+one whose uploads wait on a slow handler, though the client did nothing wrong: its
+connection is reset under pressure, and the handlers get `CLOSED`. And
 one connection can now claim the whole share, which took one for each 3 MiB before.
 
 ## HTTP/3 shares TCP's memory budget, in bytes

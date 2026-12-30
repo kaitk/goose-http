@@ -1449,15 +1449,22 @@ with `Config.ring_direct`, it gets an ordinary close.
 
 An h2 connection is charged as well for the bytes of its responses that wait for its
 client's windows, and of those that handlers write at `WAKE` or `TIMEOUT` once 1 MiB
-waits for the socket, until they're all sent or the stream ends. The worker makes room before
+waits for the socket, until they're all sent or the stream ends. It's charged too for the
+bytes of request bodies that a worker holds, until the handler takes them: a body gathered
+to come whole at `REQUEST`, up to `Config.max_head`, and what comes while the handler waits
+(`later`), up to `Config.h2_stream_window` a stream. Those are up to 1 MiB and 8 MiB a
+connection at the defaults, since the connection's credit goes back as bytes come. So
+under pressure a client whose upload waits on a slow handler can lose its connection, and
+its handlers get `CLOSED`. The worker makes room before
 it stores more, and a connection keeps its place in the order while it's charged for
 either. So under pressure a slow h2 client can lose its connection, every stream of it,
 though its socket takes all it's sent. Without pressure one that opens its window a byte
 at a time keeps its response: there's no minimum rate. A connection whose waiting bytes,
 with the 3 MiB if its socket is blocked too, come to more than the share by themselves is
-reset. Send a response that may be that large in pieces, at `MORE`. **With no budget, nothing bounds what h2 clients' windows
-hold** but `Config.h2_max_streams` responses for each connection, which `write_ms` ends
-only where a client opens no window
+reset. Send a response that may be that large in pieces, at `MORE`. **With no
+budget, nothing bounds what h2 clients' windows hold** but `Config.h2_max_streams`
+responses for each connection, which `write_ms` ends only where a client opens no window,
+and what uploads hold is bounded for each connection only
 ([decision](decision-history.md#what-h2-holds-for-a-window-is-charged-in-bytes)).
 
 A worker that serves HTTP/3 counts what its HTTP/3 clients hold against the same share, so

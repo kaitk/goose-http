@@ -505,10 +505,9 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     }
 
     // Room in the worker's budget for n bytes more that h2 connection i, which
-    // go drives, is to hold for its client's windows (h2_answer). The
-    // connections that go for them close here, as watch's do: go's callers
-    // look at a slot again before they use it. False where i is to go, which
-    // go then resets.
+    // go drives, is to hold for its streams (h2_answer). The connections that
+    // go for them close here, as watch's do: go's callers look at a slot again
+    // before they use it. False where i is to go, which go then resets.
     fn room_for(i: i64, n: i64) -> bool {
         let fits = charge_held(i, n) { victim =>
             net_reset(conns[victim].fd);

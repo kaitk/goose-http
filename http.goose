@@ -204,7 +204,8 @@ struct Config {
     // three quarters of it, less what the process holds as it starts, over
     // the workers, worked out once by run. A connection is charged 3 MiB
     // (BLOCKED_RESERVE) for blocked dynamic output, and an h2 one besides for
-    // the bytes of its responses that wait for its client's windows. When the
+    // the bytes of its responses that wait for its client's windows, and of
+    // its request bodies that wait for their handlers. When the
     // share is full, the connection charged longest is reset, or closed with
     // ring_direct, before an h2 one holds more. What
     // HTTP/3's clients hold counts against the same share, in bytes, and the

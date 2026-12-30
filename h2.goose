@@ -409,7 +409,10 @@ fn h2_free<S>(st: H2Stream<S>&, spill: u8[>..]&) {
         release_held(st.slot, st.out.len);
         spill.free_slice(st.out);
     }
-    if st.held.len > 0 { spill.free_slice(st.held); }
+    if st.held.len > 0 {
+        release_held(st.slot, st.held.len);
+        spill.free_slice(st.held);
+    }
     if st.trailers.len > 0 { spill.free_slice(st.trailers); }
     st.rq = st.rq[..0];
     st.head = st.head[..0];
@@ -626,7 +629,8 @@ fn h2_head(h: H2Conn&, spill: u8[>..]&, fb: u8[>..]&, text: u8[:], trailers: boo
 // what waits for the socket. wake, unless
 // its kind is NO_EVENT, is a WAKE or TIMEOUT for stream wake_at, which
 // stopped waiting. A connection error writes GOAWAY and leaves c CLOSING.
-// Before a stream holds n bytes more for its client's windows, FITS(slot, n)
+// Before a stream holds n bytes more, of a response for its client's windows
+// or of a request's body, FITS(slot, n)
 // makes room for them in the worker's budget. It may close other connections,
 // with their handlers' CLOSED, since no call of H is under way then, and all
 // that this one reads after is its own. Where it returns false, this
@@ -1041,6 +1045,7 @@ fn h2_answer<S, H, FITS, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>
             // (owe_answer).
             if st.x.skip {
                 if st.held.len > 0 {
+                    release_held(slot, st.held.len);
                     spill.free_slice(st.held);
                     st.held = st.held[..0];
                 }
@@ -1058,6 +1063,7 @@ fn h2_answer<S, H, FITS, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>
                 call(k, Event { kind: BODY, req: gone, data: st.held, whole: false, trailers: "" });
                 guard streams[k].id == id else { return; }
                 let s2 .= streams[k];
+                release_held(slot, s2.held.len);
                 spill.free_slice(s2.held);
                 s2.held = s2.held[..0];
                 s2.taken += n;
@@ -1074,8 +1080,9 @@ fn h2_answer<S, H, FITS, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>
         }
     }
 
-    // A piece of stream k's body, from the client.
-    fn body(k: i64, piece: const u8[:]) {
+    // A piece of stream k's body, from the client. Inline, or gcc moves each
+    // loop's own functions out of line (task 102).
+    inline fn body(k: i64, piece: const u8[:]) {
         let st .= streams[k];
         st.received += piece.len;
         if st.length >= 0 && st.received > st.length {
@@ -1096,6 +1103,10 @@ fn h2_answer<S, H, FITS, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>
             // Within half the stream's window too, as a gathered body's
             // window comes back only once it's whole.
             if st.held.len + piece.len <= min(cfg.max_head, h.ours.initial_window_size / 2) {
+                guard FITS(slot, piece.len) else {
+                    overrun(k);
+                    return;
+                }
                 let had = st.held.len;
                 st.held = spill.realloc_slice(st.held, had + piece.len);
                 st.held[had..].move_from(piece);
@@ -1117,6 +1128,10 @@ fn h2_answer<S, H, FITS, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>
         }
         let s .= streams[k];
         if h2_holds(s) || s.held.len > 0 {
+            guard FITS(slot, piece.len) else {
+                overrun(k);
+                return;
+            }
             let had = s.held.len;
             s.held = spill.realloc_slice(s.held, had + piece.len);
             s.held[had..].move_from(piece);
@@ -1152,6 +1167,7 @@ fn h2_answer<S, H, FITS, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>
             guard streams[k].id == id else { return; }
             let s .= streams[k];
             if s.held.len > 0 {
+                release_held(slot, s.held.len);
                 spill.free_slice(s.held);
                 s.held = s.held[..0];
             }
@@ -1729,8 +1745,9 @@ fn h2_answer<S, H, FITS, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>
         if k >= 0 { remote_end(k); }
     }
 
-    // WINDOW_UPDATEs for what the client sent and the handlers took, once
-    // half a window has gone.
+    // WINDOW_UPDATEs once half a window has gone: for a stream, of what its
+    // handler took, and for the connection, of all that came, so that a body
+    // held stops no other (body charges what's held).
     fn give_back() {
         if h.taken > 0 && h.taken >= cfg.h2_conn_window / 2 {
             h2_write_window_update(wbuf, 0, h.taken);
