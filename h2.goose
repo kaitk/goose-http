@@ -20,10 +20,12 @@ import sys;
 // taken up to it.
 let H2_STREAM_CAP = 256;
 // The control frames a client may send in a burst, PING, SETTINGS, PRIORITY,
-// RST_STREAM, WINDOW_UPDATE, and empty DATA and CONTINUATION, and how many
-// a second it gets back, against floods of them (RFC 9113 §10.5). The same
-// for resets, the 2023 rapid reset attack: each the client sends, and each
-// its errors made this side send for a stream not yet answered. Past either, the connection ends with ENHANCE_YOUR_CALM. h2load,
+// and empty DATA and CONTINUATION, and how many a second it gets back,
+// against floods of them (RFC 9113 §10.5). A WINDOW_UPDATE spends nothing: it
+// gets no answer, costs less than a small request, and a client of small
+// windows sends hundreds. The same for resets, the 2023 rapid reset attack:
+// each the client sends, and each its errors made this side send for a stream
+// not yet answered. Past either, the connection ends with ENHANCE_YOUR_CALM. h2load,
 // nghttp, and curl spend one control frame a connection, their SETTINGS, and
 // a client that leaves a page resets every stream it has open, up to
 // H2_STREAM_CAP: the bursts allow 100 times the one, and twice the other
