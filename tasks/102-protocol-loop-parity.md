@@ -72,7 +72,7 @@ each proves its cell is part of the audit.
 
 | Protection | HTTP/1.1 and h2 | HTTP/3 | Tests |
 |---|---|---|---|
-| Memory budget | `charge_blocked` in `budget.goose`, 3 MiB a blocked connection, called by `watch` (`epoll.goose`) and `queue` (`uring.goose`); `charge_held`, the bytes h2 holds for windows, called by `room_for` in both | Bytes counted: `h3_fixed`, `h3_holding`, `h3_make_room` | `budget_shed`, `memory_budget`, `unsent_mark`, `h3_budget`, `budget_both`, `send_caps`, `h2_held_budget` |
+| Memory budget | `charge_blocked` in `budget.goose`, 3 MiB a blocked connection, called by `watch` (`epoll.goose`) and `queue` (`uring.goose`); `charge_held`, the bytes h2 holds for windows, called by `room_for` in both | Bytes counted: `h3_fixed`, `h3_holding`, `h3_make_room` | `budget_shed`, `memory_budget`, `unsent_mark`, `h3_budget`, `budget_both`, `send_caps`, `h2_held_budget`, `h2_blocked_output` |
 | Gather pool | A budget of promised bytes for each worker | The same pool | `gather_pool`, `gather_budget` |
 | Output queue | `Config.max_queued` on the ring; the write buffer's limit on epoll | `H3_QUEUED`, `H3_QUEUE_MAX`, `H3_SEND_AHEAD` | `paused_readers`, `h2_paused_output`, `send_stall` |
 | Receive windows | `h2_stream_window`, `h2_conn_window`, `give_back` | `h3_consumed`, `H3_STREAM_WINDOW`, `H3_CONN_WINDOW` | `window_credit`, `window_growth`; none found for h2 |
@@ -111,7 +111,7 @@ These are documented. Put them in cells, and reopen one only with new evidence.
 
 ### Leads
 
-**Only lead 1 has been reproduced.** Each of the others comes from reading the code and
+**Only leads 1 and 9 have been reproduced.** Each of the others comes from reading the code and
 may be wrong. Start with the first three.
 
 1. **h2 responses that the client's window holds aren't charged to the budget.** Reproduced
@@ -122,8 +122,11 @@ may be wrong. Start with the first three.
    were, and the test, extended since, peaks at 150 to 157 MiB (Linux on arm64). HttpArena's
    `window-stall` with 8,000 connections of 64 streams, each asking for `/json/50`, got
    the benchmark server killed at 4 GiB on both loops. With the fix it lived, at 3.3 GiB,
-   and answered each probe (2 workers, Docker). An h2 request that fits its windows costs
-   0 to 3% more CPU there, about the runs' spread; the instructions aren't counted yet.
+   and answered 8 of 9 probes or more (2 workers, Docker). An h2 request that fits its
+   windows costs 2% more CPU there on `serve_epoll`, and 3 to 5% on `serve`. Lead 9's fix
+   adds nothing on `serve_epoll` and 2 to 4% on `serve`. HTTP/1.1 stays within the runs'
+   spread. Builds that differ only in code they don't run differ by up to 4%, so count the
+   instructions on Linux outside Docker (`bench/count.sh`).
    Two limits stay:
    up to 3 MiB of TCP's charges may exceed the share beside HTTP/3's own buffers, the floor
    that was there before, and credit that comes in the same read as a new request is
@@ -172,11 +175,25 @@ may be wrong. Start with the first three.
    appears to spend no reset budget (`field_block`, `h2.goose:1103`). A ring connection
    that is CLOSING drops input without counting it (`take`, `uring.goose:902`). Both cost
    the client about what they cost the server, so measure before changing either.
-9. **h2 responses that the windows allow can pass 3 MiB on one blocked connection.** With
-   large windows `data_frames` writes a whole response into the write buffer whatever its
-   limit, and `serve_epoll` doesn't hold back new HEADERS (`hold` is false). So 128
-   streams of 1 MiB could leave about 128 MiB in `c.out`, charged 3 MiB. On `serve`, new
-   streams wait at the limit, but `END`s and gathered bodies don't.
+9. **h2 responses that the windows allow can pass 3 MiB on one blocked connection.**
+   Reproduced and fixed 2026-12-30: new streams and bodies wait while the write buffer is
+   full, and answers at `WAKE` past 1 MiB are charged in bytes
+   ([decision](../docs/decision-history.md#what-h2-holds-for-a-window-is-charged-in-bytes)).
+   `test/h2/h2_blocked_output` asks for 80 responses of 1 MiB with its windows open and
+   doesn't read. Before, `serve_epoll` wrote all 80 MiB at `HEADERS`, `END`, the end of a
+   gathered body and `WAKE`, and `serve`, on io_uring and emulated, at all but `HEADERS`,
+   charged 3 MiB, over h2c and TLS. The process grew by 160 to 170 MiB (Linux on arm64).
+   Now 1 or 2 MiB are written, and at `WAKE` 80 MiB, charged 83. `MORE` and pipelined
+   HTTP/1.1 stopped after 1 to 3 MiB before. What stays: one response larger than 3 MiB is
+   undercounted on both protocols, and response headers and trailers, whose size the
+   program sets, aren't counted at all.
+10. **Window credit isn't seen while the socket is blocked.** Both loops leave a client's
+    `WINDOW_UPDATE` unread behind blocked output. So a client that takes the write
+    buffer more slowly than once in `write_ms` may have another stream, which it did give
+    credit, reset by `h2_stalled`. Read, not reproduced, and there before lead 9's fix.
+11. **A busy connection may delay its own stored answers.** `schedule` runs only while the
+    write buffer is under its limit, so new requests answered in the same pass may take
+    all of it each time. Suspected, not reproduced; it harms only that connection.
 
 ## 2. Contract tests
 

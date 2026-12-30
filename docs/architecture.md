@@ -333,8 +333,9 @@ ALPN's h2. The io_uring loop's `pump` holds the bytes, and `feed` hands them to
 `pump_h2`. Both allocate the h2 state as accept does on an h2c listener.
 
 The h2 driver writes frames until its output reaches a limit the loop gives:
-`Config.write_buffer` on epoll. On the completion loop, a new stream also waits there,
-so that a burst of streams goes out in sends of about `Config.h2_pass`, by default 2
+`Config.write_buffer` on epoll. A new stream and a body's bytes, which can bring an
+answer, wait too: on epoll once the output holds `Config.h2_pass`, and on the completion
+loop at its limit, so that a burst of streams goes out in sends of about `Config.h2_pass`, by default 2
 MiB over the workers from 64 KiB to 1 MiB, each sealed 64 KiB at a time over TLS; the
 loop goes on with the burst while the socket takes each send whole. Each send of a
 burst but the last goes with `MSG_MORE`, and once one has gone whole, the next goes
@@ -534,7 +535,8 @@ connection's, so `h3_sweep`, once a second, finds each response its client holds
 streams that move, and resets it after `write_ms`.
 
 Under a memory budget (`budget.goose`), each connection's charge is its blocked socket's
-3 MiB and the bytes its h2 streams hold for their client's windows. Before a stream holds
+3 MiB and the bytes its h2 streams hold for their client's windows, or as answers to a
+`WAKE` past `H2_UNSENT` bytes that wait for the socket. Before a stream holds
 more, `h2_answer` calls the loop's `room_for`, which closes the connections charged
 longest at once, or returns false where the one being answered is to go
 ([decision](decision-history.md#what-h2-holds-for-a-window-is-charged-in-bytes)).

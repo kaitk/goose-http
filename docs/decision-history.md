@@ -2699,6 +2699,17 @@ blocked writers.
 - **One that needs more than the share goes alone.** Closing others couldn't make room for
   it.
 
+- **The socket's bytes too (2026-12-30).** A client with its windows wide open that didn't
+  read its socket got every response written for it at once, under the one 3 MiB charge: 80
+  streams of 1 MiB held 160 MiB. Now a new stream and a body's bytes wait in the read
+  buffer while the write buffer holds what the loop allows, `h2_pass` on `serve_epoll` as
+  on `serve`, which costs no client its connection. `serve_epoll` had stopped reading a
+  blocked socket already, but only after it had answered all it read. A `WAKE` or `TIMEOUT`
+  can't wait so: past 1 MiB unsent (`H2_UNSENT`), its answer is stored and charged like a
+  window's. At `max_queued`, 76 of 80 woken answers of 16 KiB to a client that reads were
+  stored, a copy more each, since the ring counts a send until it completes; at 1 MiB, 16
+  were. One response still goes out whole, whatever its size, as on HTTP/1.1.
+
 The cost: an honest h2 client that reads slowly loses all its streams under pressure,
 where an HTTP/1.1 one that drains between responses goes to the back of the order. And
 one connection can now claim the whole share, which took one for each 3 MiB before.

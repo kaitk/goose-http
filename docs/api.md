@@ -1448,7 +1448,8 @@ last, to free its socket buffers at once;
 with `Config.ring_direct`, it gets an ordinary close.
 
 An h2 connection is charged as well for the bytes of its responses that wait for its
-client's windows, until they're all sent or the stream ends. The worker makes room before
+client's windows, and of those that handlers write at `WAKE` or `TIMEOUT` once 1 MiB
+waits for the socket, until they're all sent or the stream ends. The worker makes room before
 it stores more, and a connection keeps its place in the order while it's charged for
 either. So under pressure a slow h2 client can lose its connection, every stream of it,
 though its socket takes all it's sent. Without pressure one that opens its window a byte
@@ -1763,6 +1764,8 @@ other isn't in the binary.
   time over TLS, and each but the last with `MSG_MORE`. A send costs more than its
   bytes, which few workers feel most; a pass competes for the cache that many workers
   share ([decision](decision-history.md#an-h2-burst-is-sealed-in-pieces-and-sent-whole)).
+  On `serve_epoll`, once this much waits for the socket, a connection's new streams and
+  bodies wait too.
 
 The benchmark server links both. `LOOP` picks: `uring` (`iocp` on Windows), `epoll`,
 or `uring-epoll`. See

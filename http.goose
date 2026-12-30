@@ -224,7 +224,8 @@ struct Config {
     // KiB pieces: 1 MiB up to 2 workers, 256 KiB at 8, and 64 KiB from 32.
     // A send costs more than its bytes, which few workers feel most, and a
     // pass and the socket buffers it fills compete for the cache that many
-    // workers share.
+    // workers share. On serve_epoll, it bounds what a connection's new streams
+    // and bodies add to the write buffer before the socket takes some.
     h2_pass: i64 = 0,
     // The most bytes serve_epoll reads from one connection in a turn before
     // it goes on to the others, so that a body arriving as fast as the worker

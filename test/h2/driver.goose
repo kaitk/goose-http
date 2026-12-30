@@ -301,7 +301,7 @@ fn feed(bytes: const u8[:], ev_kind: u8 = http::NO_EVENT, at: i64 = -1) {
         pos += n;
         guard conn.state == http::OPEN else { break; }
         conns[h].wrote = false;
-        let rest, full, m = http::h2_answer(conn, 0, conns[h], streams, spill, rbuf, rlen, wbuf, cfg.write_buffer, false,
+        let rest, full, m = http::h2_answer(conn, 0, conns[h], streams, spill, rbuf, rlen, wbuf, cfg.write_buffer, 1 << 40, 1 << 40,
                                             o, f, p, ck, hf, fbuf, check::COMMON, cfg, blank, false, clock, ev, at, handle) { slot, n => true };
         if m { moved = true; }
         assert(conns[h].wrote == has_response(wbuf));

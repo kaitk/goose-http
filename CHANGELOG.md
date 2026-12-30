@@ -16,6 +16,10 @@ Fixed:
   under memory pressure. One whose responses alone would hold more than a worker's share
   is reset too. Without a budget nothing changes
   ([API](docs/api.md#config-and-shutdown)).
+- An h2 client with large windows that doesn't read its socket can't make a worker hold
+  its streams' responses under one 3 MiB charge. New streams and bodies wait once the write
+  buffer is full, on `serve_epoll` too, and what handlers woken meanwhile answer past 1
+  MiB is charged in bytes, so under a budget such a client can lose its connection.
 - On Linux, `write_ms` no longer closes an HTTP/1.1 client soon after its socket took more
   of a response, though the client was acknowledging it. The sweep missed what it
   acknowledged between that send and the next sweep.

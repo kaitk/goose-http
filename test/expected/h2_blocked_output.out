@@ -1,0 +1,41 @@
+serve_epoll
+  HTTP/1.1, pipelined: bounded
+  h2c
+    at HEADERS: bounded; read at last: every response whole
+    at MORE: bounded; read at last: every response whole
+    at END: bounded; read at last: every response whole
+    at a gathered body: bounded; read at last: every response whole
+    at WAKE: bounded; read at last: every response whole
+    uploads echoed: every body whole
+  TLS
+    at HEADERS: bounded; read at last: every response whole
+    at MORE: bounded; read at last: every response whole
+    at END: bounded; read at last: every response whole
+    at a gathered body: bounded; read at last: every response whole
+    at WAKE: bounded; read at last: every response whole
+    uploads echoed: every body whole
+serve
+  HTTP/1.1, pipelined: bounded
+  h2c
+    at HEADERS: bounded; read at last: every response whole
+    at MORE: bounded; read at last: every response whole
+    at END: bounded; read at last: every response whole
+    at a gathered body: bounded; read at last: every response whole
+    at WAKE: bounded; read at last: every response whole
+    uploads echoed: every body whole
+  TLS
+    at HEADERS: bounded; read at last: every response whole
+    at MORE: bounded; read at last: every response whole
+    at END: bounded; read at last: every response whole
+    at a gathered body: bounded; read at last: every response whole
+    at WAKE: bounded; read at last: every response whole
+    uploads echoed: every body whole
+serve, emulated
+  HTTP/1.1, pipelined: bounded
+  h2c
+    at HEADERS: bounded; read at last: every response whole
+    at MORE: bounded; read at last: every response whole
+    at END: bounded; read at last: every response whole
+    at a gathered body: bounded; read at last: every response whole
+    at WAKE: bounded; read at last: every response whole
+    uploads echoed: every body whole

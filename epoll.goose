@@ -238,6 +238,9 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     var h2huff:   u8[>..] = [];
     var h2fb:     u8[>..] = [];
     var wake_at:  i64     = -1;
+    // Once wbuf holds this much, h2's new streams and bodies wait for the
+    // socket (h2_answer).
+    let h2_hold = max(cfg.write_buffer, h2_pass_of(cfg));
     // The slot go drives.
     var driving: i64 = -1;
     // Whether the socket took output of the h2 connection drive drives.
@@ -422,8 +425,8 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
                     h2conns[c.h2].wrote = false;
                 }
                 let rest, full, moved = h2_answer(c, driving, h2conns[c.h2], h2streams, spill, rbuf, rlen, wbuf,
-                                                  cfg.write_buffer, false, h2out, h2fields, h2pseudo, h2cookie, h2huff, h2fb, common,
-                                                  cfg, h2blank, stopping, now, ev, wake_at, H, room_for);
+                                                  cfg.write_buffer, h2_hold, H2_UNSENT, h2out, h2fields, h2pseudo, h2cookie, h2huff, h2fb,
+                                                  common, cfg, h2blank, stopping, now, ev, wake_at, H, room_for);
                 if moved { streamed = true; }
                 if c.state == DRAINING {
                     refused = true;

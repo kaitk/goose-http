@@ -813,8 +813,9 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             // A connection with sends waiting gets what cfg.max_queued leaves.
             let pass = if c.queued > 0 { cfg.max_queued } else { h2_pass };
             let room = max(pass - c.queued - sealed.len, 0);
+            let limit = if c.tls >= 0 { min(room, H2_SEAL) } else { room };
             let rest, full, moved = h2_answer(c, slot, h2conns[c.h2], h2streams, spill, rbuf, rlen, wbuf,
-                                              if c.tls >= 0 { min(room, H2_SEAL) } else { room }, true, h2out, h2fields,
+                                              limit, limit, max(H2_UNSENT - c.queued - sealed.len, 0), h2out, h2fields,
                                               h2pseudo, h2cookie, h2huff, h2fb, common, cfg, h2blank, stopping, now,
                                               ev, wake_at, H, room_for);
             ev.kind = NO_EVENT;

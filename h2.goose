@@ -38,6 +38,12 @@ let H2_RESET_RATE = 32;
 // 64 leaves room for blocks split near the frame size; an application that
 // raises max_head far past the default can meet this cap first.
 let H2_CONTINUATION_CAP = 64;
+// About the most bytes that wait for a connection's socket under its one
+// charge, BLOCKED_RESERVE: an answer that begins past them, as handlers woken
+// while the socket is blocked write, is charged for itself (h2_answer). Woken
+// handlers' answers to a client that reads wait here too on the ring, until its
+// sends complete, so it's well above max_queued.
+let H2_UNSENT: i64 = 1048576;
 // The longest request, and its block, that field_block keeps for reuse;
 // and how many it keeps besides the last: with it, enough for HttpArena's
 // seven JSON URIs taken in turn.
@@ -606,8 +612,11 @@ fn h2_head(h: H2Conn&, spill: u8[>..]&, fb: u8[>..]&, text: u8[:], trailers: boo
 // wbuf, as answer does for HTTP/1.1, and moves the rest of rbuf to its
 // front: frames in, the handler called for each stream's events, and the
 // streams' output written while wbuf is under limit: cfg.write_buffer on
-// epoll, and what cfg.h2_pass leaves on the completion loop, which also
-// holds a new stream back there (hold). wake, unless
+// epoll, and what cfg.h2_pass leaves on the completion loop. Once wbuf holds
+// hold bytes, frames that can bring an answer, HEADERS and DATA, wait in rbuf.
+// An answer that begins all the same, as at WAKE, is stored and charged as what
+// a window holds is (hold_back) once wbuf holds store: what H2_UNSENT leaves of
+// what waits for the socket. wake, unless
 // its kind is NO_EVENT, is a WAKE or TIMEOUT for stream wake_at, which
 // stopped waiting. A connection error writes GOAWAY and leaves c CLOSING.
 // Before a stream holds n bytes more for its client's windows, FITS(slot, n)
@@ -627,7 +636,7 @@ fn h2_head(h: H2Conn&, spill: u8[>..]&, fb: u8[>..]&, text: u8[:], trailers: boo
 // Huffman-decoded strings; and bfb, a field block to send. A new stream
 // starts as a copy of blank, the loop's h2_blank.
 fn h2_answer<S, H, FITS, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, spill: u8[>..]&,
-                            rbuf:    u8[:], rlen: i64, wbuf: u8[>..]&, limit: i64, hold: bool, bout: u8[>..]&, bfields: u8[>..]&,
+                            rbuf:    u8[:], rlen: i64, wbuf: u8[>..]&, limit: i64, hold: i64, store: i64, bout: u8[>..]&, bfields: u8[>..]&,
                             bpseudo: u8[>..]&, bcookie: u8[>..]&, bhuff: u8[>..]&, bfb: u8[>..]&,
                             common:  const u8[:],
                             cfg:     const Config&, blank: const H2Stream<S>&, stopping: bool, now: i64, wake: const Event&,
@@ -790,9 +799,9 @@ fn h2_answer<S, H, FITS, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>
         close_stream(k);
     }
 
-    // Holds data that stream k's windows don't allow until they do, behind
-    // what it holds already. Apart from queue, which every response with a
-    // body goes through.
+    // Holds data that stream k's windows don't allow until they do, or that
+    // begins past store until the socket has room, behind what it holds
+    // already. Apart from queue, which every response with a body goes through.
     fn hold_back(k: i64, data: const u8[:], end: bool) {
         let st .= streams[k];
         let rest = st.out.len - st.out_at;
@@ -839,7 +848,8 @@ fn h2_answer<S, H, FITS, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>
         let st .= streams[k];
         guard !st.local_closed else { return; }
         var sent = 0;
-        if st.out.len - st.out_at == 0 {
+        // An empty end costs wbuf a frame's head alone, and isn't stored.
+        if st.out.len - st.out_at == 0 && (wbuf.len < store || data.len == 0) {
             sent = data_frames(st, data, end);
             if sent == data.len {
                 if end { local_end(k); }
@@ -1826,6 +1836,16 @@ fn h2_answer<S, H, FITS, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>
 
     var held_back = false;
     while off < rlen && !dead {
+        // What can bring an answer waits while wbuf holds hold: a new stream, so
+        // that a burst goes out in pieces of about that, and a body's bytes, whose
+        // end does.
+        if wbuf.len > 0 && wbuf.len >= hold {
+            let kind: u8 = if h.big_got == 0 && rlen - off >= H2_HEAD { rbuf[off + 3] } else { 0xff };
+            if h.data_left > 0 || kind == H2_HEADERS || kind == H2_DATA {
+                held_back = true;
+                break;
+            }
+        }
         if h.data_left > 0 {
             data_take();
             continue;
@@ -1852,12 +1872,6 @@ fn h2_answer<S, H, FITS, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>
         if rbuf[off + 3] == H2_DATA {
             guard data_head() else { break; }
             continue;
-        }
-        // With hold, a new stream waits while wbuf holds limit: a burst of
-        // streams goes out in pieces of about limit.
-        if hold && rbuf[off + 3] == H2_HEADERS && wbuf.len > 0 && wbuf.len >= limit {
-            held_back = true;
-            break;
         }
         let size = H2_HEAD + len;
         if size > rlen - off {
