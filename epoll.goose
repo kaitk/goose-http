@@ -955,7 +955,8 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     // instructions, in how gcc then compiled the loop.
     fn stalls(i: i64) {
         let c .= conns[i];
-        guard c.state == OPEN && h2_stalled(h2conns[c.h2], h2streams, now, cfg.write_ms) else { return; }
+        let unseen = if c.out.len > 0 { now - next_sweep + 1000 } else { 0 };
+        guard c.state == OPEN && h2_stalled(h2conns[c.h2], h2streams, now, cfg.write_ms, unseen) else { return; }
         h2conns[c.h2].expire = true;
         c.ready = true;
         if !c.listed {

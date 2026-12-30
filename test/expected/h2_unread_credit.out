@@ -1,0 +1,15 @@
+serve_epoll
+  h2c, beside whole: the stream given credit whole, the other whole
+  h2c, beside more: the stream given credit whole, the other whole
+  TLS, beside whole: the stream given credit whole, the other whole
+  TLS, beside more: the stream given credit whole, the other whole
+serve
+  h2c, beside whole: the stream given credit whole, the other whole
+  h2c, beside more: the stream given credit whole, the other whole
+  TLS, beside whole: the stream given credit whole, the other whole
+  TLS, beside more: the stream given credit whole, the other whole
+serve, emulated
+  h2c, beside whole: the stream given credit whole, the other whole
+  h2c, beside more: the stream given credit whole, the other whole
+  TLS, beside whole: the stream given credit whole, the other whole
+  TLS, beside more: the stream given credit whole, the other whole

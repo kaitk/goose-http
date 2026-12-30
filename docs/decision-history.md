@@ -3085,6 +3085,13 @@ closes such a client at `write_ms`.
 4. `serve_epoll` lists the connection for its next round rather than running it from
    the sweep, and `serve` resumes it from the sweep only while its sends don't hold its
    input, since a resume would answer the requests held behind them.
+5. While a connection's output waits for its socket, neither loop reads its input, so a
+   sweep that finds it so doesn't count the time since the last (2026-12-31, task 102).
+   Before, a stream whose client had given it credit was reset if another's response kept
+   the socket busy for `write_ms`: on `serve_epoll` at any speed, even at 400 MB/s, and on
+   `serve` where a sweep came in the pass that drained the sends. Accepted: a client that
+   has output waiting at every sweep keeps its held streams, whose bytes the memory budget
+   counts.
 
 The earlier entries rejected a time limit for each stream because it needed a timer in
 each. This one has no timer: the sweep already visits each connection, and the cost is

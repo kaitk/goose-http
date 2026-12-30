@@ -23,6 +23,9 @@ Fixed:
 - On Linux, `write_ms` no longer closes an HTTP/1.1 client soon after its socket took more
   of a response, though the client was acknowledging it. The sweep missed what it
   acknowledged between that send and the next sweep.
+- On h2, a stream whose client gave it credit is no longer reset because another stream's
+  response kept the socket busy for `write_ms`. The loops don't read the credit meanwhile.
+  `serve_epoll` reset such a stream each time, and `serve` rarely.
 - With goose-tls built for libssl's server, a TLS client that asks for key updates and
   doesn't read can't make `serve` queue its answers without end: past `max_queued` it stops
   reading. goose-tls's own server, the default, ends such a client.

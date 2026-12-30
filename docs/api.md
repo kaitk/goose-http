@@ -1849,8 +1849,9 @@ nothing unsent isn't held. The limit is sampled: a reset comes `write_ms` and up
 few seconds after the window shut. A sweep resets at most 8 streams of a connection, so
 past 8 held at once the rest wait for the next sweeps: N held streams are all reset by
 about `write_ms` plus N/8 seconds, 100 of them by 23 s at the default, and each keeps its
-unsent response until its reset; on
-`http::serve`, a connection whose sends hold its input waits until they drain
+unsent response until its reset. While output waits for the socket, `Config.max_queued` of
+it on `serve`, neither loop reads the client's credit, so that time doesn't count, and a
+client that has output waiting at every sweep keeps its streams
 ([why](decision-history.md#an-h2-stream-that-flow-control-holds-for-write_ms-is-reset)).
 
 The benchmark server serves h2c on its port + 2, 8082 beside 8080, on every loop but

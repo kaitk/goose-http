@@ -1306,9 +1306,10 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     // flow control has stalled for write_ms (h2_stalled): a resume, as
     // begin_stop's, reaches h2_answer, which resets them. Not while c's
     // sends hold its input (stalled): the resume would answer a held request
-    // behind them. The next sweep once they drain does.
+    // behind them. That time doesn't count.
     fn stalls(c: RingConn<S>&) {
-        guard c.state == OPEN && h2_stalled(h2conns[c.h2], h2streams, now, cfg.write_ms) && !c.stalled else { return; }
+        let unseen = if c.stalled { now - next_sweep + 1000 } else { 0 };
+        guard c.state == OPEN && h2_stalled(h2conns[c.h2], h2streams, now, cfg.write_ms, unseen) else { return; }
         h2conns[c.h2].expire = true;
         resume(c, none);
     }
