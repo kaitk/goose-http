@@ -3,8 +3,10 @@
 How goose-http works, and why. The [API](api.md) describes each call,
 [server patterns](patterns.md) which approach fits bodies, long responses, and slow
 work, the [examples](../examples/README.md) show each in a program, and the
-[benchmarks](benchmarks.md) give the measured costs. See [current decisions](decisions.md)
-for design trade-offs. Dated references below point to the [history](decision-history.md).
+[benchmarks](benchmarks.md) give the measured costs. [Protections](protections.md) lists
+what limits a client on every protocol and loop, and the test of each: change it together
+with a limit, a buffer or a path. See [current decisions](decisions.md) for design
+trade-offs. Dated references below point to the [history](decision-history.md).
 
 ## What isn't Goose
 
