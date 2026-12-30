@@ -15,7 +15,7 @@ protocol or a loop. [API](api.md) describes the options, and
 | **Missing** | A real client got past the limit that the other protocols have |
 | None, or n/a | Not applicable, with the reason |
 | **Unverified** | The platform it needs is named under [Not verified](#not-verified) |
-| Lead N | Being settled in [task 102](../tasks/102-protocol-loop-parity.md#leads) |
+| Lead N | Open in [task 102](../tasks/102-protocol-loop-parity.md#leads) |
 
 `a` / `b` is `serve_epoll`'s function and then `serve`'s, where each loop has its own.
 "Both" is a function of the same name in each. A test named `test-http.sh slow` is that
@@ -68,7 +68,7 @@ connections before it's passed. Without a budget only the limits
 | Protection | HTTP/1.1 | h2 | HTTP/3 |
 |---|---|---|---|
 | A blocked socket is charged 3 MiB, and the oldest charge goes | `charge_blocked`, from `watch` / `queue`: `budget_shed` | The same: `h2_held_budget` | n/a: UDP sockets don't hold a client's output |
-| Bytes held for a client's window are charged before they're stored | n/a: no windows | `charge_held`, from `room_for` in both: `h2_held_budget` | Counted with the rest, below |
+| Bytes h2's streams hold are charged before they're stored | n/a: no windows | `charge_held`, from `room_for` in both: `h2_held_budget`, `h2_upload_budget` | Counted with the rest, below |
 | What a client holds is counted in bytes | n/a | n/a | `h3_fixed`, `h3_holding` and `h3_make_room`: `h3_budget` |
 | TCP and HTTP/3 share one amount | `fit_h3` in both: `budget_both` | The same: **no test** | `h3_make_room`: `budget_both` |
 | A marked connection goes last | `charge_first`: `trusted_budget` | The same | n/a: HTTP/3 has no marks |
@@ -84,7 +84,8 @@ What the budget doesn't cover:
 - One response over 3 MiB on a blocked connection is charged 3 MiB, over HTTP/1.1 and h2.
 - The heads and trailers of responses aren't counted. The program sets their size.
 - Up to 3 MiB of TCP's charges may stand beside HTTP/3's own buffers past the share.
-- What TCP clients send and the loop holds isn't charged: see the next table.
+- What TCP clients send and the loop holds isn't charged, but for h2's request bodies: see
+  the next table.
 
 ## Buffers
 
@@ -95,11 +96,11 @@ Every buffer that grows with what a client sends, or fails to read.
 | HTTP/1.1 input not answered yet, `c.held` | The read buffer: 16 KiB, or `max_head` if longer. `advance` stops at a full `rbuf` / `take` and `pump` stop at its length | Nothing: 16 KiB for each of `max_conns` | `outbound_loop` on `serve_epoll`. On `serve`: **no test** |
 | HTTP/1.1 and h2 output the socket didn't take, `c.out` / `c.queued` | `advance` stops at `EAGAIN`, and `answer` at `write_buffer` / `blocked` stops reading at `max_queued`. One response may be larger | 3 MiB a connection | `h2_blocked_output`, `test-http.sh slow` on `serve` |
 | HTTP/1.1 output at `MORE` | `write_buffer`, then `ROOM` in `answer` | The same | **No test** |
-| h2 frames for a blocked socket. How a window that opens meanwhile is seen, and in which order the rest goes: leads 10 and 11 | `h2_answer`: `limit` in `schedule`, `store` (`H2_UNSENT`, 1 MiB) in `queue` | 3 MiB a connection, and by the byte past `store` | `h2_blocked_output` |
+| h2 frames for a blocked socket. A window that opens meanwhile isn't seen until it drains: lead 14. In which order the rest goes: lead 11 | `h2_answer`: `limit` in `schedule`, `store` (`H2_UNSENT`, 1 MiB) in `queue` | 3 MiB a connection, and by the byte past `store` | `h2_blocked_output` |
 | h2 requests answered behind a blocked socket | `h2_answer`'s `hold` | The same | **No test** |
 | h2 responses held for a window, `st.out` | The share. With no budget, a response for each of `h2_max_streams`, until `write_ms` | By the byte, `charge_held` | `h2_held_budget` |
-| h2 upload held for a waiting handler, `st.held` | `h2_stream_window` for each stream, in `data_head` | Nothing. Lead 2 | Lead 2 |
-| h2 body gathered before `REQUEST` | The smaller of `max_head` and half the stream's window, in `body` | Nothing | `driver`, `head_first` |
+| h2 upload held for a waiting handler, `st.held` | `h2_stream_window` for each stream, in `data_head`; the share | By the byte, `charge_held` from `body` | `h2_upload_budget` |
+| h2 body gathered before `REQUEST` | The smaller of `max_head` and half the stream's window, in `body`; the share | The same | `driver`, `head_first`; `h2_upload_budget` for the share |
 | h2 field block across frames, `h.fb` | 2 × `max_head` and a frame, in `frame`, and 64 `CONTINUATION` frames | Nothing | `driver`, `h2_continuation_cap` |
 | h2 frame larger than the read buffer, `h.big` | One frame of 16 KiB: `h2_answer` checks its length first | Nothing | `scripts/test-h2spec.sh` |
 | h2 tables and repeated heads, `h.dec`, `h.enc`, `h.older`, `h.before` | `HPACK_TABLE_SIZE`, 4 KiB; `H2_KEPT_OLDER`, 23 heads; `H2_OLDER`, 7 requests | Nothing | `hpack_rules` for a table's size. The rest: **no test** |
@@ -123,7 +124,7 @@ Every buffer that grows with what a client sends, or fails to read.
 | A body that stops | `body_ms` since the last piece: `closed_status`, `test-http.sh slow` | `idle_ms` for the connection, `time_h2` / `touch`: `h2_stream_idle` | 30 s for the connection since any request moved, `moved_at`: `h3_stream_idle` |
 | A connection with nothing to do | `idle_ms`, `wait` / `touch`: **no test** | `idle_ms`, then GOAWAY, `sweep` in both: `test-http.sh tls-h2` | 30 s, or the client's own shorter limit, `h3_expire`: `h3_wait_idle` |
 | PINGs don't keep a stalled client | n/a | `h2_moves`: `h2_moves`, `h2_paused_output` | `moved_at`: `h3_stream_idle` |
-| A client that takes nothing. Lead 6 for the test of a waiting exchange on `serve_epoll` | `write_ms`, `busy_ms`: `write_progress`, `slow_readers`, `paused_readers` | The socket: `idle_ms` (`h2_moves`): `h2_paused_output`. A stream: `write_ms` (`h2_stalled`, through `stalls` in both): `h2_stream_stall` | `write_ms`, `h3_sweep`: `h3_stream_stall` |
+| A client that takes nothing | `write_ms`, `busy_ms`: `write_progress`, `slow_readers`, `paused_readers` | The socket: `idle_ms` (`h2_moves`): `h2_paused_output`. A stream: `write_ms` (`h2_stalled`, through `stalls` in both), but not the time its socket is blocked: `h2_stream_stall`, `h2_unread_credit` | `write_ms`, `h3_sweep`: `h3_stream_stall` |
 | A handler that pauses doesn't extend that | `resume` in both: `paused_readers`, `write_progress` | `h2_moves`: `h2_paused_output` | `h3_sweep` counts for the stream: `h3_stream_stall` |
 | A least rate for a slow reader | 16 KiB each `write_ms` on Linux, `acked_step`: `acked_step`, `write_progress` | None, by decision: a byte keeps the stream, and the budget charges what waits | None, as h2. Under a budget, `h3_paced`: `upload_pace`, `h3_budget` |
 | A handshake | `request_ms` from the accept, whatever comes: `wait` / `touch`, by `tls_ready`: `test-http.sh tls-slow` | The same | 10 s until the address is proven, `H3_PROVE_MS`: `h3_retry`. 30 s in all, `h3_packet`: `handshake_idle` |
@@ -167,11 +168,11 @@ HTTP/3's 10 and 30 s are constants, not `Config`'s.
 
 | Attack | HTTP/1.1 | h2 | HTTP/3 |
 |---|---|---|---|
-| Frames that ask for a reply and carry nothing | n/a: none | 100, then 10 a second, `spend_control`: `driver`. WINDOW_UPDATE spends none: lead 5 | None: each costs the client a datagram, and `h3_flush` answers many at once |
-| Requests begun and reset | n/a | 512, then 32 a second, `spend_reset`: `driver`. Refused streams spend none: lead 8 | The same rate, `h3_fault`: `h3_floods` |
+| Frames that ask for a reply and carry nothing | n/a: none | 100, then 10 a second, `spend_control`: `driver`. WINDOW_UPDATE spends none: it gets no answer, and costs less than a small request | None: each costs the client a datagram, and `h3_flush` answers many at once |
+| Requests begun and reset | n/a | 512, then 32 a second, `spend_reset`: `driver`. Refused streams spend none, and cost less than a small request | The same rate, `h3_fault`: `h3_floods` |
 | Field blocks without an end | n/a | `H2_CONTINUATION_CAP`: `h2_continuation_cap`, `h2_continuation_cap_epoll` | n/a: one frame |
-| TLS records that carry nothing | Bounded in goose-tls: lead 7 | The same | n/a: QUIC has none |
-| Key updates | Bounded in goose-tls: lead 7 | The same | One at a time, `h3_packet`: `h3_update` |
+| TLS records that carry nothing | goose-tls ends the connection | The same | n/a: QUIC has none |
+| Key updates | goose-tls's server ends the connection. With libssl's, the socket / `received` stops reading: `key_updates`, which shows it only with that server | The same | One at a time, `h3_packet`: `h3_update` |
 | Forged packets, and keys used too long | n/a: TLS ends the connection | n/a | `H3_FORGERIES` and `H3_AEAD_PACKETS`: **no test** |
 | Replies to a spoofed address | n/a: TCP proves the address | n/a | 3 × what came, `h3_datagram_out`: **no test** |
 | Connections from spoofed addresses | n/a | n/a | A quarter of the cap, at most 1,024, then a Retry, `h3_crowded`: `h3_retry` |
