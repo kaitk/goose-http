@@ -32,6 +32,19 @@ unacknowledged bytes (`SIOCOUTQ`) and moves the deadline once they fall by 16 Ki
   run with 10,000 connections blocked on write for the sweep's cost (the decision has
   the numbers).
 
+- [x] 2026-12-30: how slow a client may be at the default `write_ms`, 10 s, for 40 to 60 s
+  each (Docker, Linux 7.0, arm64). `serve`, the emulated ring, and `serve_epoll` differ
+  little: a client is closed once it acknowledges less than 16 KiB for about 10 s.
+
+  | Client | Closed at | Kept at |
+  |---|---|---|
+  | On a link shaped to its rate, 80 ms, reading at once | 1 KiB/s | 2 KiB/s |
+  | Reads slowly from the start, 128 KiB buffer | 10 KiB/s | 12 KiB/s |
+  | Reads 24 MiB fast first, buffer 0.7 to 1.3 MiB | 24 KiB/s, some at 32 | 48 KiB/s |
+  | Reads 24 or 48 MiB fast first over 80 ms, buffer mostly 5 to 32 MiB | some at 32 and 64 KiB/s | 128 KiB/s, with gaps up to 9 s; 256 KiB/s |
+
+  Run few such clients at once: with 36, the ones over 80 ms were closed even at 1 MiB/s,
+  which three alone never were. The default stays at 10 s.
 - [x] 2026-12-30: `write_progress` failed now and then on Linux, in `serve_epoll`'s "fast,
   then slow". A send refilled the socket between two sweeps, and the second took the
   higher count as its baseline, so the 128 KiB the client had acknowledged since the send

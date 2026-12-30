@@ -1485,12 +1485,15 @@ so do the bytes it acknowledges, which the sweep reads about once a second, and 
 s apart on a quiet worker: Linux takes more of a full socket only once about a third of
 its buffer, up to 4 MB, is free, which a slow reader can take far longer than `write_ms`
 to free. The sweep counts acknowledgements once they add up to 16 KiB, so a client that
-takes less than about 16 KiB per `write_ms`, 1.6 KB/s at the default, is closed as one
-that takes nothing is. This holds for a response that closes its connection too, such
-as one to `Connection: close`. A client acknowledges in steps of its receive window,
-so one too slow to free a step within `write_ms` is still closed: over loopback, with
-Linux's default receive buffer, a reader at 8 KiB/s acknowledged every 8 to 16 s. A
-deadline moves from the second sample on, so with `write_ms` below about 2 s a slow
+takes less than about 16 KiB per `write_ms` is closed as one that takes nothing is. This
+holds for a response that closes its connection too, such as one to `Connection: close`.
+How slow a client may be depends on what makes it slow. In tests on Linux at the default,
+clients on a slow network that read at once kept their responses at about 2 KiB/s. A
+client whose program reads slowly acknowledges only as its receive buffer empties, so it
+needs more the larger that has grown: about 12 KiB/s with Linux's initial buffer, 48
+KiB/s with one of about 1 MiB, and over 100 KiB/s with the 10 MiB or more that a fast
+start over a path of 80 ms can leave. Raise `write_ms` for slower clients. A deadline
+moves from the second sample on, so with `write_ms` below about 2 s a slow
 reader keeps its response only where the first sample comes in time.
 `Config.ring_direct` and Windows don't sample, and close such a reader at `write_ms`;
 macOS doesn't sample either ([decision](decision-history.md#a-slow-readers-acknowledgements-are-progress)).
