@@ -111,8 +111,8 @@ These are documented. Put them in cells, and reopen one only with new evidence.
 
 ### Leads
 
-**Only leads 1 and 9 have been reproduced.** Each of the others comes from reading the code and
-may be wrong. Start with the first three.
+**Leads 1, 4, 7 and 9 have been reproduced**, and 6, 12 and 13 are settled. Each of the others
+comes from reading the code and may be wrong.
 
 1. **h2 responses that the client's window holds aren't charged to the budget.** Reproduced
    and fixed 2026-12-30: the bytes held are charged, and room is made before more is stored
@@ -156,21 +156,60 @@ may be wrong. Start with the first three.
    16 KiB each `write_ms`. HTTP/3 is as h2: a byte of a response acknowledged keeps its
    stream (`h3_sweep`), which `test/h3/h3_stream_stall` keeps on purpose too, and
    restarts the connection's idle period (`moved_at` in `on_ack`).
-4. **An idle QUIC connection doesn't give way at the cap.** `h3_accept` (`h3.goose:1179`)
-   refuses at `h3max_conns`, where TCP closes its quietest connection. Under a budget
-   that cap can be a few hundred, so idle clients could keep new ones out.
+4. **An idle QUIC connection doesn't give way at the cap.** Reproduced 2026-12-31; open
+   decision, nothing built. `h3_accept` and `h3_retry` refuse in silence at `h3max_conns`,
+   where TCP closes its quietest connection, and `docs/api.md` says so. With `max_conns` 2
+   and two clients silent after one answer, a third waited 30.2 s on `serve_epoll` and on
+   `serve`. Over TCP it was served in 1 or 2 ms. PINGs every 10 s didn't keep a place, and
+   a small request every 25 s did for the 80 s of the run. Such a request is about 47
+   bytes of UDP payload, so about 19 a second would hold 558 places (both computed).
+   A budget lowers the cap. Measured on Linux on arm64, where it depends on what the
+   process holds as it starts:
+
+   | `memory_budget` | 1 worker | 2 workers | 4 workers |
+   |---|---|---|---|
+   | 32 MiB | 176 | 101 | - |
+   | 64 MiB | 558 | 279 | 133 |
+   | 128 MiB | 1,270 | - | - |
+   | 256 MiB | - | - | 673 |
+
+   Proposed: at the cap, answer every new Initial with a Retry, so that Initials with false
+   addresses can't push out clients that are there. When a valid token comes back, end
+   the connection whose `moved_at` is oldest among those past their handshake with no
+   request unfinished or waiting. End it at once, as `h3_shed` does but with
+   `H3_NO_ERROR`, and remember its first connection ID so that a late Initial doesn't open
+   another (`h3_was_shed` does that only under a budget). TCP's `roomy` may serve for the
+   scan. It would touch `h3.goose`, by about 40 to 60 lines (an estimate), `docs/api.md`,
+   a decision and a test. It costs a newcomer at the cap a round trip, and requests
+   nothing. Against it: a request on its way as its connection ends is lost, as on TCP,
+   and strangers can still push each other out, since HTTP/3 has no marks.
 5. **WINDOW_UPDATE spends no control budget** (`h2.goose:1526`), though the comment on
    `H2_CONTROL_BURST` lists it. `nghttp -a -w 14 -W 16` sent 149 to 317 of them in task
    014.01, "Flood budgets", so charging each would end real connections. Correct the
    comment, or bound them another way.
-6. **epoll's sweep lacks a test the ring's has.** `epoll.goose:736` skips a waiting
-   exchange with nothing unsent. `uring.goose:1099` also requires `c.state == OPEN`,
-   added for a `close_notify` that arrives during a wait. Find out whether epoll can
-   reach that state. If it can't, say why in a comment.
-7. **TLS output that no plaintext caused, on the ring.** `received` (`uring.goose:934`)
-   flushes what OpenSSL has to send without passing `pump`, where `blocked` stops
-   reading. A client that causes such output and doesn't read might grow the queue.
-   Confidence is low: OpenSSL may hold a KeyUpdate's reply until the next write.
+6. **epoll's sweep lacks a test the ring's has.** Refuted 2026-12-31: on `serve_epoll` a
+   connection that waits is always `OPEN`, and a comment in `sweep` says why. `answer` ends
+   a wait before it closes (`fail`, `call`), `bye` gets none that waits, and a
+   `close_notify` closes at once. The ring's `notify` is what closes one that waits. An
+   assertion after every turn didn't fail in 17 tests, 9 of which had waits on
+   `serve_epoll`.
+7. **TLS output that no plaintext caused, on the ring.** Reproduced and fixed 2026-12-31,
+   for libssl's server only, which a program gets with `GOOSE_TLS_SERVER=openssl` as
+   goose-tls is first built. It answers each KeyUpdate that asks for one, and `received`
+   sent the answers without a look at `blocked`. One client that sent them and read
+   nothing took the process from 8 to 75 MiB in 30 s, and `write_ms` didn't end it: the
+   socket went on taking about 45 KB a second, which restarts it. While a body is dropped
+   (`drop_input`) it was the same, since `max_drain` counts plaintext, and those records
+   have none. Now the ring stops reading at `max_queued`, and past it counts the answers of
+   a connection that drops a body toward `max_drain`. `serve_epoll` was bounded already,
+   as it stops reading while a send would block. goose-tls's own server ends the
+   connection after 32 updates in a row.
+   `test/tls/key_updates` runs this over HTTP/1.1, h2, a wait, an upgraded connection and a
+   dropped body, and then has each served again. The default build ends such a client, so
+   only a run with libssl's server shows the fix: there `serve` and the emulated ring gave
+   more than 1 MB in all five cases without it, and at most 0.4 MB with it. For that run,
+   set `GOOSE_TLS_SERVER=openssl` and a `GOOSE_HOME` of its own, since a configured build
+   keeps its server. The cost to a TLS request wasn't measured: two comparisons a receive.
 8. **Input that nothing counts.** A stream past h2's limit gets REFUSED_STREAM and
    appears to spend no reset budget (`field_block`, `h2.goose:1103`). A ring connection
    that is CLOSING drops input without counting it (`take`, `uring.goose:902`). Both cost
@@ -194,6 +233,21 @@ may be wrong. Start with the first three.
 11. **A busy connection may delay its own stored answers.** `schedule` runs only while the
     write buffer is under its limit, so new requests answered in the same pass may take
     all of it each time. Suspected, not reproduced; it harms only that connection.
+12. **`head_first` gives a small HTTP/1.1 body more time.** Confirmed 2026-12-31, and
+    documented (`docs/api.md`); it stays so. Without the option such a body shares the
+    head's `request_ms` in total. With it, it has `body_ms` between its pieces, as a longer
+    one does (`busy_ms`). With both at 1 s and a byte of a 9-byte body every 700 ms, the
+    client got 408 after 1.4 s without it, and 200 after 6.3 s with it, on both loops and
+    the emulated ring, on Linux and macOS.
+13. **A full ring worker with `max_trusted` wakes every 10 ms.** Closed 2026-12-31: not in a
+    steady state. `max_trusted` is below `max_conns`, so there's always a guest, and once
+    it may give way the ring sleeps as `serve_epoll` does: 1 wake a second on both, with
+    the guest silent, stopped in a head, answered, or waiting. The ring wakes up to 100
+    times a second only until a new guest that began a request has had 500 ms
+    (`GUEST_MS`). On `serve_epoll` it's the same for a guest that begins at once, 90 a
+    second to 92, and 2 to 85 for one that begins 80 ms later. That's some 30 to 50 wakes
+    for each such guest. epoll's rule isn't open to the ring, which cancels its accepts at
+    the cap and so can't tell whether a client waits.
 
 ## 2. Contract tests
 
