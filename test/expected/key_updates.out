@@ -1,0 +1,33 @@
+serve_epoll
+  /: bounded true
+    served on, or ended: true
+  /wait: bounded true
+    served on, or ended: true
+  /raw: bounded true
+    served on, or ended: true
+  /drop: bounded true
+    served on, or ended: true
+  h2: bounded true
+    served on, or ended: true
+serve
+  /: bounded true
+    served on, or ended: true
+  /wait: bounded true
+    served on, or ended: true
+  /raw: bounded true
+    served on, or ended: true
+  /drop: bounded true
+    served on, or ended: true
+  h2: bounded true
+    served on, or ended: true
+serve, emulated
+  /: bounded true
+    served on, or ended: true
+  /wait: bounded true
+    served on, or ended: true
+  /raw: bounded true
+    served on, or ended: true
+  /drop: bounded true
+    served on, or ended: true
+  h2: bounded true
+    served on, or ended: true

@@ -23,6 +23,9 @@ Fixed:
 - On Linux, `write_ms` no longer closes an HTTP/1.1 client soon after its socket took more
   of a response, though the client was acknowledging it. The sweep missed what it
   acknowledged between that send and the next sweep.
+- With goose-tls built for libssl's server, a TLS client that asks for key updates and
+  doesn't read can't make `serve` queue its answers without end: past `max_queued` it stops
+  reading. goose-tls's own server, the default, ends such a client.
 
 ## v0.10.0 (2026-12-29)
 

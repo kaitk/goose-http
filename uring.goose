@@ -1064,6 +1064,8 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             ring_take(r, cq.buf, 0, wire);
             ring_give(r, cq.buf);
             plain.clear();
+            let full = blocked(c);
+            let before = c.queued;
             let going = tls_take(tls, c.tls, wire, plain);
             if plain.len > 0 {
                 // The first plaintext: if ALPN chose h2, feed gives its
@@ -1082,6 +1084,15 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
                 let had = c.queued;
                 flush(c);
                 if c.h2 >= 0 && h2_queued(c, h2conns[c.h2], h2streams, had, c.queued) { streamed = true; }
+                // TLS answers records that carry no plaintext, which pump
+                // never sees: libssl's server each KeyUpdate. Past max_queued
+                // c stops reading, as pump has it, and a dropped body's
+                // answers count as its bytes, up to max_drain.
+                if full && c.x.body == BodyReader.Discard { thrown(c, c.queued - before); }
+                else if blocked(c) && c.state == OPEN && !c.stalled && c.x.body != BodyReader.Discard {
+                    c.stalled = true;
+                    if c.reading { ring_cancel(r, c.tag); }
+                }
             }
         } else if cq.res > 0 && c.state == DRAINING {
             ring_give(r, cq.buf);

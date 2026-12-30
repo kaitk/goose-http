@@ -262,7 +262,7 @@ def find_tests(names):
     # h2/prior_knowledge serve on serve_epoll, and http/budget_shed,
     # http/file_wait_lost, http/paused_readers, http/slow_readers, h2/malformed_heads,
     # h2/h2_paused_output, h2/h2_stream_stall, h2/h2_held_budget, h2/h2_blocked_output,
-    # tls/notify_waiting, and
+    # tls/notify_waiting, tls/key_updates, and
     # http/write_progress and http/closed_status on both loops; tls/cut_notify
     # serves TLS on both.
     # timers/never_early serves on both loops on Unix sockets, and
@@ -283,7 +283,7 @@ def find_tests(names):
                 "budget_shed", "file_wait_lost",
                 "paused_readers", "slow_readers", "malformed_heads",
                 "h2_paused_output", "h2_stream_stall", "h2_held_budget",
-                "h2_blocked_output", "notify_waiting", "ring_arms", "waits_closed",
+                "h2_blocked_output", "notify_waiting", "key_updates", "ring_arms", "waits_closed",
                 "write_progress", "closed_status", "cut_notify", "pipelined", "pipelined_notify",
                 "stop_first", "open_listeners", "second_process", "open_udp",
                 "acme_close",

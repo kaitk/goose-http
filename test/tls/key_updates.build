@@ -1,0 +1,2 @@
+// The client socket's small buffers.
+c_sources = ["key_updates.c"];
