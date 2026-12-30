@@ -1,0 +1,76 @@
+A client that takes nothing of a large response, and sends PINGs where it can
+  HTTP/1.1: 200, closed, CLOSED 0
+  h2c: 200, closed, CLOSED 0
+  HTTP/1.1 over TLS: 200, closed, CLOSED 0
+  h2 over TLS: 200, closed, CLOSED 0
+  HTTP/3: 200, closed, CLOSED 0
+A client that gives a large response no more window
+  HTTP/1.1: not run, the socket is its only window, as above
+  h2c: 200, reset, closed, CLOSED 0
+  HTTP/1.1 over TLS: not run, the socket is its only window, as above
+  h2 over TLS: 200, reset, closed, CLOSED 0
+  HTTP/3: 200, reset, open, CLOSED 0
+A client that vanishes in the middle of a response
+  HTTP/1.1: 200, left, CLOSED 0
+  h2c: 200, left, CLOSED 0
+  HTTP/1.1 over TLS: 200, left, CLOSED 0
+  h2 over TLS: 200, left, CLOSED 0
+  HTTP/3: left, CLOSED 0
+A client that stalls in the middle of a body, and sends PINGs where it can
+  HTTP/1.1: 408, closed, CLOSED 408
+  h2c: closed, CLOSED 0
+  HTTP/1.1 over TLS: 408, closed, CLOSED 408
+  h2 over TLS: closed, CLOSED 0
+  HTTP/3: closed, CLOSED 0
+A client that sends its first head a byte at a time
+  HTTP/1.1: 408, closed, no CLOSED
+  h2c: closed, no CLOSED
+  HTTP/1.1 over TLS: 408, closed, no CLOSED
+  h2 over TLS: closed, no CLOSED
+  HTTP/3: closed, no CLOSED
+A client that sends its next head so
+  HTTP/1.1: 200, 408, closed, no CLOSED
+  h2c: 200, closed, no CLOSED
+  HTTP/1.1 over TLS: 200, 408, closed, no CLOSED
+  h2 over TLS: 200, closed, no CLOSED
+  HTTP/3: 200, closed, no CLOSED
+A client that idles after an answer, and sends PINGs where it can
+  HTTP/1.1: 200, closed, no CLOSED
+  h2c: 200, closed, no CLOSED
+  HTTP/1.1 over TLS: 200, closed, no CLOSED
+  h2 over TLS: 200, closed, no CLOSED
+  HTTP/3: 200, closed, no CLOSED
+A client that cancels its request while the handler waits
+  HTTP/1.1: not run, only a close cancels, as below
+  h2c: left, CLOSED 0
+  HTTP/1.1 over TLS: not run, only a close cancels, as below
+  h2 over TLS: left, CLOSED 0
+  HTTP/3: left, CLOSED 0
+A client that hangs up while the handler waits
+  HTTP/1.1: left, CLOSED 0
+  h2c: left, CLOSED 0
+  HTTP/1.1 over TLS: left, CLOSED 0
+  h2 over TLS: left, CLOSED 0
+  HTTP/3: left, CLOSED 0
+A client that stalls in a body, and doesn't close after the refusal
+  HTTP/1.1: 408, closed, CLOSED 408
+  h2c: not run, it's closed with no refusal to wait after, as above
+  HTTP/1.1 over TLS: 408, closed, CLOSED 408
+  h2 over TLS: not run, it's closed with no refusal to wait after, as above
+  HTTP/3: not run, it's closed with no refusal to wait after, as above
+A client that sends a body past max_body, and doesn't close after the refusal
+  HTTP/1.1: 413, closed, CLOSED 413
+  h2c: 413, stopped, closed, CLOSED 413
+  HTTP/1.1 over TLS: 413, closed, CLOSED 413
+  h2 over TLS: 413, stopped, closed, CLOSED 413
+  HTTP/3: 413, closed, CLOSED 413
+A client that sends without end while the handler waits, and after the answer
+  HTTP/1.1: closed, no CLOSED
+  h2c: not run, its windows bound what it sends: h2_upload_budget, window_growth
+  HTTP/1.1 over TLS: closed, no CLOSED
+  h2 over TLS: not run, its windows bound what it sends: h2_upload_budget, window_growth
+  HTTP/3: not run, its windows bound what it sends: h2_upload_budget, window_growth
+Charged to the budget, by TCP's and HTTP/3's connections
+  serve_epoll: while they're stuck true true, after 0 and 0 bytes
+  serve: while they're stuck true true, after 0 and 0 bytes
+  serve, emulated: while they're stuck true true, after 0 and 0 bytes

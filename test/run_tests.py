@@ -273,7 +273,7 @@ def find_tests(names):
     # descriptors', and its golden output names them; tls/pipelined_notify
     # serves TLS on both loops. http/stop_first, server/open_listeners,
     # server/second_process, which forks, h3/open_udp, and tls/acme_close
-    # run both loops too.
+    # run both loops too, and server/contract every loop and protocol.
     # The rest of h3/ from budget_both on opens UDP sockets, as send_stall.
     # server/listener_turns is about serve_epoll's listeners.
     if WINDOWS:
@@ -287,7 +287,7 @@ def find_tests(names):
                 "h2_blocked_output", "h2_unread_credit",
                 "h2_upload_budget", "notify_waiting", "key_updates", "ring_arms", "waits_closed",
                 "write_progress", "closed_status", "cut_notify", "pipelined", "pipelined_notify",
-                "stop_first", "open_listeners", "second_process", "open_udp",
+                "contract", "stop_first", "open_listeners", "second_process", "open_udp",
                 "acme_close",
                 "budget_both", "h3_budget", "h3_choose", "h3_drop", "h3_floods", "h3_gaps",
                 "h3_lost_reset", "h3_peer", "h3_pieces", "h3_resets", "h3_retry", "h3_source",
