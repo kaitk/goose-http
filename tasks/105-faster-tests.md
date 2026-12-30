@@ -20,13 +20,26 @@ to look at:
 - Avoid the wait on macOS, for example with the client on several loopback addresses.
 - On GitHub, a job for each loop, and the fuzzer beside the tests.
 
-Have a second reviewer, Codex for one, read the plan before it is built.
+Then ask of each test whether it is needed at all. Say what fault it finds that no other
+does, and:
+
+- Drop one that finds nothing of its own, or that tests what can no longer break.
+- Merge those that build almost the same program to look at one thing each.
+- Rewrite one that is slow for what it finds, such as one that waits on the clock or
+  serves a program for what a small test could show.
+
+List each that is dropped, merged, or rewritten, with the reason. A test that came with a
+fix stays, or its fault is caught elsewhere, shown by putting the fault back.
+
+Have a second reviewer, Codex for one, read the plan and that list before anything changes.
 
 ## Acceptance criteria
 
 - [ ] The time of each step is recorded, with the machine and how it was measured.
 - [ ] The local suite, and GitHub's run from start to end, take at most half as long.
-- [ ] Every test that ran before runs, on every loop and system it ran on. A fault put into
-      one test of each step still fails the run, and the output names it.
+- [ ] Every test was looked at, also for whether each loop and system needs it, and the list
+      of those dropped, merged, and rewritten has a reason for each. What the suite caught
+      before, it still catches: a fault put back for each of them fails the run, and the
+      output names it.
 - [ ] Ten runs in a row pass on each system. `write_progress`, which fails now and then on
       Linux, is counted apart.
