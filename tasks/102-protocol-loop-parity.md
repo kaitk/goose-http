@@ -258,8 +258,11 @@ h2c.
     client whose output waits at every sweep keeps the streams it holds. That's likelier
     on the emulated ring, whose sweeps come with its sends: beside downloads of 1 MB, 100
     ms apart, a held stream stayed for all of 30 s there, and was reset in 3 to 4 s on the
-    other two, with a `write_ms` of 2 s. With a `write_ms` near the sweep's second,
-    `serve` can still lose the race.
+    other two, with a `write_ms` of 2 s. A sweep that finds
+    the socket blocked counts the whole second before it as blocked, so short blocks at
+    the right times prolong a hold too (read, not reproduced). `serve` can still lose the
+    race where a stream was held for nearly `write_ms` before the socket blocked, or with
+    a `write_ms` near the sweep's second.
 11. **New answers take the connection's window before stored ones.** Confirmed 2026-12-31,
     but not as suspected; open. The write buffer isn't the cause: both loops answer all
     the input they hold and then run `schedule` before they read more, and a stored answer
