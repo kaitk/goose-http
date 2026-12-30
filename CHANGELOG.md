@@ -9,6 +9,13 @@ Fixed:
 - On Linux and macOS, HTTP/3 on every address answers a client from the address it
   asked. The system picked one before, so on a machine with several a client could get
   its answer from another, which QUIC drops, and then stayed on TCP.
+- `Config.memory_budget` counts the bytes of h2 responses that wait for the client's
+  windows. Before, a client that kept its window at 0 and asked for large responses on
+  many streams made a worker hold them all, uncounted. When the share is full, the
+  connection charged longest is reset, so a slow h2 client can now lose its connection
+  under memory pressure. One whose responses alone would hold more than a worker's share
+  is reset too. Without a budget nothing changes
+  ([API](docs/api.md#config-and-shutdown)).
 
 ## v0.10.0 (2026-12-29)
 

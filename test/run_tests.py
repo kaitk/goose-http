@@ -261,7 +261,8 @@ def find_tests(names):
     # h2_continuation_cap_epoll, h2_negative_window_epoll, and
     # h2/prior_knowledge serve on serve_epoll, and http/budget_shed,
     # http/file_wait_lost, http/paused_readers, http/slow_readers, h2/malformed_heads,
-    # h2/h2_paused_output, h2/h2_stream_stall, tls/notify_waiting, and
+    # h2/h2_paused_output, h2/h2_stream_stall, h2/h2_held_budget,
+    # tls/notify_waiting, and
     # http/write_progress and http/closed_status on both loops; tls/cut_notify
     # serves TLS on both.
     # timers/never_early serves on both loops on Unix sockets, and
@@ -281,7 +282,7 @@ def find_tests(names):
                 "h2_negative_window_epoll", "prior_knowledge", "never_early",
                 "budget_shed", "file_wait_lost",
                 "paused_readers", "slow_readers", "malformed_heads",
-                "h2_paused_output", "h2_stream_stall", "notify_waiting", "ring_arms", "waits_closed",
+                "h2_paused_output", "h2_stream_stall", "h2_held_budget", "notify_waiting", "ring_arms", "waits_closed",
                 "write_progress", "closed_status", "cut_notify", "pipelined", "pipelined_notify",
                 "stop_first", "open_listeners", "second_process", "open_udp",
                 "acme_close",

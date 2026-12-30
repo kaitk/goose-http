@@ -1429,10 +1429,23 @@ The charge returns when the writer falls below the threshold on `serve`, empties
 its buffer on `serve_epoll`, or closes. When the share is full, the worker resets
 the connection that has held its charge longest, one [marked](#clients-a-handler-knows)
 last, to free its socket buffers at once;
-with `Config.ring_direct`, it gets an ordinary close. A worker that serves HTTP/3 counts
-what its HTTP/3 clients hold against the same share, so either protocol's clients can
-cost the other's a connection ([below](#http3-under-a-memory-budget)). A positive budget whose share is
-too small for one charge stops the loop at its start with call `memory_budget` and
+with `Config.ring_direct`, it gets an ordinary close.
+
+An h2 connection is charged as well for the bytes of its responses that wait for its
+client's windows, until they're all sent or the stream ends. The worker makes room before
+it stores more, and a connection keeps its place in the order while it's charged for
+either. So under pressure a slow h2 client can lose its connection, every stream of it,
+though its socket takes all it's sent. Without pressure one that opens its window a byte
+at a time keeps its response: there's no minimum rate. A connection whose waiting bytes,
+with the 3 MiB if its socket is blocked too, come to more than the share by themselves is
+reset. Send a response that may be that large in pieces, at `MORE`. **With no budget, nothing bounds what h2 clients' windows
+hold** but `Config.h2_max_streams` responses for each connection, which `write_ms` ends
+only where a client opens no window
+([decision](decision-history.md#what-h2-holds-for-a-window-is-charged-in-bytes)).
+
+A worker that serves HTTP/3 counts what its HTTP/3 clients hold against the same share, so
+either protocol's clients can cost the other's a connection
+([below](#http3-under-a-memory-budget)). A positive budget whose share is too small for one charge stops the loop at its start with call `memory_budget` and
 `EINVAL`; a cgroup limit that small means no budget, with a line on stderr that says why.
 Under a budget, on Linux, each TCP listener's `SO_RCVBUF` is 32 KiB, so every connection
 holds a receive buffer of 64 KiB as the kernel counts it, with no autotuning. That
@@ -2064,13 +2077,15 @@ and TLS of its own, in a container.
 `Config.memory_budget` covers what HTTP/3's clients make a worker hold: responses not yet
 acknowledged, uploads not yet read, the state of connections and streams, and the UDP
 sockets' buffers. HTTP/3 counts the bytes in memory, where TCP counts 3 MiB for each
-blocked connection, and the two share one amount. Past it, connections end until the rest
+blocked connection and the bytes h2 holds for its clients' windows, and the two share one
+amount. Past it, connections end until the rest
 fits:
 
 - The protocol that has more than half the share gives way. **So a TCP client that has
   stalled, or, where none has, one that reads slowly, can be reset because HTTP/3's
-  clients need the room**, and an HTTP/3 client ended because TCP's do. A lone charge of
-  TCP's, and an eighth of the share for HTTP/3, stay.
+  clients need the room**, and an HTTP/3 client ended because TCP's do. TCP keeps 3 MiB,
+  one blocked connection's charge, and HTTP/3 an eighth of the share. A lone h2 connection
+  that holds more than 3 MiB can go.
 - A stalled connection goes before one that moves, on either side, and the one stalled
   longest first. An HTTP/3 connection has stalled 2 s after it last moved an eighth of
   what it has outstanding, or 16 KiB if that's more, so a client can't keep its place by

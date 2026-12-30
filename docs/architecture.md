@@ -533,12 +533,18 @@ exchange that waits, `h3_ping_at` keeps the connection from the idle timeout, an
 connection's, so `h3_sweep`, once a second, finds each response its client holds beside
 streams that move, and resets it after `write_ms`.
 
-Under a memory budget (`budget.goose`), `h3_make_room` keeps what the pools have in memory
+Under a memory budget (`budget.goose`), each connection's charge is its blocked socket's
+3 MiB and the bytes its h2 streams hold for their client's windows. Before a stream holds
+more, `h2_answer` calls the loop's `room_for`, which closes the connections charged
+longest at once, or returns false where the one being answered is to go
+([decision](decision-history.md#what-h2-holds-for-a-window-is-charged-in-bytes)).
+
+With HTTP/3, `h3_make_room` keeps what the pools have in memory
 and TCP's charges within the worker's share
 ([decision](decision-history.md#http3-shares-tcps-memory-budget-in-bytes)). It runs after
 each connection's turn, where it ends HTTP/3's own, and once a pass in the loops, which
 know the TCP connection that moved longest ago (`charge_stillest`) and end it when
-`h3_make_room` says so. `h3_paced` keeps the time each connection last moved enough for
+`h3_make_room` says so (`fit_h3`). `h3_paced` keeps the time each connection last moved enough for
 what it has outstanding. What each connection holds is counted only when room is needed
 (`h3_holdings`). `h3_shed` tells the client and frees the connection at once; packets that
 come for it later find none, and its Initial, should one come late, is remembered

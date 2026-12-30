@@ -2,8 +2,10 @@
 // whose client doesn't take what it was sent holds the kernel's send and
 // receive buffers, which autotuning grows to megabytes, out of reach of any
 // count the loop keeps. So while it waits on its client, a connection is
-// charged a fixed reservation from its worker's share. The oldest charge
-// gives way first. run works out the share once, before it spawns the
+// charged a fixed reservation from its worker's share. An h2 connection is
+// charged besides for the DATA its streams hold for their client's windows,
+// in bytes, since that's in the worker's own pool. The oldest charge gives
+// way first. run works out the share once, before it spawns the
 // workers; each worker's charges are globals, which Goose gives each thread
 // its own copy of.
 namespace http;
@@ -26,15 +28,18 @@ let BUDGET_INVALID: i64 = -3;
 extern fn budget_share_set(share: i64);
 extern fn budget_share_get() -> i64;
 
-// The worker's share in bytes, or -1 for no budget, and what its blocked
-// writers hold of it.
+// The worker's share in bytes, or -1 for no budget, and what its
+// connections are charged of it.
 var blocked_share: i64 = -1;
 var blocked_held:  i64 = 0;
 
-// Circular FIFO indexed by connection slot. A slot leaves before reuse,
-// so even a writer that drains and blocks again goes to the back.
-struct Charge { prev: i64 = -1, next: i64 = -1 }
-var oldest: i64 = -1;
+// Circular FIFO indexed by connection slot: whether it's charged for its
+// blocked socket, and the bytes its h2 streams hold. A slot keeps its place
+// while it's charged for either, and leaves before reuse, so even a writer
+// that drains and blocks again goes to the back.
+struct Charge { prev: i64 = -1, next: i64 = -1, socket: bool = false, bytes: i64 = 0 }
+var charges: Charge[>..] = [];
+var oldest:  i64         = -1;
 
 // The bytes budget, Config.memory_budget, comes to, given limit, the
 // smallest cgroup memory.max on the process's path or -1 for none: -1 for
@@ -135,6 +140,8 @@ fn resident() -> i64 {
 fn budget_blocked(cfg: Config) -> Error {
     blocked_held = 0;
     oldest = -1;
+    // A loop that ran before on this thread may have failed with some.
+    for &c in charges { c = Charge { .. }; }
     var share = budget_share_get();
     if share == BUDGET_UNSET { share = resolve_budget(cfg, max(cfg.workers, 1)); }
     blocked_share = if share == BUDGET_INVALID { -1 } else { share };
@@ -142,31 +149,92 @@ fn budget_blocked(cfg: Config) -> Error {
     return Error { call: "", code: 0 };
 }
 
-// Returns the slot to shed, or -1. Transfer the reservation now even
-// where the loop defers the close until the end of the pass.
-fn charge_blocked(charges: Charge[>..]&, i: i64) -> i64 {
-    guard blocked_share >= 0 else { return -1; }
-    if i >= charges.len { charges.resize(i + 1, Charge { .. }); }
-    if charges[i].next >= 0 { return -1; }
+// Adds n bytes to slot i's charge, which goes to the back if it had none.
+fn charge(i: i64, n: i64) {
+    while charges.len <= i { charges.push(Charge { .. }); }
+    blocked_held += n;
+    guard charges[i].next < 0 else { return; }
     if oldest < 0 {
         oldest = i;
-        charges[i] = Charge { prev: i, next: i };
+        charges[i].prev = i;
+        charges[i].next = i;
     } else {
         let last = charges[oldest].prev;
-        charges[i] = Charge { prev: last, next: oldest };
+        charges[i].prev = last;
+        charges[i].next = oldest;
         charges[last].next = i;
         charges[oldest].prev = i;
     }
-    blocked_held += BLOCKED_RESERVE;
-    if blocked_held <= blocked_share { return -1; }
-    let victim = charge_first(charges);
-    release_blocked(charges, victim);
-    return victim;
+}
+
+// Takes n bytes from slot i's charge, which leaves with the last of it.
+fn uncharge(i: i64, n: i64) {
+    blocked_held -= n;
+    let link = charges[i];
+    guard !link.socket && link.bytes == 0 else { return; }
+    charges[link.prev].next = link.next;
+    charges[link.next].prev = link.prev;
+    if oldest == i { oldest = if link.next == i { -1 } else { link.next }; }
+    charges[i] = Charge { .. };
+}
+
+// Charges slot i for its blocked socket, once. Returns the slot to shed, or
+// -1. Its caller sheds it, and charge_over's after it, until that's -1. Where
+// i alone would be more than the share, it's i, not charged, and no other
+// goes for it.
+fn charge_blocked(i: i64) -> i64 {
+    guard blocked_share >= 0 else { return -1; }
+    if i < charges.len {
+        if charges[i].socket { return -1; }
+        if charges[i].bytes + BLOCKED_RESERVE > blocked_share { return i; }
+    }
+    charge(i, BLOCKED_RESERVE);
+    charges[i].socket = true;
+    return charge_over();
+}
+
+// The slot to shed for the charges to fit the share, or -1 once they do.
+fn charge_over() -> i64 { if blocked_held <= blocked_share { -1 } else { charge_first() } }
+
+// Charges slot i for n bytes more that its h2 streams are to hold, before
+// they're allocated: SHED(slot) closes the connections whose charges go
+// first, which frees what they hold at once, until the share has the room.
+// False, with the n not charged, where slot i is the one to go: its charge
+// comes first, or alone is more than the share, for which no other goes.
+fn charge_held<SHED>(i: i64, n: i64) -> bool {
+    guard blocked_share >= 0 else { return true; }
+    let own = if i >= charges.len { 0 } else { charges[i].bytes + (if charges[i].socket { BLOCKED_RESERVE } else { 0 }) };
+    guard own + n <= blocked_share else { return false; }
+    charge(i, n);
+    charges[i].bytes += n;
+    loop {
+        let victim = charge_over();
+        guard victim >= 0 else { return true; }
+        if victim == i { break; }
+        SHED(victim);
+    }
+    release_held(i, n);
+    return false;
+}
+
+// Slot i's h2 streams freed n of the bytes charge_held charged.
+fn release_held(i: i64, n: i64) {
+    guard blocked_share >= 0 else { return; }
+    charges[i].bytes -= n;
+    uncharge(i, n);
+}
+
+// Slot i's socket isn't blocked any more. What its h2 streams hold stays
+// charged, in its place.
+fn release_blocked(i: i64) {
+    guard i < charges.len && charges[i].socket else { return; }
+    charges[i].socket = false;
+    uncharge(i, BLOCKED_RESERVE);
 }
 
 // The slot whose charge goes first: the oldest that the handler hasn't marked
 // (trust), or the oldest where it marked them all.
-fn charge_first(charges: const Charge[>..]&) -> i64 {
+fn charge_first() -> i64 {
     guard trusted_n > 0 else { return oldest; }
     var i = oldest;
     while guest_marked(i) {
@@ -180,7 +248,7 @@ fn charge_first(charges: const Charge[>..]&) -> i64 {
 // when, which AT gives for a slot; or -1 and -1. One the handler marked
 // (trust), which the last result says, only where it marked them all. For room
 // that HTTP/3 needs (h3_make_room): among themselves the oldest charge goes.
-fn charge_stillest<AT>(charges: const Charge[>..]&) -> i64, i64, bool {
+fn charge_stillest<AT>() -> i64, i64, bool {
     var found: i64 = -1;
     var since: i64 = -1;
     var marked = false;
@@ -197,14 +265,4 @@ fn charge_stillest<AT>(charges: const Charge[>..]&) -> i64, i64, bool {
         if i == oldest { break; }
     }
     return found, since, marked;
-}
-
-fn release_blocked(charges: Charge[>..]&, i: i64) {
-    guard i < charges.len && charges[i].next >= 0 else { return; }
-    let link = charges[i];
-    charges[link.prev].next = link.next;
-    charges[link.next].prev = link.prev;
-    if oldest == i { oldest = if link.next == i { -1 } else { link.next }; }
-    charges[i] = Charge { .. };
-    blocked_held -= BLOCKED_RESERVE;
 }

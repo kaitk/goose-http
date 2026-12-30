@@ -212,9 +212,8 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     var file_bytes: i64[>..] = [];
     // Each slot's bytes unacknowledged at the last sweep (acked), or
     // negative for none.
-    var unacked:  i32[>..]    = [];
-    var charges:  Charge[>..] = [];
-    var shedding: u64[>..]    = [];
+    var unacked:  i32[>..] = [];
+    var shedding: u64[>..] = [];
     var open = 0;
     // At cfg.max_conns, the connections that may give way (Quiet), the one
     // quiet longest last, whether a scan found them all, and whether it saw
@@ -484,7 +483,7 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         if i < file_bytes.len { file_bytes[i] = 0; }
         if i < unacked.len { unacked[i] = -1; }
         if guarded { guest_unmark(i, 0); }
-        release_blocked(charges, i);
+        release_blocked(i);
         conns.free(i);
         open--;
         closed = true;
@@ -502,8 +501,26 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         let i = (c.tag & 0xFFFFFFFF) as i64;
         let bytes = dynamic_bytes(c, i);
         if bytes >= cfg.max_queued && bytes - n < cfg.max_queued {
-            let victim = charge_blocked(charges, i);
-            if victim >= 0 { shedding.push(conns[victim].tag); }
+            let victim = charge_blocked(i);
+            if victim >= 0 { shed_for(i, victim); }
+        }
+    }
+
+    // Sheds victim, and those after it, for the charge of connection i's
+    // blocked socket. Apart from queue, which every response goes through.
+    fn shed_for(i: i64, first: i64) {
+        var victim = first;
+        while victim >= 0 {
+            // What h2 streams hold is this worker's memory, which the next
+            // connection's may take the place of in this pass.
+            if victim != i && charges[victim].bytes > 0 { shed_now(victim); }
+            else {
+                release_blocked(victim);
+                shedding.push(conns[victim].tag);
+                // i's own bytes stay charged until it closes.
+                if victim == i { break; }
+            }
+            victim = charge_over();
         }
     }
 
@@ -516,6 +533,40 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         guard i < conns.len && conns[i].tag == tag else { return; }
         net_reset(conns[i].fd);
         close_conn(i);
+    }
+
+    // shed, at once, for connection i, which isn't the one the loop drives:
+    // a completion that comes for it later finds its tag gone.
+    fn shed_now(i: i64) {
+        // close_conn clears it for a connection that no touch follows.
+        let moved = streamed;
+        shed(conns[i].tag);
+        streamed = moved;
+    }
+
+    // Room in the worker's budget for n bytes more that h2 connection i, which
+    // pump_h2 drives, is to hold for its client's windows (h2_answer). False
+    // where i is to go, which pump_h2 then sheds.
+    fn room_for(i: i64, n: i64) -> bool {
+        guard charge_held(i, n, shed_now) else { return false; }
+        guard h3_serves(tls) && !fit_h3(i) else { return true; }
+        release_held(i, n);
+        return false;
+    }
+
+    // Ends connections until HTTP/3's and those charged fit the share
+    // together (h3_make_room). False where it's driven, the one pump_h2
+    // drives, or -1, that is to go. That one has just moved.
+    fn fit_h3(driven: i64) -> bool {
+        while h3_over(tls) {
+            let i, at, marked = charge_stillest() {
+                if it == driven { now } else { conns[it].deadline - (if conns[it].h2 >= 0 { cfg.idle_ms } else { cfg.write_ms }) }
+            };
+            guard h3_make_room(tls, at, now, marked, H) else { break; }
+            if i == driven { return false; }
+            shed_now(i);
+        }
+        return true;
     }
 
     // Queues wbuf to send, behind the connection's sends before it. On a TLS
@@ -765,8 +816,19 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             let rest, full, moved = h2_answer(c, slot, h2conns[c.h2], h2streams, spill, rbuf, rlen, wbuf,
                                               if c.tls >= 0 { min(room, H2_SEAL) } else { room }, true, h2out, h2fields,
                                               h2pseudo, h2cookie, h2huff, h2fb, common, cfg, h2blank, stopping, now,
-                                              ev, wake_at, H);
+                                              ev, wake_at, H, room_for);
             ev.kind = NO_EVENT;
+            // The budget had no room for what c would hold (room_for): its
+            // streams have ended, nothing more goes, and the pass's end
+            // resets it.
+            if c.state == DRAINING {
+                rlen = 0;
+                wbuf.clear();
+                sealed.clear();
+                release_blocked(slot);
+                shedding.push(c.tag);
+                break;
+            }
             if moved { streamed = true; }
             rlen = rest;
             // A TLS piece is sealed at once, and sent once the pass is whole.
@@ -1083,7 +1145,7 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         } else if blocked(c) {
             was = true;
             let bytes = dynamic_bytes(c, i);
-            if bytes >= cfg.max_queued && bytes - res as i64 < cfg.max_queued { release_blocked(charges, i); }
+            if bytes >= cfg.max_queued && bytes - res as i64 < cfg.max_queued { release_blocked(i); }
         }
         c.queued -= res as i64;
         if guarded && c.queued == 0 { guest_turn(i); }
@@ -1327,12 +1389,7 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             // exchanges answered goes out now.
             if h3_serves(tls) {
                 h3_tick(tls, cfg, fresh, common, now, H);
-                while h3_over(tls) {
-                    let i, at, marked = charge_stillest(charges) { conns[it].deadline - (if conns[it].h2 >= 0 { cfg.idle_ms } else { cfg.write_ms }) };
-                    guard h3_make_room(tls, at, now, marked, H) else { break; }
-                    release_blocked(charges, i);
-                    shedding.push(conns[i].tag);
-                }
+                fit_h3(-1);
             }
             let tick = now >= next_sweep;
             if tick {

@@ -136,7 +136,6 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     }
     let budgeted = budget_blocked(cfg);
     guard budgeted.code == 0 else { return budgeted; }
-    var charges: Charge[>..] = [];
     fn close_own() {
         for fd in lfds { if fd >= 0 { net_close(fd); } }
     }
@@ -366,7 +365,7 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         if c.out.len > 0 { spill.free_slice(c.out); }
         if i < unacked.len { unacked[i] = -1; }
         if guarded { guest_unmark(i, 0); }
-        release_blocked(charges, i);
+        release_blocked(i);
         conns.free(i);
         open--;
     }
@@ -410,23 +409,34 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             // last HEADERS or DATA left from before reaches.
             var streamed = false;
             var owed = wbuf.len - h2conns[c.h2].after;
+            // The budget had no room for what c would hold (room_for).
+            var refused = false;
             let going = advance(c, hup, wake) { c, ev =>
-                // advance empties wbuf once the socket has taken all of it.
+                // advance empties wbuf once the socket has taken all of it,
+                // which is then blocked no more: what c's streams go on to
+                // hold may need that room.
                 if wbuf.len == 0 {
+                    release_blocked(driving);
                     owed = 0;
                     h2conns[c.h2].after = 0;
                     h2conns[c.h2].wrote = false;
                 }
                 let rest, full, moved = h2_answer(c, driving, h2conns[c.h2], h2streams, spill, rbuf, rlen, wbuf,
                                                   cfg.write_buffer, false, h2out, h2fields, h2pseudo, h2cookie, h2huff, h2fb, common,
-                                                  cfg, h2blank, stopping, now, ev, wake_at, H);
+                                                  cfg, h2blank, stopping, now, ev, wake_at, H, room_for);
                 if moved { streamed = true; }
+                if c.state == DRAINING {
+                    refused = true;
+                    wbuf.clear();
+                    woff = 0;
+                    sealed = 0;
+                }
                 rlen = rest;
                 // advance's progress is then the socket's alone (wait).
                 EpollTurn { moved: false, full: full }
             };
             if going && c.state != DRAINING { time_h2(c, owed, streamed); }
-            going
+            going && !refused
         } else {
             advance(c, hup, wake) { c, ev =>
                 let rest, done, full = answer(c, rbuf, rlen, wbuf, common, cfg, fresh, stopping, now, ev, H, discarded) { false };
@@ -477,15 +487,52 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         }
         // OUT can stay armed as a buffered write gives way to a file or
         // the next response queues behind it.
-        if c.out.len == 0 { release_blocked(charges, i); }
+        if c.out.len == 0 { release_blocked(i); }
         else {
-            let victim = charge_blocked(charges, i);
-            if victim >= 0 {
+            var victim = charge_blocked(i);
+            while victim >= 0 {
                 net_reset(conns[victim].fd);
                 // go closes i itself when this returns false.
                 if victim == i { return false; }
                 close_conn(victim);
+                victim = charge_over();
             }
+        }
+        return true;
+    }
+
+    // Room in the worker's budget for n bytes more that h2 connection i, which
+    // go drives, is to hold for its client's windows (h2_answer). The
+    // connections that go for them close here, as watch's do: go's callers
+    // look at a slot again before they use it. False where i is to go, which
+    // go then resets.
+    fn room_for(i: i64, n: i64) -> bool {
+        let fits = charge_held(i, n) { victim =>
+            net_reset(conns[victim].fd);
+            close_conn(victim);
+        };
+        guard fits else {
+            net_reset(conns[i].fd);
+            return false;
+        }
+        guard h3_serves(tls) && !fit_h3(i) else { return true; }
+        release_held(i, n);
+        net_reset(conns[i].fd);
+        return false;
+    }
+
+    // Ends connections until HTTP/3's and those charged fit the share
+    // together (h3_make_room). False where it's driven, the one go drives, or
+    // -1, that is to go. That one has just moved.
+    fn fit_h3(driven: i64) -> bool {
+        while h3_over(tls) {
+            let i, at, marked = charge_stillest() {
+                if it == driven { now } else { conns[it].deadline - (if conns[it].h2 >= 0 { cfg.idle_ms } else { cfg.write_ms }) }
+            };
+            guard h3_make_room(tls, at, now, marked, H) else { break; }
+            if i == driven { return false; }
+            net_reset(conns[i].fd);
+            close_conn(i);
         }
         return true;
     }
@@ -1130,12 +1177,7 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         // exchanges answered goes out now.
         if h3_serves(tls) {
             h3_tick(tls, cfg, fresh, common, now, H);
-            while h3_over(tls) {
-                let i, at, marked = charge_stillest(charges) { conns[it].deadline - (if conns[it].h2 >= 0 { cfg.idle_ms } else { cfg.write_ms }) };
-                guard h3_make_room(tls, at, now, marked, H) else { break; }
-                net_reset(conns[i].fd);
-                close_conn(i);
-            }
+            fit_h3(-1);
         }
         if now >= next_sweep {
             sweep();

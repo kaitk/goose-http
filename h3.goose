@@ -4126,7 +4126,8 @@ fn tx_done_or_empty(c: const H3Conn&) -> bool {
 // Under Config.memory_budget, what HTTP/3 holds counts against the worker's
 // share (budget.goose) with the TCP connections blocked on their clients:
 // what this module's pools have in memory, in bytes, where TCP counts
-// BLOCKED_RESERVE for each. When they come to more than the share, the side
+// BLOCKED_RESERVE for each, and in bytes what h2 holds for its clients'
+// windows. When they come to more than the share, the side
 // with more than half of it gives way, and on each side the one whose client
 // has gone longest without moving. HTTP/3 keeps h3_part for its long runs, as
 // TCP keeps a charge.
@@ -4287,7 +4288,9 @@ fn h3_over<C, S>(p: H3Pair<C, S>&) -> bool {
 // or until a TCP connection is to go instead, which is true. tcp_at is when
 // the TCP connection that would last moved, or -1 for none. The side with more
 // than half the share gives way, but a stalled connection goes before one that
-// moves on either. Once a stalled one goes, more do, to leave a sixteenth
+// moves on either. TCP keeps BLOCKED_RESERVE, one blocked socket's charge,
+// however many connections it's for: a lone h2 connection that holds more may
+// go. Once a stalled one goes, more do, to leave a sixteenth
 // free, so that a flood isn't counted again for each packet. With marked, the
 // TCP connection is one the handler marked (trust), as they all are then, and
 // goes only once HTTP/3 has none to end.

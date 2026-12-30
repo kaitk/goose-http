@@ -1,0 +1,103 @@
+serve_epoll
+  h2c
+    a byte at a time: 5 bytes, 262144 held, 0 closed, kept
+    its window opened: 262144 bytes, 0 held, 0 closed
+    two hold: 10485760 held, 0 closed
+    a third asks: the first is reset, the second kept, the third kept, 10485760 held, 1 closed
+    the third leaves: 5242880 held, 1 closed
+    the second opens its window: 5242880 bytes, 0 held, 1 closed
+    one response past the share: reset, the other kept, 1048576 held, 1 closed
+    beside it, a client that reads gets both responses whole
+    four that ask for 128 MiB each: 4 reset, the oldest reset, 0 held, 5 closed
+    resident memory grew by less than 64 MiB: true
+    after them, a client that reads gets both responses whole
+    the whole share for one: 12582912 held, 5 closed, kept
+    it leaves: 0 held, 5 closed
+    10 MiB held, then its socket blocks: reset, the other kept, 1048576 held, 5 closed
+    its socket drains, and it asks for 10 MiB: 10485760 held, 5 closed, kept
+    one that waits, as it's woken: reset, 0 woken, 6 closed
+    /more past the share: reset, 0 held, 7 closed
+    /end past the share: reset, 0 held, 7 closed
+    /late past the share: reset, 0 held, 7 closed
+  TLS
+    a byte at a time: 5 bytes, 262144 held, 7 closed, kept
+    its window opened: 262144 bytes, 0 held, 7 closed
+    two hold: 10485760 held, 7 closed
+    a third asks: the first is reset, the second kept, the third kept, 10485760 held, 8 closed
+    the third leaves: 5242880 held, 8 closed
+    the second opens its window: 5242880 bytes, 0 held, 8 closed
+    one response past the share: reset, the other kept, 1048576 held, 8 closed
+    beside it, a client that reads gets both responses whole
+    four that ask for 128 MiB each: 4 reset, the oldest reset, 0 held, 12 closed
+    resident memory grew by less than 64 MiB: true
+    after them, a client that reads gets both responses whole
+    the whole share for one: 12582912 held, 12 closed, kept
+    it leaves: 0 held, 12 closed
+    10 MiB held, then its socket blocks: reset, the other kept, 1048576 held, 12 closed
+    its socket drains, and it asks for 10 MiB: 10485760 held, 12 closed, kept
+    one that waits, as it's woken: reset, 0 woken, 13 closed
+    /more past the share: reset, 0 held, 14 closed
+    /end past the share: reset, 0 held, 14 closed
+    /late past the share: reset, 0 held, 14 closed
+serve
+  h2c
+    a byte at a time: 5 bytes, 262144 held, 0 closed, kept
+    its window opened: 262144 bytes, 0 held, 0 closed
+    two hold: 10485760 held, 0 closed
+    a third asks: the first is reset, the second kept, the third kept, 10485760 held, 1 closed
+    the third leaves: 5242880 held, 1 closed
+    the second opens its window: 5242880 bytes, 0 held, 1 closed
+    one response past the share: reset, the other kept, 1048576 held, 1 closed
+    beside it, a client that reads gets both responses whole
+    four that ask for 128 MiB each: 4 reset, the oldest reset, 0 held, 5 closed
+    resident memory grew by less than 64 MiB: true
+    after them, a client that reads gets both responses whole
+    the whole share for one: 12582912 held, 5 closed, kept
+    it leaves: 0 held, 5 closed
+    10 MiB held, then its socket blocks: reset, the other kept, 1048576 held, 5 closed
+    its socket drains, and it asks for 10 MiB: 10485760 held, 5 closed, kept
+    one that waits, as it's woken: reset, 0 woken, 6 closed
+    /more past the share: reset, 0 held, 7 closed
+    /end past the share: reset, 0 held, 7 closed
+    /late past the share: reset, 0 held, 7 closed
+  TLS
+    a byte at a time: 5 bytes, 262144 held, 7 closed, kept
+    its window opened: 262144 bytes, 0 held, 7 closed
+    two hold: 10485760 held, 7 closed
+    a third asks: the first is reset, the second kept, the third kept, 10485760 held, 8 closed
+    the third leaves: 5242880 held, 8 closed
+    the second opens its window: 5242880 bytes, 0 held, 8 closed
+    one response past the share: reset, the other kept, 1048576 held, 8 closed
+    beside it, a client that reads gets both responses whole
+    four that ask for 128 MiB each: 4 reset, the oldest reset, 0 held, 12 closed
+    resident memory grew by less than 64 MiB: true
+    after them, a client that reads gets both responses whole
+    the whole share for one: 12582912 held, 12 closed, kept
+    it leaves: 0 held, 12 closed
+    10 MiB held, then its socket blocks: reset, the other kept, 1048576 held, 12 closed
+    its socket drains, and it asks for 10 MiB: 10485760 held, 12 closed, kept
+    one that waits, as it's woken: reset, 0 woken, 13 closed
+    /more past the share: reset, 0 held, 14 closed
+    /end past the share: reset, 0 held, 14 closed
+    /late past the share: reset, 0 held, 14 closed
+serve, emulated
+  h2c
+    a byte at a time: 5 bytes, 262144 held, 0 closed, kept
+    its window opened: 262144 bytes, 0 held, 0 closed
+    two hold: 10485760 held, 0 closed
+    a third asks: the first is reset, the second kept, the third kept, 10485760 held, 1 closed
+    the third leaves: 5242880 held, 1 closed
+    the second opens its window: 5242880 bytes, 0 held, 1 closed
+    one response past the share: reset, the other kept, 1048576 held, 1 closed
+    beside it, a client that reads gets both responses whole
+    four that ask for 128 MiB each: 4 reset, the oldest reset, 0 held, 5 closed
+    resident memory grew by less than 64 MiB: true
+    after them, a client that reads gets both responses whole
+    the whole share for one: 12582912 held, 5 closed, kept
+    it leaves: 0 held, 5 closed
+    10 MiB held, then its socket blocks: reset, the other kept, 1048576 held, 5 closed
+    its socket drains, and it asks for 10 MiB: 10485760 held, 5 closed, kept
+    one that waits, as it's woken: reset, 0 woken, 6 closed
+    /more past the share: reset, 0 held, 7 closed
+    /end past the share: reset, 0 held, 7 closed
+    /late past the share: reset, 0 held, 7 closed

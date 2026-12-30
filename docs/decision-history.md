@@ -2667,6 +2667,42 @@ so there's no shared ledger or atomic operation.
   cgroup limit, or a limit too small to budget) the buffers autotune as before, so
   benchmarks without a limit are unchanged. HTTP/3's UDP sockets keep their own sizes.
 
+## What h2 holds for a window is charged in bytes
+
+Decided 2026-12-30, task 102. An h2 stream's DATA that its client's windows don't allow
+is copied into the worker's spill pool. The budget counted only output the socket didn't
+take, so a client with a window of 0 and 128 streams of 1 MiB responses made a worker
+hold 128 MiB uncharged, and kept it by granting each stream a byte now and then. The bytes
+now count against the worker's share of `Config.memory_budget`, in the same order as
+blocked writers.
+
+- **Bytes, not 3 MiB.** The reservation for a blocked socket stands for kernel buffers the
+  loop can't count. These bytes are the worker's own. A flat 3 MiB for each such
+  connection would fill the share with thousands that hold little. The run's whole length
+  is charged until it's freed, since DATA sent from its front frees nothing. A connection
+  whose socket is blocked too is charged for both.
+- **Room first.** `h2_answer` asks its loop for room before it stores. A check once a turn
+  comes after the memory is taken, and holding back new HEADERS misses WAKE, `MORE`, `END`
+  and gathered bodies, which answer streams too.
+- **The victim closes at once**, inside the turn of the connection that needs the room.
+  `serve` otherwise sheds at the end of a pass, and until then the memory would be there
+  twice. No handler is running when `h2_answer` asks, and everything a loop does after
+  checks a slot again before using it, as it had to for closes within a pass. Where the
+  connection being answered is the one to go, nothing is stored: its streams end as at a
+  connection error, and the loop resets it.
+- **The oldest charge goes, and there's no minimum rate.** A connection keeps its place
+  while it holds anything, so a client that trickles credit ages and goes first under
+  pressure. Without pressure it costs only what the share has to spare. A minimum for each
+  stream would multiply the rate a client needs by its streams, and one for the connection
+  would let a busy stream hide the paused ones. Refusing the newcomer instead would let a
+  trickler keep the share for good.
+- **One that needs more than the share goes alone.** Closing others couldn't make room for
+  it.
+
+The cost: an honest h2 client that reads slowly loses all its streams under pressure,
+where an HTTP/1.1 one that drains between responses goes to the back of the order. And
+one connection can now claim the whole share, which took one for each 3 MiB before.
+
 ## HTTP/3 shares TCP's memory budget, in bytes
 
 Decided 2026-12-28. What HTTP/3 clients hold is in the worker's own pools rather than the

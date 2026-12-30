@@ -392,7 +392,10 @@ fn h2_free<S>(st: H2Stream<S>&, spill: u8[>..]&) {
     retire(st.x.stream);
     if st.rq.len > 0 { spill.free_slice(st.rq); }
     if st.head.len > 0 { spill.free_slice(st.head); }
-    if st.out.len > 0 { spill.free_slice(st.out); }
+    if st.out.len > 0 {
+        release_held(st.slot, st.out.len);
+        spill.free_slice(st.out);
+    }
     if st.held.len > 0 { spill.free_slice(st.held); }
     if st.trailers.len > 0 { spill.free_slice(st.trailers); }
     st.rq = st.rq[..0];
@@ -607,6 +610,12 @@ fn h2_head(h: H2Conn&, spill: u8[>..]&, fb: u8[>..]&, text: u8[:], trailers: boo
 // holds a new stream back there (hold). wake, unless
 // its kind is NO_EVENT, is a WAKE or TIMEOUT for stream wake_at, which
 // stopped waiting. A connection error writes GOAWAY and leaves c CLOSING.
+// Before a stream holds n bytes more for its client's windows, FITS(slot, n)
+// makes room for them in the worker's budget. It may close other connections,
+// with their handlers' CLOSED, since no call of H is under way then, and all
+// that this one reads after is its own. Where it returns false, this
+// connection is the one to go: its streams have ended, and c is left
+// DRAINING, for the loop to reset with nothing more sent.
 // Returns the bytes left in rbuf, whether wbuf filled with output still to
 // write, and whether a stream moved: the preface, a HEADERS frame's or a
 // DATA payload's bytes taken, or a HEADERS or DATA frame written (h.wrote).
@@ -617,12 +626,12 @@ fn h2_head(h: H2Conn&, spill: u8[>..]&, fb: u8[>..]&, text: u8[:], trailers: boo
 // pseudo-fields' values; bcookie, its cookies joined; bhuff, HPACK's
 // Huffman-decoded strings; and bfb, a field block to send. A new stream
 // starts as a copy of blank, the loop's h2_blank.
-fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, spill: u8[>..]&,
-                      rbuf:    u8[:], rlen: i64, wbuf: u8[>..]&, limit: i64, hold: bool, bout: u8[>..]&, bfields: u8[>..]&,
-                      bpseudo: u8[>..]&, bcookie: u8[>..]&, bhuff: u8[>..]&, bfb: u8[>..]&,
-                      common:  const u8[:],
-                      cfg:     const Config&, blank: const H2Stream<S>&, stopping: bool, now: i64, wake: const Event&,
-                      wake_at: i64) -> i64, bool, bool {
+fn h2_answer<S, H, FITS, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, spill: u8[>..]&,
+                            rbuf:    u8[:], rlen: i64, wbuf: u8[>..]&, limit: i64, hold: bool, bout: u8[>..]&, bfields: u8[>..]&,
+                            bpseudo: u8[>..]&, bcookie: u8[>..]&, bhuff: u8[>..]&, bfb: u8[>..]&,
+                            common:  const u8[:],
+                            cfg:     const Config&, blank: const H2Stream<S>&, stopping: bool, now: i64, wake: const Event&,
+                            wake_at: i64) -> i64, bool, bool {
     var off = 0;
     var dead = false;
     var streamed = false;
@@ -647,6 +656,19 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
         h.goaway = true;
         h2_release(h, streams, spill, c.fd, H);
         c.state = CLOSING;
+        off = rlen;
+    }
+
+    // The worker's budget has no room for what stream k would hold, and this
+    // connection is the one to go: its streams end here, so that what they
+    // hold is free at once, with CLOSED to the handlers owed a call. One that
+    // has answered on k is owed none, not even for an END still to come.
+    fn overrun(k: i64) {
+        dead = true;
+        h.goaway = true;
+        if streams[k].x.answered { streams[k].end_owed = false; }
+        h2_release(h, streams, spill, c.fd, H);
+        c.state = DRAINING;
         off = rlen;
     }
 
@@ -768,35 +790,63 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
         close_stream(k);
     }
 
-    // Queues body bytes for stream k's DATA, written now as far as the
-    // windows allow, with END_STREAM after them where end.
-    fn queue(k: i64, data: const u8[:], end: bool) {
+    // Holds data that stream k's windows don't allow until they do, behind
+    // what it holds already. Apart from queue, which every response with a
+    // body goes through.
+    fn hold_back(k: i64, data: const u8[:], end: bool) {
         let st .= streams[k];
-        guard !st.local_closed else { return; }
-        if st.out.len - st.out_at == 0 {
-            let sent = data_frames(st, data, end);
-            if sent == data.len {
-                if end { local_end(k); }
+        let rest = st.out.len - st.out_at;
+        if rest == 0 {
+            if st.out.len > 0 {
+                release_held(slot, st.out.len);
+                spill.free_slice(st.out);
+                st.out = st.out[..0];
+            }
+            guard FITS(slot, data.len) else {
+                overrun(k);
                 return;
             }
-            if st.out.len > 0 { spill.free_slice(st.out); }
-            st.out = spill.alloc_slice(data.len - sent);
-            st.out.move_from(data[sent..]);
+            st.out = spill.alloc_slice(data.len);
+            st.out.move_from(data);
             // It has idle_ms from here: the deadline may have passed while the stream waited.
             streamed = true;
             st.out_at = 0;
             st.out_end = end;
             return;
         }
-        // Behind DATA already waiting: appended to it.
-        let rest = st.out.len - st.out_at;
+        // In the place of what went. The run's whole length is charged until
+        // then.
+        let more = rest + data.len - st.out.len;
+        if more > 0 {
+            guard FITS(slot, more) else {
+                overrun(k);
+                return;
+            }
+        }
         if st.out_at > 0 {
             st.out[..rest].move_from(st.out[st.out_at..]);
             st.out_at = 0;
         }
         st.out = spill.realloc_slice(st.out, rest + data.len);
+        if more < 0 { release_held(slot, -more); }
         st.out[rest..].move_from(data);
         st.out_end = st.out_end || end;
+    }
+
+    // Queues body bytes for stream k's DATA, written now as far as the
+    // windows allow, with END_STREAM after them where end.
+    fn queue(k: i64, data: const u8[:], end: bool) {
+        let st .= streams[k];
+        guard !st.local_closed else { return; }
+        var sent = 0;
+        if st.out.len - st.out_at == 0 {
+            sent = data_frames(st, data, end);
+            if sent == data.len {
+                if end { local_end(k); }
+                return;
+            }
+        }
+        hold_back(k, data[sent..], end);
     }
 
     // A whole response head, in bfb, and the body bytes after it: HEADERS,
@@ -1685,7 +1735,7 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
     // The streams' waiting DATA, a frame each in turn, and MORE for the
     // responses begun with begin, until wbuf holds limit. Returns whether it
     // stopped there with more to write.
-    fn schedule() -> bool {
+    inline fn schedule() -> bool {
         loop {
             // The last of the pass's turns that wrote or called, or -1.
             var moved = -1;
@@ -1713,6 +1763,7 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
                         h.send_window -= room;
                         moved = j;
                         if st.out_at == st.out.len {
+                            release_held(slot, st.out.len);
                             spill.free_slice(st.out);
                             st.out = st.out[..0];
                             st.out_at = 0;
@@ -1842,6 +1893,9 @@ fn h2_answer<S, H, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, 
     if !dead {
         give_back();
         full = schedule() || held_back;
+    }
+    // MORE's DATA may have ended the connection (overrun).
+    if dead { full = false; } else {
         if stopping && !h.goaway {
             h2_write_goaway(wbuf, h.last_stream, H2_NO_ERROR);
             h.goaway = true;

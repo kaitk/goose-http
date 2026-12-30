@@ -72,7 +72,7 @@ each proves its cell is part of the audit.
 
 | Protection | HTTP/1.1 and h2 | HTTP/3 | Tests |
 |---|---|---|---|
-| Memory budget | `charge_blocked` in `budget.goose`, 3 MiB a blocked connection, called by `watch` (`epoll.goose`) and `queue` (`uring.goose`) | Bytes counted: `h3_fixed`, `h3_holding`, `h3_make_room` | `budget_shed`, `memory_budget`, `unsent_mark`, `h3_budget`, `budget_both`, `send_caps` |
+| Memory budget | `charge_blocked` in `budget.goose`, 3 MiB a blocked connection, called by `watch` (`epoll.goose`) and `queue` (`uring.goose`); `charge_held`, the bytes h2 holds for windows, called by `room_for` in both | Bytes counted: `h3_fixed`, `h3_holding`, `h3_make_room` | `budget_shed`, `memory_budget`, `unsent_mark`, `h3_budget`, `budget_both`, `send_caps`, `h2_held_budget` |
 | Gather pool | A budget of promised bytes for each worker | The same pool | `gather_pool`, `gather_budget` |
 | Output queue | `Config.max_queued` on the ring; the write buffer's limit on epoll | `H3_QUEUED`, `H3_QUEUE_MAX`, `H3_SEND_AHEAD` | `paused_readers`, `h2_paused_output`, `send_stall` |
 | Receive windows | `h2_stream_window`, `h2_conn_window`, `give_back` | `h3_consumed`, `H3_STREAM_WINDOW`, `H3_CONN_WINDOW` | `window_credit`, `window_growth`; none found for h2 |
@@ -111,10 +111,24 @@ These are documented. Put them in cells, and reopen one only with new evidence.
 
 ### Leads
 
-**None of these has been reproduced.** Each comes from reading the code and may be wrong.
-Start with the first three.
+**Only lead 1 has been reproduced.** Each of the others comes from reading the code and
+may be wrong. Start with the first three.
 
-1. **h2 responses that the client's window holds aren't charged to the budget.** `queue`
+1. **h2 responses that the client's window holds aren't charged to the budget.** Reproduced
+   and fixed 2026-12-30: the bytes held are charged, and room is made before more is stored
+   ([decision](../docs/decision-history.md#what-h2-holds-for-a-window-is-charged-in-bytes)).
+   With shares of 12 MiB, clients that asked for 128 MiB each took the process of
+   `test/h2/h2_held_budget` to 1,642 MiB at `56ecf251`, and none was reset. With the fix all
+   were, and the test, extended since, peaks at 150 to 157 MiB (Linux on arm64). HttpArena's
+   `window-stall` with 8,000 connections of 64 streams, each asking for `/json/50`, got
+   the benchmark server killed at 4 GiB on both loops. With the fix it lived, at 3.3 GiB,
+   and answered each probe (2 workers, Docker). An h2 request that fits its windows costs
+   0 to 3% more CPU there, about the runs' spread; the instructions aren't counted yet.
+   Two limits stay:
+   up to 3 MiB of TCP's charges may exceed the share beside HTTP/3's own buffers, the floor
+   that was there before, and credit that comes in the same read as a new request is
+   applied after that request is admitted, so a connection that holds nearly the whole
+   share can be reset although it was about to drain. The lead was: `queue`
    (`h2.goose:773`) copies what the windows don't allow into `st.out`. The loops charge
    only output the socket didn't take. A client that keeps its window at 0 and asks for
    large whole responses on 128 streams would make the worker hold them all, uncharged,
@@ -128,7 +142,11 @@ Start with the first three.
    streams times `h2_stream_window`, 8 MiB at the defaults, not `h2_conn_window`'s 1 MiB,
    and the budget charges none of it. HTTP/3 returns credit as bytes are taken
    (`h3_consumed`, `h3.goose:1986`). Test with 128 uploads to handlers that wait.
-3. **A slow h2 reader has no minimum rate.** Any DATA frame clears `stalled_at`
+3. **A slow h2 reader has no minimum rate.** Decided 2026-12-30: it stays so. A rate for
+   each stream multiplies what a client needs by its streams, one for the connection lets
+   a busy stream hide the paused ones, and neither bounds what is stored at once. Lead 1's
+   charge bounds that, and under pressure the client that has held longest goes. The lead
+   was: any DATA frame clears `stalled_at`
    (`data_frames`, `h2.goose:729`, and `schedule`), so a client that opens its window a
    byte at a time keeps the response. `test/h2/h2_stream_stall` keeps such a client on
    purpose, so this is a decision to revisit, not only a bug. HTTP/1.1 on Linux needs
@@ -154,6 +172,11 @@ Start with the first three.
    appears to spend no reset budget (`field_block`, `h2.goose:1103`). A ring connection
    that is CLOSING drops input without counting it (`take`, `uring.goose:902`). Both cost
    the client about what they cost the server, so measure before changing either.
+9. **h2 responses that the windows allow can pass 3 MiB on one blocked connection.** With
+   large windows `data_frames` writes a whole response into the write buffer whatever its
+   limit, and `serve_epoll` doesn't hold back new HEADERS (`hold` is false). So 128
+   streams of 1 MiB could leave about 128 MiB in `c.out`, charged 3 MiB. On `serve`, new
+   streams wait at the limit, but `END`s and gathered bodies don't.
 
 ## 2. Contract tests
 
