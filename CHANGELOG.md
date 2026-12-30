@@ -16,6 +16,9 @@ Fixed:
   under memory pressure. One whose responses alone would hold more than a worker's share
   is reset too. Without a budget nothing changes
   ([API](docs/api.md#config-and-shutdown)).
+- On Linux, `write_ms` no longer closes an HTTP/1.1 client soon after its socket took more
+  of a response, though the client was acknowledging it. The sweep missed what it
+  acknowledged between that send and the next sweep.
 
 ## v0.10.0 (2026-12-29)
 

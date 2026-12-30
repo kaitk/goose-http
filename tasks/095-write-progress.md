@@ -32,6 +32,18 @@ unacknowledged bytes (`SIOCOUTQ`) and moves the deadline once they fall by 16 Ki
   run with 10,000 connections blocked on write for the sweep's cost (the decision has
   the numbers).
 
+- [x] 2026-12-30: `write_progress` failed now and then on Linux, in `serve_epoll`'s "fast,
+  then slow". A send refilled the socket between two sweeps, and the second took the
+  higher count as its baseline, so the 128 KiB the client had acknowledged since the send
+  didn't count. `serve` reads the same and has the same fix, but wasn't seen to fail so:
+  its sockets held 4.2 MB against 2.6, and refilled only after the slow part. The send now
+  raises the baseline (`refilled`). Of 20 runs each, 19 failed with `tcp_rmem`'s maximum
+  at 1 MiB and 9 at 32 MiB; with the fix none did (Docker, Linux 7.0,
+  arm64). A later eight at 1 MiB failed once, against 6 before, so the case can still fail. A client that
+  stops is closed as before, up to 3.8 s after against 3.5. What stays is the client's
+  pace: at 160 KiB/s with a receive buffer of 0.4 to 1 MiB, one acknowledged about 330 KB
+  every 2 s, which `write_ms` at 2 s closes on every loop.
+
 ## Not covered
 
 - At 8 KiB/s the test's client acknowledges every 1 to 3 s, so `write_ms` at 2 s can't

@@ -3179,7 +3179,10 @@ loopback socket held, and one whose buffer grew to 4 MB and that then slows belo
   holds unacknowledged (`SIOCOUTQ`: sent or queued, and not yet acknowledged). Once that
   has fallen 16 KiB (`ACK_STEP`) below the baseline, the deadline moves to `write_ms`
   from now, and the sample is the new baseline; a smaller fall keeps the baseline, so
-  falls add up across sweeps, and a rise, after a send went, is the new baseline. A
+  falls add up across sweeps, and a rise, after a send went, is the new baseline. A send
+  to a connection with a baseline raises it at once (`refilled`, since 2026-12-30): the
+  next sweep's higher count would hide what the client acknowledged since the send, and
+  `serve_epoll` closed a client 1.3 s after it had acknowledged 128 KiB. A
   first sample, an empty queue, or a failed read moves nothing, and a sample is
   forgotten when the connection stops writing or closes. Sends the socket takes count
   as before. A handshake keeps `request_ms`, a handler's calls while the client takes

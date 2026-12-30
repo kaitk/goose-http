@@ -1133,7 +1133,7 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
 
     // A send's completion, or a part's, whose res is 0: progress, while the
     // bytes stay queued. False when the connection is done.
-    fn sent(c: RingConn<S>&, res: i32, file: bool) -> bool {
+    inline fn sent(c: RingConn<S>&, res: i32, file: bool) -> bool {
         guard res >= 0 else { return false; }   // EPIPE, ECONNRESET: the client left
         let i = (c.tag & 0xFFFFFFFF) as i64;
         // Whether the queue was at max_queued, which held back a dropped
@@ -1148,6 +1148,7 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             if bytes >= cfg.max_queued && bytes - res as i64 < cfg.max_queued { release_blocked(i); }
         }
         c.queued -= res as i64;
+        if c.queued > 0 { refilled(c, i); }
         if guarded && c.queued == 0 { guest_turn(i); }
         progress = true;
         drain(c);
@@ -1278,6 +1279,15 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         let base, moved = acked_step(unacked[i], q);
         if moved { c.deadline = max(c.deadline, now + cfg.write_ms); }
         unacked[i] = base;
+    }
+
+    // The socket of connection c, in slot i, took more while sends wait: a
+    // baseline the sweep has for it rises with what the socket holds now. The
+    // next sweep would take the higher count as the baseline, and miss what
+    // the client acknowledged since the send.
+    fn refilled(c: RingConn<S>&, i: i64) {
+        guard i < unacked.len && unacked[i] > 0 else { return; }
+        unacked[i] = max(unacked[i], net_unacked(c.fd));
     }
 
     // Resets the streams of h2 connection c, which its deadline keeps, that

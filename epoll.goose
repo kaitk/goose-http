@@ -785,8 +785,10 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         guard c.tls < 0 || tls_ready(tls, c.tls) else { return true; }
         let writing = woff < wbuf.len + shared_pending() || c.x.stream.file >= 0;
         let idle = rlen == 0 && c.x.body == BodyReader.None && !c.x.stream.open && !c.x.stream.waiting && !writing;
-        if progress { c.deadline = now + (if idle { cfg.idle_ms } else { busy_ms(c, writing, cfg) }); }
-        else if !idle { c.deadline = min(c.deadline, now + busy_ms(c, writing, cfg)); }
+        if progress {
+            c.deadline = now + (if idle { cfg.idle_ms } else { busy_ms(c, writing, cfg) });
+            if writing { refilled(c, driving); }
+        } else if !idle { c.deadline = min(c.deadline, now + busy_ms(c, writing, cfg)); }
         return true;
     }
 
@@ -928,6 +930,15 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         let base, moved = acked_step(unacked[i], q);
         if moved { c.deadline = max(c.deadline, now + cfg.write_ms); }
         unacked[i] = base;
+    }
+
+    // The socket of connection c, in slot i, took more while output waits: a
+    // baseline the sweep has for it rises with what the socket holds now. The
+    // next sweep would take the higher count as the baseline, and miss what
+    // the client acknowledged since the send.
+    fn refilled(c: EpollConn<S>&, i: i64) {
+        guard i < unacked.len && unacked[i] > 0 else { return; }
+        unacked[i] = max(unacked[i], net_unacked(c.fd));
     }
 
     // Resets the streams of h2 connection i, which its deadline keeps, that
