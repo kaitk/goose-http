@@ -119,9 +119,9 @@ Every buffer that grows with what a client sends, or fails to read.
 
 | Protection | HTTP/1.1 | h2 | HTTP/3 |
 |---|---|---|---|
-| A request's head | `request_ms` in all from its first byte, then 408: `busy_ms`, `owes_408` and `sweep` in both: `test-http.sh slow` | `idle_ms`: a field block that trickles in moves no stream (`h2_moves`): `h2_stream_idle` | **Missing**: a head sent a byte at a time keeps the connection ([below](#missing)) |
+| A request's head | `request_ms` in all from its first byte, then 408: `busy_ms`, `owes_408` and `sweep` in both: `test-http.sh slow` | `idle_ms`: a field block that trickles in moves no stream (`h2_moves`): `h2_stream_idle` | 30 s for the connection: a head that trickles in moves nothing until it's whole, nor do trailers or an unknown frame (`H3Strm.in_body`, `h3_request_in`): `h3_head_idle` |
 | The same after a keep-alive pause | `wait` / `touch` shortens `idle_ms` to `request_ms`: **no test** | As above | As above |
-| A body that stops | `body_ms` since the last piece: `closed_status`, `test-http.sh slow` | `idle_ms` for the connection, `time_h2` / `touch`: `h2_stream_idle` | 30 s for the connection since any request moved, `moved_at`: `h3_stream_idle` |
+| A body that stops | `body_ms` since the last piece: `closed_status`, `test-http.sh slow` | `idle_ms` for the connection, `time_h2` / `touch`: `h2_stream_idle` | 30 s for the connection since any request moved, `moved_at`: `h3_stream_idle`, `h3_head_idle` |
 | A connection with nothing to do | `idle_ms`, `wait` / `touch`: **no test** | `idle_ms`, then GOAWAY, `sweep` in both: `test-http.sh tls-h2` | 30 s, or the client's own shorter limit, `h3_expire`: `h3_wait_idle` |
 | PINGs don't keep a stalled client | n/a | `h2_moves`: `h2_moves`, `h2_paused_output` | `moved_at`: `h3_stream_idle` |
 | A client that takes nothing | `write_ms`, `busy_ms`: `write_progress`, `slow_readers`, `paused_readers` | The socket: `idle_ms` (`h2_moves`): `h2_paused_output`. A stream: `write_ms` (`h2_stalled`, through `stalls` in both), but not the time its socket is blocked: `h2_stream_stall`, `h2_unread_credit` | `write_ms`, `h3_sweep`: `h3_stream_stall` |
@@ -214,12 +214,7 @@ HTTP/3's 10 and 30 s are constants, not `Config`'s.
 
 ## Missing
 
-**An HTTP/3 request's head has no deadline of its own.** Any new byte on a request's
-stream sets `moved_at` in `h3_frames`, for the whole connection. A client that announced
-a `HEADERS` frame of 1,000 bytes and sent one byte of it every 10 s still had its
-connection after 100 s, on both loops. The same client is answered 408 after `request_ms`
-over HTTP/1.1, and closed at `idle_ms` over h2. A client that sends nothing more is
-closed after 30 s, so a packet more often than that keeps its place under the cap.
+Nothing known.
 
 ## Not verified
 

@@ -33,6 +33,10 @@ Fixed:
 - With goose-tls built for libssl's server, a TLS client that asks for key updates and
   doesn't read can't make `serve` queue its answers without end: past `max_queued` it stops
   reading. goose-tls's own server, the default, ends such a client.
+- An HTTP/3 client that sends a request's head a byte at a time no longer keeps its
+  connection. Only a whole head or trailers and a body's bytes count as a request moving,
+  as on h2, so the connection closes 30 s after one last did
+  ([API](docs/api.md#http3)).
 
 ## v0.10.0 (2026-12-29)
 

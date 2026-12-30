@@ -669,6 +669,9 @@ struct H3Strm {
     listed: bool = false,
     // Its exchange waits (later): counted in its connection's waits.
     waits: bool = false,
+    // New bytes here are a request body's, as far as h3_request_in has read:
+    // it stopped inside a DATA frame, or holds back what comes (h3_holds).
+    in_body: bool = false,
     // How long its client has held its response, in ms, as the sweeps found
     // it (h3_sweep), or -1: since the client last acknowledged some of it.
     stalled: i64 = -1,
@@ -838,9 +841,10 @@ struct H3Conn {
     close_sends: i64  = 0,
     close_until: i64  = 0,
     idle_at:     i64  = 0,
-    // When a request stream last moved: new bytes in, or bytes out
-    // acknowledged. Past the handshake, a connection closes H3_IDLE_MS after
-    // it, whatever other packets keep idle_at.
+    // When a request stream last moved: a field section whole, new bytes of
+    // a body (H3Strm.in_body), or bytes out acknowledged. Past the handshake,
+    // a connection closes H3_IDLE_MS after it, whatever other packets keep
+    // idle_at.
     moved_at: i64 = 0,
     // Since when it has taken or sent little for what's outstanding, and how
     // much that is (h3_paced); the request bytes kept for its exchanges; and
@@ -1955,9 +1959,10 @@ fn strm_open(ci: i64, id: i64) -> i64, i64 {
 // limit allows, its final size and flow control checked (RFC 9000, sections
 // 4 and 4.5), and its bytes kept for the HTTP/3 layer. A transport error
 // code, 0, or H3_NO_ROOM, with nothing kept of the frame, where the stream
-// has too many gaps. arrived counts the bytes kept that hadn't come before.
+// has too many gaps. arrived counts the bytes kept that hadn't come before, and
+// moves says whether they're a body's (H3Strm.in_body).
 let H3_NO_ROOM = -1;
-fn h3_stream_in(ci: i64, id: i64, off: i64, data: const u8[:], fin: bool, arrived: i64&) -> i64 {
+fn h3_stream_in(ci: i64, id: i64, off: i64, data: const u8[:], fin: bool, arrived: i64&, moves: bool&) -> i64 {
     let c .= h3conns[ci];
     // The server's own streams are send-only here; it opens no bidirectional
     // one.
@@ -1979,6 +1984,7 @@ fn h3_stream_in(ci: i64, id: i64, off: i64, data: const u8[:], fin: bool, arrive
     let grew = max(end - st.rx.high, 0);
     guard c3.rx_total + grew <= c3.rx_max && end <= st.rx.max else { return QE_FLOW_CONTROL_ERROR; }
     guard st.rx_stopped || rx_put(st.rx, off, data, arrived) else { return H3_NO_ROOM; }
+    moves = arrived > 0 && st.in_body;
     if fin { st.rx.fin = end; }
     c3.rx_total += grew;
     if st.rx_stopped {
@@ -1993,7 +1999,8 @@ fn h3_stream_in(ci: i64, id: i64, off: i64, data: const u8[:], fin: bool, arrive
 
 fn h3_stream_in(ci: i64, id: i64, off: i64, data: const u8[:], fin: bool) -> i64 {
     var arrived: i64 = 0;
-    return h3_stream_in(ci, id, off, data, fin, arrived);
+    var moves = false;
+    return h3_stream_in(ci, id, off, data, fin, arrived, moves);
 }
 
 // The window of a stream or a connection that has had taken bytes taken. A
@@ -2091,15 +2098,16 @@ fn h3_frames(ci: i64, s: i64, b: const u8[:], now: i64) -> bool, bool {
             let data = qtake(b, r, len);
             guard !r.bad else { fail(QE_FRAME_ENCODING_ERROR, t); break; }
             var arrived: i64 = 0;
-            let e = h3_stream_in(ci, id, off, data, t & 0x01 != 0, arrived);
+            var moves = false;
+            let e = h3_stream_in(ci, id, off, data, t & 0x01 != 0, arrived, moves);
             if e == H3_NO_ROOM { return eliciting, false; }
             guard e == 0 else { fail(e, t); break; }
-            // The bytes that newly came on a request stream move it: not those
-            // sent again, nor how far ahead they are, nor what's thrown away.
-            if id & 2 == 0 && arrived > 0 {
-                h3conns[ci].moved_at = now;
-                h3_paced(h3conns[ci], arrived, now);
-            }
+            // A body's bytes that newly came move its stream: not those sent
+            // again, nor how far ahead they are, nor what's thrown away. Where
+            // the frame they're in isn't known yet, h3_request_in decides. All
+            // of a request's count for the pace, which a trickle doesn't meet.
+            if moves { h3conns[ci].moved_at = now; }
+            if id & 2 == 0 && arrived > 0 { h3_paced(h3conns[ci], arrived, now); }
         } else if t == QF_RESET_STREAM {
             let id = qv(b, r);
             qv(b, r);
@@ -3658,6 +3666,11 @@ fn h3_request_end<S, H>(q: H3ServerOf<S>&, ci: i64, k: i64, common: const u8[:],
 // What stream k, a request, received: its frames (RFC 9114, section 7), the
 // HEADERS to the handler and DATA as the body. While its exchange waits
 // without taking the body, what arrives stays in the stream's window, unread.
+//
+// As on h2, a frame that comes in pieces moves the stream (moved_at) only
+// once it's whole, and an unknown one never does; a DATA frame's payload does
+// as it comes. h3_frames counts the bytes that come while in_body is set, and
+// this counts what the others turn out to be, never the same ones again.
 fn h3_request_in<S, H>(q: H3ServerOf<S>&, ci: i64, k: i64, cfg: const Config&, fresh: const S&,
                        common: const u8[:], now: i64) {
     let st .= h3strms[k];
@@ -3674,12 +3687,16 @@ fn h3_request_in<S, H>(q: H3ServerOf<S>&, ci: i64, k: i64, cfg: const Config&, f
         return;
     }
     h3_ex(q, k);
+    let counted = st.in_body;
     loop {
         let st2 .= h3strms[k];
         guard !st2.rx_stopped && h3conns[ci].state == H3_OPEN else { return; }
         let bytes = rx_ready(st2.rx);
         let e .= q.ex[k];
-        if h3_holds(e) { return; }
+        if h3_holds(e) {
+            st2.in_body = true;
+            return;
+        }
         if e.called && e.held.cap > 0 {
             h3_gathered(q, ci, k, common, H);
             continue;
@@ -3721,6 +3738,7 @@ fn h3_request_in<S, H>(q: H3ServerOf<S>&, ci: i64, k: i64, cfg: const Config&, f
             rx_take(h3strms[k].rx, r.at);
             h3_consumed(ci, k, r.at);
             e.data_left = len;
+            if !counted && len > 0 && bytes.len > r.at { h3conns[ci].moved_at = now; }
             continue;
         }
         if kind == H3F_HEADERS {
@@ -3733,6 +3751,7 @@ fn h3_request_in<S, H>(q: H3ServerOf<S>&, ci: i64, k: i64, cfg: const Config&, f
             fb.append(bytes[r.at..r.at + len]);
             rx_take(h3strms[k].rx, r.at + len);
             h3_consumed(ci, k, r.at + len);
+            if !counted { h3conns[ci].moved_at = now; }
             let st3 .= h3strms[k];
             let ended = st3.rx.fin >= 0 && st3.rx.read == st3.rx.fin;
             h3_field_section(q, ci, k, fb, ended, cfg, fresh, common, now, H);
@@ -3749,6 +3768,7 @@ fn h3_request_in<S, H>(q: H3ServerOf<S>&, ci: i64, k: i64, cfg: const Config&, f
         q.ex[k].skip_left = len;
     }
     let st4 .= h3strms[k];
+    st4.in_body = q.ex[k].data_left > 0;
     if st4.rx.fin >= 0 && st4.rx.read == st4.rx.fin && !st4.rx_stopped {
         let e .= q.ex[k];
         if e.data_left > 0 || e.skip_left > 0 {
@@ -3993,8 +4013,12 @@ fn h3_serve_conn<S, H>(q: H3ServerOf<S>&, ci: i64, cfg: const Config&, fresh: co
         let st .= h3strms[k];
         if st.conn != ci || !st.readable { continue; }
         // A new request waits, readable, while the connection's queue is
-        // full; a turn after its bytes go out takes it.
-        if st.kind == K_REQUEST && h3conns[ci].queued > H3_QUEUED && (q.ex.len <= k || !q.ex[k].called) { continue; }
+        // full; a turn after its bytes go out takes it. Past its head, what
+        // comes meanwhile is its body.
+        if st.kind == K_REQUEST && h3conns[ci].queued > H3_QUEUED && (q.ex.len <= k || !q.ex[k].called) {
+            if q.ex.len > k && q.ex[k].headers { st.in_body = true; }
+            continue;
+        }
         st.readable = false;
         if st.kind == K_REQUEST { h3_request_in(q, ci, k, cfg, fresh, common, now, H); }
         else if st.kind != K_CONTROL_OUT { h3_uni_in(ci, k, now); }

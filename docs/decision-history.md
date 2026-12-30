@@ -1897,10 +1897,10 @@ written. `h2_answer` returns whether a turn moved a stream, and only that moves 
 deadline, on both loops. PING, SETTINGS, PRIORITY, WINDOW_UPDATE, empty frames, and
 CONTINUATION don't, so a header block has `idle_ms` from its HEADERS to arrive whole.
 `write_ms` no longer applies to h2. An h3 connection past its handshake closes with a
-CONNECTION_CLOSE of `H3_NO_ERROR` once no request stream has moved for 30 s: new bytes
-in on one, or its bytes out acknowledged. Its QUIC idle timeout stays as RFC 9000,
-section 10.1, has it, restarted by every packet; the stream time is one `i64` in its
-`H3Conn`. A stream that waits (`later`) still has its own limit: on HTTP/3, as on h2, a
+CONNECTION_CLOSE of `H3_NO_ERROR` once no request stream has moved for 30 s: a
+HEADERS frame whole, new bytes of a body, or bytes out acknowledged. Its QUIC idle
+timeout stays as RFC 9000, section 10.1, has it, restarted by every packet; the stream
+time is one `i64` in its `H3Conn`. A stream that waits (`later`) still has its own limit: on HTTP/3, as on h2, a
 connection whose exchange waits isn't closed for it, and one of its streams whose
 response stalls is reset alone. TCP needs nothing more to stay open; QUIC's idle
 timeout does, so such a connection sends PINGs, which a client that's gone doesn't

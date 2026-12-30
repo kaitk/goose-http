@@ -1,0 +1,30 @@
+in pieces, 10 s apart:
+  a head: closed at 30 s, last moved at 0 s
+  a frame's type, in 8 bytes: closed at 30 s, last moved at 0 s
+  an unknown frame before the head: closed at 30 s, last moved at 0 s
+  an unknown frame after it: closed at 30 s, last moved at 0 s
+  unknown frames of 0 bytes: closed at 30 s, last moved at 0 s
+  DATA frames of 0 bytes: closed at 30 s, last moved at 0 s
+  trailers: closed at 30 s, last moved at 0 s
+  a head, whole at 20 s: closed at 50 s, last moved at 20 s
+  trailers, whole at 20 s: closed at 50 s, last moved at 20 s
+  a DATA frame's payload: open at 60 s, last moved at 60 s
+  a body, a DATA frame each time: open at 60 s, last moved at 60 s
+  a head with a body's first bytes, the rest at 20 s: closed at 50 s, last moved at 20 s
+past a gap:
+  a head without its first byte: open at 20 s, last moved at 0 s
+  and whole: open at 25 s, last moved at 25 s
+  a body's byte: open at 27 s, last moved at 27 s
+  the same again: open at 28 s, last moved at 27 s
+two streams, a head in pieces on the second:
+  the first silent: open at 15 s, last moved at 0 s
+  the first's body at 20 s: open at 25 s, last moved at 20 s
+  then: open at 49 s, last moved at 20 s
+  then: closed at 50 s, last moved at 20 s
+while the handler waits, a DATA frame each time:
+  held back: open at 20 s, last moved at 20 s
+  read at 25 s: 2 bytes
+  which moves nothing again: open at 25 s, last moved at 20 s
+while the connection's queue is full, a DATA frame each time:
+  unread: open at 20 s, last moved at 20 s
+  read at 25 s: open at 25 s, last moved at 20 s

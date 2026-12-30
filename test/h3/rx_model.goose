@@ -113,7 +113,8 @@ fn main() {
             var new = 0;
             if want == 0 && !m.stopped { for i in lo..end { if !m.have[i] { new++; } } }
             var arrived: i64 = 0;
-            let e = http::h3_stream_in(ci, m.id, off, buf, fin, arrived);
+            var moves = false;
+            let e = http::h3_stream_in(ci, m.id, off, buf, fin, arrived, moves);
             assert(e == want && arrived == new);
             if want == http::H3_NO_ROOM {
                 refused++;

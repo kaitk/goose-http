@@ -1,14 +1,15 @@
 // Past its handshake, every packet restarts a connection's idle timeout, as
 // RFC 9000 section 10.1 asks, so PINGs alone would keep a stalled request,
 // and what it holds, forever. The connection closes with H3_NO_ERROR once no
-// request stream has moved for the idle time, 30 s: new bytes on one move it,
-// bytes sent again don't. The PINGs are Handshake packets, as in
+// request stream has moved for the idle time, 30 s: new bytes of a body move it,
+// bytes sent again don't, and what of a head does is h3_head_idle's. The PINGs are Handshake packets, as in
 // handshake_idle, and the STREAM frames go to h3_frames as a 1-RTT packet's
 // payload would.
 import std;
 import http from "../../";
 import tls from "github.com/kaitk/goose-tls@v0.0.12";
 import http.quic;
+import http.qpack;
 import http.tls;
 import http.h3;
 
@@ -41,11 +42,17 @@ fn ping(ci: i64, now: i64) {
     http::h3_packet(ci, h, p[..h.end], h.pn_at, now);
 }
 
-// A STREAM frame of data at offset off of request stream 0.
+var q = http::H3ServerOf<bool> { .. };
+
+// A STREAM frame of data at offset off of request stream 0, and the turn
+// after it.
 fn stream(ci: i64, off: i64, data: const u8[:], now: i64) {
     var f: u8[>..] = [(http::QF_STREAM | 0x06) as! u8, 0, off as! u8, data.len as! u8];
     f.append(data);
     http::h3_frames(ci, 2, f, now);
+    let cfg = http::Config { .. };
+    let fresh = false;
+    http::h3_serve_conn(q, ci, cfg, fresh, "", now) { ev, st, out => };
 }
 
 fn accept(ctx: tls::Context) -> i64 {
@@ -99,13 +106,26 @@ fn main() {
     show(ci, 30000);
     http::h3_free(ci);
 
-    print("a PING at 10 s, a request stream's bytes at 20 s, PINGs at 29 and 45 s, and the bytes again at 40 s:");
+    // A POST's head and the start of a DATA frame of 9 bytes, then 3 of them.
+    var head: u8[>..] = [];
+    var fb: u8[>..] = [];
+    http::qpack_begin(fb);
+    http::qpack_encode(fb, ":method", "POST");
+    http::qpack_encode(fb, ":scheme", "https");
+    http::qpack_encode(fb, ":path", "/");
+    http::qpack_encode(fb, ":authority", "x");
+    http::qv_put(head, 0x01);
+    http::qv_put(head, fb.len);
+    head.append(fb);
+    head.append("\x00\x09");
+    print("a PING at 10 s, a request body's bytes at 20 s, PINGs at 29 and 45 s, and the bytes again at 40 s:");
     let cj = accept(ctx);
+    stream(cj, 0, head, 0);
     ping(cj, 10000);
-    stream(cj, 0, "abc", 20000);
+    stream(cj, head.len, "abc", 20000);
     ping(cj, 29000);
     show(cj, 30000);
-    stream(cj, 0, "abc", 40000);
+    stream(cj, head.len, "abc", 40000);
     ping(cj, 45000);
     print("  idle at ", http::h3conns[cj].idle_at / 1000, " s");
     show(cj, 49999);

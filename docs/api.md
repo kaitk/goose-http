@@ -2070,10 +2070,12 @@ fn main() {
   answered before its body ended keeps its place among the 128 until the client ends or
   resets it, as STOP_SENDING asks.
 - A connection also closes, with `H3_NO_ERROR`, 30 s after its request streams last
-  moved: new bytes of a request taken, or bytes of a response acknowledged. PINGs,
-  ACKs, and other frames keep QUIC's idle timeout but don't extend this, so a stream
-  that stops moving ends there. While an exchange waits (`later`), the connection stays:
-  the 30 s then reset only the streams whose response the client has left
+  moved: a request's head or trailers whole, new bytes of its body, or bytes of a
+  response acknowledged. PINGs, ACKs, and other frames keep QUIC's idle timeout but
+  don't extend this, nor do the bytes of a head that isn't whole or of an unknown
+  HTTP/3 frame, so a stream that stops moving, or a head sent a byte at a time, ends
+  there unless another stream moves. While an exchange waits (`later`), the connection
+  stays: the 30 s then reset only the streams whose response the client has left
   unacknowledged, with `H3_REQUEST_CANCELLED`, and don't run at all while no response
   has bytes unacknowledged. Halfway to the idle timeout, the shorter of 30 s and the
   client's, goose-http sends such a connection a PING, so a wait lasts to its own limit
