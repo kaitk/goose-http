@@ -363,7 +363,7 @@ policy as functions, with each loop supplying only its I/O.
 |---|---|
 | Connection lifecycle | `quiet_at`, `give_way`, `acked`, `stalls`, `sweep`, `begin_stop`, `delivered` and `timed_out` in both loops |
 | Deadlines | `wait` and `time_h2` in `epoll.goose`, `touch` in `uring.goose` |
-| Shedding | The `h3_over` and `charge_stillest` block: `epoll.goose:1063`, `uring.goose:1266`. One closes at once, the other at the end of the pass |
+| Shedding | The `h3_over` and `charge_stillest` block: `epoll.goose:1063`, `uring.goose:1266`. Both close at once for HTTP/3's sake. `shed_for` on the ring closes at the end of the pass |
 | Teardown | The end of `ring_loop` repeats part of `close_conn` |
 | Exchange, h2 and HTTP/3 | `h2_abandon` and `h3_abandon`; `owe_answer` and `h3_owe_answer`; `refuse_stream` and `h3_refuse`; `emit` and `h3_emit`; `call` and `h3_call`; `body` and `h3_body`; `kept_request` and `h3_kept_request` |
 | Request and response heads | `field_block` and `h3_field_section`; `h2_head_block` and `h3_head_block` |
@@ -375,6 +375,44 @@ Look beyond the table too. For example, could one description of "what this conn
 owes and since when" feed the deadlines, the shedding and the give-way choice on all
 three protocols? See how other servers divide this, and note the source and version of
 anything that informs a decision.
+
+### Proposed, not decided
+
+Read at `3a9d3040` on 2026-12-31, with the last 60 commits as evidence of what had to be
+fixed twice. No code has changed for it. **Six small extractions, and the rest stays
+apart.** In order of protection gained for the risk:
+
+| Seam | Shape | Runs | Expected cost | Why |
+|---|---|---|---|---|
+| Write progress: both `acked`, `refilled` | A plain function takes the sample and moves the deadline, and an inline one sets the baseline after a send. Each loop says what it has unsent | A sweep; a partial send | None, if the second inlines | The bodies are the same. `f886da60` fixed both |
+| Stalled h2 streams: both `stalls` | One function takes whether the socket is blocked, and marks the connection for expiry. Each loop wakes it its own way | A sweep | None | `a7cf049a` changed both |
+| Shedding beside HTTP/3: both `fit_h3` | One function picks the TCP connection to end, after HTTP/3 made room. Each loop closes it | A pass with HTTP/3; an h2 reservation | **The likeliest to move gcc's inlining** | Three commits changed both: `ff778b8a`, `a0ee69ac`, `e8cd5cbf` |
+| Teardown: both `close_conn`, the end of `ring_loop` | One function abandons the exchange and frees h2's streams | A close | At most a call | Three copies of the order CLOSED depends on |
+| `h2_holds`, `h3_holds` | One inline predicate on the exchange | A piece of a body | None | The same test twice |
+| `net_udp_buffers` in `net.c` and `kqueue.c` | One POSIX function that both include | A listener's start | None | The same text twice |
+
+Costs are inferred, not measured. Each would be its own commit, after the contract tests,
+with `nm -S` and the counts compared, and reverted past the limits below.
+
+Left apart, with the reason:
+
+- **Admission** (`quiet_at`, `guest_at`, `take_turns`, `give_way`): the scans need most of a
+  loop's state, or a callback. `roomy`, `spared` and `guest_since` already share the order.
+- **Mail and timers** (`delivered`, `timed_out`), **deadlines** (`wait`, `time_h2`,
+  `touch`) and **stop** (`begin_stop`): what is left in each loop is its own I/O. The policy
+  is in `retire`, `waits_for`, `busy_ms`, `h2_moves` and `owes_408`.
+- **Exchanges of h2 and HTTP/3** (`abandon`, `owe_answer`, `refuse`, `emit`, `body`,
+  `kept_request`): window credit, retransmission and who owns the bytes differ. The part
+  that is the same protects nothing by itself.
+- **Request and response heads:** the decoders' states and the scope of an error differ.
+  The rules are shared (`h2_name_ok`, `h2_value_ok`, `h2_request_ok`). Task 084 owns Expect.
+- **MORE:** the common part can't say whether a stream may have it.
+- **Optional modules:** a hook that is missing in one place mostly fails to compile, and a
+  table at run time would cost every program.
+- **The other shims:** what looks alike differs in errors, clocks and handles.
+- **One record of what a connection owes, for every protocol:** TCP's deadlines and QUIC's
+  acknowledgement, congestion and pacing clocks measure different things. One record would
+  hide which protection each enforces.
 
 ### Real differences
 
