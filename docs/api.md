@@ -1094,6 +1094,22 @@ guard out.wait_socket(st.s, http::READABLE, 1000).code == 0 else { /* as above *
 and Linux runs where io_uring is blocked. On IOCP `wait_socket` fails with `ENOSYS`, and
 only the blocking calls work.
 
+### What a socket's queue holds
+
+Two calls limit what the kernel keeps for a TCP socket the program opened itself, such as a
+proxy's upload to a server that doesn't read. They're for no other socket: the loop looks
+after its clients'. Neither does anything to a direct descriptor of Linux's
+(`Config.ring_direct`).
+
+- `http::net_file_lowat(s.fd)` sets a threshold of 16 KiB on the bytes the kernel holds
+  unsent (`TCP_NOTSENT_LOWAT`), for the rest of the connection. Bytes sent and not yet
+  acknowledged don't count, so the socket can hold more. On Linux a send stops taking bytes
+  near the threshold. On macOS only `http::WRITABLE` waits for it, and one send can take far
+  more. On Windows it does nothing. An error is ignored.
+- `http::net_reset(s.fd)` makes the next close, `s.hangup()`, abort the connection: the
+  server gets a reset, and what's still queued is dropped. A plain close leaves the kernel
+  sending it. It closes nothing itself, and returns 0 or a negative error.
+
 ### Reading a response
 
 The module `http.response` reads an HTTP/1.1 response from bytes as they arrive, for a
