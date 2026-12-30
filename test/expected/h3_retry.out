@@ -1,4 +1,5 @@
 a client before the flood: connects true, retries 0, 200 hello
+an address that shows nothing for 10 s: sent past 2,400 bytes true, past 3,600 false, open 1
 200 Initials: open 3, unproven 2, slots ever used 3
   the one before them: 200 hello
 a client: connects true, retries 1, 200 hello

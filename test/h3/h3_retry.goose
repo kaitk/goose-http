@@ -5,7 +5,9 @@
 // on. A token that is forged, from another address, or older than 10 s gets
 // nothing, and one this server didn't make counts as none. A connection
 // whose client never shows its address goes after 10 s, and one that does
-// has the handshake's 30. In simulated time, as h3_wait_idle.
+// has the handshake's 30. Before that an address is sent at most three times
+// what came from it (RFC 9000, section 8.1), however often it's probed. In
+// simulated time, as h3_wait_idle.
 import std;
 import http from "../../";
 import check from "../";
@@ -53,6 +55,17 @@ fn connects(l: Loop&, c: h3client::Client&) -> bool {
     return c.confirmed;
 }
 
+// The bytes of the datagrams that wait at c, which it doesn't read.
+fn bytes(c: h3client::Client&) -> i64 {
+    var buf:   u8[2048] = [0; 2048];
+    var sizes: i32[1]   = [0];
+    var from = [c.to];
+    var n = 0;
+    h3client::settle();
+    while http::net_udp_recv(c.fd, buf, 2048, sizes, from) == 1 { n += sizes[0]; }
+    return n;
+}
+
 fn get(l: Loop&, c: h3client::Client&, id: i64) -> u8[>..] {
     h3client::request(c, id, "GET", "/");
     rounds(l, c, 5);
@@ -83,6 +96,31 @@ fn main() {
 
     var first = open(l, ctx);
     print("a client before the flood: connects ", connects(l, first), ", retries ", first.retries, ", ", get(l, first, 0));
+
+    // One Initial of 1,200 bytes, and nothing after it. This chain, for enough
+    // names, takes more than three times that.
+    var long: u8[>..] = [];
+    let name: const u8[:] = "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn";
+    let again = tls::run() {
+        let k = tls::key_generate(tls::P256);
+        long = tls::self_signed(k, [name; 80], 1);
+        key = tls::key_pem(k);
+        tls::free(k);
+    };
+    assert(again.len == 0);
+    let long_ctx, long_made = tls::server(long, key, ["h3"]);
+    assert(long_made);
+    var wordy = Loop { srv: http::tls_server(long_ctx), h3: http::h3_server(), cfg: l.cfg, now: l.now };
+    var victim = open(l, ctx);
+    var got = 0;
+    for i in 105 {
+        wordy.now += 100;
+        turn(wordy);
+        got += bytes(victim);
+    }
+    print("an address that shows nothing for 10 s: sent past 2,400 bytes ", got > 2400, ", past 3,600 ", got > 3600, ", open ", http::h3open);
+    h3client::close(victim);
+    l.now = wordy.now;
 
     for i in 200 {
         var f = open(l, ctx);
