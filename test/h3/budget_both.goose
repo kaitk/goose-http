@@ -2,7 +2,11 @@
 // loops, which end the TCP connections HTTP/3's growth takes the place of. A
 // TCP client that reads nothing is reset once HTTP/3's clients need the room,
 // and an HTTP/3 client that acknowledges nothing is ended once TCP's do. A TCP
-// connection the handler marked (Config.max_trusted) outlasts HTTP/3's.
+// connection the handler marked (Config.max_trusted) outlasts HTTP/3's. What an
+// h2 connection's streams hold for its window finds room before it's stored,
+// not after the turn: the next request in the same read never sees more than
+// the share. HTTP/3's stalled clients go for it, but where they move and h2 has
+// more than half the share, the h2 connection being answered does.
 import std;
 import http from "../../";
 import check from "../";
@@ -10,13 +14,31 @@ import check.h3client;
 import tls from "github.com/kaitk/goose-tls@v0.0.12";
 import http.tls;
 import http.h3;
+import http.hpack;
+import http.h2frame;
 
 let MIB: i64 = 1048576;
+let SHARE: i64 = 13 * MIB;
+let NAMES = ["serve", "serve_epoll"];
+
+// The most that "/held" saw charged to TCP, and with HTTP/3's bytes.
+var most_tcp: i64 = 0;
+var most:     i64 = 0;
 
 fn handle(ev: http::Event, out: http::Reply) {
     guard ev.kind == http::REQUEST else { return; }
     let req = ev.req;
     if req.target == "/huge/known" { assert(out.trust()); }
+    if req.target == "/most" {
+        http::respond(out, 200, "text/plain", str(most_tcp, " ", most, " ."));
+        most_tcp = 0;
+        most = 0;
+        return;
+    }
+    if req.target == "/held" {
+        most_tcp = max(most_tcp, http::blocked_held);
+        most = max(most, http::blocked_held + http::h3long_live);
+    }
     var b: u8[>..] = [];
     b.resize(if starts_with(req.target, "/huge") { 8 * MIB } else { MIB }, 'b');
     http::respond(out, 200, "text/plain", b);
@@ -32,20 +54,70 @@ thread_fn worker(cfg: http::Config, ctx: tls::Context, epoll: bool) {
     http::release(t);
 }
 
-// A TCP connection that asks for 8 MiB and reads none of it, charged by the
-// time this returns.
-fn blocked(port: i32, path: const u8[:] = "/huge") -> http::Socket {
+fn dial(port: i32) -> http::Socket {
     for i in 500 {
         let s, e = http::connect("127.0.0.1", port, 1000);
-        if e.code == 0 {
-            assert(http::send_all(s, str("GET ", path, " HTTP/1.1\r\nHost: x\r\n\r\n"), 1000).code == 0);
-            sleep_ms(300);
-            return s;
-        }
+        if e.code == 0 { return s; }
         sleep_ms(10);
     }
     assert(false);
     return http::Socket { .. };
+}
+
+// A TCP connection that asks for 8 MiB and reads none of it, charged by the
+// time this returns.
+fn blocked(port: i32, path: const u8[:] = "/huge") -> http::Socket {
+    var s = dial(port);
+    assert(http::send_all(s, str("GET ", path, " HTTP/1.1\r\nHost: x\r\n\r\n"), 1000).code == 0);
+    sleep_ms(200);
+    return s;
+}
+
+// An h2 connection with no window that asks for n responses of 1 MiB in one
+// send.
+fn held(port: i32, n: i64) -> http::Socket {
+    var enc = http::hpack_table();
+    defer http::hpack_free(enc);
+    var out: u8[>..] = [];
+    out.append(http::H2_PREFACE);
+    http::h2_write_settings(out, http::H2Settings { initial_window_size: 0, .. });
+    for i in n {
+        var fb: u8[>..] = [];
+        http::hpack_encode(enc, fb, ":method", "GET");
+        http::hpack_encode(enc, fb, ":scheme", "http");
+        http::hpack_encode(enc, fb, ":path", "/held");
+        http::hpack_encode(enc, fb, ":authority", "localhost");
+        http::h2_write_headers(out, 2 * i + 1, fb, true);
+    }
+    var s = dial(port);
+    assert(http::send_all(s, out, 1000).code == 0);
+    return s;
+}
+
+// Whether the server has ended s, an h2 connection.
+fn gone(s: http::Socket) -> bool {
+    var buf: u8[4096] = [0; 4096];
+    loop {
+        let n = http::recv(s, buf);
+        if n == -http::EAGAIN { return false; }
+        guard n > 0 || n == -http::EINTR else { return true; }
+    }
+}
+
+// What "/held" saw, in MiB: the most charged to TCP, and whether that and
+// HTTP/3's bytes were ever past the share.
+fn seen(port: i32) -> i64, bool {
+    var s = dial(port);
+    assert(http::send_all(s, "GET /most HTTP/1.1\r\nHost: x\r\n\r\n", 1000).code == 0);
+    var buf: u8[4096] = [0; 4096];
+    let n = http::recv(s, buf, 5000);
+    http::hangup(s);
+    assert(n > 0);
+    let w = words(buf[find(buf, "\r\n\r\n") + 4..n]);
+    let tcp, ok = parse_int(w[0]);
+    let all, fine = parse_int(w[1]);
+    assert(ok && fine);
+    return tcp / MIB, all > SHARE;
 }
 
 fn stalled(ctx: tls::Context, port: i32) -> h3client::Client {
@@ -76,49 +148,86 @@ fn ended(c: h3client::Client&) -> bool {
     return c.closed && c.code == http::H3_EXCESSIVE_LOAD;
 }
 
-fn run(name: const u8[:], ctx: tls::Context, port: i32) {
+fn leave(cs: h3client::Client[>..]&) {
+    for &c in cs {
+        if !c.closed { h3client::leave(c); }
+        h3client::close(c);
+    }
+    cs.clear();
+    sleep_ms(500);
+}
+
+// Each step on both loops at once: loop k's TCP listener is port + 2k + 1, and
+// its clients are those of k * n on.
+fn run(ctx: tls::Context, port: i32) {
     // Three of TCP's take 9 MiB of the 13, and two of HTTP/3's the rest and
     // more.
-    var a = blocked(port + 1);
-    var b = blocked(port + 1);
-    var c = blocked(port + 1);
+    var tcp:  http::Socket[>..]     = [];
+    var quic: h3client::Client[>..] = [];
+    for k: i32 in 2 { for i in 3 { tcp.push(blocked(port + 2 * k + 1)); } }
     sleep_ms(2000);
-    var d = stalled(ctx, port);
-    var e = stalled(ctx, port);
+    for k: i32 in 2 { for i in 2 { quic.push(stalled(ctx, port + 2 * k)); } }
     sleep_ms(300);
-    print(name, ": HTTP/3 needs room: TCP's first ", end(a), ", second ", end(b), ", third ", end(c), "; HTTP/3's ended ", ended(d), " ",
-          ended(e));
-    http::hangup(a);
-    http::hangup(b);
-    http::hangup(c);
-    h3client::leave(d);
-    h3client::leave(e);
-    h3client::close(d);
-    h3client::close(e);
-    sleep_ms(500);
-    var cs: h3client::Client[>..] = [];
-    for i in 7 { cs.push(stalled(ctx, port)); }
-    sleep_ms(2500);
-    var f = blocked(port + 1);
-    print(name, ": TCP does: HTTP/3's first ended ", ended(cs[0]), ", last ", ended(cs[6]), "; TCP's ", end(f));
-    http::hangup(f);
-    for &x in cs {
-        if !x.closed { h3client::leave(x); }
-        h3client::close(x);
+    for k in 2 {
+        let a = end(tcp[3 * k]);
+        let b = end(tcp[3 * k + 1]);
+        let c = end(tcp[3 * k + 2]);
+        print(NAMES[k], ": HTTP/3 needs room: TCP's first ", a, ", second ", b, ", third ", c, "; HTTP/3's ended ", ended(quic[2 * k]), " ",
+              ended(quic[2 * k + 1]));
     }
-    sleep_ms(500);
-    var known: http::Socket[>..] = [];
-    for i in 3 { known.push(blocked(port + 1, "/huge/known")); }
+    for &s in tcp { http::hangup(s); }
+    tcp.clear();
+    leave(quic);
+
+    for k: i32 in 2 { for i in 7 { quic.push(stalled(ctx, port + 2 * k)); } }
+    sleep_ms(2500);
+    for k: i32 in 2 { tcp.push(blocked(port + 2 * k + 1)); }
+    for k in 2 {
+        let first = ended(quic[7 * k]);
+        let last = ended(quic[7 * k + 6]);
+        print(NAMES[k], ": TCP does: HTTP/3's first ended ", first, ", last ", last, "; TCP's ", end(tcp[k]));
+    }
+    for &s in tcp { http::hangup(s); }
+    tcp.clear();
+    leave(quic);
+
+    for k: i32 in 2 { for i in 3 { tcp.push(blocked(port + 2 * k + 1, "/huge/known")); } }
     sleep_ms(2000);
-    var g = stalled(ctx, port);
-    var h = stalled(ctx, port);
+    for k: i32 in 2 { for i in 2 { quic.push(stalled(ctx, port + 2 * k)); } }
     sleep_ms(300);
-    print(name, ": and three marked: ", end(known[0]), ", ", end(known[1]), ", ", end(known[2]), "; HTTP/3's ended ", ended(g) || ended(h));
-    for &s in known { http::hangup(s); }
-    h3client::leave(g);
-    h3client::leave(h);
-    h3client::close(g);
-    h3client::close(h);
+    for k in 2 {
+        let a = end(tcp[3 * k]);
+        let b = end(tcp[3 * k + 1]);
+        let c = end(tcp[3 * k + 2]);
+        print(NAMES[k], ": and three marked: ", a, ", ", b, ", ", c, "; HTTP/3's ended ", ended(quic[2 * k]) || ended(quic[2 * k + 1]));
+    }
+    for &s in tcp { http::hangup(s); }
+    tcp.clear();
+    leave(quic);
+
+    for k: i32 in 2 { for i in 7 { quic.push(stalled(ctx, port + 2 * k)); } }
+    sleep_ms(2500);
+    for k: i32 in 2 { tcp.push(held(port + 2 * k + 1, 6)); }
+    sleep_ms(300);
+    for k in 2 {
+        let held_most, past = seen(port + 2 * k as i32 + 1);
+        print(NAMES[k], ": h2 stores 6 MiB: HTTP/3's first ended ", ended(quic[7 * k]), ", last ", ended(quic[7 * k + 6]), "; h2's ", gone(tcp[k]),
+              "; at its last request ", held_most, " MiB charged, ever past the share ", past);
+    }
+    for &s in tcp { http::hangup(s); }
+    tcp.clear();
+    leave(quic);
+
+    for k: i32 in 2 { for i in 3 { quic.push(stalled(ctx, port + 2 * k)); } }
+    for k: i32 in 2 { tcp.push(held(port + 2 * k + 1, 12)); }
+    sleep_ms(300);
+    for k in 2 {
+        let held_most, past = seen(port + 2 * k as i32 + 1);
+        print(NAMES[k], ": and 12 MiB, beside HTTP/3's that move: HTTP/3's ended ", ended(quic[3 * k]) || ended(quic[3 * k + 1]) || ended(quic[3 * k + 2]),
+              "; h2's ", gone(tcp[k]), ", ever past the share ", past);
+    }
+    for &s in tcp { http::hangup(s); }
+    leave(quic);
 }
 
 fn main() {
@@ -133,7 +242,7 @@ fn main() {
     assert(failed.len == 0);
     let ctx, made = tls::server(chain, key, ["h3"]);
     assert(made);
-    http::budget_share_set(13 * MIB);
+    http::budget_share_set(SHARE);
     defer http::budget_share_set(http::BUDGET_UNSET);
     let port = check::ports(4);
     var threads: i64[>..] = [];
@@ -142,8 +251,7 @@ fn main() {
         cfg.listeners.push(http::Listener { port: port + 2 * i as i32 + 1 });
         threads.push(thread_spawn(worker, cfg, ctx, i == 1));
     }
-    run("serve", ctx, port);
-    run("serve_epoll", ctx, port + 2);
+    run(ctx, port);
     http::stop();
     for t in threads { thread_wait(t); }
     tls::free(ctx);
