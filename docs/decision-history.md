@@ -3602,8 +3602,8 @@ Compared with the loops before it, as the task asks: 35 lines of code fewer, and
 fewer in each loop's file, comments included. No function takes a parameter that one caller
 alone needs. The widest is `fit_h3`, with seven arguments, all of which both loops pass.
 CPU time a request is the same within noise for HTTP/1.1, h2c, and h2 over TLS on both loops
-(Docker, arm64, one worker, medians of 5). A plain server's code grew by 0.6%, and one with
-TLS shrank by 0.5%.
+(Docker, arm64, one worker, medians of 5). A plain server's code kept its size, and one
+with TLS grew by 0.4%.
 
 Left apart:
 
