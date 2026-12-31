@@ -1321,9 +1321,7 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     // sends hold its input (stalled): the resume would answer a held request
     // behind them. That time doesn't count.
     fn stalls(c: RingConn<S>&) {
-        let unseen = if c.stalled { now - next_sweep + 1000 } else { 0 };
-        guard c.state == OPEN && h2_stalled(h2conns[c.h2], h2streams, now, cfg.write_ms, unseen) else { return; }
-        h2conns[c.h2].expire = true;
+        guard c.state == OPEN && h2_stalled(h2conns[c.h2], h2streams, now, cfg.write_ms, c.stalled, next_sweep) else { return; }
         resume(c, none);
     }
 

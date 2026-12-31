@@ -330,13 +330,14 @@ inline fn h2_blocked(h: const H2Conn&, st) -> bool {
 // Marks when the sweep finds each of h's streams blocked, and clears it for
 // one that isn't. Returns whether one has been blocked since write_ms ago, at
 // each sweep, with no DATA of its own written: a stalled response, which
-// h2_answer resets, as HTTP/1.1's write_ms closes the connection of a client
+// h2_answer then resets (expire), as HTTP/1.1's write_ms closes the connection of a client
 // that doesn't read. While h's socket is blocked, the loop reads nothing from
-// it, so credit the client gave may wait there unseen. That time isn't the
-// client's: unseen, the ms since the last sweep where the socket is blocked and
-// else 0, moves each mark on. So a client whose socket is blocked at every
+// it, so credit the client gave may wait there unseen. That time, since the
+// last sweep, isn't the client's, and moves each mark on: blocked says so, with
+// next_sweep when this one was due. So a client whose socket is blocked at every
 // sweep keeps its streams.
-fn h2_stalled<S>(h: const H2Conn&, streams: H2Stream<S>[>..]&, now: i64, write_ms: i64, unseen: i64) -> bool {
+fn h2_stalled<S>(h: H2Conn&, streams: H2Stream<S>[>..]&, now: i64, write_ms: i64, blocked: bool, next_sweep: i64) -> bool {
+    let unseen = if blocked { now - next_sweep + 1000 } else { 0 };
     var due = false;
     for k in h.streams {
         let st .= streams[k];
@@ -345,6 +346,7 @@ fn h2_stalled<S>(h: const H2Conn&, streams: H2Stream<S>[>..]&, now: i64, write_m
         else if unseen > 0 { st.stalled_at += unseen; }
         else if now - st.stalled_at >= write_ms { due = true; }
     }
+    if due { h.expire = true; }
     return due;
 }
 

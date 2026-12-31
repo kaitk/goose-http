@@ -1343,8 +1343,7 @@ fn late_trailers() {
 fn sweep_at(ms: i64) {
     clock = ms;
     print("  sweep at ", ms);
-    guard http::h2_stalled(conns[h], streams, clock, cfg.write_ms, 0) else { return; }
-    conns[h].expire = true;
+    guard http::h2_stalled(conns[h], streams, clock, cfg.write_ms, false, 0) else { return; }
     feed("");
 }
 
@@ -1422,8 +1421,7 @@ fn stalls() {
     feed(input);
     sweep_at(0);
     clock = 1000;
-    assert(http::h2_stalled(conns[h], streams, clock, cfg.write_ms, 0));
-    conns[h].expire = true;
+    assert(http::h2_stalled(conns[h], streams, clock, cfg.write_ms, false, 0));
     var at = stream_at(1);
     let a = streams[at].x.stream.later;
     streams[at].x.stream.waiting = false;
