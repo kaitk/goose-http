@@ -159,9 +159,9 @@ HTTP/3's 10 and 30 s are constants, not `Config`'s.
 
 | Protection | HTTP/1.1 | h2 | HTTP/3 |
 |---|---|---|---|
-| Connections of a worker, `max_conns` | `accept_from` / `accepted` and `place`: `test-http.sh max-conns` | The same | `h3_accept` refuses: `serve_again`. The two caps are apart |
-| At the cap, the quietest gives way | `give_way`, from `room` in both: `test-http.sh max-conns` | The same, by `h2_calm`: `test-http.sh max-conns` | Lead 4 |
-| One in the middle of something keeps its place | `quiet_at` in both, `tls_quiet`: `test-http.sh max-conns` | `h2_calm`: `test-http.sh max-conns` | Lead 4 |
+| Connections of a worker, `max_conns` | `accept_from` / `accepted` and `place`: `test-http.sh max-conns` | The same | `h3_datagram`, before `h3_accept`: `serve_again`, `h3_give_way`. The two caps are apart |
+| At the cap, the quietest gives way | `give_way`, from `room` in both: `test-http.sh max-conns` | The same, by `h2_calm`: `test-http.sh max-conns` | `h3_give_way`, from `h3_room`, for a client whose address a Retry proved (`h3_crowded`): `h3_give_way` |
+| One in the middle of something keeps its place | `quiet_at` in both, `tls_quiet`: `test-http.sh max-conns` | `h2_calm`: `test-http.sh max-conns` | `h3_quiet_at`: `h3_give_way` |
 | Connections the handler marked keep theirs, `max_trusted` | `guest_since`, `trust`: `trusted_marks`, `trusted_places`, `trusted_turns`, `trusted` | The same | n/a: no marks |
 | Scans for a place under a flood of clients | One for 64 slots a client pays for, `look_paid`: **no test** | The same | n/a: no marks |
 | Listeners take turns at the cap | `accept_all`: `listener_turns` / n/a: `held` is one queue for all | The same | n/a: a socket each |

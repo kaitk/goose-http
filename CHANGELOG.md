@@ -37,6 +37,16 @@ Fixed:
   connection. Only a whole head or trailers and a body's bytes count as a request moving,
   as on h2, so the connection closes 30 s after one last did
   ([API](docs/api.md#http3)).
+- At `Config.max_conns`, a new HTTP/3 client takes the place of the QUIC connection quiet
+  longest, as over TCP. Before, it waited up to 30 s for an idle one to end. It's sent a
+  Retry first, so false addresses end no connection ([API](docs/api.md#http3)).
+- `serve` refuses a `Config.max_queued` below 1 with `EINVAL`. Before, every connection
+  stopped after its first answer.
+
+Documented:
+
+- `http::net_unacked`, the bytes a socket of the program's own holds that its peer hasn't
+  acknowledged ([API](docs/api.md#what-a-sockets-queue-holds)).
 
 ## v0.10.0 (2026-12-29)
 

@@ -3404,6 +3404,27 @@ which would leave the clients past those quiet in the backlog, as holding them d
 the client's eye, at the price of an accept call of their own in each shim, the
 emulation's and the completion port's too.
 
+**HTTP/3 does the same** since 2026-12-31. Before, a worker with `max_conns` QUIC
+connections ignored new clients, so one waited 30 s behind idle ones. Now one that comes at
+the cap takes the place of the connection whose requests moved longest ago, among those past
+their handshake with every request over and its response acknowledged (`h3_quiet_at`).
+What differs from TCP:
+
+- **A Retry comes first.** A UDP address can be false, so at the cap every new Initial is
+  answered with a Retry, and only a client that returns its token ends another. It costs
+  the client a round trip.
+- **Silence where none is quiet.** A client takes one Retry, whose token holds for 10 s, so
+  one sent then would run out while the client waits. Its first Initial, sent again, can
+  still connect when a place comes free.
+- **At most one scan a sweep finds none**, as over TCP, however many Initials come. A
+  client that comes just as another falls quiet may wait for the next sweep and its own
+  next Initial, about a second.
+- **It closes at once**, with `H3_NO_ERROR`, rather than for three PTOs, which would keep
+  the place. The worker remembers the connection IDs of the last 64, so that a late Initial
+  of one's doesn't take another's place.
+- **No marks.** `max_trusted` is TCP's alone, so clients that nobody knows can still push
+  each other's idle connections out.
+
 ## Under a memory budget, what a client doesn't read waits in the loop
 
 Decided 2026-12-25. This reverses, where there's a budget, the rejection of the mark on

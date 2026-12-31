@@ -44,6 +44,7 @@ fn main() {
     let ctx, made = tls::server(chain, key, ["h3"]);
     assert(made);
     var srv = http::tls_server(ctx);
+    var q = http::h3_server();
     let peer = http::UdpPeer { len: 16, addr: [0; 28] };
     http::h3max_conns = 2;
     var tx: u8[>..] = [];
@@ -52,7 +53,7 @@ fn main() {
         var dcid: u8[>..] = [];
         for j in 8 { dcid.push((0x30 + i * 8 + j) as! u8); }
         var d = failing(dcid);
-        http::h3_datagram(tx, srv, 0, d, peer, 0);
+        http::h3_datagram(tx, srv, q, 0, d, peer, 0) { ev, st, out => };
         print("failing datagram ", i, ": open ", http::h3open, ", lookup ", http::h3_lookup(dcid, true));
     }
     // Capacity is reusable: a direct accept still succeeds after the flood.
@@ -66,7 +67,7 @@ fn main() {
         // A failing packet against an established connection keeps its
         // semantics: the connection stays live and is not released.
         var d = failing(dcid);
-        http::h3_datagram(tx, srv, 0, d, peer, 0);
+        http::h3_datagram(tx, srv, q, 0, d, peer, 0) { ev, st, out => };
         print("established after a failing packet: live ", http::h3conns[ci].live, ", open ", http::h3open);
         http::h3_free(ci);
     }

@@ -1129,8 +1129,31 @@ let H3_UNPROVEN = 1024;
 let H3_TOKEN: u8 = 0x52;
 let H3_TOKEN_HEAD = 9;
 
-// Whether a new client must validate its address before it has a connection.
-fn h3_crowded() -> bool { h3unproven >= clamp(h3max_conns / 4, 1, H3_UNPROVEN) }
+// Whether a new client must validate its address before it has a connection:
+// also at the cap, where it takes another's place (h3_give_way), so that
+// Initials from false addresses can't end the connections that are there.
+fn h3_crowded() -> bool { h3open >= h3max_conns || h3unproven >= clamp(h3max_conns / 4, 1, H3_UNPROVEN) }
+
+// roomy's state for the worker's QUIC connections: those that may give way at
+// the cap, and whether the last scan kept every one, until h3_sweep.
+var h3spare: Quiet[>..<] = [];
+var h3known: bool        = false;
+
+// When connection ci last moved, if it may give way at the cap, or NOT_QUIET:
+// past its handshake, with every request over and its response acknowledged.
+fn h3_quiet_at(ci: i64) -> i64 {
+    let c .= h3conns[ci];
+    guard c.live && c.state == H3_OPEN && c.shaken && c.waits == 0 && h3_all_spent(c) else { return NOT_QUIET; }
+    return c.moved_at;
+}
+
+// Whether another connection fits, once h3spare's last gives way at the cap.
+// With none quiet, a scan comes once a sweep at most, however many ask.
+fn h3_room() -> bool {
+    guard h3open >= h3max_conns else { return true; }
+    var unread = false;
+    return roomy(h3spare, h3known, unread, h3conns.len) { ci => h3_quiet_at(ci) };
+}
 
 fn h3_token_data(token: const u8[:], scid: const u8[:], peer: const UdpPeer&, out: u8[>..]&) {
     out.push(peer.len as! u8);
@@ -1157,9 +1180,11 @@ fn h3_token(h: const QHeader&, peer: const UdpPeer&, now: i64) -> i64, const u8[
 }
 
 // Answers the Initial h with a Retry (section 17.2.5), about 100 bytes, and
-// keeps nothing. w is scratch.
+// keeps nothing. With no room it stays silent: the token would run out while
+// the client waits, where its own Initials, sent again, find room later. w is
+// scratch.
 fn h3_retry(w: u8[>..]&, k: i64, h: const QHeader&, peer: const UdpPeer&, now: i64) {
-    guard h3open < h3max_conns && !h3stopping && h.dcid.len >= 8 else { return; }
+    guard !h3stopping && h.dcid.len >= 8 && h3_room() else { return; }
     var scid: u8[..20] = [];
     let cid = h3_new_cid();
     guard cid != 0 && h3_tx_begin(k, peer) else { return; }
@@ -2346,7 +2371,7 @@ fn h3_version_negotiation(h3tx: u8[>..]&, k: i64, h: const QHeader&, peer: const
 // (RFC 9000, section 12.2), the first Initial of a new connection accepted
 // from t's context, and t's chooser asked at its ClientHello. h3tx is
 // scratch for an answer to another version.
-fn h3_datagram<C>(h3tx: u8[>..]&, t: TlsServerOf<C>&, k: i64, d: u8[:], peer: const UdpPeer&, now: i64) {
+fn h3_datagram<C, S, H>(h3tx: u8[>..]&, t: TlsServerOf<C>&, q: H3ServerOf<S>&, k: i64, d: u8[:], peer: const UdpPeer&, now: i64) {
     var at = 0;
     var ci: i64 = -1;
     // Whether this datagram accepted ci. A new connection must enter the
@@ -2377,6 +2402,10 @@ fn h3_datagram<C>(h3tx: u8[>..]&, t: TlsServerOf<C>&, k: i64, d: u8[:], peer: co
                     break;
                 }
                 if h3_was_shed(h.dcid) { break; }
+                if h3open >= h3max_conns {
+                    guard !h3stopping && h.dcid.len >= 8 && h3_room() else { break; }
+                    h3_give_way(q, now, H);
+                }
                 ci = h3_accept(t.ctx, k, h, peer, now, odcid);
                 guard ci >= 0 else { break; }
                 fresh = true;
@@ -4095,6 +4124,7 @@ fn h3_serve_conn<S, H>(q: H3ServerOf<S>&, ci: i64, cfg: const Config&, fresh: co
 // because its exchange waits or its MORE does (H3_QUEUED, h3queue). A sweep
 // that comes late, as after a long call, counts for no more than two.
 fn h3_sweep<S, H>(q: H3ServerOf<S>&, cfg: const Config&, now: i64) {
+    h3known = false;
     let most: i64 = 2 * H3_SWEEP_MS;
     for ci in h3conns.len {
         let c .= h3conns[ci];
@@ -4279,24 +4309,28 @@ fn h3_stillest(enough: i64, lone: bool) -> i64 {
     return if n > 1 || lone { found } else { -1 };
 }
 
-// The first Connection IDs of the connections ended for the budget: an
-// Initial of one's that comes late would open another (h3_datagram).
+// The first Connection IDs of the connections ended for the budget or a new
+// client: an Initial of one's that comes late would open another
+// (h3_datagram).
 var h3shed:    u64[64] = [0; 64];
 var h3shed_at: i64     = 0;
 
-// Ends connection ci to free what it holds at once: told so, with
-// H3_EXCESSIVE_LOAD, it answers nothing after, where a close would keep it for
-// three PTOs.
-fn h3_shed<S, H>(q: H3ServerOf<S>&, ci: i64, now: i64) {
+// Ends connection ci to free what it holds at once: told so, with code, it
+// answers nothing after, where a close would keep it for three PTOs.
+fn h3_shed<S, H>(q: H3ServerOf<S>&, ci: i64, now: i64, code: i64 = H3_EXCESSIVE_LOAD) {
     let shaken = h3conns[ci].shaken;
-    h3_close_conn(ci, shaken, if shaken { H3_EXCESSIVE_LOAD } else { QE_CONNECTION_REFUSED }, 0, now);
+    h3_close_conn(ci, shaken, if shaken { code } else { QE_CONNECTION_REFUSED }, 0, now);
     h3_flush(ci, now);
     h3shed[h3shed_at] = h3conns[ci].odcid_key;
     h3shed_at = (h3shed_at + 1) % h3shed.len;
     h3_kill(q, ci, H);
 }
 
-fn h3_was_shed(dcid: const u8[:]) -> bool { blocked_share >= 0 && contains(h3shed, h3_odcid_key(dcid)) }
+fn h3_was_shed(dcid: const u8[:]) -> bool { contains(h3shed, h3_odcid_key(dcid)) }
+
+// Ends the connection quiet longest, which h3_room just found, for a new
+// client whose address is proven, as give_way does over TCP.
+fn h3_give_way<S, H>(q: H3ServerOf<S>&, now: i64) { h3_shed(q, h3spare[h3spare.len - 1].i, now, H3_NO_ERROR, H); }
 
 // When h3_make_room last counted and found none to end, and the bytes of the
 // runs in use then.
@@ -4495,7 +4529,7 @@ fn h3_ready<C, S, H>(p: H3Pair<C, S>&, k: i64, cfg: const Config&, fresh: const 
         guard n > 0 else { break; }
         for i in n {
             let size: i64 = h3rx_sizes[i];
-            if size > 0 { h3_datagram(vn, p.t, k, h3rx[i * H3_SLOT..i * H3_SLOT + size], h3rx_peers[i], now); }
+            if size > 0 { h3_datagram(vn, p.t, p.h, k, h3rx[i * H3_SLOT..i * H3_SLOT + size], h3rx_peers[i], now, H); }
         }
         h3_pass(p.h, cfg, fresh, common, now, H);
         if n < H3_BATCH { break; }
@@ -4628,6 +4662,8 @@ fn h3_end<C, S, H>(p: H3Pair<C, S>&) {
     // The next serve on this thread sets HTTP/3 up again (h3_listen).
     h3fds.clear();
     h3sweep_at = 0;
+    h3spare.clear();
+    h3known = false;
     h3udp = 0;
     h3q_len = 0;
     h3tx_count = 0;

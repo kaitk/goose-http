@@ -1096,9 +1096,9 @@ only the blocking calls work.
 
 ### What a socket's queue holds
 
-Two calls limit what the kernel keeps for a TCP socket the program opened itself, such as a
-proxy's upload to a server that doesn't read. They're for no other socket: the loop looks
-after its clients'. Neither does anything to a direct descriptor of Linux's
+Three calls limit or tell what the kernel keeps for a TCP socket the program opened itself,
+such as a proxy's upload to a server that doesn't read. They're for no other socket: the
+loop looks after its clients'. None does anything to a direct descriptor of Linux's
 (`Config.ring_direct`).
 
 - `http::net_file_lowat(s.fd)` sets a threshold of 16 KiB on the bytes the kernel holds
@@ -1106,6 +1106,9 @@ after its clients'. Neither does anything to a direct descriptor of Linux's
   acknowledged don't count, so the socket can hold more. On Linux a send stops taking bytes
   near the threshold. On macOS only `http::WRITABLE` waits for it, and one send can take far
   more. On Windows it does nothing. An error is ignored.
+- `http::net_unacked(s.fd)` is the number of bytes the socket holds that the server hasn't
+  acknowledged, sent or not, so 0 means that all has arrived. Only Linux tells: it's a
+  negative error for a direct descriptor and elsewhere, `-ENOSYS` on macOS and Windows.
 - `http::net_reset(s.fd)` makes the next close, `s.hangup()`, abort the connection: the
   server gets a reset, and what's still queued is dropped. A plain close leaves the kernel
   sending it. It closes nothing itself, and returns 0 or a negative error.
@@ -2054,7 +2057,13 @@ fn main() {
   MiB on the connection before more credit comes; the credit goes back as the handler
   takes the bytes, and the connection's grows with them to 16 MiB
   ([decision](decision-history.md#http3s-receive-windows-grow-with-what-the-client-sent)). A worker holds at most `Config.max_conns` QUIC connections, and
-  an idle one closes after 30 s.
+  an idle one closes after 30 s. At that limit a new client takes the place of the one
+  quiet longest, as over TCP: past its handshake, with no request unfinished or waiting.
+  That one is closed with `H3_NO_ERROR`, and a request on its way then is lost. The new
+  client is sent a Retry first, one more round trip, so a flood of false addresses ends
+  no connection. With none quiet it hears nothing, and connects as one becomes so, if it
+  still tries
+  ([decision](decision-history.md#at-max_conns-idle-connections-give-way-to-waiting-clients)).
 - A connection has at most 4 MiB unacknowledged, which bounds one client's speed by its
   round trip: about 840 Mbit/s at 40 ms, 335 at 100 ms, and 170 at 200 ms. It queues
   about 1 MiB more, over all its streams, before their `MORE` waits. A memory budget

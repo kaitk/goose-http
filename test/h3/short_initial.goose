@@ -35,6 +35,7 @@ fn main() {
     let ctx, made = tls::server(chain, key, ["h3"]);
     assert(made);
     var srv = http::tls_server(ctx);
+    var q = http::h3_server();
     var dcid: u8[>..] = [];
     var scid: u8[>..] = [];
     for i in 8 { dcid.push((0x10 + i) as! u8); scid.push((0x20 + i) as! u8); }
@@ -45,9 +46,9 @@ fn main() {
     assert(ci >= 0);
     var tx: u8[>..] = [];
     var short = initial(dcid, 600);
-    http::h3_datagram(tx, srv, 0, short, peer, 0);
+    http::h3_datagram(tx, srv, q, 0, short, peer, 0) { ev, st, out => };
     print("an Initial in 600 bytes: ", http::h3conns[ci].rx_bytes, " bytes counted");
     var full = initial(dcid, 1200);
-    http::h3_datagram(tx, srv, 0, full, peer, 0);
+    http::h3_datagram(tx, srv, q, 0, full, peer, 0) { ev, st, out => };
     print("an Initial in 1,200 bytes: ", http::h3conns[ci].rx_bytes, " bytes counted");
 }

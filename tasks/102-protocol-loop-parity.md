@@ -1,7 +1,7 @@
 # 102: The same protections on every protocol and loop
 
-Status: in-progress. Open: the choice of seams (section 3), leads 4, 11, 14 and 15, and the
-cells of the matrix that say **no test**.
+Status: in-progress. Open: the six seams (section 3, approved 2026-12-31), leads 11 and 14, and
+the cells of the matrix that say **no test**.
 
 `Config.memory_budget` covered HTTP/1.1 and h2, but not HTTP/3. A client that asked for
 large responses over QUIC and vanished held about 1.5 MB for 30 s, and about 740 such
@@ -112,7 +112,7 @@ These are documented. Put them in cells, and reopen one only with new evidence.
 
 ### Leads
 
-All have been tried. **Open: 4, a decision, and 11, 14 and 15.** 14 matters most. The
+All have been tried. **Open: 11 and 14.** 14 matters most. The
 numbers of leads 2, 5, 8, 10, 11 and 14 are from Linux on arm64 in Docker, one worker,
 h2c.
 
@@ -172,9 +172,10 @@ h2c.
    16 KiB each `write_ms`. HTTP/3 is as h2: a byte of a response acknowledged keeps its
    stream (`h3_sweep`), which `test/h3/h3_stream_stall` keeps on purpose too, and
    restarts the connection's idle period (`moved_at` in `on_ack`).
-4. **An idle QUIC connection doesn't give way at the cap.** Reproduced 2026-12-31; open
-   decision, nothing built. `h3_accept` and `h3_retry` refuse in silence at `h3max_conns`,
-   where TCP closes its quietest connection, and `docs/api.md` says so. With `max_conns` 2
+4. **An idle QUIC connection doesn't give way at the cap.** Reproduced and fixed 2026-12-31
+   ([decision](../docs/decision-history.md#at-max_conns-idle-connections-give-way-to-waiting-clients)),
+   with `test/h3/h3_give_way`. `h3_accept` and `h3_retry` refused in silence at
+   `h3max_conns`, where TCP closes its quietest connection. With `max_conns` 2
    and two clients silent after one answer, a third waited 30.2 s on `serve_epoll` and on
    `serve`. Over TCP it was served in 1 or 2 ms. PINGs every 10 s didn't keep a place, and
    a small request every 25 s did for the 80 s of the run. Such a request is about 47
@@ -188,17 +189,6 @@ h2c.
    | 64 MiB | 558 | 279 | 133 |
    | 128 MiB | 1,270 | - | - |
    | 256 MiB | - | - | 673 |
-
-   Proposed: at the cap, answer every new Initial with a Retry, so that Initials with false
-   addresses can't push out clients that are there. When a valid token comes back, end
-   the connection whose `moved_at` is oldest among those past their handshake with no
-   request unfinished or waiting. End it at once, as `h3_shed` does but with
-   `H3_NO_ERROR`, and remember its first connection ID so that a late Initial doesn't open
-   another (`h3_was_shed` does that only under a budget). TCP's `roomy` may serve for the
-   scan. It would touch `h3.goose`, by about 40 to 60 lines (an estimate), `docs/api.md`,
-   a decision and a test. It costs a newcomer at the cap a round trip, and requests
-   nothing. Against it: a request on its way as its connection ends is lost, as on TCP,
-   and strangers can still push each other out, since HTTP/3 has no marks.
 5. **WINDOW_UPDATE spends no control budget.** Settled 2026-12-31: it stays so, and the
    comment on `H2_CONTROL_BURST` is corrected. One costs the server 32 to 37 ns, or 102 to
    108 with 128 streams open. A PING within the budget costs 79 to 90, in smaller batches,
@@ -320,9 +310,9 @@ h2c.
     holds back HEADERS and DATA so that they bring no more answers, and control frames
     behind them wait too.
 15. **`max_queued: 0` stalls every connection on `serve`** after its first answer.
-    Reproduced 2026-12-31 over plain HTTP/1.1: a second request got nothing in 2 s.
+    Reproduced and fixed 2026-12-31: `serve` refuses a value below 1 with `EINVAL`
+    (`test/http/max_queued`). It was over plain HTTP/1.1: a second request got nothing in 2 s.
     `blocked` is then true with nothing queued, so no send completes to end the stall.
-    Open: refuse the value with `EINVAL`, or define it.
 16. **Fixed: an HTTP/3 request's head had no deadline.** Found by the audit and reproduced
     2026-12-31. Any new byte on a request's stream set `moved_at` in `h3_frames`, for the
     whole connection. A client that announced a HEADERS frame of 1,000 bytes and sent a
@@ -530,7 +520,7 @@ Don't infer it from another platform.
       applicable with a reason, or unverified with the platform it needs. None is missing.
 - [ ] Each test the matrix names was seen to fail with its protection removed.
 - [x] Each lead above is marked reproduced, with its fix's commit, or refuted, with the
-      reason. Leads 4, 11, 14 and 15 are reproduced and open.
+      reason. Leads 11 and 14 are reproduced and open.
 - [ ] Each fixed gap has its own commit, a test that fails without it, and its cost.
 - [x] The contract tests run in `scripts/test.sh`, and leaving out a protocol or loop
       fails them. If one table didn't work out, the reason is recorded and the list of

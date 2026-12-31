@@ -1,7 +1,7 @@
 // A serve that fails as it opens an HTTP/3 listener, its UDP port taken, then
 // another on the same thread, on both loops: the second goes by its own
 // Config, so that max_conns holds its clients to one, whichever listener
-// failed.
+// failed: another takes the first's place.
 import std;
 import http from "../../";
 import check from "../";
@@ -59,9 +59,18 @@ fn main() {
             if up { break; }
             if a.dcid == a.odcid { h3client::again(a); }
         }
+        print("  one client ", h3client::get(a, 0, "/"));
         var b = h3client::open(ctx, at + 2, h3client::Hello { .. });
-        print("  one client ", h3client::get(a, 0, "/"), "; another past max_conns taken ", h3client::until(b, 1000) { it.confirmed });
-        h3client::leave(a);
+        // It takes the first's place, once the loop has seen that one is
+        // quiet: its Initials go again until then.
+        for n in 50 {
+            let up = h3client::until(b, 100) { it.confirmed };
+            if up { break; }
+            if b.dcid == b.odcid { h3client::again(b); }
+        }
+        h3client::until(a, 1000) { it.closed };
+        print("  another past max_conns taken ", b.confirmed, ", the first closed ", a.closed);
+        h3client::leave(b);
         h3client::close(a);
         h3client::close(b);
         http::net_close(taken);
