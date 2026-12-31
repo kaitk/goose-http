@@ -3559,3 +3559,27 @@ rings aren't there. Its functions keep liburing's names, whose man pages describ
 Rejected: vendoring liburing, which is far more code than the ring uses; loading it with
 `dlopen`, which keeps the dependency and hides it; and a build option, which leaves two
 rings to test.
+
+## An h2 connection is read between parts of a long response
+
+Decided 2026-12-31, in task 102. Both loops wrote all that an h2 connection's windows
+allowed before they read what its client had sent, so a request beside a response
+through `MORE` had no answer in 12 s, and a canceled one went on for 300 MB. Now
+`serve_epoll` reads once in each turn before it writes more of a response. `serve` keeps
+its receive armed behind a blocked socket until it holds the read buffer's worth, and
+acts on it when a send completes. Both also end a turn that the socket alone wouldn't:
+`serve_epoll` after `ROUNDS` = 32 writes, on HTTP/1.1 too, and `serve` after `H2_TURN` =
+1 MiB on h2. A handler that wrote slower than its client read kept the worker before.
+
+- **Frames aren't acted on behind a blocked socket**, only read. Doing so would need
+  a second path through the h2 driver, with its own limits on what those frames may bring:
+  HEADERS and DATA bring answers, which wait for the socket so that one connection's
+  output stays within its charge. So a client that sends a large upload before it reads
+  its responses can still stop both sides, which RFC 9113 section 5.2.2 warns of.
+- **The time a socket is blocked still doesn't count** toward `write_ms` for a stream the
+  windows hold, since its credit may be among what was read and not acted on.
+- **It costs nothing itself on small answers**, but with it gcc 15 no longer inlines the
+  ring loop's `spin` into its caller, which costs h2c GETs 3 to 5% on `serve` (Docker,
+  arm64, one worker). Forced inline, the new code costs what the old did, and the old
+  code forced out of line costs the same 3% more. Goose can't inline a function that
+  others return from, so this stays with the C compiler.

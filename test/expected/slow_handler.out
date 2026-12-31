@@ -1,0 +1,6 @@
+serve_epoll, HTTP/1.1: another client answered meanwhile true
+serve_epoll, h2c: another client answered meanwhile true
+serve, HTTP/1.1: another client answered meanwhile true
+serve, h2c: another client answered meanwhile true
+serve, emulated, HTTP/1.1: another client answered meanwhile true
+serve, emulated, h2c: another client answered meanwhile true

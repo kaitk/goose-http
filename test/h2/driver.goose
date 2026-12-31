@@ -283,7 +283,8 @@ fn session(c: http::Config) {
 // Feeds bytes to the driver, a read's worth at a time, and prints what it
 // writes. ev, unless NO_EVENT, is a WAKE or TIMEOUT for stream pool index at.
 // Past hold unsent, requests and bodies wait (h2_answer), and each send is
-// marked.
+// marked. A hold of 0, the ring's for a blocked socket, is for one pass, which
+// sends nothing that waits.
 fn feed(bytes: const u8[:], ev_kind: u8 = http::NO_EVENT, at: i64 = -1, hold: i64 = 1 << 40) {
     var wbuf: u8[>..] = [];
     var o:    u8[>..] = [];
@@ -312,7 +313,7 @@ fn feed(bytes: const u8[:], ev_kind: u8 = http::NO_EVENT, at: i64 = -1, hold: i6
         show(wbuf);
         wbuf.clear();
         if hold < 1 << 40 { print("  sent"); }
-        if !full && pos == bytes.len { break; }
+        if hold == 0 || !full && pos == bytes.len { break; }
     }
 }
 
@@ -778,6 +779,22 @@ fn held_back() {
     http::h2_write_ping(input, "12345678", false);
     for i in 2 { request(input, 5 + 2 * i, "GET", "/big", "", true); }
     feed(input, http::NO_EVENT, -1, 200);
+
+    print("a GET that comes behind a blocked socket waits until it drains, while another stream waits:");
+    let box = waits_session(http::Config { mail_slots: 2, max_waiting: 4, .. });
+    input.clear();
+    opening(input, http::H2Settings { .. });
+    request(input, 1, "GET", "/wait", "", true);
+    feed(input);
+    let at = stream_at(1);
+    streams[at].x.stream.waiting = false;
+    input.clear();
+    request(input, 3, "GET", "/", "", true);
+    feed(input, http::NO_EVENT, -1, 0);
+    print("  drained:");
+    feed("");
+    http::mail_close(box);
+    http::timer_reset(http::wait_timers, 0);
 }
 
 // A GET of / with its :authority, none if empty, and with extra fields as

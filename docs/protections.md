@@ -102,7 +102,7 @@ Every buffer that grows with what a client sends, or fails to read.
 | HTTP/1.1 input not answered yet, `c.held` | The read buffer: 16 KiB, or `max_head` if longer. `advance` stops at a full `rbuf` / `take` and `pump` stop at its length | Nothing: 16 KiB for each of `max_conns` | `outbound_loop` on `serve_epoll`, `contract` |
 | HTTP/1.1 and h2 output the socket didn't take, `c.out` / `c.queued` | `advance` stops at `EAGAIN`, and `answer` at `write_buffer` / `blocked` stops reading at `max_queued`. One response may be larger | 3 MiB a connection | `h2_blocked_output`, `test-http.sh slow` on `serve` |
 | HTTP/1.1 output at `MORE` | `write_buffer`, then `ROOM` in `answer` | The same | `contract` |
-| h2 frames for a blocked socket. A window that opens meanwhile isn't seen until it drains: lead 14. In which order the rest goes: lead 11 | `h2_answer`: `limit` in `schedule`, `store` (`H2_UNSENT`, 1 MiB) in `queue` | 3 MiB a connection, and by the byte past `store` | `h2_blocked_output` |
+| h2 frames for a blocked socket. What the client sends meanwhile is acted on once the socket takes more, and `serve` reads up to `rbuf` of it. In which order the rest goes: lead 11 | `h2_answer`: `limit` in `schedule`, `store` (`H2_UNSENT`, 1 MiB) in `queue` | 3 MiB a connection, and by the byte past `store` | `h2_blocked_output`, `h2_read_turn` |
 | h2 requests answered behind a blocked socket | `h2_answer`'s `hold` | The same | `driver` |
 | h2 responses held for a window, `st.out` | The share. With no budget, a response for each of `h2_max_streams`, until `write_ms` | By the byte, `charge_held` | `h2_held_budget` |
 | h2 upload held for a waiting handler, `st.held` | `h2_stream_window` for each stream, in `data_head`; the share | By the byte, `charge_held` from `body` | `h2_upload_budget` |
@@ -192,7 +192,7 @@ HTTP/3's 10 and 30 s are constants, not `Config`'s.
 | Protection | HTTP/1.1 | h2 | HTTP/3 |
 |---|---|---|---|
 | Bytes read from one connection in a turn | `max_read`, `advance`: **no test** / none: an upload can delay the others | The same | 8 batches of 32 datagrams, `h3_ready`: **no test** |
-| Bytes sent for one connection in a turn | The socket's room | `h2_pass`: `h2_blocked_output` on `serve`, **no test** on `serve_epoll` | 256 datagrams, `h3_flush`: **no test** |
+| Bytes sent for one connection in a turn | `ROUNDS` in `advance` / one send a completion: `slow_handler` | `ROUNDS` / `H2_TURN` in `pump_h2`: `slow_handler`. `h2_pass`: `h2_blocked_output` on `serve`, **no test** on `serve_epoll` | 256 datagrams, `h3_flush`: **no test** |
 | A publisher's `DRAINED` | One a turn, `advance`: `test-drain-turns` / one a completion, `sent` | n/a: HTTP/1.1 upgrades | n/a |
 | Waits that end at once | All that are due, `expire` / 64 a pass, `TIMERS_A_PASS`: **no test** | The same | The same |
 | `MORE` only as the client takes it | `answer`, `ROOM`: `contract` | An open window, `schedule`: **no test** | `h3_wants_more`: `contract` |

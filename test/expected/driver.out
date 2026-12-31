@@ -244,6 +244,14 @@ four GETs of 100 bytes and a PING, in one read, where 200 bytes unsent hold requ
   HEADERS 7 :status=200 server=goose content-type=text/plain content-length=100
   DATA 7 100 'abcdefghijklmnopqrstuvwx' END_STREAM
   sent
+a GET that comes behind a blocked socket waits until it drains, while another stream waits:
+  SETTINGS 0 4 values
+  WINDOW_UPDATE 0 +983041
+  SETTINGS 0 ACK 0 values
+  sent
+  drained:
+  HEADERS 3 :status=200 server=goose content-type=text/plain content-length=18
+  DATA 3 18 'hello example.test' END_STREAM
 content-length 0, +0, -0, then :authority and host x:443, u@x, x/y, then host y alone, and neither:
   SETTINGS 0 4 values
   WINDOW_UPDATE 0 +983041

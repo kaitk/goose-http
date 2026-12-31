@@ -1,6 +1,6 @@
 # 102: The same protections on every protocol and loop
 
-Status: in-progress. Open: the six seams (section 3, approved 2026-12-31), leads 11 and 14, and
+Status: in-progress. Open: the six seams (section 3, approved 2026-12-31), lead 11, and
 the cells of the matrix that say **no test**.
 
 `Config.memory_budget` covered HTTP/1.1 and h2, but not HTTP/3. A client that asked for
@@ -292,23 +292,20 @@ h2c.
     second to 92, and 2 to 85 for one that begins 80 ms later. That's some 30 to 50 wakes
     for each such guest. epoll's rule isn't open to the ring, which cancels its accepts at
     the cap and so can't tell whether a client waits.
-14. **Neither loop reads a connection while its output is pending.** Reproduced
-    2026-12-31; open, priority high, needs a design. `serve_epoll` reads only once
-    `h2_answer` has no more to write (`if full { continue; }` in `advance`), and `serve`
-    cancels its receive at `max_queued`. While one h2 response has window and data left,
-    on both loops:
+14. **Neither loop reads a connection while its output is pending.** Reproduced and fixed
+    2026-12-31 ([decision](../docs/decision-history.md#an-h2-connection-is-read-between-parts-of-a-long-response)).
+    Beside a response through `MORE` with its window wide open, a request for 2 bytes had
+    no answer in 12 s at 2 and at 50 MB/s, and after RST_STREAM 300 MB more came. Now both
+    come within about 1.5 to 3.5 MB, on every loop, over h2c and TLS
+    (`test/h2/h2_read_turn`). The work on it found two more, fixed with it: a handler
+    that writes slower than its client reads kept the worker (`test/server/slow_handler`),
+    and `serve` could cut the end of a response to an h2c client that had shut its side
+    (`test/h2/h2_half_close`).
 
-    - A new request waits. Beside a response through `MORE` with its window wide open, one
-      for 2 bytes had no answer in 12 s at 2 and at 50 MB/s. With windows of 6 MiB it took
-      2.15 s at 2 MB/s, and 0.07 s at 50.
-    - A cancel is seen late. After RST_STREAM, 300 MB more came at 50 MB/s, all that the
-      client read until the run ended, and 3.1 MB with windows of 6 MiB.
-    - A client that writes its upload before it reads can deadlock, which RFC 9113 §5.2.2
-      warns of. Read, not reproduced.
-
-    Lead 10 was one effect of it. A design has to bound what's read meanwhile, since lead 9
-    holds back HEADERS and DATA so that they bring no more answers, and control frames
-    behind them wait too.
+    Left as it is: a client that writes a large upload before it reads can still stop both
+    sides. Its cost, on arm64 in Docker, one worker: none on `serve_epoll`, on HTTP/1.1,
+    or for POSTs, within 2.6% over h2 with TLS, and 3 to 5% for h2c GETs on `serve`, all of
+    it from gcc no longer inlining `spin`. Measure that again after the seams.
 15. **`max_queued: 0` stalls every connection on `serve`** after its first answer.
     Reproduced and fixed 2026-12-31: `serve` refuses a value below 1 with `EINVAL`
     (`test/http/max_queued`). It was over plain HTTP/1.1: a second request got nothing in 2 s.
@@ -457,6 +454,12 @@ Don't unify across these without a new argument:
   path. If it needs either, leave the copies apart.
 - Goose can't store function values and has no `noinline`, so a shared function is
   specialized or inlined where it is called. Check what the compiler made of it.
+- **Compare it with the original at the end**, each seam alone and all of them together,
+  against the commit before the first. Keep one only if a fix to one loop now reaches the
+  other, and the result is easier to follow. Revert it if the lines only moved, if a reader
+  has to look in more places, or if the shared function takes parameters or branches that
+  one caller alone needs: that's the wrong abstraction. Record the lines before and after,
+  and have a reviewer who didn't write it look for overengineering.
 - The copies behave the same first. Where they differ, the audit decides which is right,
   in its own commit, before the merge.
 
@@ -520,7 +523,7 @@ Don't infer it from another platform.
       applicable with a reason, or unverified with the platform it needs. None is missing.
 - [ ] Each test the matrix names was seen to fail with its protection removed.
 - [x] Each lead above is marked reproduced, with its fix's commit, or refuted, with the
-      reason. Leads 11 and 14 are reproduced and open.
+      reason. Lead 11 is reproduced and open.
 - [ ] Each fixed gap has its own commit, a test that fails without it, and its cost.
 - [x] The contract tests run in `scripts/test.sh`, and leaving out a protocol or loop
       fails them. If one table didn't work out, the reason is recorded and the list of

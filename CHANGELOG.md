@@ -40,6 +40,14 @@ Fixed:
 - At `Config.max_conns`, a new HTTP/3 client takes the place of the QUIC connection quiet
   longest, as over TCP. Before, it waited up to 30 s for an idle one to end. It's sent a
   Retry first, so false addresses end no connection ([API](docs/api.md#http3)).
+- What an h2 client sends while a long response goes to it no longer waits for that
+  response's end. A new request had no answer in 12 s beside a response written at `MORE`,
+  and a canceled one went on, 300 MB in one case. A client that sends a large upload
+  before it reads its responses can still stop both sides, as on HTTP/1.1.
+- A handler that writes at `MORE` slower than its client reads no longer keeps a
+  `serve_epoll` worker for as long as its response lasts, or a `serve` worker on h2.
+- On `serve`, an h2c client that shuts its side after its requests gets their responses
+  whole, as on `serve_epoll`. The last part could be cut.
 - `serve` refuses a `Config.max_queued` below 1 with `EINVAL`. Before, every connection
   stopped after its first answer.
 

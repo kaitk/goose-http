@@ -33,6 +33,11 @@ let RING_SOCKET: u64 = 0xFFFFFFFA;
 // sealed.
 let H2_SEAL: i64 = 65536;
 
+// About the bytes of an h2 connection's output that its socket takes at once
+// before the ring loop turns to its other work, and what the client sent
+// meanwhile: a response through MORE may have no end (pump_h2).
+let H2_TURN: i64 = 1 << 20;
+
 // Config.h2_pass, or for 0, 2 MiB shared by the workers, from 64 KiB to 1
 // MiB in whole H2_SEAL pieces: a pass and the socket buffers it fills stay
 // within a worker's share of a cache that many workers share, and a send
@@ -217,6 +222,9 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     // negative for none.
     var unacked:  i32[>..] = [];
     var shedding: u64[>..] = [];
+    // The h2 connections whose streams have more to write, after H2_TURN
+    // that the socket took at once (pump_h2).
+    var again: u64[>..] = [];
     var open = 0;
     // At cfg.max_conns, the connections that may give way (Quiet), the one
     // quiet longest last, whether a scan found them all, and whether it saw
@@ -792,9 +800,11 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     // frame's incomplete start, which c holds, and its frames are sent in
     // passes of about h2_pass, a TLS connection's sealed every H2_SEAL
     // bytes on the way. It goes on while the socket takes each pass whole
-    // (flush_pass); once the connection reaches cfg.max_queued, it stops
-    // reading and holds the rest until a send completes. wake is for stream
-    // wake_at (h2_answer).
+    // (flush_pass), up to H2_TURN, and then after the pass's other work
+    // (again). Once the connection reaches cfg.max_queued, it holds the rest
+    // until a send completes, and reads on until it holds rbuf's worth: a new
+    // request, a reset or credit then comes before more of a long response.
+    // wake is for stream wake_at (h2_answer).
     fn pump_h2(c: RingConn<S>&, buf: i32, src: const u8[:], n: i64, wake: const Event&) {
         let slot = (c.tag & 0xFFFFFFFF) as i64;
         var off: i64 = 0;
@@ -803,6 +813,8 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         // way at any size. The pump ends after one without it, or with the
         // connection, whose shutdown or close pushes what it held back.
         var corked = false;
+        // The passes that went whole.
+        var gone = 0;
         loop {
             let k = min(n - off, rbuf.len - rlen);
             if buf >= 0 { ring_take(r, buf, off, rbuf[rlen..rlen + k]); }
@@ -844,8 +856,14 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
                 if c.queued + sealed.len < pass { continue; }
             }
             let had = c.queued;
+            var over = false;
             if had == 0 && (full || corked) {
-                corked = flush_pass(c, full) && full;
+                // A turn's last pass isn't corked: the next may never come.
+                gone += pass;
+                let last = gone >= H2_TURN && off >= n;
+                let whole = flush_pass(c, full && !last) && full;
+                corked = whole && !last;
+                over = whole && last;
             } else {
                 flush(c);
                 corked = false;
@@ -856,11 +874,17 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
                 break;
             }
             // The socket took what wbuf held: the rest is answered now.
+            if over {
+                let h .= h2conns[c.h2];
+                if !h.again { again.push(c.tag); }
+                h.again = true;
+                break;
+            }
             if full && !blocked(c) { continue; }
             if full || blocked(c) {
                 hold(c, buf, src, off, n);
                 c.stalled = true;
-                if c.reading { ring_cancel(r, c.tag); }
+                if c.reading && c.held.len >= rbuf.len { ring_cancel(r, c.tag); }
                 break;
             }
             if off >= n { break; }
@@ -1039,7 +1063,8 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             c.held = if m == 0 { spill.alloc_slice(n) } else { spill.realloc_slice(c.held, m + n) };
             if buf >= 0 { ring_take(r, buf, 0, c.held[m..]); }
             else { copy_from(c.held[m..], src[..n]); }
-            if !c.stalled && c.held.len >= rbuf.len {
+            // A blocked h2 connection reads on to here (pump_h2).
+            if c.held.len >= rbuf.len && (!c.stalled || c.h2 >= 0 && m < rbuf.len) {
                 c.stalled = true;
                 if c.reading { ring_cancel(r, c.tag); }
             }
@@ -1089,10 +1114,11 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
                 if c.h2 >= 0 && h2_queued(c, h2conns[c.h2], h2streams, had, c.queued) { streamed = true; }
                 // TLS answers records that carry no plaintext, which pump
                 // never sees: libssl's server each KeyUpdate. Past max_queued
-                // c stops reading, as pump has it, and a dropped body's
-                // answers count as its bytes, up to max_drain.
+                // c stops reading, as pump has it, an h2 connection that
+                // reads on (pump_h2) too, and a dropped body's answers count
+                // as its bytes, up to max_drain.
                 if full && c.x.body == BodyReader.Discard { thrown(c, c.queued - before); }
-                else if blocked(c) && c.state == OPEN && !c.stalled && c.x.body != BodyReader.Discard {
+                else if blocked(c) && c.state == OPEN && (!c.stalled || c.h2 >= 0 && c.reading && c.queued > had) && c.x.body != BodyReader.Discard {
                     c.stalled = true;
                     if c.reading { ring_cancel(r, c.tag); }
                 }
@@ -1112,12 +1138,17 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             // that a send's completion queues (sent) ends at once, and closes
             // the connection once nothing is queued. A response that waits
             // (later, wait_socket), an upgraded connection (body Raw), a body
-            // still to come, TLS, and h2 take EOF as the client gone, below.
+            // still to come, and TLS take EOF as the client gone, below.
             return true;
         } else if cq.res == 0 && c.x.body == BodyReader.Discard && c.tls < 0 && c.state != DRAINING {
             // So does one that shuts its side after a dropped body
             // (drop_input), the response waiting or not: the next receive
             // comes from a send's completion or a wake, and ends at once.
+            return true;
+        } else if cq.res == 0 && c.h2 >= 0 && c.tls < 0 && c.state == OPEN && (c.queued > 0 || h2conns[c.h2].again) {
+            // An h2c client that shut its side gets what the socket alone
+            // holds back: a receive queued later ends at once, and closes the
+            // connection once nothing is queued.
             return true;
         } else if cq.res == 0 || (cq.res != -ENOBUFS && cq.res != -ECANCELED) {
             return false;   // the client closed or reset
@@ -1154,6 +1185,7 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         // Whether the queue was at max_queued, which held back a dropped
         // body's MORE (pump).
         var was = false;
+        var on = false;
         if file {
             file_bytes[i] -= res as i64;
             was = blocked(c);
@@ -1188,9 +1220,12 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             if c.state == OPEN {
                 replay(c, none);
                 ended(c);
+                // Blocked again, h2 reads on (pump_h2): only here, so that
+                // what TLS answers without plaintext waits for the socket.
+                on = c.h2 >= 0 && c.state == OPEN && c.held.len < rbuf.len;
             }
         }
-        if !c.reading && !c.stalled {
+        if !c.reading && (!c.stalled || on) {
             ring_recv(r, c.fd, c.tag);
             c.reading = true;
         }
@@ -1351,7 +1386,7 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             // A wait ends within a second, for the sweep and a stopped
             // accept's retry, or at the next timer; the waker ends it for
             // mail and a stop.
-            var timeout = if woken_n > 0 { 0 } else { wait_for(wait_timers) };
+            var timeout = if woken_n > 0 || again.len > 0 { 0 } else { wait_for(wait_timers) };
             if h3_serves(tls) { timeout = min(timeout, h3_wait(tls, now, 1000) as i64 * 1000); }
             // Clients wait for a connection to fall quiet, or a guest's time to
             // end.
@@ -1372,6 +1407,7 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
                 date_s = t;
             }
             closed = false;
+            let due = again.len;
             for cq in done[..n] {
                 if cq.tag == RING_LISTENER || (cq.tag < RING_WAKE && cq.tag >= RING_WAKE - MAX_LISTENERS) {
                     let k: i64 = if cq.tag == RING_LISTENER { 0 } else { (RING_WAKE - cq.tag) as i64 };
@@ -1408,6 +1444,15 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
                 let ok = if cq.send { sent(c, cq.res, cq.buf == -2) } else { received(c, cq) };
                 if ok { touch(c); } else { close_conn(i); }
             }
+            // Those listed before this pass, whose completions came first.
+            for j in due {
+                let i = (again[j] & 0xFFFFFFFF) as i64;
+                guard i < conns.len && conns[i].tag == again[j] else { continue; }
+                h2conns[conns[i].h2].again = false;
+                // One that blocked meanwhile goes on as a send completes.
+                if conns[i].state == OPEN && !conns[i].stalled { resume(conns[i], none); }
+            }
+            drop_first(again, due);
             if held.len > 0 { place_held(); }
             if waiting && wait_timers.count > 0 { expire_at_most(wait_timers, timer_clock(), TIMERS_A_PASS) { key => timed_out(key); }; }
             wake_all() { key, tag => delivered(key, tag, ""); };

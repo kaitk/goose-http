@@ -262,7 +262,8 @@ def find_tests(names):
     # h2/prior_knowledge serve on serve_epoll, and http/budget_shed,
     # http/file_wait_lost, http/paused_readers, http/slow_readers, h2/malformed_heads,
     # h2/h2_paused_output, h2/h2_stream_stall, h2/h2_held_budget, h2/h2_blocked_output,
-    # h2/h2_unread_credit, h2/h2_upload_budget,
+    # h2/h2_unread_credit, h2/h2_upload_budget, h2/h2_read_turn, h2/h2_half_close,
+    # server/slow_handler,
     # tls/notify_waiting, tls/key_updates, and
     # http/write_progress and http/closed_status on both loops; tls/cut_notify
     # serves TLS on both.
@@ -285,11 +286,12 @@ def find_tests(names):
                 "paused_readers", "slow_readers", "malformed_heads",
                 "h2_paused_output", "h2_stream_stall", "h2_held_budget",
                 "h2_blocked_output", "h2_unread_credit",
-                "h2_upload_budget", "notify_waiting", "key_updates", "ring_arms", "waits_closed",
+                "h2_upload_budget", "h2_read_turn", "h2_half_close", "slow_handler",
+                "notify_waiting", "key_updates", "ring_arms", "waits_closed",
                 "write_progress", "closed_status", "cut_notify", "pipelined", "pipelined_notify",
                 "contract", "stop_first", "open_listeners", "second_process", "open_udp",
                 "acme_close",
-                "budget_both", "h3_budget", "h3_choose", "h3_drop", "h3_floods", "h3_gaps",
+                "budget_both", "h3_budget", "h3_choose", "h3_drop", "h3_floods", "h3_gaps", "h3_give_way",
                 "h3_lost_reset", "h3_peer", "h3_pieces", "h3_resets", "h3_retry", "h3_source",
                 "h3_stops", "h3_stream_stall", "h3_update", "h3_wait", "h3_wait_idle", "serve_again",
                 "h3_head_first", "listener_turns"}

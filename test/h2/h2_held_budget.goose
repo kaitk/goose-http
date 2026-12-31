@@ -330,12 +330,18 @@ fn beside(port: i32, secure: bool, ctx: tls::Context) {
     settled(port, 8 * MIB);
     widen(drains);
     settled(port, 8 * MIB + http::BLOCKED_RESERVE);
+    // Read while the first still goes out.
     var out: u8[>..] = [];
-    http::h2_write_settings(out, http::H2Settings { initial_window_size: 0, .. });
+    http::h2_write_window_update(out, 0, WIDE);
     request(out, drains, 3, "GET", str("/", 10 * MIB));
     write(drains, out);
-    until(drains) { drains.whole == 1 };
-    print("    its socket drains, and it asks for 10 MiB: ", settled(port, 10 * MIB), ", ", state(drains));
+    until(drains) { drains.whole == 2 };
+    print("    its socket drains, and it asks for 10 MiB: ", drains.whole, " whole, ", settled(port, 0), ", ", state(drains));
+    out.clear();
+    http::h2_write_settings(out, http::H2Settings { initial_window_size: 0, .. });
+    request(out, drains, 5, "GET", str("/", 10 * MIB));
+    write(drains, out);
+    print("    and then with its window shut: ", settled(port, 10 * MIB), ", ", state(drains));
     leave(drains);
     settled(port, 0);
 

@@ -412,10 +412,11 @@ thread_fn worker(cfg: http::Config) {
   `nc -N` does, gets the responses its handler writes at once, whole or at `MORE`, and
   the connection closes after the last; one that doesn't read is closed after
   `Config.write_ms`. So does one that shuts its side partway through a body its
-  handler dropped (`drop_input`). Anything else takes the shutdown as the client gone once the loop
+  handler dropped (`drop_input`). An h2c client that shuts its side gets what is already
+  written and what streams under way write at `MORE`. Anything else takes the shutdown as the client gone once the loop
   sees it, and the handler gets `CLOSED`: a response that waits (`later`,
   `wait_socket`), whose deferred answer is lost when the loop sees the shutdown before
-  the answer is ready, an upgraded connection, a body still to come, TLS, and h2. Node and
+  the answer is ready, an upgraded connection, a body still to come, and TLS. Node and
   nginx do the same; Go's `net/http` sends a deferred answer too.
 - `Expect: 100-continue` gets `100 Continue` unless the handler answers at `REQUEST`. Over
   HTTP/3 it does only with [`Config.head_first`](#clients-a-handler-knows).
@@ -1860,7 +1861,7 @@ few seconds after the window shut. A sweep resets at most 8 streams of a connect
 past 8 held at once the rest wait for the next sweeps: N held streams are all reset by
 about `write_ms` plus N/8 seconds, 100 of them by 23 s at the default, and each keeps its
 unsent response until its reset. While output waits for the socket, `Config.max_queued` of
-it on `serve`, neither loop reads the client's credit, so that time doesn't count, and a
+it on `serve`, neither loop acts on the client's credit, so that time doesn't count, and a
 client that has output waiting at every sweep keeps its streams
 ([why](decision-history.md#an-h2-stream-that-flow-control-holds-for-write_ms-is-reset)).
 

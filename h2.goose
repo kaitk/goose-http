@@ -119,6 +119,9 @@ struct H2Conn {
     // scheduler's turn starts.
     streams: i32[..H2_STREAM_CAP] = [],
     turn:    i64                  = 0,
+    // On the ring, whether the connection is in its loop's list of those with
+    // more to write (pump_h2).
+    again: bool = false,
     // The last response head or trailers whose block left enc as it found
     // it, with the block and enc.changes then: a head or trailers of the
     // same bytes take the block while the count holds (h2_head).
@@ -1862,8 +1865,8 @@ fn h2_answer<S, H, FITS, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>
     while off < rlen && !dead {
         // What can bring an answer waits while wbuf holds hold: a new stream, so
         // that a burst goes out in pieces of about that, and a body's bytes, whose
-        // end does.
-        if wbuf.len > 0 && wbuf.len >= hold {
+        // end does. The ring's hold is 0 while the socket is blocked.
+        if wbuf.len >= hold {
             let kind: u8 = if h.big_got == 0 && rlen - off >= H2_HEAD { rbuf[off + 3] } else { 0xff };
             if h.data_left > 0 || kind == H2_HEADERS || kind == H2_DATA {
                 held_back = true;

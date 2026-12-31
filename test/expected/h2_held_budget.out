@@ -14,7 +14,8 @@ serve_epoll
     the whole share for one: 12582912 held, 5 closed, kept
     it leaves: 0 held, 5 closed
     10 MiB held, then its socket blocks: reset, the other kept, 1048576 held, 5 closed
-    its socket drains, and it asks for 10 MiB: 10485760 held, 5 closed, kept
+    its socket drains, and it asks for 10 MiB: 2 whole, 0 held, 5 closed, kept
+    and then with its window shut: 10485760 held, 5 closed, kept
     one that waits, as it's woken: reset, 0 woken, 6 closed
     /more past the share: reset, 0 held, 7 closed
     /end past the share: reset, 0 held, 7 closed
@@ -34,7 +35,8 @@ serve_epoll
     the whole share for one: 12582912 held, 12 closed, kept
     it leaves: 0 held, 12 closed
     10 MiB held, then its socket blocks: reset, the other kept, 1048576 held, 12 closed
-    its socket drains, and it asks for 10 MiB: 10485760 held, 12 closed, kept
+    its socket drains, and it asks for 10 MiB: 2 whole, 0 held, 12 closed, kept
+    and then with its window shut: 10485760 held, 12 closed, kept
     one that waits, as it's woken: reset, 0 woken, 13 closed
     /more past the share: reset, 0 held, 14 closed
     /end past the share: reset, 0 held, 14 closed
@@ -55,7 +57,8 @@ serve
     the whole share for one: 12582912 held, 5 closed, kept
     it leaves: 0 held, 5 closed
     10 MiB held, then its socket blocks: reset, the other kept, 1048576 held, 5 closed
-    its socket drains, and it asks for 10 MiB: 10485760 held, 5 closed, kept
+    its socket drains, and it asks for 10 MiB: 2 whole, 0 held, 5 closed, kept
+    and then with its window shut: 10485760 held, 5 closed, kept
     one that waits, as it's woken: reset, 0 woken, 6 closed
     /more past the share: reset, 0 held, 7 closed
     /end past the share: reset, 0 held, 7 closed
@@ -75,7 +78,8 @@ serve
     the whole share for one: 12582912 held, 12 closed, kept
     it leaves: 0 held, 12 closed
     10 MiB held, then its socket blocks: reset, the other kept, 1048576 held, 12 closed
-    its socket drains, and it asks for 10 MiB: 10485760 held, 12 closed, kept
+    its socket drains, and it asks for 10 MiB: 2 whole, 0 held, 12 closed, kept
+    and then with its window shut: 10485760 held, 12 closed, kept
     one that waits, as it's woken: reset, 0 woken, 13 closed
     /more past the share: reset, 0 held, 14 closed
     /end past the share: reset, 0 held, 14 closed
@@ -96,7 +100,8 @@ serve, emulated
     the whole share for one: 12582912 held, 5 closed, kept
     it leaves: 0 held, 5 closed
     10 MiB held, then its socket blocks: reset, the other kept, 1048576 held, 5 closed
-    its socket drains, and it asks for 10 MiB: 10485760 held, 5 closed, kept
+    its socket drains, and it asks for 10 MiB: 2 whole, 0 held, 5 closed, kept
+    and then with its window shut: 10485760 held, 5 closed, kept
     one that waits, as it's woken: reset, 0 woken, 6 closed
     /more past the share: reset, 0 held, 7 closed
     /end past the share: reset, 0 held, 7 closed

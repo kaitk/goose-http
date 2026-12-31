@@ -56,6 +56,12 @@ struct EpollTurn {
     full:  bool,
 }
 
+// How often in a turn a connection with more to write goes on answering, a
+// write buffer's worth or a MORE at a time, while its socket takes it all.
+// Then the loop's other work comes: a handler that writes slower than its
+// client reads would keep the worker for as long as its response lasts.
+let ROUNDS = 32;
+
 // Serves HTTP as cfg says, answering each request with H, until a call fails
 // or stop ends it, and returns its error, with every socket it opened
 // closed. On Windows it fails at once with ENOSYS.
@@ -543,7 +549,7 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     // Edge-triggered epoll reports a socket again only after its state
     // changes, so this returns only once a send would block, the socket is
     // empty, the connection is done, which is false, or its read or drain-credit
-    // budget sets ready for another turn (go). A recv that
+    // budget, or its ROUNDS, sets ready for another turn (go). A recv that
     // filled less than it was given emptied the socket, and the next byte to
     // arrive raises a new event, so it isn't followed by a recv that would
     // block, unless hup: a close that arrived with the last bytes raises none.
@@ -555,6 +561,7 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         var drained = false;
         var credited = false;
         var got = 0;
+        var rounds = 0;
         c.ready = false;
         var ev = wake;
         loop {
@@ -651,7 +658,19 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
                     }
                 }
             }
-            if full { continue; }
+            if full {
+                // What an h2 client sent since the last turn comes before
+                // more of a long response.
+                if c.h2 >= 0 && rounds == 0 {
+                    let n = look(c, got);
+                    got += n;
+                    if n > 0 { drained = false; }
+                }
+                rounds++;
+                if rounds < ROUNDS { continue; }
+                c.ready = true;
+                return wait(c, progress);
+            }
             if drained { return wait(c, progress); }
             if cfg.max_read > 0 && got >= cfg.max_read {
                 c.ready = true;
@@ -718,12 +737,6 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         }
     }
 
-    // Moves the deadline of an h2 connection that's waiting on its socket:
-    // idle_ms from a stream's last move (h2_answer), since PINGs and other
-    // control frames, which cost a client nothing, don't keep a stalled
-    // stream. While a response's frames wait for the socket, it's from when
-    // the socket last took some (h2_moves). A stream that waits with nothing
-    // unsent has later's limit instead (sweep).
     // While c's send would block, open or closing, a dropped body
     // (drop_input) that comes is thrown away, up to max_drain, so a client
     // that sends it whole before it reads gets its response; the next OUT
@@ -763,6 +776,34 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         return n;
     }
 
+    // Reads once from h2 connection c, whose streams have more to write, so
+    // that a new request, a reset or credit doesn't wait for them. Returns the
+    // bytes it added to rbuf. An end or an error stays for advance to find, or
+    // for the next send. got is advance's read budget used.
+    fn look(c: EpollConn<S>&, got: i64) -> i64 {
+        guard c.state == OPEN && c.quiet == 0 && rlen < rbuf.len && (cfg.max_read <= 0 || got < cfg.max_read) else { return 0; }
+        if c.tls >= 0 {
+            let n, _ = tls_recv(tls, c.tls, c.fd, rbuf[rlen..]);
+            guard n > 0 else { return 0; }
+            rlen += n;
+            return n;
+        }
+        let room = rbuf.len - rlen;
+        let n = net_recv(c.fd, rbuf[rlen..]);
+        if n == -EAGAIN { c.quiet = EMPTY; }
+        guard n > 0 else { return 0; }
+        rlen += n;
+        // A close may have come with the last bytes (advance).
+        if n < room && !c.shut { c.quiet = EMPTY; }
+        return n;
+    }
+
+    // Moves the deadline of an h2 connection that's waiting on its socket:
+    // idle_ms from a stream's last move (h2_answer), since PINGs and other
+    // control frames, which cost a client nothing, don't keep a stalled
+    // stream. While a response's frames wait for the socket, it's from when
+    // the socket last took some (h2_moves). A stream that waits with nothing
+    // unsent has later's limit instead (sweep).
     fn time_h2(c: EpollConn<S>&, owed: i64, streamed: bool) {
         let h .= h2conns[c.h2];
         let left = wbuf.len - woff;
@@ -1024,8 +1065,8 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         if stuck && woff == 0 && conns[i].fd >= 0 && conns[i].out.len > 0 { conns[i].deadline = min(due, conns[i].deadline); }
     }
 
-    // Drives connection i, and lists it for another turn after cfg.max_read
-    // or a drain credit: neither needs another socket edge to resume.
+    // Drives connection i, and lists it for another turn after cfg.max_read,
+    // a drain credit or its ROUNDS: none needs another socket edge to resume.
     fn go(i: i64, hup: bool, ev: const Event&) {
         driving = i;
         guard drive(conns[i], hup, ev) && watch(i) else {

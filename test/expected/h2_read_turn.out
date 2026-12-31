@@ -1,0 +1,15 @@
+serve_epoll
+  h2c, a slow reader: answered meanwhile true, the reset response stops true
+  h2c, a fast reader: answered meanwhile true, the reset response stops true
+  TLS, a slow reader: answered meanwhile true, the reset response stops true
+  TLS, a fast reader: answered meanwhile true, the reset response stops true
+serve
+  h2c, a slow reader: answered meanwhile true, the reset response stops true
+  h2c, a fast reader: answered meanwhile true, the reset response stops true
+  TLS, a slow reader: answered meanwhile true, the reset response stops true
+  TLS, a fast reader: answered meanwhile true, the reset response stops true
+serve, emulated
+  h2c, a slow reader: answered meanwhile true, the reset response stops true
+  h2c, a fast reader: answered meanwhile true, the reset response stops true
+  TLS, a slow reader: answered meanwhile true, the reset response stops true
+  TLS, a fast reader: answered meanwhile true, the reset response stops true
