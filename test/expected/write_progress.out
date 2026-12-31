@@ -1,3 +1,4 @@
+a send raises a baseline: true, and starts none: true
 serve: slow, then fast: every byte; of shared bytes: every byte; fast, then slow: every byte; with Connection: close: every byte; taken whole, then asked again: every byte
 serve: reads nothing: closed at write_ms; stops reading: closed at write_ms; paused, reads nothing: closed at write_ms; on a reused slot: closed at write_ms; below the floor: closed at write_ms
 serve, emulated: slow, then fast: every byte; of shared bytes: every byte; fast, then slow: every byte; with Connection: close: every byte; taken whole, then asked again: every byte

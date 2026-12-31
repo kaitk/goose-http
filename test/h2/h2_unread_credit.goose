@@ -3,9 +3,9 @@
 // asks for a response whose window is shut, then for one of BIG bytes with its
 // window wide, written whole or through MORE, gives the first its credit at
 // once, and reads at a steady rate that takes the second several times
-// write_ms. The loops leave the credit unread behind the output that waits, so
-// it isn't the client that holds the first (h2_stalled). Every connection runs
-// at once.
+// write_ms. Another client reads nothing for longer than write_ms after it. The loops act on the credit only once
+// the socket takes more, so it isn't the client that holds the first
+// (h2_stalled). Every connection runs at once.
 // Windows lacks serve_epoll.
 import std;
 import http from "../../";
@@ -21,6 +21,8 @@ let BIG = 24000000;
 // Bytes a millisecond: BIG takes 8 s.
 let RATE = 3000;
 let WAIT_MS = 30000;
+// When a client that pauses starts to read.
+let READ_MS = 6000;
 let PIECE = 65536;
 
 struct St { left: i64 = 0 }
@@ -77,6 +79,7 @@ struct Client {
     whole:  bool[2]   = [false; 2],
     reset:  i64[2]    = [-1; 2],
     ended:  bool      = false,
+    pauses: bool      = false,
 }
 
 fn handshake(c: Client&) {
@@ -225,19 +228,24 @@ fn main() {
     let port = check::ports(2 * kinds.len as i32);
     var ids:     i64[>..]    = [];
     var clients: Client[>..] = [];
+    let PER = 6;
     for kind, k in kinds {
         let own = port + 2 * k as i32;
         var cfg = http::Config { address: "127.0.0.1", port: own, workers: 1, write_ms: WRITE_MS, .. };
         cfg.listeners.push(http::Listener { port: own + 1, tls: true, .. });
         ids.push(thread_spawn(worker, cfg, sctx, kind));
         for secure in 2 { for path in paths { clients.push(open(own + secure as i32, secure == 1, path, cctx)); } }
+        for secure in 2 {
+            clients.push(open(own + secure as i32, secure == 1, "/whole", cctx));
+            clients.last().pauses = true;
+        }
     }
     let start = http::net_clock_ms();
     loop {
         let elapsed = http::net_clock_ms() - start;
         var going = false;
         for &c in clients {
-            take(c, elapsed * RATE - c.read);
+            take(c, (elapsed - (if c.pauses { READ_MS } else { 0 })) * RATE - c.read);
             if !c.ended && !(c.whole[1] && (c.whole[0] || c.reset[0] >= 0)) { going = true; }
         }
         guard going && elapsed < WAIT_MS else { break; }
@@ -245,9 +253,9 @@ fn main() {
     }
     for kind, k in kinds {
         print(names[kind]);
-        for j in 4 {
-            let c .= clients[4 * k + j];
-            print("  ", if c.secure { "TLS" } else { "h2c" }, ", beside ", paths[j % 2][1..], ": the stream given credit ", describe(c, 0, HELD),
+        for j in PER {
+            let c .= clients[PER * k + j];
+            print("  ", if c.secure { "TLS" } else { "h2c" }, if c.pauses { ", pausing, beside " } else { ", beside " }, paths[if c.pauses { 0 } else { j % 2 }][1..], ": the stream given credit ", describe(c, 0, HELD),
                   ", the other ", describe(c, 1, BIG));
         }
     }

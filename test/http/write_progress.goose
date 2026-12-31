@@ -249,12 +249,34 @@ fn closed(c: const Client&, at: const i64[:], from: i64, lo: i64, hi: i64) -> u8
     return if d >= lo && d <= hi { str("closed at write_ms") } else { str("closed after ", d, " ms") };
 }
 
+// A send raises a baseline the sweep has, to what the socket holds then, and
+// starts none (http::refilled): the client's acknowledgements since then count.
+fn refills(port: i32) {
+    // Its clients wait in the backlog, and nothing reads them.
+    let a, _ = http::address("127.0.0.1");
+    let l = http::net_listen(a.ip, port, 1, 0);
+    assert(l >= 0);
+    let s, e = http::connect("127.0.0.1", port, 1000);
+    assert(e.code == 0);
+    var body: u8[>..] = [];
+    body.resize(BIG, 'x');
+    while http::net_send(s.fd, body) > 0 {}
+    sleep_ms(100);
+    let held = http::net_unacked(s.fd);
+    var base: i32[>..] = [1, -1];
+    for i in 3 { http::refilled(base, i, s.fd); }
+    print("a send raises a baseline: ", held > 1 && base[0] == held, ", and starts none: ", base[1] == -1 && base.len == 2);
+    http::hangup(s);
+    http::net_close(l);
+}
+
 fn main() {
     var shared: u8[>..] = [];
     shared.resize(BIG, 's');
     let blob, e = http::shared_put(shared, 1);
     assert(e == 0);
-    let port = check::ports(3);
+    let port = check::ports(4);
+    refills(port + 3);
     let w = [
         thread_spawn(on_ring, config(port, 0), blob),
         thread_spawn(on_ring, config(port, 1), blob),
