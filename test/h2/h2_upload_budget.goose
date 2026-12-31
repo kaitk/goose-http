@@ -78,8 +78,8 @@ fn open(port: i32, n: i64) -> Client {
 }
 
 // Reads the connection's credit, waiting for some.
-fn read(c: Client&) {
-    let r = http::recv(c.s, c.pend[c.plen..], WAIT_MS);
+fn read(c: Client&, ms: i64 = WAIT_MS) {
+    let r = http::recv(c.s, c.pend[c.plen..], ms);
     guard r > 0 else {
         c.ended = r != -http::ETIMEDOUT;
         return;
@@ -123,10 +123,16 @@ fn upload(port: i32, n: i64, size: i64) -> Client {
     return c;
 }
 
-// Whether the server ends c.
+// Whether the server ends c. macOS can lose a reset under load, and gives
+// another for what comes after it: a PING, which an open connection answers.
 fn over(c: Client&) -> bool {
     let by = http::net_clock_ms() + WAIT_MS;
-    while !c.ended && http::net_clock_ms() < by { read(c); }
+    var ping: u8[>..] = [];
+    http::h2_write_ping(ping, "12345678", false);
+    while !c.ended && http::net_clock_ms() < by {
+        read(c, 200);
+        if !c.ended && http::send_all(c.s, ping, 1000).code != 0 { c.ended = true; }
+    }
     return c.ended;
 }
 

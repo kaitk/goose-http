@@ -343,6 +343,10 @@ suite's last stage fails with "h3 isn't listening after 10 s". Run
   On macOS, `lo0` owns only 127.0.0.1 but routes all of 127/8, so a connect to
   127.0.0.2 gets no answer and times out, with no network. The outbound tests use it
   where 127.0.0.2 can't be bound.
+- On macOS, a client on loopback can miss the reset of a connection that is closed with
+  data in flight, and then sees it open until it sends (2026-12-31). A program without
+  goose-http lost 101 of 623 under load, and none of 362,392 on Linux. A test that waits
+  for a reset sends something while it waits, as `h2_upload_budget` does.
 - `lsof` resolves `/var` and `/tmp` through `/private`. Match resolved paths when
   checking open files.
 - Apple's `nc -N` means keepalive probes, not OpenBSD's shutdown-after-input.
