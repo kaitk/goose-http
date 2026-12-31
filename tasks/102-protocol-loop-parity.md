@@ -1,7 +1,8 @@
 # 102: The same protections on every protocol and loop
 
-Status: in-progress. Open: lead 11, and the cells of the matrix that say
-**no test**.
+Status: in-progress. Open: counts on x86-64 and the acceptance criteria not
+ticked below. Lead 11 stays as it is. The five cells of the matrix that say **no test** moved
+to [task 105](105-faster-tests.md).
 
 `Config.memory_budget` covered HTTP/1.1 and h2, but not HTTP/3. A client that asked for
 large responses over QUIC and vanished held about 1.5 MB for 30 s, and about 740 such
@@ -255,7 +256,8 @@ h2c.
     race where a stream was held for nearly `write_ms` before the socket blocked, or with
     a `write_ms` near the sweep's second.
 11. **New answers take the connection's window before stored ones.** Confirmed 2026-12-31,
-    but not as suspected; open. The write buffer isn't the cause: both loops answer all
+    but not as suspected; left as it is, as it harms only the connection whose client
+    causes it, and what was tried made other cases worse. The write buffer isn't the cause: both loops answer all
     the input they hold and then run `schedule` before they read more, and a stored answer
     beside 100 to 120 requests was whole within 2.5 s. The connection's window is: a
     request in the same read as the connection's WINDOW_UPDATE is answered from `queue`
@@ -511,11 +513,12 @@ Don't infer it from another platform.
 
 ## Acceptance criteria
 
-- [ ] The matrix is in the docs, with five limits left at **no test**. Every cell is covered with a function and a test, not
+- [ ] The matrix is in the docs. Every cell is covered with a function and a test, not
       applicable with a reason, or unverified with the platform it needs. None is missing.
+      Five limits have no test: task 105.
 - [ ] Each test the matrix names was seen to fail with its protection removed.
 - [x] Each lead above is marked reproduced, with its fix's commit, or refuted, with the
-      reason. Lead 11 is reproduced and open.
+      reason. Lead 11 is reproduced, and stays.
 - [ ] Each fixed gap has its own commit, a test that fails without it, and its cost.
 - [x] The contract tests run in `scripts/test.sh`, and leaving out a protocol or loop
       fails them. If one table didn't work out, the reason is recorded and the list of

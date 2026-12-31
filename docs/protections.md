@@ -109,7 +109,7 @@ Every buffer that grows with what a client sends, or fails to read.
 | h2 body gathered before `REQUEST` | The smaller of `max_head` and half the stream's window, in `body`; the share | The same | `driver`, `head_first`; `h2_upload_budget` for the share |
 | h2 field block across frames, `h.fb` | 2 × `max_head` and a frame, in `frame`, and 64 `CONTINUATION` frames | Nothing | `driver`, `h2_continuation_cap` |
 | h2 frame larger than the read buffer, `h.big` | One frame of 16 KiB: `h2_answer` checks its length first | Nothing | `scripts/test-h2spec.sh` |
-| h2 tables and repeated heads, `h.dec`, `h.enc`, `h.older`, `h.before` | `HPACK_TABLE_SIZE`, 4 KiB; `H2_KEPT_OLDER`, 23 heads; `H2_OLDER`, 7 requests | Nothing | `hpack_rules` for a table's size, `driver` for `H2_OLDER`. `H2_KEPT_OLDER`: **no test** |
+| h2 tables and repeated heads, `h.dec`, `h.enc`, `h.older`, `h.before` | `HPACK_TABLE_SIZE`, 4 KiB; `H2_KEPT_OLDER`, 23 heads; `H2_OLDER`, 7 requests | Nothing | `hpack_rules` for a table's size, `driver` for `H2_OLDER`, `head_replay` for `H2_KEPT_OLDER` |
 | HTTP/3 upload not read yet | The windows, in `h3_stream_in`: 1 MiB a stream, and 2 to 16 MiB a connection as it reads (`h3_window`) | By the byte, `h3_holding` | `window_growth` |
 | HTTP/3 ranges past a gap | `H3_APART`, 512 a stream, in `rx_fits` | By the byte | `h3_gaps`, `spans`, `rx_model` |
 | HTTP/3 body gathered before `REQUEST` | The smaller of `max_head` and half the stream's window, `h3_outgrows` | By the byte, `c.kept` | `h3_pieces` |
@@ -195,7 +195,7 @@ HTTP/3's 10 and 30 s are constants, not `Config`'s.
 | Bytes sent for one connection in a turn | `ROUNDS` in `advance` / one send a completion: `slow_handler` | `ROUNDS` / `H2_TURN` in `pump_h2`: `slow_handler`. `h2_pass`: `h2_blocked_output` on `serve`, **no test** on `serve_epoll` | 256 datagrams, `h3_flush`: **no test** |
 | A publisher's `DRAINED` | One a turn, `advance`: `test-drain-turns` / one a completion, `sent` | n/a: HTTP/1.1 upgrades | n/a |
 | Waits that end at once | All that are due, `expire` / 64 a pass, `TIMERS_A_PASS`: **no test** | The same | The same |
-| `MORE` only as the client takes it | `answer`, `ROOM`: `contract` | An open window, `schedule`: **no test** | `h3_wants_more`: `contract` |
+| `MORE` only as the client takes it | `answer`, `ROOM`: `contract` | An open window, `schedule`: `driver` | `h3_wants_more`: `contract` |
 
 ## Lifecycle
 

@@ -31,6 +31,23 @@ does, and:
 List each that is dropped, merged, or rewritten, with the reason. A test that came with a
 fix stays, or its fault is caught elsewhere, shown by putting the fault back.
 
+Five limits have no test yet (**no test** in [the matrix](../docs/protections.md)). Write
+theirs last, once it's settled which tests stay and what they share:
+
+- `budget_limit`: the cgroup's limit is the budget by default. It needs a process in a
+  cgroup with a limit, on Linux.
+- `h2_pass` on `serve_epoll`: what a connection's new streams add before the socket takes
+  some.
+- `TIMERS_A_PASS`: the ring ends 64 waits a pass. `timer_table` covers the function, not
+  the ring's use of it.
+- `h3_ready`: 8 batches of 32 datagrams a turn.
+- `h3_flush`: 256 datagrams a connection a turn.
+
+Tests that run at once change what a test on the clock sees. Two failed on macOS for the
+system's sake, not the server's ([known issues](../docs/known-issues.md)): a client can miss a
+reset, and a socket can take far more than its buffer. Measure on the server's side, or in
+simulated time as the `h3_update` test does, rather than by what a client could send.
+
 Have a second reviewer, Codex for one, read the plan and that list before anything changes.
 
 ## Acceptance criteria
@@ -41,5 +58,6 @@ Have a second reviewer, Codex for one, read the plan and that list before anythi
       of those dropped, merged, and rewritten has a reason for each. What the suite caught
       before, it still catches: a fault put back for each of them fails the run, and the
       output names it.
+- [ ] Each of the five limits above has a test that fails without it, or a reason it has none.
 - [ ] Ten runs in a row pass on each system. `write_progress`, which fails now and then on
       Linux, is counted apart.
