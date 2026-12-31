@@ -120,6 +120,17 @@ a response in pieces, through MORE:
   DATA 1 5 'more '
   DATA 1 5 'more '
   DATA 1 0 '' END_STREAM
+MORE only once the client's window, spent by the first piece, opens:
+  SETTINGS 0 4 values
+  WINDOW_UPDATE 0 +983041
+  SETTINGS 0 ACK 0 values
+  HEADERS 1 :status=200 server=goose
+  DATA 1 6 'first '
+  MOREs: 0
+  DATA 1 5 'more '
+  DATA 1 5 'more '
+  DATA 1 0 '' END_STREAM
+  MOREs: true
 a response cut short:
   SETTINGS 0 4 values
   WINDOW_UPDATE 0 +983041

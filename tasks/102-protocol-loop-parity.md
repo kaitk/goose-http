@@ -511,7 +511,7 @@ Don't infer it from another platform.
 
 ## Acceptance criteria
 
-- [ ] The matrix is in the docs. Every cell is covered with a function and a test, not
+- [ ] The matrix is in the docs, with five limits left at **no test**. Every cell is covered with a function and a test, not
       applicable with a reason, or unverified with the platform it needs. None is missing.
 - [ ] Each test the matrix names was seen to fail with its protection removed.
 - [x] Each lead above is marked reproduced, with its fix's commit, or refuted, with the

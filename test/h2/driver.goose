@@ -121,6 +121,7 @@ fn handle(ev: http::Event, st: St&, out: http::Reply) {
         return;
     }
     if ev.kind == http::MORE {
+        mores++;
         guard !st.stalled else { return; }
         if st.cutting {
             http::cut(out);
@@ -444,6 +445,9 @@ fn basics() {
     feed(input);
 }
 
+// The MOREs handlers got.
+var mores: i64 = 0;
+
 fn streamed() {
     print("a response in pieces, through MORE:");
     session(http::Config { .. });
@@ -451,6 +455,19 @@ fn streamed() {
     opening(input, http::H2Settings { .. });
     request(input, 1, "GET", "/stream", "", true);
     feed(input);
+
+    print("MORE only once the client's window, spent by the first piece, opens:");
+    session(http::Config { .. });
+    input.clear();
+    opening(input, http::H2Settings { initial_window_size: 6, .. });
+    request(input, 1, "GET", "/stream", "", true);
+    mores = 0;
+    feed(input);
+    print("  MOREs: ", mores);
+    input.clear();
+    http::h2_write_window_update(input, 1, 100);
+    feed(input);
+    print("  MOREs: ", mores > 0);
 }
 
 // A response http::cut ends partway: RST_STREAM with INTERNAL_ERROR after

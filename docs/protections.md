@@ -81,7 +81,7 @@ connections before it's passed. Without a budget only the limits
 | A share too small for one charge stops the loop | `memory_share`: `memory_budget` | The same | The same |
 | The budget is the cgroup's limit by default, on Linux | `budget_limit`: **no test** | The same | The same |
 | Under a budget the kernel holds less: 32 KiB `SO_RCVBUF`, 16 KiB `TCP_NOTSENT_LOWAT` | `listen_on`'s `SMALL_BUFFERS`: `unsent_mark` for the shim's low-water mark. **No test** for the receive buffer, or that a loop asks for either | The same | n/a: `net_udp_buffers` sizes the UDP sockets', and `h3_fixed` counts them |
-| Under a budget each connection's part shrinks | n/a | n/a | `h3_budget` sets `h3window_max`: `send_caps`; `long_gives`: `h3_budget`; `h3queue` and `h3max_conns`: **no test** |
+| Under a budget each connection's part shrinks | n/a | n/a | `h3_budget` sets `h3window_max`: `send_caps`; `long_gives`: `h3_budget`; `h3queue` and `h3max_conns`: `worker_limits` |
 | Late packets of an ended connection open none | n/a: TCP's handshake | n/a | `h3_was_shed`: `h3_budget` |
 | Bodies gathered by handlers share a worker's pool | `gather_promise` and `gather_grow`: `gather_pool` | The same | The same: `gather_budget` |
 
@@ -109,7 +109,7 @@ Every buffer that grows with what a client sends, or fails to read.
 | h2 body gathered before `REQUEST` | The smaller of `max_head` and half the stream's window, in `body`; the share | The same | `driver`, `head_first`; `h2_upload_budget` for the share |
 | h2 field block across frames, `h.fb` | 2 × `max_head` and a frame, in `frame`, and 64 `CONTINUATION` frames | Nothing | `driver`, `h2_continuation_cap` |
 | h2 frame larger than the read buffer, `h.big` | One frame of 16 KiB: `h2_answer` checks its length first | Nothing | `scripts/test-h2spec.sh` |
-| h2 tables and repeated heads, `h.dec`, `h.enc`, `h.older`, `h.before` | `HPACK_TABLE_SIZE`, 4 KiB; `H2_KEPT_OLDER`, 23 heads; `H2_OLDER`, 7 requests | Nothing | `hpack_rules` for a table's size. The rest: **no test** |
+| h2 tables and repeated heads, `h.dec`, `h.enc`, `h.older`, `h.before` | `HPACK_TABLE_SIZE`, 4 KiB; `H2_KEPT_OLDER`, 23 heads; `H2_OLDER`, 7 requests | Nothing | `hpack_rules` for a table's size, `driver` for `H2_OLDER`. `H2_KEPT_OLDER`: **no test** |
 | HTTP/3 upload not read yet | The windows, in `h3_stream_in`: 1 MiB a stream, and 2 to 16 MiB a connection as it reads (`h3_window`) | By the byte, `h3_holding` | `window_growth` |
 | HTTP/3 ranges past a gap | `H3_APART`, 512 a stream, in `rx_fits` | By the byte | `h3_gaps`, `spans`, `rx_model` |
 | HTTP/3 body gathered before `REQUEST` | The smaller of `max_head` and half the stream's window, `h3_outgrows` | By the byte, `c.kept` | `h3_pieces` |
@@ -136,7 +136,7 @@ Every buffer that grows with what a client sends, or fails to read.
 | A handshake | `request_ms` from the accept, whatever comes: `wait` / `touch`, by `tls_ready`: `test-http.sh tls-slow` | The same | 10 s until the address is proven, `H3_PROVE_MS`: `h3_retry`. 30 s in all, `h3_packet`: `handshake_idle` |
 | A refused or closing connection | `linger_ms`, in both: `contract`, `notify_waiting` on `serve`. 64 KiB more, `LINGER_BYTES`: `contract` | The same | Three timeouts of its own (`h3_close_conn`), then the state goes: `h3_stops`, `h3_wait_idle` |
 | A wait for the program's answer | The `later` limit, `timed_out` in both: `later_waits`, `later_waits_epoll` | The same: `h2_paused_output` | The same, `h3_timed_out`: `h3_wait` |
-| Streams reset in one pass | n/a | 8, in `h2_answer`: `driver` | 8 a sweep, `h3_sweep`: **no test** |
+| Streams reset in one pass | n/a | 8, in `h2_answer`: `driver` | 8 a sweep, `h3_sweep`: `h3_limits` |
 
 HTTP/3's 10 and 30 s are constants, not `Config`'s.
 
@@ -152,8 +152,8 @@ HTTP/3's 10 and 30 s are constants, not `Config`'s.
 | A chunk's size line, 128 bytes | `size_line`: `chunked` | n/a | n/a |
 | A frame | n/a | 16 KiB, `h2_answer`: `scripts/test-h2spec.sh` | The control stream's, 64 KiB, `h3_control_in`: `control_errors` |
 | A piece given to a handler | The read buffer | The read buffer | `H3_BODY_MAX`, `h3_request_in`: `h3_pieces` |
-| A body the handler drops, `max_drain` | `DISCARDED` in `answer`: `drop_input`. What the loop reads for it: `throw_away`, **no test** / `thrown`, `test-http.sh drop` | n/a: what comes is thrown away inside the windows, `x.skip` | n/a: `STOP_SENDING` at once, `h3_drop` |
-| A body the handler answered without reading, `max_drain` | `settle` and `answer`: **no test** | As above | As above |
+| A body the handler drops, `max_drain` | `DISCARDED` in `answer`: `drop_input`. What the loop reads for it: `throw_away` / `thrown`: `unread_rest`, `test-http.sh drop` | n/a: what comes is thrown away inside the windows, `x.skip` | n/a: `STOP_SENDING` at once, `h3_drop` |
+| A body the handler answered without reading, `max_drain` | `settle` and `answer`: `unread_rest` | As above | As above |
 
 ## Counts
 
@@ -163,7 +163,7 @@ HTTP/3's 10 and 30 s are constants, not `Config`'s.
 | At the cap, the quietest gives way | `give_way`, from `room` in both: `test-http.sh max-conns` | The same, by `h2_calm`: `test-http.sh max-conns` | `h3_give_way`, from `h3_room`, for a client whose address a Retry proved (`h3_crowded`): `h3_give_way` |
 | One in the middle of something keeps its place | `quiet_at` in both, `tls_quiet`: `test-http.sh max-conns` | `h2_calm`: `test-http.sh max-conns` | `h3_quiet_at`: `h3_give_way` |
 | Connections the handler marked keep theirs, `max_trusted` | `guest_since`, `trust`: `trusted_marks`, `trusted_places`, `trusted_turns`, `trusted` | The same | n/a: no marks |
-| Scans for a place under a flood of clients | One for 64 slots a client pays for, `look_paid`: **no test** | The same | n/a: no marks |
+| Scans for a place under a flood of clients | One for 64 slots a client pays for, `look_paid`: `worker_limits` | The same | n/a: no marks |
 | Listeners take turns at the cap | `accept_all`: `listener_turns` / n/a: `held` is one queue for all | The same | n/a: a socket each |
 | Requests of a connection, `max_requests` | `answer`: `test-http.sh requests` | n/a: HTTP/1.x only | n/a |
 | Streams open at once | n/a | `h2_max_streams`, `field_block`: `driver` | 128 requests and 8 others, `strm_open`: `control_errors` |
@@ -179,19 +179,19 @@ HTTP/3's 10 and 30 s are constants, not `Config`'s.
 | Field blocks without an end | n/a | `H2_CONTINUATION_CAP`: `h2_continuation_cap`, `h2_continuation_cap_epoll` | n/a: one frame |
 | TLS records that carry nothing | goose-tls ends the connection | The same | n/a: QUIC has none |
 | Key updates | goose-tls's server ends the connection. With libssl's, the socket / `received` stops reading: `key_updates`, which shows it only with that server | The same | One at a time, `h3_packet`: `h3_update` |
-| Forged packets, and keys used too long | n/a: TLS ends the connection | n/a | `H3_FORGERIES` and `H3_AEAD_PACKETS`: **no test** |
+| Forged packets, and keys used too long | n/a: TLS ends the connection | n/a | `H3_FORGERIES` and `H3_AEAD_PACKETS`: `h3_limits` |
 | Replies to a spoofed address | n/a: TCP proves the address | n/a | 3 × what came, `h3_datagram_out`: `h3_retry` |
 | Connections from spoofed addresses | n/a | n/a | A quarter of the cap, at most 1,024, then a Retry, `h3_crowded`: `h3_retry` |
 | Retry tokens forged, moved or old | n/a | n/a | `h3_token`: `h3_retry` |
 | Small or unreadable first packets | n/a | n/a | `h3_datagram`: `short_initial`, `h3_failed_admission` |
 | Connection IDs that collide in a table | n/a | n/a | `h3_odcid_key`: `odcid_keys` |
-| Packets to a closed connection | n/a | n/a | Every second, fourth, eighth one is answered, `h3_packet`: **no test** |
+| Packets to a closed connection | n/a | n/a | The first, second, fourth, eighth one and so on is answered, `h3_packet`: `h3_limits` |
 
 ## Fairness and backpressure
 
 | Protection | HTTP/1.1 | h2 | HTTP/3 |
 |---|---|---|---|
-| Bytes read from one connection in a turn | `max_read`, `advance`: **no test** / none: an upload can delay the others | The same | 8 batches of 32 datagrams, `h3_ready`: **no test** |
+| Bytes read from one connection in a turn | `max_read`, `advance`: `unread_rest` / none: an upload can delay the others | The same | 8 batches of 32 datagrams, `h3_ready`: **no test** |
 | Bytes sent for one connection in a turn | `ROUNDS` in `advance` / one send a completion: `slow_handler` | `ROUNDS` / `H2_TURN` in `pump_h2`: `slow_handler`. `h2_pass`: `h2_blocked_output` on `serve`, **no test** on `serve_epoll` | 256 datagrams, `h3_flush`: **no test** |
 | A publisher's `DRAINED` | One a turn, `advance`: `test-drain-turns` / one a completion, `sent` | n/a: HTTP/1.1 upgrades | n/a |
 | Waits that end at once | All that are due, `expire` / 64 a pass, `TIMERS_A_PASS`: **no test** | The same | The same |
@@ -204,9 +204,9 @@ HTTP/3's 10 and 30 s are constants, not `Config`'s.
 | `CLOSED` once for an exchange cut short | `abandon`, from `close_conn` in both: `closed_status` | `h2_abandon`: `closed_status`, `driver` | `h3_abandon`: `h3_wait`, `h3_drop`, `h3_stream_stall` |
 | A stop closes what's idle and finishes the rest | `begin_stop` in both: `test-http.sh stop` | GOAWAY first: `test-http.sh stop` | `h3_stop`: `h3_lost_reset` |
 | A stop ends within `grace_ms` | `stop_by` in both: `cut_notify` | The same | The same: `h3_wait` |
-| A second loop on the thread starts clean | `budget_blocked` clears the charges: **no test** | The same | `h3_end`: `serve_again` |
+| A second loop on the thread starts clean | `budget_blocked` clears the charges: `worker_limits` | The same | `h3_end`: `serve_again` |
 | Out of descriptors | The clients wait, and are taken as places free: `accept_from` / `accepted`: `test-http.sh emfile` | The same | n/a: no descriptor for a connection |
-| Out of the ring's receive buffers | n/a / `rearm`: **no test** | The same | n/a: its own buffer |
+| Out of the ring's receive buffers | n/a / `rearm`: `ring_buffers` | The same | n/a: its own buffer |
 | A full mailbox | `mail_send` returns `FULL`: `mail_codes` | The same | The same |
 
 ## Where a platform differs

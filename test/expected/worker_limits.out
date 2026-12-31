@@ -1,0 +1,7 @@
+a scan of 640 slots, after 9 places: false, after 10: true
+of a million, after ROOM - 1: false, after ROOM: true
+a second loop starts with 0 held, none charged
+and charges the slot again: true
+without a budget: max_conns connections true, and the whole queue true
+under 64 MiB: fewer connections true, and no longer a queue true
+under a share of 4 MiB: fewer still true, and a shorter one true

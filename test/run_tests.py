@@ -263,7 +263,7 @@ def find_tests(names):
     # http/file_wait_lost, http/paused_readers, http/slow_readers, h2/malformed_heads,
     # h2/h2_paused_output, h2/h2_stream_stall, h2/h2_held_budget, h2/h2_blocked_output,
     # h2/h2_unread_credit, h2/h2_upload_budget, h2/h2_read_turn, h2/h2_half_close,
-    # server/slow_handler, server/stop_closes,
+    # server/slow_handler, server/stop_closes, http/unread_rest,
     # tls/notify_waiting, tls/key_updates, and
     # http/write_progress and http/closed_status on both loops; tls/cut_notify
     # serves TLS on both.
@@ -287,6 +287,7 @@ def find_tests(names):
                 "h2_paused_output", "h2_stream_stall", "h2_held_budget",
                 "h2_blocked_output", "h2_unread_credit",
                 "h2_upload_budget", "h2_read_turn", "h2_half_close", "slow_handler", "stop_closes",
+                "unread_rest", "h3_limits",
                 "notify_waiting", "key_updates", "ring_arms", "waits_closed",
                 "write_progress", "closed_status", "cut_notify", "pipelined", "pipelined_notify",
                 "contract", "stop_first", "open_listeners", "second_process", "open_udp",
