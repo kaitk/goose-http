@@ -457,6 +457,26 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
 
     fn close_conn(i: i64) {
         let c .= conns[i];
+        finish(c);
+        // After every handler call with this connection's Reply: a peer
+        // asked for after the close would be kept for the descriptor's next
+        // connection (net_conn_peer).
+        ring_close(r, c.fd, c.tag, c.reading);
+        c.fd = -1;
+        c.tag = 0;
+        if c.held.len > 0 { spill.free_slice(c.held); }
+        if i < file_bytes.len { file_bytes[i] = 0; }
+        if i < unacked.len { unacked[i] = -1; }
+        if guarded { guest_unmark(i, 0); }
+        release_blocked(i);
+        conns.free(i);
+        open--;
+        closed = true;
+    }
+
+    // What connection c owes before its socket closes, here and as the loop
+    // ends: CLOSED to its handlers, and its TLS and open file.
+    fn finish(c: RingConn<S>&) {
         // Before CLOSED, whose handler may hang up a socket that a poll
         // would hold open. Only an exchange that waits has one armed, and
         // any of an h2 connection's streams may, for its own key.
@@ -480,24 +500,10 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             tls_close(tls, c.tls, c.fd, false);
             c.tls = -1;
         }
-        // After every handler call with this connection's Reply: a peer
-        // asked for after the close would be kept for the descriptor's next
-        // connection (net_conn_peer).
-        ring_close(r, c.fd, c.tag, c.reading);
-        c.fd = -1;
         if c.x.stream.file >= 0 {
             net_file_close(c.x.stream.file);
             c.x.stream.file = -1;
         }
-        c.tag = 0;
-        if c.held.len > 0 { spill.free_slice(c.held); }
-        if i < file_bytes.len { file_bytes[i] = 0; }
-        if i < unacked.len { unacked[i] = -1; }
-        if guarded { guest_unmark(i, 0); }
-        release_blocked(i);
-        conns.free(i);
-        open--;
-        closed = true;
     }
 
     fn blocked(c: RingConn<S>&) -> bool { c.queued >= cfg.max_queued }
@@ -1449,19 +1455,11 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     let failed = spin();
     let_go(handler_must_not_return_out_of_serve);
     for i in conns.len {
-        let c .= conns[i];
-        if c.fd >= 0 {
-            abandon(c, H);
-            if c.h2 >= 0 {
-                h2_release(h2conns[c.h2], h2streams, spill, c.fd, H);
-                h2conns.free(c.h2);
-                c.h2 = -1;
-            }
-            if c.tls >= 0 {
-                tls_close(tls, c.tls, c.fd, false);
-                c.tls = -1;
-            }
-            net_close(c.fd);
+        // Not ring_close, whose close and canceled sends the ring may not
+        // live to see: ring_destroy ends those sends.
+        if conns[i].fd >= 0 {
+            finish(conns[i]);
+            net_close(conns[i].fd);
         }
     }
     for h in held[held_at..] { net_close(h.fd); }
