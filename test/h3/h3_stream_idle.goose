@@ -108,7 +108,7 @@ fn main() {
 
     // A POST's head and the start of a DATA frame of 9 bytes, then 3 of them.
     var head: u8[>..] = [];
-    var fb: u8[>..] = [];
+    var fb:   u8[>..] = [];
     http::qpack_begin(fb);
     http::qpack_encode(fb, ":method", "POST");
     http::qpack_encode(fb, ":scheme", "https");

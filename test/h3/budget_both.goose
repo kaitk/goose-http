@@ -17,7 +17,7 @@ import http.h3;
 import http.hpack;
 import http.h2frame;
 
-let MIB: i64 = 1048576;
+let MIB:   i64 = 1048576;
 let SHARE: i64 = 13 * MIB;
 let NAMES = ["serve", "serve_epoll"];
 

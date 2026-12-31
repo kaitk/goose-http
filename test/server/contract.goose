@@ -204,23 +204,23 @@ fn dial(port: i32) -> http::Socket {
 // status, a reset, and its end, with when that came. from is when the client
 // last moved, and typed how much of a head it has sent.
 struct Client {
-    kind:  i64,
-    p:     i64,
-    s:     http::Socket = http::Socket { .. },
-    conn:  tls::Conn = tls::Conn { .. },
-    quic:  i64 = -1,
-    dec:   http::HpackTable,
-    pend:  u8[..40000] = [],
+    kind: i64,
+    p:    i64,
+    s:    http::Socket = http::Socket { .. },
+    conn: tls::Conn    = tls::Conn { .. },
+    quic: i64          = -1,
+    dec:  http::HpackTable,
+    pend: u8[..40000] = [],
     // A flood's bytes for the socket, from at on, and how many went before.
     out:   u8[..20000] = [],
-    at:    i64 = 0,
-    sent:  i64 = 0,
-    said:  u8[..64] = [],
-    typed: i64 = 0,
-    ended: bool = false,
-    gone:  bool = false,
-    from:  i64 = 0,
-    ms:    i64 = 0,
+    at:    i64         = 0,
+    sent:  i64         = 0,
+    said:  u8[..64]    = [],
+    typed: i64         = 0,
+    ended: bool        = false,
+    gone:  bool        = false,
+    from:  i64         = 0,
+    ms:    i64         = 0,
 }
 
 fn pass_on(c: Client&) {
@@ -531,9 +531,9 @@ fn main() {
     var before: i64[>..] = [];
     for l in LOOPS { before.append(ask(port + 3 * l as i32, "/look")[..2]); }
     // at says which client runs a combination.
-    var quics:   h3client::Client[>..] = [];
-    var clients: Client[>..] = [];
-    var at: i64[LOOPS * PROTOCOLS * KINDS] = [-1; LOOPS * PROTOCOLS * KINDS];
+    var quics:   h3client::Client[>..]          = [];
+    var clients: Client[>..]                    = [];
+    var at:      i64[LOOPS * PROTOCOLS * KINDS] = [-1; LOOPS * PROTOCOLS * KINDS];
     for l in LOOPS { for p in PROTOCOLS { for kind in KINDS {
         guard CASES[kind].ways[p].not.len == 0 else { continue; }
         at[(l * PROTOCOLS + p) * KINDS + kind] = clients.len;
@@ -541,7 +541,7 @@ fn main() {
     } } }
     let start = http::net_clock_ms();
     var aged = false;
-    var pinged: i64 = 0;
+    var pinged: i64      = 0;
     var during: i64[>..] = [];
     loop {
         let elapsed = http::net_clock_ms() - start;
