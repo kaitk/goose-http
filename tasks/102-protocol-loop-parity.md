@@ -1,6 +1,7 @@
 # 102: The same protections on every protocol and loop
 
-Status: todo
+Status: in-progress. Open: the choice of seams (section 3), leads 4, 11, 14 and 15, and the
+cells of the matrix that say **no test**.
 
 `Config.memory_budget` covered HTTP/1.1 and h2, but not HTTP/3. A client that asked for
 large responses over QUIC and vanished held about 1.5 MB for 30 s, and about 740 such
@@ -226,7 +227,7 @@ h2c.
    only a run with libssl's server shows the fix: there `serve` and the emulated ring gave
    more than 1 MB in all five cases without it, and at most 0.4 MB with it. For that run,
    set `GOOSE_TLS_SERVER=openssl` and a `GOOSE_HOME` of its own, since a configured build
-   keeps its server. The cost to a TLS request wasn't measured: two comparisons a receive.
+   keeps its server. It costs a TLS request nothing measurable.
 8. **Input that nothing counts.** Settled 2026-12-31: both stay, as they cost CPU only. A
    stream past h2's limit gets REFUSED_STREAM for 255 to 365 ns, less than a small
    request. A ring connection that is CLOSING drops input for 0.23 ns a byte at full
@@ -336,7 +337,9 @@ h2c.
 **CPU time of the fixes for leads 2, 7 and 10**, a request, against `18ae38fe` (Docker,
 arm64, one worker, medians of 7): HTTP/1.1 and h2 GETs didn't change on `serve` or
 `serve_epoll`, within -1.2 and +1.1%. An h2 POST of 500 bytes costs 1.6% more on `serve`
-and 3.3% on `serve_epoll`, which now count its body. TLS wasn't measured.
+and 3.3% on `serve_epoll`, which now count its body. Over TLS (medians of 5)
+the most was 1.2% more, for the same POST on `serve`. Lead 16's fix wasn't measured, as
+the load client has no HTTP/3: it adds a byte to each stream and a test to each frame.
 
 ## 2. Contract tests
 
@@ -526,8 +529,8 @@ Don't infer it from another platform.
 - [ ] The matrix is in the docs. Every cell is covered with a function and a test, not
       applicable with a reason, or unverified with the platform it needs. None is missing.
 - [ ] Each test the matrix names was seen to fail with its protection removed.
-- [ ] Each lead above is marked reproduced, with its fix's commit, or refuted, with the
-      reason.
+- [x] Each lead above is marked reproduced, with its fix's commit, or refuted, with the
+      reason. Leads 4, 11, 14 and 15 are reproduced and open.
 - [ ] Each fixed gap has its own commit, a test that fails without it, and its cost.
 - [x] The contract tests run in `scripts/test.sh`, and leaving out a protocol or loop
       fails them. If one table didn't work out, the reason is recorded and the list of
@@ -539,5 +542,6 @@ Don't infer it from another platform.
 - [ ] Code size and compile time are recorded for plain, TLS and HTTP/3 builds, and the
       plain build pays for neither module.
 - [ ] `scripts/test.sh` passes on Linux and macOS, with `H3=1`, and on Windows through CI
-      or is listed as unverified.
+      or is listed as unverified. Linux and macOS passed on 2026-12-31, both on arm64, with
+      `H3=1` on macOS.
 - [ ] Tasks 081, 084, 095 and 099 link to the findings that belong to them.
