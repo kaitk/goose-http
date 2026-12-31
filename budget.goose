@@ -218,6 +218,22 @@ fn charge_held<SHED>(i: i64, n: i64) -> bool {
     return false;
 }
 
+// Ends connections until HTTP/3's and those charged fit the share together
+// (h3_make_room): SHED(slot) closes one of conns, a loop's. False where it's
+// driven, the one the loop drives, or -1, that is to go. That one has just
+// moved.
+fn fit_h3<H, SHED>(tls, conns, driven: i64, now: i64, cfg: const Config&) -> bool {
+    while h3_over(tls) {
+        let i, at, marked = charge_stillest() {
+            if it == driven { now } else { conns[it].deadline - (if conns[it].h2 >= 0 { cfg.idle_ms } else { cfg.write_ms }) }
+        };
+        guard h3_make_room(tls, at, now, marked, H) else { break; }
+        if i == driven { return false; }
+        SHED(i);
+    }
+    return true;
+}
+
 // Slot i's h2 streams freed n of the bytes charge_held charged.
 fn release_held(i: i64, n: i64) {
     guard blocked_share >= 0 else { return; }

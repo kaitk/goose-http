@@ -510,39 +510,25 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         return true;
     }
 
+    // Resets connection i, which go doesn't drive, for the budget's room.
+    fn shed_now(i: i64) {
+        net_reset(conns[i].fd);
+        close_conn(i);
+    }
+
     // Room in the worker's budget for n bytes more that h2 connection i, which
     // go drives, is to hold for its streams (h2_answer). The connections that
     // go for them close here, as watch's do: go's callers look at a slot again
     // before they use it. False where i is to go, which go then resets.
     fn room_for(i: i64, n: i64) -> bool {
-        let fits = charge_held(i, n) { victim =>
-            net_reset(conns[victim].fd);
-            close_conn(victim);
-        };
-        guard fits else {
+        guard charge_held(i, n, shed_now) else {
             net_reset(conns[i].fd);
             return false;
         }
-        guard h3_serves(tls) && !fit_h3(i) else { return true; }
+        guard h3_serves(tls) && !fit_h3(tls, conns, i, now, cfg, H, shed_now) else { return true; }
         release_held(i, n);
         net_reset(conns[i].fd);
         return false;
-    }
-
-    // Ends connections until HTTP/3's and those charged fit the share
-    // together (h3_make_room). False where it's driven, the one go drives, or
-    // -1, that is to go. That one has just moved.
-    fn fit_h3(driven: i64) -> bool {
-        while h3_over(tls) {
-            let i, at, marked = charge_stillest() {
-                if it == driven { now } else { conns[it].deadline - (if conns[it].h2 >= 0 { cfg.idle_ms } else { cfg.write_ms }) }
-            };
-            guard h3_make_room(tls, at, now, marked, H) else { break; }
-            if i == driven { return false; }
-            net_reset(conns[i].fd);
-            close_conn(i);
-        }
-        return true;
     }
 
     // Answers what it can, sends the responses in one send, and reads more.
@@ -1208,7 +1194,7 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
         // exchanges answered goes out now.
         if h3_serves(tls) {
             h3_tick(tls, cfg, fresh, common, now, H);
-            fit_h3(-1);
+            fit_h3(tls, conns, -1, now, cfg, H, shed_now);
         }
         if now >= next_sweep {
             sweep();

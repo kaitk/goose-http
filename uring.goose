@@ -560,24 +560,9 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     // to go, which pump_h2 then sheds.
     fn room_for(i: i64, n: i64) -> bool {
         guard charge_held(i, n, shed_now) else { return false; }
-        guard h3_serves(tls) && !fit_h3(i) else { return true; }
+        guard h3_serves(tls) && !fit_h3(tls, conns, i, now, cfg, H, shed_now) else { return true; }
         release_held(i, n);
         return false;
-    }
-
-    // Ends connections until HTTP/3's and those charged fit the share
-    // together (h3_make_room). False where it's driven, the one pump_h2
-    // drives, or -1, that is to go. That one has just moved.
-    fn fit_h3(driven: i64) -> bool {
-        while h3_over(tls) {
-            let i, at, marked = charge_stillest() {
-                if it == driven { now } else { conns[it].deadline - (if conns[it].h2 >= 0 { cfg.idle_ms } else { cfg.write_ms }) }
-            };
-            guard h3_make_room(tls, at, now, marked, H) else { break; }
-            if i == driven { return false; }
-            shed_now(i);
-        }
-        return true;
     }
 
     // Queues wbuf to send, behind the connection's sends before it. On a TLS
@@ -1433,7 +1418,7 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
             // exchanges answered goes out now.
             if h3_serves(tls) {
                 h3_tick(tls, cfg, fresh, common, now, H);
-                fit_h3(-1);
+                fit_h3(tls, conns, -1, now, cfg, H, shed_now);
             }
             let tick = now >= next_sweep;
             if tick {
