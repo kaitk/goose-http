@@ -1,7 +1,7 @@
 # 102: The same protections on every protocol and loop
 
-Status: in-progress. Open: the six seams (section 3, approved 2026-12-31), lead 11, and
-the cells of the matrix that say **no test**.
+Status: in-progress. Open: lead 11, and the cells of the matrix that say
+**no test**.
 
 `Config.memory_budget` covered HTTP/1.1 and h2, but not HTTP/3. A client that asked for
 large responses over QUIC and vanished held about 1.5 MB for 30 s, and about 740 such
@@ -305,7 +305,7 @@ h2c.
     Left as it is: a client that writes a large upload before it reads can still stop both
     sides. Its cost, on arm64 in Docker, one worker: none on `serve_epoll`, on HTTP/1.1,
     or for POSTs, within 2.6% over h2 with TLS, and 3 to 5% for h2c GETs on `serve`, all of
-    it from gcc no longer inlining `spin`. Measure that again after the seams.
+    it from gcc no longer inlining `spin`. The seams didn't change that.
 15. **`max_queued: 0` stalls every connection on `serve`** after its first answer.
     Reproduced and fixed 2026-12-31: `serve` refuses a value below 1 with `EINVAL`
     (`test/http/max_queued`). It was over plain HTTP/1.1: a second request got nothing in 2 s.
@@ -396,23 +396,15 @@ owes and since when" feed the deadlines, the shedding and the give-way choice on
 three protocols? See how other servers divide this, and note the source and version of
 anything that informs a decision.
 
-### Proposed, not decided
+### Decided
 
-Read at `3a9d3040` on 2026-12-31, with the last 60 commits as evidence of what had to be
-fixed twice. No code has changed for it. **Six small extractions, and the rest stays
-apart.** In order of protection gained for the risk:
-
-| Seam | Shape | Runs | Expected cost | Why |
-|---|---|---|---|---|
-| Write progress: both `acked`, `refilled` | A plain function takes the sample and moves the deadline, and an inline one sets the baseline after a send. Each loop says what it has unsent | A sweep; a partial send | None, if the second inlines | The bodies are the same. `f886da60` fixed both |
-| Stalled h2 streams: both `stalls` | One function takes whether the socket is blocked, and marks the connection for expiry. Each loop wakes it its own way | A sweep | None | `a7cf049a` changed both |
-| Shedding beside HTTP/3: both `fit_h3` | One function picks the TCP connection to end, after HTTP/3 made room. Each loop closes it | A pass with HTTP/3; an h2 reservation | **The likeliest to move gcc's inlining** | Three commits changed both: `ff778b8a`, `a0ee69ac`, `e8cd5cbf` |
-| Teardown: both `close_conn`, the end of `ring_loop` | One function abandons the exchange and frees h2's streams | A close | At most a call | Three copies of the order CLOSED depends on |
-| `h2_holds`, `h3_holds` | One inline predicate on the exchange | A piece of a body | None | The same test twice |
-| `net_udp_buffers` in `net.c` and `kqueue.c` | One POSIX function that both include | A listener's start | None | The same text twice |
-
-Costs are inferred, not measured. Each would be its own commit, after the contract tests,
-with `nm -S` and the counts compared, and reverted past the limits below.
+Five of the six proposed seams are unified, a commit each, on 2026-12-31
+([decision](../docs/decision-history.md#both-loops-share-five-policies-and-keep-their-own-io),
+with the numbers and the comparison with the original): write progress, stalled h2
+streams, `fit_h3`, teardown on the ring, and `holds_body`. The sixth, `net_udp_buffers`,
+stays apart. A reviewer that hadn't written them kept three as they were. It found that
+the ring's end must not go through `ring_close`, and that a test masked `h2_stalled`'s new
+mark. Both are changed.
 
 Left apart, with the reason:
 
@@ -528,7 +520,7 @@ Don't infer it from another platform.
 - [x] The contract tests run in `scripts/test.sh`, and leaving out a protocol or loop
       fails them. If one table didn't work out, the reason is recorded and the list of
       combinations is still checked.
-- [ ] `docs/decision-history.md` says, for each candidate seam, whether it was unified or
+- [x] `docs/decision-history.md` says, for each candidate seam, whether it was unified or
       left apart, and why.
 - [ ] Each unified seam has before and after instructions and cycles for every protocol
       and loop it touches, within the limits, and no test was weakened for it.

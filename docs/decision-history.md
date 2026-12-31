@@ -222,7 +222,7 @@ and a wait held the body back, so the upload stopped until the wait ended.
 wait the call began takes the body, as `BODY` and then `END`, on HTTP/1.1 and h2.
 `holds_input` reads the sign only when the exchange waits, and once the body has ended
 the bytes after it, the next request's, are held whatever the sign says. h2 streams,
-which have no upgrade, hold unless the sign says take (`h2_holds`). A body refused
+which have no upgrade, hold unless the sign says take (`holds_body`). A body refused
 while a wait takes it now ends the wait, or `serve_epoll`'s sweep, which passes over a
 waiting connection, would keep it.
 
@@ -3583,3 +3583,36 @@ acts on it when a send completes. Both also end a turn that the socket alone wou
   arm64, one worker). Forced inline, the new code costs what the old did, and the old
   code forced out of line costs the same 3% more. Goose can't inline a function that
   others return from, so this stays with the C compiler.
+
+## Both loops share five policies, and keep their own I/O
+
+Decided 2026-12-31, in task 102. The audit found fixes that had to be made twice, once in
+each loop. Five policies are now written once, as plain functions that each loop calls
+with its own state:
+
+| Policy | Where | What was twice |
+|---|---|---|
+| Whether a slow reader's acknowledgements restart `write_ms` | `acked`, `refilled` in `http.goose` | All of it |
+| When a stream that flow control holds expires, without the time its socket was blocked | `h2_stalled` in `h2.goose` | The time's rule, and the mark for `h2_answer` |
+| Which TCP connection goes for HTTP/3's share of the budget | `fit_h3` in `budget.goose` | All of it |
+| What a connection owes before its socket closes, on the ring | `finish` in `uring.goose` | A shorter copy where the loop ends, which didn't close a response's open file |
+| Whether an h2 or HTTP/3 stream holds its body back | `holds_body` in `http.goose` | The test |
+
+Compared with the loops before it, as the task asks: 35 lines of code fewer, and 42 to 44
+fewer in each loop's file, comments included. No function takes a parameter that one caller
+alone needs. The widest is `fit_h3`, with seven arguments, all of which both loops pass.
+CPU time a request is the same within noise for HTTP/1.1, h2c, and h2 over TLS on both loops
+(Docker, arm64, one worker, medians of 5). A plain server's code grew by 0.6%, and one with
+TLS shrank by 0.5%.
+
+Left apart:
+
+- **`net_udp_buffers`**, ten lines that are the same in `shim/net.c` and `shim/kqueue.c`. It
+  has no policy, was never fixed twice, and the header both include is about something
+  else.
+- **How the ring ends**: it closes sockets itself, not through `close_conn`, whose
+  `ring_close` queues the close and detaches a send in flight. The ring might end before
+  either is done, and then a file being sent would stay open.
+- **Admission, mail and timers, deadlines, stop, and the exchanges of h2 and HTTP/3**: what
+  is left there is each one's I/O, or bytes with different owners. Their policy is shared
+  already (`roomy`, `retire`, `busy_ms`, `h2_moves`, `owes_408`).

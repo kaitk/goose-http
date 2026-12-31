@@ -76,7 +76,7 @@ connections before it's passed. Without a budget only the limits
 | A blocked socket is charged 3 MiB, and the oldest charge goes | `charge_blocked`, from `watch` / `queue`: `budget_shed` | The same: `h2_held_budget` | n/a: UDP sockets don't hold a client's output |
 | Bytes h2's streams hold are charged before they're stored | n/a: no windows | `charge_held`, from `room_for` in both: `h2_held_budget`, `h2_upload_budget` | Counted with the rest, below |
 | What a client holds is counted in bytes | n/a | n/a | `h3_fixed`, `h3_holding` and `h3_make_room`: `h3_budget` |
-| TCP and HTTP/3 share one amount | `fit_h3` in both: `budget_both` | The same, and before a response is stored, from `room_for`: `budget_both` | `h3_make_room`: `budget_both` |
+| TCP and HTTP/3 share one amount | `fit_h3`: `budget_both` | The same, and before a response is stored, from `room_for`: `budget_both` | `h3_make_room`: `budget_both` |
 | A marked connection goes last | `charge_first`: `trusted_budget` | The same | n/a: HTTP/3 has no marks |
 | A share too small for one charge stops the loop | `memory_share`: `memory_budget` | The same | The same |
 | The budget is the cgroup's limit by default, on Linux | `budget_limit`: **no test** | The same | The same |
@@ -130,7 +130,7 @@ Every buffer that grows with what a client sends, or fails to read.
 | A body that stops | `body_ms` since the last piece: `closed_status`, `test-http.sh slow` | `idle_ms` for the connection, `time_h2` / `touch`: `h2_stream_idle` | 30 s for the connection since any request moved, `moved_at`: `h3_stream_idle`, `h3_head_idle` |
 | A connection with nothing to do | `idle_ms`, `wait` / `touch`: `contract` | `idle_ms`, then GOAWAY, `sweep` in both: `test-http.sh tls-h2` | 30 s, or the client's own shorter limit, `h3_expire`: `h3_wait_idle` |
 | PINGs don't keep a stalled client | n/a | `h2_moves`: `h2_moves`, `h2_paused_output` | `moved_at`: `h3_stream_idle` |
-| A client that takes nothing | `write_ms`, `busy_ms`: `write_progress`, `slow_readers`, `paused_readers` | The socket: `idle_ms` (`h2_moves`): `h2_paused_output`. A stream: `write_ms` (`h2_stalled`, through `stalls` in both), but not the time its socket is blocked: `h2_stream_stall`, `h2_unread_credit` | `write_ms`, `h3_sweep`: `h3_stream_stall` |
+| A client that takes nothing | `write_ms`, `busy_ms`: `write_progress`, `slow_readers`, `paused_readers` | The socket: `idle_ms` (`h2_moves`): `h2_paused_output`. A stream: `write_ms` (`h2_stalled`, from both sweeps), but not the time its socket is blocked: `h2_stream_stall`, `h2_unread_credit` | `write_ms`, `h3_sweep`: `h3_stream_stall` |
 | A handler that pauses doesn't extend that | `resume` in both: `paused_readers`, `write_progress` | `h2_moves`: `h2_paused_output` | `h3_sweep` counts for the stream: `h3_stream_stall` |
 | A least rate for a slow reader | 16 KiB each `write_ms` on Linux, `acked_step`: `acked_step`, `write_progress` | None, by decision: a byte keeps the stream, and the budget charges what waits | None, as h2. Under a budget, `h3_paced`: `upload_pace`, `h3_budget` |
 | A handshake | `request_ms` from the accept, whatever comes: `wait` / `touch`, by `tls_ready`: `test-http.sh tls-slow` | The same | 10 s until the address is proven, `H3_PROVE_MS`: `h3_retry`. 30 s in all, `h3_packet`: `handshake_idle` |
