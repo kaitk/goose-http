@@ -15,7 +15,9 @@ fn handle(ev: http::Event, out: http::Reply) {
     guard ev.kind == http::MORE else { return; }
     sleep_ms(1);
     var body: u8[>..] = [];
-    body.resize(4096, 'm');
+    // serve goes on to others after 1 MiB of h2 output (H2_TURN): 64 calls,
+    // whose sleeps a busy machine makes many times longer.
+    body.resize(16384, 'm');
     http::send(out, body);
 }
 thread_fn worker(cfg: http::Config, kind: i64) {

@@ -27,7 +27,7 @@ fn handle(ev: http::Event, out: http::Reply) {
         } else if t == "/nap" {
             sleep_ms(60);
             sunk = 0;
-            http::respond(out, 200, "text/plain", "napped");
+            http::respond(out, 200, "text/plain", str(http::net_clock_ms()));
         } else if t == "/sunk" { http::respond(out, 200, "text/plain", str(sunk)); }
         else if t != "/sink" { http::respond(out, 200, "text/plain", "early"); }
         return;
@@ -186,15 +186,22 @@ fn main() {
     var naps = dial(port);
     var asks = dial(port);
     var most: i64 = 0;
-    for i in NAPS {
+    // Only a request that came during the nap says what the worker read before it.
+    var asked = 0;
+    for i in 10 * NAPS {
+        guard asked < NAPS else { break; }
         assert(http::send_all(naps, "GET /nap HTTP/1.1\r\nHost: x\r\n\r\n", 1000).code == 0);
         sleep_ms(20);
         assert(http::send_all(asks, "GET /sunk HTTP/1.1\r\nHost: x\r\n\r\n", 1000).code == 0);
-        assert(reply(naps) == "napped");
+        let sent = http::net_clock_ms();
+        let woke, told = parse_int(reply(naps));
+        assert(told);
         let n, ok = parse_int(reply(asks));
         assert(ok);
+        guard sent < woke else { continue; }
+        asked++;
         most = max(most, n);
     }
-    print("serve_epoll, beside an upload: at most 128 KiB of it read before another client's request: ", most <= 131072);
+    print("serve_epoll, beside an upload: at most 128 KiB of it read before another client's request: ", asked == NAPS && most <= 131072);
     exit(0);
 }
