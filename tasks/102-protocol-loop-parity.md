@@ -363,6 +363,18 @@ Decide with evidence whether one table works. If the drivers come out larger tha
 tests they replace, keep separate tests, and keep the list of combinations as the check
 that none is missing.
 
+**Done 2026-12-31: one table works.** `test/server/contract` runs 12 behaviors on 5
+protocols and 3 loops, 150 combinations of protocol, loop and case that apply and 30 that
+don't, at once, in 6.7 s. The shared outcome is small: what the client was told, whether it
+was closed, `CLOSED` with its status and count, and that it came near its limit. The part
+that differs is what a client sends, and the test holds all of it in some 620 lines, where
+`h2_stream_stall` and `h2_paused_output` take 690 for h2 on two loops. It replaces no
+test: those check what one protocol does in more detail, such as which stream is reset.
+Faults put back in each protocol and loop changed its output, and so did leaving out a
+protocol or a loop. HTTP/3's 30 s passes because the handler, on the worker's thread, sets
+its connections' clocks back. A protocol or loop the library gains must be added to the
+table by hand.
+
 ## 3. Composition
 
 Find each policy that is written more than once, and decide whether the copies are
@@ -517,7 +529,7 @@ Don't infer it from another platform.
 - [ ] Each lead above is marked reproduced, with its fix's commit, or refuted, with the
       reason.
 - [ ] Each fixed gap has its own commit, a test that fails without it, and its cost.
-- [ ] The contract tests run in `scripts/test.sh`, and leaving out a protocol or loop
+- [x] The contract tests run in `scripts/test.sh`, and leaving out a protocol or loop
       fails them. If one table didn't work out, the reason is recorded and the list of
       combinations is still checked.
 - [ ] `docs/decision-history.md` says, for each candidate seam, whether it was unified or
