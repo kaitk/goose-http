@@ -1428,6 +1428,32 @@ fn acked_step(base: i32, q: i32) -> i32, bool {
     return max(base, q), false;
 }
 
+// Restarts write_ms, which ends at until, for connection c, in slot i, with
+// output that waits for its socket (writing), once its client has acknowledged
+// ACK_STEP bytes since unacked's baseline for the slot (acked_step). Linux
+// reports a full socket writable, and completes a send that waits, only once
+// about a third of the send buffer is free, which a slow reader of a large
+// buffer, taking bytes all along, can take longer than write_ms to free. max
+// keeps a longer deadline, such as a refusal's linger_ms, that the socket's
+// next take would replace anyway.
+fn acked(c, i: i64, writing: bool, unacked: i32[>..]&, tls, until: i64) {
+    let q = if sampled(c, writing) && (c.tls < 0 || tls_ready(tls, c.tls)) { net_unacked(c.fd) } else { -1 };
+    guard q >= 0 || i < unacked.len else { return; }
+    if i >= unacked.len { unacked.resize(i + 1, -1); }
+    let base, moved = acked_step(unacked[i], q);
+    if moved { c.deadline = max(c.deadline, until); }
+    unacked[i] = base;
+}
+
+// The socket fd of the connection in slot i took more while output waits: a
+// baseline the sweep has for it (acked) rises with what the socket holds now.
+// The next sweep would take the higher count as the baseline, and miss what the
+// client acknowledged since the send.
+inline fn refilled(unacked: i32[>..]&, i: i64, fd: i32) {
+    guard i < unacked.len && unacked[i] > 0 else { return; }
+    unacked[i] = max(unacked[i], net_unacked(fd));
+}
+
 // Whether c is between requests, with nothing of one received or to send.
 fn idle(c) -> bool {
     return c.held.len == 0 && c.x.body == BodyReader.None && !c.x.stream.open && !c.x.stream.waiting;
