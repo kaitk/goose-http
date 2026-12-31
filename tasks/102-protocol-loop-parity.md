@@ -1,7 +1,7 @@
 # 102: The same protections on every protocol and loop
 
-Status: in-progress. Open: counts on x86-64 and the acceptance criteria not
-ticked below. Lead 11 stays as it is. The five cells of the matrix that say **no test** moved
+Status: in-progress. Open: HttpArena's resilience suite on x86-64 with the fix for what the
+budget cost h2, and the acceptance criteria not ticked below. Lead 11 stays as it is. The five cells of the matrix that say **no test** moved
 to [task 105](105-faster-tests.md).
 
 `Config.memory_budget` covered HTTP/1.1 and h2, but not HTTP/3. A client that asked for
@@ -330,6 +330,55 @@ and 3.3% on `serve_epoll`, which now count its body. Over TLS (medians of 5)
 the most was 1.2% more, for the same POST on `serve`. Lead 16's fix wasn't measured, as
 the load client has no HTTP/3: it adds a byte to each stream and a test to each frame.
 
+**What the budget cost on x86-64.** Counted 2026-12-31 with `perf stat` on a Ryzen 7 5800X3D
+under WSL2 (gcc 15.2, one worker, a fixed number of requests from `h2load`, medians of 3).
+Before is `56ecf251`, the commit before lead 1's fix, budget is `6d690238`, and fixed is
+that with the change below. User instructions a request:
+
+| Workload | `serve`: before | budget | fixed | `serve_epoll`: before | budget | fixed |
+|---|---|---|---|---|---|---|
+| HTTP/1.1, 16 pipelined | 871 | 883 | 866 | 816 | 819 | 819 |
+| HTTP/1.1 keep-alive | 1,863 | 2,232 | 1,953 | 1,671 | 1,718 | 1,721 |
+| h2c GET, plain text | 2,263 | 2,631 | 2,198 | 2,250 | 2,543 | 2,166 |
+| h2c GET, JSON | 2,453 | 2,820 | 2,388 | 2,439 | 2,730 | 2,355 |
+| h2c POST, 500 bytes | 4,720 | 5,396 | 4,726 | 4,390 | 4,883 | 4,363 |
+| HTTP/3 GET | 8,793 | 8,809 | 8,807 | 8,821 | 8,810 | 8,820 |
+| HTTP/3 POST, 500 bytes | 18,232 | 18,298 | 18,289 | 18,214 | 18,238 | 18,326 |
+
+Runs of one build differed by at most 1.0% on h2 POST, 1.2% on HTTP/3, and 0.1% on the
+rest. The budget cost h2c 11 to 16%, in cycles 3 to 9%, and HTTP/1.1 keep-alive on `serve`
+20%, in cycles 1%, since the kernel does most of the work there.
+
+- **On h2 the cost was arguments, not the budget's own work.** `h2_answer` calls the
+  loop's `room_for`, which can close other connections and so captures the loop's state.
+  Goose passes what a nested function captures as arguments, through every function that
+  may reach it: `queue` went from 12 to 41 or 46, `field_block` from 29 to 53 or 58. With a
+  `room_for` that captures nothing, GETs cost 2 to 3% less than before, and POSTs 4 to 5%
+  more.
+- **gcc inlined much the same functions.** Forcing `remote_end`, `feed` and `received`
+  inline in the generated C moved h2 by at most 1.1 points. clang 21 had the cost too: 9%
+  on GETs and 8% on POSTs.
+- **The change** makes the functions every request goes through `inline fn`s, so the
+  arguments aren't passed. Goose ignores `inline` on a function that calls another with a
+  function value, such as the handler or a block. So those calls, in `field_block` and
+  `frame`, moved to functions of their own. It changes no protection.
+- **HTTP/1.1 keep-alive on `serve`** had `feed` and `received` moved out of line. As
+  `inline fn`s they give back 279 of the 369 instructions. Most of the 90 left came with
+  lead 1's fix, which added 94. Their lines weren't traced.
+- **It costs code size.** The plain server's text grew from 911 to 1,078 kB.
+
+**HttpArena's resilience suite** on the same machine, 32,768 connections, 4 GiB, with its Go
+client, `56ecf251` and `6d690238`. With `RES_STALL_COUNT=50`, `window-stall` got the server
+killed at 4,096 MiB in both runs before, and it survived both with the budget, at 3,886 and
+3,804 MiB. At its default count `window-stall` asks for `/json/5000`, which the entry
+answers 400, so it holds nothing. Both survived `slow-read`, at 2,042 and 2,028 MiB before
+and 2,025 and 2,063 after, and `slow-body`, at 223 and 204 MiB. The other attacks weren't
+finished on both, and none has run with the change above.
+
+**A 1 GB upload** to waddle on one io_uring worker in a 1 GiB cgroup, medians of 5: 1,277
+MB/s at `b2bffb0` and 1,241 at `e11fded` nearby, with ranges that overlap, and 47.0 MB/s for
+both at 80 ms.
+
 ## 2. Contract tests
 
 Build one table of cases that runs the same behavior through every protocol and loop. A
@@ -531,5 +580,7 @@ Don't infer it from another platform.
       plain build pays for neither module.
 - [ ] `scripts/test.sh` passes on Linux and macOS, with `H3=1`, and on Windows through CI
       or is listed as unverified. Linux and macOS passed on 2026-12-31, both on arm64, with
-      `H3=1` on macOS.
+      `H3=1` on macOS. So did every step on Linux x86-64 with the change to `h2_answer`'s
+      `inline fn`s, run as separate parts, with `test-h3.sh`'s client outside Docker: Docker
+      Desktop's containers can't reach a server in WSL2 there, with or without the change.
 - [ ] Tasks 081, 084, 095 and 099 link to the findings that belong to them.
