@@ -12,6 +12,7 @@ import check from "../";
 
 let MAX_DRAIN = 1 << 18;
 let FLOOD = 64 << 20;
+let POUR_MS = 2000;
 let NAPS = 12;
 
 // Bytes of /sink's body since the worker's last nap.
@@ -135,12 +136,15 @@ fn ends(port: i32, n: i64) -> bool {
     return r == 0;
 }
 
-// How much of FLOOD goes out on s, whose peer may stop reading.
+// How much of FLOOD goes out on s in POUR_MS, whose peer may stop reading. A
+// peer that reads takes it all in less. macOS goes on queueing some 5 MiB a
+// second for one that doesn't, far past its receive buffer.
 fn pour(s: http::Socket&) -> i64 {
     var piece: u8[>..] = [];
     piece.resize(65536, 'p');
     var sent: i64 = 0;
-    while sent < FLOOD {
+    let by = http::net_clock_ms() + POUR_MS;
+    while sent < FLOOD && http::net_clock_ms() < by {
         guard http::send_all(s, piece, 1000).code == 0 else { break; }
         sent += piece.len;
     }

@@ -347,6 +347,9 @@ suite's last stage fails with "h3 isn't listening after 10 s". Run
   data in flight, and then sees it open until it sends (2026-12-31). A program without
   goose-http lost 101 of 623 under load, and none of 362,392 on Linux. A test that waits
   for a reset sends something while it waits, as `h2_upload_budget` does.
+- On macOS, a socket whose program has stopped reading can go on taking bytes past its
+  receive buffer, some 5 MiB a second: 35 MiB lay unread on one with a buffer of 1.2 MiB
+  (`SO_NREAD`, 2026-12-31). What a client could send doesn't say what a server read.
 - `lsof` resolves `/var` and `/tmp` through `/private`. Match resolved paths when
   checking open files.
 - Apple's `nc -N` means keepalive probes, not OpenBSD's shutdown-after-input.
