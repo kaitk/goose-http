@@ -194,7 +194,7 @@ struct Config {
     // The bytes of responses a serve connection may have queued and not yet
     // sent, its send in flight's too. Past this, the loop stops reading from
     // it until the client takes what it was sent, as serve_epoll does when a
-    // send would block.
+    // send would block. Below 1, serve fails with EINVAL.
     max_queued: i64 = 65536,
     // The bytes of memory that connections waiting on their clients may
     // reserve, for the kernel's buffers they hold (budget.goose): 0, the

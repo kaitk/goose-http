@@ -109,6 +109,9 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     }
     // A completion port keeps one listener's accept.
     guard cfg.listeners.len < ring_listeners() else { return Error { call: "listeners", code: ENOSYS }; }
+    // A connection would be blocked with nothing queued, and no send left to
+    // complete and end that.
+    guard cfg.max_queued > 0 else { return Error { call: "max_queued", code: EINVAL }; }
     guard !(cfg.require_ring && cfg.emulate_ring) else { return Error { call: "io_uring", code: EINVAL }; }
     // The listeners' modes, Config.port's first.
     var h2c_at: bool[..MAX_LISTENERS + 1] = [];
