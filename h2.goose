@@ -647,6 +647,11 @@ fn h2_head(h: H2Conn&, spill: u8[>..]&, fb: u8[>..]&, text: u8[:], trailers: boo
 // pseudo-fields' values; bcookie, its cookies joined; bhuff, HPACK's
 // Huffman-decoded strings; and bfb, a field block to send. A new stream
 // starts as a copy of blank, the loop's h2_blank.
+//
+// FITS brings the loop's state, about 25 more arguments, to each function here
+// that may reach it. So those that every request goes through are inline fns,
+// and what Goose can't inline, a call that takes a function value, H or a
+// block, is in a function of its own (decode, abandon_stream) (task 102).
 fn h2_answer<S, H, FITS, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>..]&, spill: u8[>..]&,
                             rbuf:    u8[:], rlen: i64, wbuf: u8[>..]&, limit: i64, hold: i64, store: i64, bout: u8[>..]&, bfields: u8[>..]&,
                             bpseudo: u8[>..]&, bcookie: u8[>..]&, bhuff: u8[>..]&, bfb: u8[>..]&,
@@ -898,7 +903,7 @@ fn h2_answer<S, H, FITS, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>
     // END_STREAM once the response has ended, or its trailers, which end
     // leaves after the body, into HEADERS after the DATA. The head's names
     // are lowercased in bytes.
-    fn emit(k: i64, bytes: u8[:]) {
+    inline fn emit(k: i64, bytes: u8[:]) {
         let st .= streams[k];
         var cut = bytes.len;
         match st.x.stream.framing {
@@ -1185,7 +1190,7 @@ fn h2_answer<S, H, FITS, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>
     // stream's trailers. A broken one, whose HEADERS was a stream error, is
     // decoded and refused, and one for a stream this side reset is decoded
     // and dropped.
-    fn field_block(id: i64, fb: const u8[:], end_stream: bool, broken: bool, fresh: bool) {
+    inline fn field_block(id: i64, fb: const u8[:], end_stream: bool, broken: bool, fresh: bool) {
         let k = stream_at(id);
         bfields.clear();
         bpseudo.clear();
@@ -1239,54 +1244,57 @@ fn h2_answer<S, H, FITS, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>
         }
         // One byte of the block can stand for a table entry of 4 KB, so
         // nothing is kept past max_head.
-        let ok = seen || hpack_decode(h.dec, fb, bhuff) { name, value =>
-            size += name.len + value.len + 32;
-            if !bad && size <= cfg.max_head {
-                if name.len > 0 && name[0] == ':' {
-                    if regular || trailers { bad = true; }
-                    else if name == ":method" && m0 < 0 {
-                        m0 = bpseudo.len; bpseudo.append(value); m1 = bpseudo.len;
-                    } else if name == ":path" && p0 < 0 {
-                        p0 = bpseudo.len; bpseudo.append(value); p1 = bpseudo.len;
-                    } else if name == ":authority" && a0 < 0 {
-                        a0 = bpseudo.len; bpseudo.append(value); a1 = bpseudo.len;
-                        if !is_host(value) { bad = true; }
-                    } else if name == ":scheme" && !scheme {
-                        scheme = true;
-                        web = value == "https" || value == "http";
-                    } else { bad = true; }
-                    if !h2_value_ok(value) { bad = true; }
-                } else {
-                    regular = true;
-                    if !h2_name_ok(name) || !h2_value_ok(value) { bad = true; }
-                    else if name == "te" && value != "trailers" { bad = true; }
-                    else if name == "cookie" {
-                        if bcookie.len > 0 { bcookie.append("; "); }
-                        bcookie.append(value);
+        fn decode() -> bool {
+            return hpack_decode(h.dec, fb, bhuff) { name, value =>
+                size += name.len + value.len + 32;
+                if !bad && size <= cfg.max_head {
+                    if name.len > 0 && name[0] == ':' {
+                        if regular || trailers { bad = true; }
+                        else if name == ":method" && m0 < 0 {
+                            m0 = bpseudo.len; bpseudo.append(value); m1 = bpseudo.len;
+                        } else if name == ":path" && p0 < 0 {
+                            p0 = bpseudo.len; bpseudo.append(value); p1 = bpseudo.len;
+                        } else if name == ":authority" && a0 < 0 {
+                            a0 = bpseudo.len; bpseudo.append(value); a1 = bpseudo.len;
+                            if !is_host(value) { bad = true; }
+                        } else if name == ":scheme" && !scheme {
+                            scheme = true;
+                            web = value == "https" || value == "http";
+                        } else { bad = true; }
+                        if !h2_value_ok(value) { bad = true; }
                     } else {
-                        if name == "host" {
-                            // One Host, the same as :authority (§8.3.1),
-                            // which comes before it.
-                            if host || a0 >= 0 && !same_name(value, bpseudo[a0..a1]) || !is_host(value) { bad = true; }
-                            host = true;
+                        regular = true;
+                        if !h2_name_ok(name) || !h2_value_ok(value) { bad = true; }
+                        else if name == "te" && value != "trailers" { bad = true; }
+                        else if name == "cookie" {
+                            if bcookie.len > 0 { bcookie.append("; "); }
+                            bcookie.append(value);
+                        } else {
+                            if name == "host" {
+                                // One Host, the same as :authority (§8.3.1),
+                                // which comes before it.
+                                if host || a0 >= 0 && !same_name(value, bpseudo[a0..a1]) || !is_host(value) { bad = true; }
+                                host = true;
+                            }
+                            if name == "expect" {
+                                // 100-continue is the only expectation (RFC 9110 §10.1.1).
+                                if eq_fold(value, "100-continue") { expect = true; } else { unmet = true; }
+                            }
+                            if name == "content-length" {
+                                let n, nok = parse_int(value);
+                                if !nok || !digits_only(value) || (length >= 0 && n != length) { bad = true; }
+                                length = n;
+                            }
+                            bfields.append(name);
+                            bfields.append(": ");
+                            bfields.append(value);
+                            bfields.append("\r\n");
                         }
-                        if name == "expect" {
-                            // 100-continue is the only expectation (RFC 9110 §10.1.1).
-                            if eq_fold(value, "100-continue") { expect = true; } else { unmet = true; }
-                        }
-                        if name == "content-length" {
-                            let n, nok = parse_int(value);
-                            if !nok || !digits_only(value) || (length >= 0 && n != length) { bad = true; }
-                            length = n;
-                        }
-                        bfields.append(name);
-                        bfields.append(": ");
-                        bfields.append(value);
-                        bfields.append("\r\n");
                     }
                 }
-            }
-        };
+            };
+        }
+        let ok = seen || decode();
         guard ok else {
             conn_error(H2_COMPRESSION_ERROR);
             return;
@@ -1486,8 +1494,11 @@ fn h2_answer<S, H, FITS, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>
         h2_write_settings_ack(wbuf);
     }
 
+    // CLOSED for stream k, which its client reset.
+    fn abandon_stream(k: i64) { h2_abandon(streams[k], c.fd, 0, H); }
+
     // A whole frame other than DATA.
-    fn frame(buf: const u8[:]) {
+    inline fn frame(buf: const u8[:]) {
         let f, size, err = h2_parse(buf, max_frame);
         if err.code != 0 && err.stream == 0 {
             conn_error(err.code);
@@ -1601,7 +1612,7 @@ fn h2_answer<S, H, FITS, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>
                 // are STREAM_CLOSED, which §5.1 allows, unless the stream is
                 // at or below the highest this side reset, where they're
                 // ignored as for any closed stream there.
-                h2_abandon(streams[k], c.fd, 0, H);
+                abandon_stream(k);
                 close_stream(k);
                 // The client knows this one closed (closed_now).
                 closed_now--;
@@ -1639,6 +1650,15 @@ fn h2_answer<S, H, FITS, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>
             },
             _ => {},
         }
+    }
+
+    // The frame gathered in big, now whole. Apart from the loop, which would
+    // hold a second copy of frame.
+    fn big_frame() {
+        frame(h.big);
+        if h.big.len > 0 { spill.free_slice(h.big); }
+        h.big = h.big[..0];
+        h.big_got = 0;
     }
 
     // A DATA frame's header at rbuf[off..], which must hold it and, if
@@ -1717,7 +1737,7 @@ fn h2_answer<S, H, FITS, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>
     }
 
     // What of the DATA frame in progress rbuf holds.
-    fn data_take() {
+    inline fn data_take() {
         let n = min(rlen - off, h.data_left);
         let payload = max(0, min(n, h.data_left - h.data_pad));
         let piece = rbuf[off..off + payload];
@@ -1881,10 +1901,7 @@ fn h2_answer<S, H, FITS, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>
             h.big_got += n;
             off += n;
             if h.big_got == h.big.len {
-                frame(h.big);
-                if h.big.len > 0 { spill.free_slice(h.big); }
-                h.big = h.big[..0];
-                h.big_got = 0;
+                big_frame();
             }
             continue;
         }

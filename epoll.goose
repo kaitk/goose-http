@@ -430,7 +430,10 @@ fn epoll_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
                     h2conns[c.h2].after = 0;
                     h2conns[c.h2].wrote = false;
                 }
-                let rest, full, moved = h2_answer(c, driving, h2conns[c.h2], h2streams, spill, rbuf, rlen, wbuf,
+                // conns[driving] is c. Named here, conns is captured in the same
+                // order wherever drive is called from, so that Goose makes one
+                // drive, and gcc keeps advance inline in it (task 102).
+                let rest, full, moved = h2_answer(conns[driving], driving, h2conns[c.h2], h2streams, spill, rbuf, rlen, wbuf,
                                                   cfg.write_buffer, h2_hold, H2_UNSENT, h2out, h2fields, h2pseudo, h2cookie, h2huff, h2fb,
                                                   common, cfg, h2blank, stopping, now, ev, wake_at, H, room_for);
                 if moved { streamed = true; }

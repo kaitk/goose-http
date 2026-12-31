@@ -890,7 +890,7 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
 
     // Shared ranges go out from their blobs only on a plain socket, and only
     // while handlers answer here: pump flushes them all before it returns.
-    fn feed(c: RingConn<S>&, buf: i32, src: const u8[:], n: i64, wake: const Event&) {
+    inline fn feed(c: RingConn<S>&, buf: i32, src: const u8[:], n: i64, wake: const Event&) {
         if c.h2 >= 0 { pump_h2(c, buf, src, n, wake); return; }
         shared_gather(c.tls < 0);
         pump(c, buf, src, n, wake);
@@ -1072,7 +1072,7 @@ fn ring_loop<S, H>(cfg: Config, fresh: S, tls) -> Error {
     }
 
     // A receive's completion. False when the connection is done.
-    fn received(c: RingConn<S>&, cq: Completion) -> bool {
+    inline fn received(c: RingConn<S>&, cq: Completion) -> bool {
         if !cq.more { c.reading = false; }
         if cq.res > 0 && c.tls >= 0 && c.state == OPEN {
             // The records' plaintext is answered, and then what OpenSSL has
