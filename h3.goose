@@ -670,7 +670,7 @@ struct H3Strm {
     // Its exchange waits (later): counted in its connection's waits.
     waits: bool = false,
     // New bytes here are a request body's, as far as h3_request_in has read:
-    // it stopped inside a DATA frame, or holds back what comes (h3_holds).
+    // it stopped inside a DATA frame, or holds back what comes (holds_body).
     in_body: bool = false,
     // How long its client has held its response, in ms, as the sweeps found
     // it (h3_sweep), or -1: since the client last acknowledged some of it.
@@ -3356,10 +3356,6 @@ fn h3_owe_answer<S, H>(q: H3ServerOf<S>&, k: i64, common: const u8[:]) {
     if !e.x.answered && !e.x.stream.open && !e.x.stream.waiting { h3_refuse(q, k, 500, common, H); }
 }
 
-// Whether e's exchange waits with its body held back: unless its wait takes
-// it (take_input), as h2_holds says.
-fn h3_holds<S>(e: H3Ex<S>&) -> bool { e.x.stream.waiting && e.x.stream.wait_ms >= 0 }
-
 // Goes on with stream k's exchange, whose wait ended, with ev, its WAKE,
 // REPLY, or TIMEOUT. What it held of the body, and MORE, come in the
 // connection's turn.
@@ -3724,7 +3720,7 @@ fn h3_request_in<S, H>(q: H3ServerOf<S>&, ci: i64, k: i64, cfg: const Config&, f
         guard !st2.rx_stopped && h3conns[ci].state == H3_OPEN else { return; }
         let bytes = rx_ready(st2.rx);
         let e .= q.ex[k];
-        if h3_holds(e) {
+        if holds_body(e.x.stream) {
             st2.in_body = true;
             return;
         }

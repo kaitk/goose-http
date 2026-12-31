@@ -765,6 +765,10 @@ inline fn holds_input(x) -> bool {
                                 x.body != BodyReader.Discard && (x.body == BodyReader.Raw) == (x.stream.wait_ms < 0));
 }
 
+// Whether stream s, of h2 or HTTP/3, waits with its body's pieces held back:
+// unless its wait takes them (take_input). Neither is upgraded.
+inline fn holds_body(s: const Stream&) -> bool { return s.waiting && s.wait_ms >= 0; }
+
 // The box of a loop with cfg, on a waker that ends the loop's wait, which the
 // box then owns: none when cfg asks for no waiting, and then the loop closes
 // the waker itself. An error for a box that can't open. The loop's timer

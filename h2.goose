@@ -267,10 +267,6 @@ fn h2_live_keys(cfg: const Config&) -> i64 { min(h2_wanted_keys(cfg), stream_slo
 
 fn h2_wanted_keys(cfg: const Config&) -> i64 { cfg.max_conns * clamp(cfg.h2_max_streams, 1, H2_STREAM_CAP) }
 
-// Whether stream st waits with its body's pieces held back: unless its wait
-// takes them (take_input). An h2 stream isn't upgraded.
-fn h2_holds(st) -> bool { return st.x.stream.waiting && st.x.stream.wait_ms >= 0; }
-
 // Whether stream st waits for a message to key.
 fn h2_waits_for(st, key: u64) -> bool {
     return st.id > 0 && mail_kind(st.x.stream, key) != NO_EVENT;
@@ -1059,7 +1055,7 @@ fn h2_answer<S, H, FITS, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>
                 }
                 return;
             }
-            guard st.id > 0 && st.called && !st.local_closed && !h2_holds(st) else { return; }
+            guard st.id > 0 && st.called && !st.local_closed && !holds_body(st.x.stream) else { return; }
             if st.held.len > 0 {
                 let id = st.id;
                 let n = st.held.len;
@@ -1132,7 +1128,7 @@ fn h2_answer<S, H, FITS, C>(c: C&, slot: i64, h: H2Conn&, streams: H2Stream<S>[>
             }
         }
         let s .= streams[k];
-        if h2_holds(s) || s.held.len > 0 {
+        if holds_body(s.x.stream) || s.held.len > 0 {
             guard FITS(slot, piece.len) else {
                 overrun(k);
                 return;
