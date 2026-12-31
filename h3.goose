@@ -1233,11 +1233,11 @@ fn h3_params(odcid: const u8[:], cid: const u8[:], retry: const u8[:], out: u8[>
 }
 
 // A connection for a client's first Initial, as h3.dcid and h3.scid name
-// it: its index, or -1 when the worker holds its most, or it or TLS can't
-// make one. After a Retry, which validated peer, odcid is the Destination
+// it: its index, or -1 when the worker stops, or it or TLS can't make one.
+// Whether the worker has room is h3_datagram's to ask (h3_room). After a Retry, which validated peer, odcid is the Destination
 // Connection ID from its token.
 fn h3_accept(ctx: tls::Context, k: i64, h: const QHeader&, peer: const UdpPeer&, now: i64, odcid: const u8[:] = "") -> i64 {
-    guard h3open < h3max_conns && !h3stopping && h.dcid.len >= 8 else { return -1; }
+    guard !h3stopping && h.dcid.len >= 8 else { return -1; }
     let cid = h3_new_cid();
     guard cid != 0 else { return -1; }
     var cid_bytes: u8[..20] = [];
@@ -2380,6 +2380,7 @@ fn h3_datagram<C, S, H>(h3tx: u8[>..]&, t: TlsServerOf<C>&, q: H3ServerOf<S>&, k
     // untouched, and untouched connections are never armed, so the slot would
     // otherwise leak with no expiry.
     var fresh = false;
+    var over = false;
     while at < d.len {
         let h, ok = quic_header(d, at, H3_CID_LEN);
         guard ok else { break; }
@@ -2402,10 +2403,10 @@ fn h3_datagram<C, S, H>(h3tx: u8[>..]&, t: TlsServerOf<C>&, q: H3ServerOf<S>&, k
                     break;
                 }
                 if h3_was_shed(h.dcid) { break; }
-                if h3open >= h3max_conns {
-                    guard !h3stopping && h.dcid.len >= 8 && h3_room() else { break; }
-                    h3_give_way(q, now, H);
-                }
+                // Past the cap until its first packet shows a client that
+                // can go on: only then does another give way.
+                over = h3open >= h3max_conns;
+                guard h3_room() else { break; }
                 ci = h3_accept(t.ctx, k, h, peer, now, odcid);
                 guard ci >= 0 else { break; }
                 fresh = true;
@@ -2429,6 +2430,7 @@ fn h3_datagram<C, S, H>(h3tx: u8[>..]&, t: TlsServerOf<C>&, q: H3ServerOf<S>&, k
                 h3_free(ci);
                 break;
             }
+            if over { h3_give_way(q, now, H); }
         }
         at = end;
         guard h3conns[ci].live else { break; }

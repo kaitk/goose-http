@@ -157,5 +157,19 @@ fn main() {
     h3client::put(third, initial);
     rounds(l, fifth, 2);
     print("  its Initial comes late: the fourth ", told(l, fourth), ", the fifth ", told(l, fifth), ", open ", http::h3open);
+
+    // Nor does an Initial with a token that holds, and bytes that don't.
+    sweep(l);
+    var broken = open(l, ctx);
+    broken.held = true;
+    rounds(l, broken, 2);
+    h3client::initial_keys(broken);
+    var bytes = h3client::sealed(broken, 0, hello);
+    bytes[bytes.len - 1] = bytes[bytes.len - 1] ^ 1;
+    h3client::put(broken, bytes);
+    rounds(l, broken, 2);
+    print("a damaged one with a token: retries ", broken.retries, ", the fourth ", told(l, fourth), ", the fifth ", told(l, fifth), ", open ", http::h3open);
+    h3client::again(broken);
+    print("  and whole: connects ", connects(l, broken), ", the fourth ", told(l, fourth), ", open ", http::h3open);
     print("CLOSED ", ended);
 }

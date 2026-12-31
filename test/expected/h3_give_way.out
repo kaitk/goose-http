@@ -14,4 +14,6 @@ a third: connects true, open 3
   a fifth: connects true, 200 hello
   the third closed 256, application's true
   its Initial comes late: the fourth kept, the fifth kept, open 3
+a damaged one with a token: retries 1, the fourth kept, the fifth kept, open 3
+  and whole: connects true, the fourth closed 256, application's true, open 3
 CLOSED 0
