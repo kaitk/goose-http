@@ -13,6 +13,11 @@
 # count (4). LOAD=short makes the load runs a tenth as long, for a run after a
 # full one.
 #
+# PART=alone runs only what needs the machine to itself, which is the server's
+# memory and open files, the many connections, and the load runs, and
+# PART=beside only the rest, for scripts/test.sh, which runs that for several
+# loops at once, each on ports of its own.
+#
 # On Windows, in Git Bash, it tests the IOCP build and leaves out the load
 # runs and the fd limit run (docs/development.md, "Windows").
 set -eu
@@ -89,6 +94,17 @@ listening() {
     fi
 }
 
+# Whether any port the server listens on is taken, which another server on Linux
+# would share, and answer this one's clients.
+taken() {
+    if listening; then return 0; fi
+    [ -z "$windows" ] || return 1
+    for p in $((port + 1)) $((port + 2)) $((port + 363)); do
+        if nc -z 127.0.0.1 "$p" 2>/dev/null; then return 0; fi
+    done
+    return 1
+}
+
 # The many-client run holds 10000 connections open on each side.
 limit_fds 65536
 
@@ -102,9 +118,9 @@ start() {
     # The io_uring loop's listener outlives the process by a moment: the
     # kernel tears a ring down after its process exits.
     tries=0
-    while listening; do
+    while taken; do
         tries=$((tries + 1))
-        [ $tries -lt 50 ] || fail "port $port is taken; set PORT"
+        [ $tries -lt 50 ] || fail "port $port, or $((port + 1)), $((port + 2)), or $((port + 363)), is taken; set PORT"
         sleep 0.1
     done
     (limit_fds "${1:-65536}" && exec "$server" http "$port") >"$log" 2>&1 &
@@ -134,30 +150,19 @@ stop() {
     pid=
 }
 
+# The ports the server says it serves TLS, TLS_PORT's and H2_PORT's, and h2c
+# (H2C_PORT) on, from its first line; each empty for none.
+listeners() {
+    tls=$(grep -o ', TLS on port [0-9]*' "$log" | sed -n '1s/.* //p')
+    h2tls=$(grep -o ', TLS on port [0-9]*' "$log" | sed -n '2s/.* //p')
+    h2c=$(sed -n 's/.*, h2c on port \([0-9]*\),.*/\1/p' "$log" | head -n 1)
+}
+
+# What needs the machine to itself: the server's memory and open files, the
+# most connections, and load.
+alone() {
 start
-# The TLS build's two TLS ports, TLS_PORT's and H2_PORT's, from its first
-# line; empty for none.
-tls=$(grep -o ', TLS on port [0-9]*' "$log" | sed -n '1s/.* //p')
-h2tls=$(grep -o ', TLS on port [0-9]*' "$log" | sed -n '2s/.* //p')
-
-body=$(curl -sS "$url/plaintext")
-[ "$body" = "Hello, World!" ] || fail "curl /plaintext: $body"
-body=$(curl -sS "$url/json")
-[ "$body" = '{"message":"Hello, World!"}' ] || fail "curl /json: $body"
-ctype=$(curl -sS -o /dev/null -w '%{content_type}' "$url/json")
-[ "$ctype" = application/json ] || fail "curl /json: Content-Type $ctype"
-code=$(curl -sS -o /dev/null -w '%{http_code}' "$url/nope")
-[ "$code" = 404 ] || fail "curl /nope: $code"
-# Two requests on one connection.
-connects=$(curl -sS -o /dev/null -o /dev/null -w '%{num_connects} ' "$url/plaintext" "$url/json")
-[ "$connects" = "1 0 " ] || fail "curl didn't reuse the connection: $connects"
-echo "curl: ok"
-
-$client tfb
-$client forms
-$client pipeline
-$client large
-$client websocket
+listeners
 $client stream
 # The stream run sends and takes hundreds of MB; a server that held them whole
 # would grow by as much. Linux reads it from /proc and Windows from the peak
@@ -196,6 +201,92 @@ elif [ "$(uname -s)" = Darwin ]; then
     [ "$held" = 0 ] || fail "the server holds $held files open"
     echo "files: none left open"
 fi
+$client many 10000
+if [ -n "$windows" ]; then
+    kill -0 "$pid" || fail "the server died"
+    stop
+    return
+fi
+
+# Load generators, briefly: every response a 200, and no errors. wrk times
+# requests with the wall clock, which WSL2 steps back now and then, and
+# counts each request in flight across a step as a timeout; its timeouts are
+# left to h2load, which uses a monotonic clock.
+wrk_ok() {
+    ! grep -E 'Non-2xx' "$out" || fail "wrk $1"
+    ! grep -E 'Socket errors' "$out" | grep -v 'connect 0, read 0, write 0,' || fail "wrk $1"
+    grep -E 'requests in' "$out"
+}
+if [ "${LOAD:-full}" = short ]; then secs=1 n1=20000 n2=50000; else secs=3 n1=200000 n2=500000; fi
+wrk -t 2 -c 64 -d "$secs" -s "$root/scripts/pipeline.lua" "$url/plaintext" -- 16 >"$out"
+wrk_ok plaintext
+wrk -t 2 -c 64 -d "$secs" "$url/json" >"$out"
+wrk_ok json
+h2load --h1 -c 64 -m 16 -n "$n1" "$url/plaintext" >"$out"
+grep -q 'succeeded, 0 failed, 0 errored, 0 timeout' "$out" || { cat "$out"; fail "h2load"; }
+grep -q "status codes: $n1 2xx, 0 3xx, 0 4xx, 0 5xx" "$out" || { cat "$out"; fail "h2load"; }
+grep -E '^requests:' "$out"
+h2load --h1 -c 64 -n "$n2" "$url/json" >"$out"
+grep -q 'succeeded, 0 failed, 0 errored, 0 timeout' "$out" || { cat "$out"; fail "h2load json"; }
+grep -q "status codes: $n2 2xx, 0 3xx, 0 4xx, 0 5xx" "$out" || { cat "$out"; fail "h2load json"; }
+grep -E '^requests:' "$out"
+echo "load: ok"
+
+# h2c, and both protocols over TLS.
+http2=
+if curl -V | grep -q HTTP2; then http2=1; fi
+if [ -n "$h2c" ] && [ -n "$http2" ]; then
+    h2load -c 64 -m 100 -n 200000 "http://127.0.0.1:$h2c/plaintext" >"$out"
+    grep -q 'succeeded, 0 failed, 0 errored, 0 timeout' "$out" || { cat "$out"; fail "h2load h2c"; }
+    grep -q 'status codes: 200000 2xx, 0 3xx, 0 4xx, 0 5xx' "$out" || { cat "$out"; fail "h2load h2c"; }
+    grep -q 'Application protocol: h2c' "$out" || { cat "$out"; fail "h2load didn't speak h2c"; }
+    grep -E '^requests:' "$out"
+fi
+if [ -n "$tls" ]; then
+    h2load --h1 -c 64 -n 50000 "https://127.0.0.1:$tls/json" >"$out"
+    grep -q 'succeeded, 0 failed, 0 errored, 0 timeout' "$out" || { cat "$out"; fail "h2load tls"; }
+    grep -q 'status codes: 50000 2xx, 0 3xx, 0 4xx, 0 5xx' "$out" || { cat "$out"; fail "h2load tls"; }
+    grep -q 'Application protocol: http/1.1' "$out" || { cat "$out"; fail "h2load tls: ALPN wasn't http/1.1"; }
+    grep -E '^requests:' "$out"
+fi
+if [ -n "$h2tls" ] && [ -n "$http2" ]; then
+    h2load -c 64 -m 100 -n 100000 "https://127.0.0.1:$h2tls/plaintext" >"$out"
+    grep -q 'succeeded, 0 failed, 0 errored, 0 timeout' "$out" || { cat "$out"; fail "h2load h2 over TLS"; }
+    grep -q 'status codes: 100000 2xx, 0 3xx, 0 4xx, 0 5xx' "$out" || { cat "$out"; fail "h2load h2 over TLS"; }
+    grep -q 'Application protocol: h2$' "$out" || { cat "$out"; fail "h2load: ALPN wasn't h2"; }
+fi
+echo "load over h2c and TLS: ok"
+kill -0 "$pid" || fail "the server died"
+stop
+}
+
+if [ "${PART:-}" != beside ]; then alone; fi
+if [ "${PART:-}" = alone ]; then
+    echo "test-http passed, the part that runs alone"
+    exit 0
+fi
+
+start
+listeners
+
+body=$(curl -sS "$url/plaintext")
+[ "$body" = "Hello, World!" ] || fail "curl /plaintext: $body"
+body=$(curl -sS "$url/json")
+[ "$body" = '{"message":"Hello, World!"}' ] || fail "curl /json: $body"
+ctype=$(curl -sS -o /dev/null -w '%{content_type}' "$url/json")
+[ "$ctype" = application/json ] || fail "curl /json: Content-Type $ctype"
+code=$(curl -sS -o /dev/null -w '%{http_code}' "$url/nope")
+[ "$code" = 404 ] || fail "curl /nope: $code"
+# Two requests on one connection.
+connects=$(curl -sS -o /dev/null -o /dev/null -w '%{num_connects} ' "$url/plaintext" "$url/json")
+[ "$connects" = "1 0 " ] || fail "curl didn't reuse the connection: $connects"
+echo "curl: ok"
+
+$client tfb
+$client forms
+$client pipeline
+$client large
+$client websocket
 $client chunked
 $client compress "$dataset"
 $client keepalive
@@ -203,7 +294,6 @@ $client client
 $client peers
 $client later-off
 $client hostile
-$client many 10000
 
 # The slow clients, against a server with timeouts other than the defaults,
 # which the client reads too: the head's, the body's, and the write's apart.
@@ -295,37 +385,12 @@ if [ -n "$windows" ]; then
     exit 0
 fi
 
-# Load generators, briefly: every response a 200, and no errors. wrk times
-# requests with the wall clock, which WSL2 steps back now and then, and
-# counts each request in flight across a step as a timeout; its timeouts are
-# left to h2load, which uses a monotonic clock.
-wrk_ok() {
-    ! grep -E 'Non-2xx' "$out" || fail "wrk $1"
-    ! grep -E 'Socket errors' "$out" | grep -v 'connect 0, read 0, write 0,' || fail "wrk $1"
-    grep -E 'requests in' "$out"
-}
-if [ "${LOAD:-full}" = short ]; then secs=1 n1=20000 n2=50000; else secs=3 n1=200000 n2=500000; fi
-wrk -t 2 -c 64 -d "$secs" -s "$root/scripts/pipeline.lua" "$url/plaintext" -- 16 >"$out"
-wrk_ok plaintext
-wrk -t 2 -c 64 -d "$secs" "$url/json" >"$out"
-wrk_ok json
-h2load --h1 -c 64 -m 16 -n "$n1" "$url/plaintext" >"$out"
-grep -q 'succeeded, 0 failed, 0 errored, 0 timeout' "$out" || { cat "$out"; fail "h2load"; }
-grep -q "status codes: $n1 2xx, 0 3xx, 0 4xx, 0 5xx" "$out" || { cat "$out"; fail "h2load"; }
-grep -E '^requests:' "$out"
-h2load --h1 -c 64 -n "$n2" "$url/json" >"$out"
-grep -q 'succeeded, 0 failed, 0 errored, 0 timeout' "$out" || { cat "$out"; fail "h2load json"; }
-grep -q "status codes: $n2 2xx, 0 3xx, 0 4xx, 0 5xx" "$out" || { cat "$out"; fail "h2load json"; }
-grep -E '^requests:' "$out"
-echo "load: ok"
-
 # h2c, on the port the server says it serves it on (H2C_PORT, the port + 2):
 # responses through curl with prior knowledge, /delay's TIMEOUT at once
 # without waiting configured, a body larger than a stream's window both ways,
 # a file, uploads answered early, with DATA in flight after their resets, and
 # a short h2load run; and h2c on the HTTP/1.1 port too. h2spec is
 # scripts/test-h2spec.sh's.
-h2c=$(sed -n 's/.*, h2c on port \([0-9]*\),.*/\1/p' "$log" | head -n 1)
 if [ -z "$h2c" ]; then
     echo "h2c: not served by this loop"
 elif ! curl -V | grep -q HTTP2; then
@@ -362,11 +427,6 @@ else
     python3 "$root/scripts/http_client.py" "$h2c" h2-reset
     python3 "$root/scripts/http_client.py" "$h2c" h2-peers
     rm -f "$files/h2c.bin" "$files/h2c.echo" "$files/h2c.file"
-    h2load -c 64 -m 100 -n 200000 "$h2url/plaintext" >"$out"
-    grep -q 'succeeded, 0 failed, 0 errored, 0 timeout' "$out" || { cat "$out"; fail "h2load h2c"; }
-    grep -q 'status codes: 200000 2xx, 0 3xx, 0 4xx, 0 5xx' "$out" || { cat "$out"; fail "h2load h2c"; }
-    grep -q 'Application protocol: h2c' "$out" || { cat "$out"; fail "h2load didn't speak h2c"; }
-    grep -E '^requests:' "$out"
     echo "h2c: ok"
 fi
 
@@ -400,11 +460,6 @@ else
     [ "$size" = 1000000 ] || fail "tls /bytes sent $size bytes"
     rm -f "$files/tls.bin" "$files/tls.echo" "$files/tls.file"
     python3 "$root/scripts/http_client.py" "$tls" tls
-    h2load --h1 -c 64 -n 50000 "$tlsurl/json" >"$out"
-    grep -q 'succeeded, 0 failed, 0 errored, 0 timeout' "$out" || { cat "$out"; fail "h2load tls"; }
-    grep -q 'status codes: 50000 2xx, 0 3xx, 0 4xx, 0 5xx' "$out" || { cat "$out"; fail "h2load tls"; }
-    grep -q 'Application protocol: http/1.1' "$out" || { cat "$out"; fail "h2load tls: ALPN wasn't http/1.1"; }
-    grep -E '^requests:' "$out"
     # A shell's printf may write line by line, and s_client takes a read that
     # starts with C for its reconnect command, so connection is in lowercase.
     { printf 'GET /json HTTP/1.1\r\nHost: x\r\n\r\n'; sleep 0.3; echo k; sleep 0.3; echo K; sleep 0.3
@@ -449,10 +504,6 @@ else
     cmp -s "$files/h2tls.bin" "$files/h2tls.file" || fail "h2 over TLS /files/ didn't send the file"
     rm -f "$files/h2tls.bin" "$files/h2tls.echo" "$files/h2tls.file"
     python3 "$root/scripts/http_client.py" "$h2tls" h2-peers tls
-    h2load -c 64 -m 100 -n 100000 "$h2tlsurl/plaintext" >"$out"
-    grep -q 'succeeded, 0 failed, 0 errored, 0 timeout' "$out" || { cat "$out"; fail "h2load h2 over TLS"; }
-    grep -q 'status codes: 100000 2xx, 0 3xx, 0 4xx, 0 5xx' "$out" || { cat "$out"; fail "h2load h2 over TLS"; }
-    grep -q 'Application protocol: h2$' "$out" || { cat "$out"; fail "h2load: ALPN wasn't h2"; }
     echo "h2 over TLS: ok"
 fi
 

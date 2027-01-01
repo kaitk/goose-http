@@ -29,7 +29,8 @@ esac
 dir=$root/build/h2spec-$version-$asset
 h2spec=$dir/h2spec
 if [ ! -x "$h2spec" ]; then
-    tmp=$root/build/.h2spec-download
+    # Of its own, as each loop's run may be the first at once.
+    tmp=$root/build/.h2spec-download-$$
     rm -rf "$tmp" && mkdir -p "$tmp"
     file=h2spec_$asset.tar.gz
     echo "downloading h2spec $version ($asset) into $dir" >&2

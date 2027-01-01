@@ -6,33 +6,45 @@
 # ring_epoll_send, the emulated ring's inline pass, and ring_shared, the
 # rings' gathered sends, on io_uring where it can, and peer_reuse and
 # peer_race, a kept peer handed to the next connection on its descriptor.
+#
+# PREBUILT=1 tests what scripts/build-tests.sh built. PART=beside leaves out
+# half-close, which reads the CPU time its server took, and PART=alone runs only
+# that, for scripts/test.sh, which runs the rest beside other tests.
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
 . "$root/scripts/goose.sh"
-"$GOOSE" build --cc "${CC:-gcc}" --standalone -o "$root/build/drain-turns" \
-    "$root/scripts/fixtures/drain_turns.goose"
-python3 "$root/scripts/test-drain-turns.py" "$root/build/drain-turns"
-"$GOOSE" build --cc "${CC:-gcc}" --standalone -o "$root/build/timeout-live" \
-    "$root/scripts/fixtures/timeout_live.goose"
-python3 "$root/scripts/test-timeout-live.py" "$root/build/timeout-live"
-"$GOOSE" build --cc "${CC:-gcc}" --standalone -o "$root/build/later-keys" \
-    "$root/scripts/fixtures/later_keys.goose"
-python3 "$root/scripts/test-later-keys.py" "$root/build/later-keys"
-"$GOOSE" build --cc "${CC:-gcc}" --standalone -o "$root/build/shared-send" \
-    "$root/scripts/fixtures/shared_send.goose"
-python3 "$root/scripts/test-shared-send.py" "$root/build/shared-send"
-"$GOOSE" build --cc "${CC:-gcc}" --standalone -o "$root/build/worker-mail" \
-    "$root/scripts/fixtures/worker_mail.goose"
-python3 "$root/scripts/test-worker-mail.py" "$root/build/worker-mail"
-"$GOOSE" build --cc "${CC:-gcc}" --standalone -o "$root/build/write-fd" \
-    "$root/scripts/fixtures/write_fd.goose"
-python3 "$root/scripts/test-write-fd.py" "$root/build/write-fd"
-"$GOOSE" build --cc "${CC:-gcc}" --standalone -o "$root/build/half-close" \
-    "$root/scripts/fixtures/half_close.goose"
-python3 "$root/scripts/test-half-close.py" "$root/build/half-close"
-if [ "$(uname -s)" = Linux ]; then
-    "$GOOSE" build --cc "${CC:-gcc}" --standalone -o "$root/build/drain" "$root/examples/drain.goose"
-    python3 "$root/scripts/test-drain.py" "$root/build/drain"
+. "$root/scripts/lanes.sh"
+linux=
+[ "$(uname -s)" != Linux ] || linux=1
+if [ -z "${PREBUILT:-}" ]; then
+    "$root/scripts/build-tests.sh" fixture:drain_turns fixture:timeout_live fixture:later_keys \
+        fixture:shared_send fixture:worker_mail fixture:write_fd fixture:half_close ${linux:+drain}
+fi
+fixture() {
+    python3 "$root/scripts/test-$1.py" "$root/build/$1"
+}
+if [ "${PART:-}" = alone ]; then
+    fixture half-close
+    exit 0
+fi
+
+# Each lane's fixtures have ports of their own. Those of one lane share some,
+# 27893 and 27894 in the first and 27895 in the second, so they go in turn.
+turns_and_mail() {
+    fixture drain-turns
+    fixture worker-mail
+    [ -z "$linux" ] || fixture drain
+}
+live_and_shared() {
+    fixture timeout-live
+    fixture shared-send
+}
+lane "test-drain.sh: drain-turns, worker-mail${linux:+, drain}" turns_and_mail
+lane "test-drain.sh: timeout-live, shared-send" live_and_shared
+lane "test-drain.sh: later-keys" fixture later-keys
+lane "test-drain.sh: write-fd" fixture write-fd
+lanes_end
+if [ -n "$linux" ]; then
     # shim/shared.c's goose.h is the fixtures' stand-in.
     "${CC:-gcc}" -Wall -Werror -I "$root/scripts/fixtures" -o "$root/build/uring-send" \
         "$root/scripts/fixtures/uring_send.c" "$root/shim/ring_epoll.c" "$root/shim/net.c" \
@@ -61,3 +73,4 @@ if [ "$(uname -s)" = Linux ]; then
         "$root/scripts/fixtures/peer_race.c" "$root/shim/mail.c" "$root/shim/shared.c" -lpthread
     "$root/build/peer-race"
 fi
+if [ -z "${PART:-}" ]; then fixture half-close; fi

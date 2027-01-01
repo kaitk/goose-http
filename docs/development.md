@@ -113,34 +113,37 @@ port + 363 (`H2_PORT`, 8443 beside 8080).
 
 0. `goose format --check` of every `.goose` file, but on Windows, where `\r\n` line
    breaks would flag them all. Fix a report with `goose format <files>`.
-1. `goose --check` of each root file: `server/server.goose`, `server/server_epoll.goose`,
-   `server/server_tls.goose`, and the examples listed in `scripts/test.sh`.
+1. `scripts/build-tests.sh`: builds the server, the examples, and the fixtures of
+   `scripts/test-drain.sh`, a build per processor at once. The server is the TLS build
+   (`TLS=1`), which serves every loop but iocp as `LOOP` says at run time. It typechecks
+   the programs this system doesn't build, such as `server/server.goose`.
 2. `test/run_tests.py`: the tests in `test/` ([below](#run-the-tests-in-test)). Then, but
    on Windows, one of them through the JIT, as `goose file.goose` runs a program, which
    loads the package's library: a test's extern needs a sidecar of its own, or that
    library needs the extern's C (v0.5.14).
-3. For each loop, `scripts/build.sh` and then `scripts/test-http.sh`: uring and epoll on
-   Linux and macOS, with `LOOP=uring-epoll` and `LOOP=uring-direct` (direct
-   descriptors) against the uring build on Linux too, and
-   iocp on Windows. The uring and epoll loops' build is the TLS build (`TLS=1`), run
-   with `LOOP` set to the loop, whose TLS listener the tests take too. After the epoll
-   build's, `scripts/test-h2spec.sh`, which fetches
-   h2spec v2.6.0 into `build/` and runs it against the h2c port, and against the h2
-   over TLS port with `-t -k` and `GODEBUG=tls13=1`, since h2spec's Go 1.12 offers TLS
-   1.3 only when asked and the server speaks no other. h2spec's only builds
-   are x86-64: on macOS it needs Rosetta 2, and on Linux on arm64 the step is skipped,
-   with a note ([run it from an x86-64 container](#docker-on-macos)). With
-   `AUTOBAHN=1`, after each build's, `scripts/test-autobahn.sh`, which needs Docker:
+3. Side by side, each one's output printed once all have ended, and every failure named:
+   - For each loop, `scripts/test-http.sh` with `PART=beside`, on ports of its own: uring
+     and epoll on Linux and macOS, `LOOP=uring-epoll` and `LOOP=uring-direct` (direct
+     descriptors) on Linux too, and iocp on Windows. Then but for iocp
+     `scripts/test-h2spec.sh`, which fetches h2spec v2.6.0 into `build/` and runs it
+     against the h2c port, and against the h2 over TLS port with `-t -k` and
+     `GODEBUG=tls13=1`, since h2spec's Go 1.12 offers TLS 1.3 only when asked and the
+     server speaks no other. h2spec's only builds are x86-64: on macOS it needs Rosetta
+     2, and on Linux on arm64 the step is skipped, with a note
+     ([run it from an x86-64 container](#docker-on-macos)).
+   - `scripts/test-examples.sh`: requests the examples' routes on port 8080, including
+     the device example with simulated hardware. ARM builds are checked separately
+     ([below](#arm-under-docker)).
+   - But on Windows, `scripts/test-drain.sh` with `PART=beside`.
+4. One at a time, as they read CPU time, memory, or open files, or load the machine:
+   `scripts/test-drain.sh`, and for each loop `scripts/test-http.sh`, with `PART=alone`.
+   Then with `AUTOBAHN=1`, `scripts/test-autobahn.sh` for each loop, which needs Docker:
    it runs the Autobahn test suite's fuzzing client from the
    `crossbario/autobahn-testsuite` image, pinned by digest, against the server's `/ws`,
    every case but the extension sections 12 and 13. The image is x86-64 only, so on an
    arm64 host Docker runs it under emulation; the run takes under a minute. Its report
-   is in `build/autobahn/reports/`.
-4. `scripts/test-echo.sh`, against the last build.
-5. `scripts/test-examples.sh`: builds the examples and requests their routes on port 8080,
-   including the device example with simulated hardware. ARM builds are checked
-   separately ([below](#arm-under-docker)).
-6. With `H3=1`, `scripts/test-h3.sh`, which needs Docker: it builds `examples/h3`,
+   is in `build/autobahn/reports/`. Then `scripts/test-echo.sh`.
+5. With `H3=1`, `scripts/test-h3.sh`, which needs Docker: it builds `examples/h3`,
    serves `test/fixtures/static/` with it, and runs `scripts/h3_client.py` against it
    with aioquic 1.7.0, a QUIC and TLS of its own, in a `python:3.12-slim` container:
    every route, and each file as identity, br, and gzip, byte for byte. On epoll, and
@@ -153,8 +156,8 @@ scripts/test.sh
 
 `GOOSE`, `GOOSE_COMMIT`, `CC`, `PORT`, and `WORKERS` pass through to the scripts it runs.
 On macOS it waits for `TIME_WAIT` to drain before each run
-([known issues](known-issues.md#macos)). On Windows, in Git Bash, its first step is the
-Windows typecheck that [Edit on Windows](#edit-on-windows) describes. Git Bash leaves out
+([known issues](known-issues.md#macos)). On Windows, in Git Bash, its first step includes
+the Windows typecheck that [Edit on Windows](#edit-on-windows) describes. Git Bash leaves out
 the load runs and the fd-limit check.
 
 `git config blame.ignoreRevsFile .git-blame-ignore-revs` makes local `git blame` skip the

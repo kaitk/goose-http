@@ -1,22 +1,27 @@
 #!/bin/sh
-# Runs every test this repository has, and fails on the first failure: the
-# typecheck of the server's and the examples' root files, the tests in test/
-# (test/run_tests.py, which typechecks and runs each one and reports every
-# failure among them), one of them through the JIT, then each loop's build of the server
-# (scripts/build.sh) with scripts/test-http.sh against it, which tests h2c
-# too where the loop serves it, and TLS on each loop but iocp from one TLS
-# build (TLS=1), with full load runs on the first loop and short ones after,
-# scripts/test-h2spec.sh against each loop but iocp where h2spec has a binary,
-# and with AUTOBAHN=1, scripts/test-autobahn.sh against each build, which
-# needs Docker, then scripts/test-echo.sh, and scripts/test-examples.sh, which builds each
-# example and requests each of its routes on port 8080, and with H3=1,
-# scripts/test-h3.sh, which needs Docker too, on epoll and on serve's ring,
-# which macOS emulates.
+# Runs every test this repository has, and fails on the first step that fails:
 #
-# The loops are uring and epoll on Linux and macOS, where the uring build is
-# also tested over the emulation on epoll it falls back to (LOOP=uring-epoll)
-# and with direct descriptors (LOOP=uring-direct) on Linux, and iocp on Windows, in Git Bash. On Windows the typecheck is the
-# Windows compiler's, which no other step runs there.
+# - goose format --check.
+# - scripts/build-tests.sh, which builds the server, the examples, and the
+#   fixtures at once, and typechecks the programs this system doesn't build. On
+#   Windows the typechecks are the Windows compiler's, which no other step runs.
+# - The tests in test/ (test/run_tests.py, which reports every failure among
+#   them), and one of them through the JIT.
+# - Side by side: for each loop scripts/test-http.sh, which tests h2c and TLS too
+#   where the loop serves them, and then scripts/test-h2spec.sh where h2spec has a
+#   binary; scripts/test-examples.sh, which requests each example's routes; and
+#   scripts/test-drain.sh. Every failure among them is reported.
+# - One at a time, as they measure: the rest of test-drain.sh, and each loop's
+#   load runs and memory and open files (test-http.sh, PART=alone). Then
+#   scripts/test-echo.sh.
+# - With AUTOBAHN=1, scripts/test-autobahn.sh on each loop, and with H3=1,
+#   scripts/test-h3.sh on epoll and on serve's ring, which macOS emulates. Both
+#   need Docker.
+#
+# The loops are uring and epoll on Linux and macOS, where uring is an emulation
+# on kqueue; on Linux also uring over its emulation on epoll (LOOP=uring-epoll)
+# and with direct descriptors (LOOP=uring-direct); and iocp on Windows, in Git
+# Bash. One TLS build of the server serves each but iocp.
 #
 # GOOSE names the compiler, and CC the C compiler, as for build.sh; PORT and
 # WORKERS pass through to the test scripts.
@@ -24,6 +29,7 @@ set -eu
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 . "$root/scripts/goose.sh"
+. "$root/scripts/lanes.sh"
 goose=$GOOSE
 os=$(uname -s)
 case $os in
@@ -65,15 +71,9 @@ if [ "$loops" != iocp ]; then
     git -C "$root" ls-files '*.goose' | (cd "$root" && xargs "$goose" format --check)
 fi
 
-for f in "$root"/server/server.goose "$root"/server/server_epoll.goose "$root"/server/server_tls.goose \
-    "$root"/examples/hello/hello.goose "$root"/examples/routes/routes.goose \
-    "$root"/examples/api/api.goose "$root"/examples/upload/upload.goose \
-    "$root"/examples/later/later.goose "$root"/examples/files/files.goose \
-    "$root"/examples/compress/compress.goose "$root"/examples/c/app.goose \
-    "$root"/examples/tls/tls.goose; do
-    step "check ${f#"$root"/}"
-    "$goose" --check "$f"
-done
+step "build-tests.sh"
+"$root/scripts/build-tests.sh"
+export PREBUILT=1
 
 step "test/run_tests.py"
 python3 "$root/test/run_tests.py"
@@ -87,56 +87,60 @@ if [ "$loops" != iocp ]; then
     "$goose" "$root/test/http/sys_errors.goose" | diff - "$root/test/expected/sys_errors.out"
 fi
 
+# Each loop's tests, side by side, each on ports of its own: PORT, which is
+# 29080, and 1, 2, and 363 more, and 10 more for each loop after the first.
+# Overrides of the last three would be the same for every loop. The examples
+# listen on 8080 and 8443, and the fixtures on 27880 to 27898.
+unset H2C_PORT TLS_PORT H2_PORT
+base=${PORT:-29080}
 case $os in
-Linux | Darwin)
-    step "test-drain.sh"
-    sh "$root/scripts/test-drain.sh"
-    ;;
+Linux) variants="uring uring-epoll uring-direct epoll" ;;
+*) variants=$loops ;;
 esac
 
-# The first test-http.sh run has the full load runs, and the others short ones
-# (LOAD=short): a loop's failure under load shows in either.
+loop_tests() {
+    PART=beside "$root/scripts/test-http.sh"
+    [ "$LOOP" = iocp ] || h2spec "$LOOP"
+}
+port=$base
+for loop in $variants; do
+    export LOOP=$loop PORT=$port
+    lane "test-http.sh, $loop loop, and test-h2spec.sh" loop_tests
+    port=$((port + 10))
+done
+unset LOOP PORT
+lane "test-examples.sh" "$root/scripts/test-examples.sh"
+if [ "$loops" != iocp ]; then
+    lane "test-drain.sh" env PART=beside "$root/scripts/test-drain.sh"
+fi
+lanes_end
+
+# What needs the machine to itself. The first test-http.sh run has the full
+# load runs, and the others short ones (LOAD=short): a loop's failure under
+# load shows in either.
+export PORT="$base"
+if [ "$loops" != iocp ]; then
+    step "test-drain.sh, half-close"
+    PART=alone "$root/scripts/test-drain.sh"
+fi
 load=full
-built=
-for loop in $loops; do
-    # The tests take the TLS listener too, from one TLS build, which serves
-    # either loop as LOOP says at run time; IOCP has no TLS.
-    if [ "$loop" = iocp ]; then
-        step "LOOP=$loop build.sh"
-        LOOP=$loop "$root/scripts/build.sh"
-    elif [ -z "$built" ]; then
-        step "TLS=1 build.sh, for every loop"
-        TLS=1 LOOP=epoll "$root/scripts/build.sh"
-        built=1
-    fi
+for loop in $variants; do
     drain
-    step "test-http.sh, $loop loop"
-    LOAD=$load LOOP=$loop "$root/scripts/test-http.sh"
+    step "test-http.sh, $loop loop, load"
+    PART=alone LOAD=$load LOOP=$loop "$root/scripts/test-http.sh"
     load=short
-    [ "$loop" = iocp ] || h2spec "$loop"
-    if [ "${AUTOBAHN:-}" = 1 ]; then
+done
+if [ "${AUTOBAHN:-}" = 1 ]; then
+    for loop in $loops; do
         drain
         step "test-autobahn.sh, $loop loop"
         LOOP=$loop "$root/scripts/test-autobahn.sh"
-    fi
-    if [ "$loop" = uring ] && [ "$os" = Linux ]; then
-        drain
-        step "test-http.sh, uring loop over epoll"
-        LOAD=short LOOP=uring-epoll "$root/scripts/test-http.sh"
-        h2spec uring-epoll
-        drain
-        step "test-http.sh, uring loop with direct descriptors"
-        LOAD=short LOOP=uring-direct "$root/scripts/test-http.sh"
-        h2spec uring-direct
-    fi
-done
+    done
+fi
 
 drain
 step "test-echo.sh"
 "$root/scripts/test-echo.sh"
-
-step "test-examples.sh"
-"$root/scripts/test-examples.sh"
 
 if [ "${H3:-}" = 1 ]; then
     step "test-h3.sh, epoll loop"
