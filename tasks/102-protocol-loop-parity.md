@@ -1,8 +1,8 @@
 # 102: The same protections on every protocol and loop
 
-Status: in-progress. Open: HttpArena's resilience suite on x86-64 with the fix for what the
-budget cost h2, and the acceptance criteria not ticked below. Lead 11 stays as it is. The five cells of the matrix that say **no test** moved
-to [task 105](105-faster-tests.md).
+Status: in-progress. Open: the acceptance criteria not ticked below. Lead 11 stays as it
+is. The five cells of the matrix that say **no test** moved to
+[task 105](105-faster-tests.md).
 
 `Config.memory_budget` covered HTTP/1.1 and h2, but not HTTP/3. A client that asked for
 large responses over QUIC and vanished held about 1.5 MB for 30 s, and about 740 such
@@ -367,13 +367,36 @@ rest. The budget cost h2c 11 to 16%, in cycles 3 to 9%, and HTTP/1.1 keep-alive 
   lead 1's fix, which added 94. Their lines weren't traced.
 - **It costs code size.** The plain server's text grew from 911 to 1,078 kB.
 
-**HttpArena's resilience suite** on the same machine, 32,768 connections, 4 GiB, with its Go
-client, `56ecf251` and `6d690238`. With `RES_STALL_COUNT=50`, `window-stall` got the server
-killed at 4,096 MiB in both runs before, and it survived both with the budget, at 3,886 and
-3,804 MiB. At its default count `window-stall` asks for `/json/5000`, which the entry
-answers 400, so it holds nothing. Both survived `slow-read`, at 2,042 and 2,028 MiB before
-and 2,025 and 2,063 after, and `slow-body`, at 223 and 204 MiB. The other attacks weren't
-finished on both, and none has run with the change above.
+**HttpArena's resilience suite** on the same machine, with WSL2 limited to 12 GB: all 43
+attacks, one at a time and each in a fresh 4 GiB container on 2 CPUs, once for `56ecf251`
+and once with the change above. Up to 32,768 connections. `window-stall` ran with
+`RES_STALL_COUNT=50`, because at its default it asks for `/json/5000`, which the entry
+answers 400, so it holds nothing.
+
+- `56ecf251` survived 42. `window-stall` got it killed at 4,096 MiB.
+- With the change, the server survived all 43. `window-stall` peaked at 3,874 MiB, and the
+  server answered 42 of 43 liveness checks.
+- No other attack took either version past 2,044 MiB. Each recovered within 0.3 s.
+- `fd-exhaustion` left 2 of 8 liveness checks answered on both.
+- `dheat` offers only TLS 1.2 with finite-field DHE. Both refused every handshake.
+
+| Attack | `56ecf251`, peak MiB | With the change, peak MiB |
+|---|---|---|
+| `window-stall` | 4,096, killed | 3,874 |
+| `slow-read` | 2,031 | 2,044 |
+| `pipelining-flood` | 1,946 | 1,968 |
+| `json-bignum` | 1,867 | 1,871 |
+| `large-upload` | 981 | 1,295 |
+| `redos-headers` | 451 | 591 |
+| `ws-pong-flood` | 100 | 155 |
+| `huge-chunk` | 215 | 156 |
+| `rapid-reset` | 115 | 63 |
+
+The last five rows moved the most, both ways. They are single runs, and their spread wasn't
+measured, so they don't show whether the change or the budget moved them.
+
+Earlier runs without the change, at `6d690238`, agree on `window-stall`: two runs of
+`56ecf251` were killed at 4,096 MiB, and two with the budget survived at 3,886 and 3,804.
 
 **A 1 GB upload** to waddle on one io_uring worker in a 1 GiB cgroup, medians of 5: 1,277
 MB/s at `b2bffb0` and 1,241 at `e11fded` nearby, with ranges that overlap, and 47.0 MB/s for
