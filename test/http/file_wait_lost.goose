@@ -14,8 +14,6 @@ let NAME = "test_file_wait_lost.tmp";
 
 // later_reply's address of the exchange whose wake was lost.
 var old_reply = http::MailAddress { .. };
-// Whether /a/drop's handler was called with BODY or END.
-var body_came = false;
 
 // An exchange's st: 1 for /a, which hands over a file and waits; 2 for /b,
 // which waits too, and 3 for a /b that found /a's reply address live.
@@ -54,7 +52,9 @@ fn handle(ev: http::Event, st: i64&, out: http::Reply) {
     } else if st >= 2 && ev.kind == http::TIMEOUT {
         http::respond(out, 200, "text/plain", str("room", said(st)));
     } else if st == 1 && (ev.kind == http::BODY || ev.kind == http::END) {
-        body_came = true;
+        // Here rather than in main, whose globals aren't the worker's.
+        print("/a/drop: BODY or END came");
+        assert(false);
     } else if st == 1 {
         http::end(out);
     }
@@ -99,7 +99,6 @@ fn run(port: i32, target: const u8[:], size: i64) -> i64 {
     let cfg = http::Config { address: "127.0.0.1", port: port, workers: 1, mail_slots: 8, max_waiting: 1, .. };
     let w = thread_spawn(on_epoll, cfg);
     old_reply = http::MailAddress { .. };
-    body_came = false;
     var a = dial(port);
     if target == "/a/drop" {
         // An upload of 1 MiB, of which the first 64 KiB come.
@@ -116,7 +115,7 @@ fn run(port: i32, target: const u8[:], size: i64) -> i64 {
     assert(http::send_all(b, "GET /b HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n", 1000).code == 0);
     let other = read(b, -1);
     let whole = read(a, size);
-    print(target, ": another wait: ", other, "; the file: ", whole, if body_came { "; BODY or END came" } else { "" });
+    print(target, ": another wait: ", other, "; the file: ", whole);
     http::hangup(a);
     http::hangup(b);
     return w;

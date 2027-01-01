@@ -51,6 +51,8 @@ fn run(ctx: tls::Context, port: i32) {
         h3client::until(c, 5000) { h3client::over(h3client::stream(it, id)) };
         print("  and then: ", h3client::answer(c, id));
     }
+    // Or the stop waits grace_ms for it.
+    h3client::leave(c);
     h3client::close(c);
 }
 

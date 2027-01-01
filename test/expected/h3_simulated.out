@@ -1,0 +1,117 @@
+h3_update
+phase 0: 200 hello
+an update: 200 hello, phase 1
+  a late packet of the phase before: acknowledged true
+a second: 200 hello, phase 0
+a third: 200 hello, phase 1
+  a packet of the first, later than three PTOs: acknowledged false, 200 hello
+a fourth, whose first packet is broken: phase 1, then 200 hello, phase 0
+two at once: closed true, by the application false, code 14
+h3_limits
+a forged packet, 1 before the limit: closed false, code 0
+a forged packet, 0 before the limit: closed true, code 15
+closed, 20 packets more: 5 answers
+before the last packet its key may seal: true, closed false, code 0
+after it: closed true, code 15
+a sweep resets 8 of the 12 held
+a sweep resets 4 of the 12 held
+h3_lost_reset
+malformed: its RESET_STREAM lost, open
+  sent again: 270, STOP_SENDING 270, open
+  its size known: closed
+  then 200 hello, closed
+malformed, and whole: its RESET_STREAM lost, open
+  sent again: 270, STOP_SENDING -1, closed
+  then 200 hello, closed
+malformed, and reset by the client: its RESET_STREAM lost, open
+  sent again: 270, STOP_SENDING -1, closed
+  then 200 hello, closed
+reset by the client: its RESET_STREAM lost, open
+  sent again: 268, STOP_SENDING -1, closed
+  then 200 hello, closed
+cut: its RESET_STREAM lost, open
+  sent again: 268, STOP_SENDING -1, closed
+  then 200 hello, closed
+never acknowledged: open, connections 1
+the worker stops: closed true with 256 within 100 ms true, stream -1
+answered 200 hello, then STOP_SENDING: open, reset -1
+  its size known: closed
+h3_resets
+an unknown stream, reset at 65536: then 200 hello
+  again, and with late bytes: then 200 hello
+  and bytes past its end: closed 6, by the application false
+an unknown stream, reset at 1048576: then 200 hello
+  again, and with late bytes: then 200 hello
+  and bytes past its end: closed 6, by the application false
+one whose type hasn't come whole, reset at 65536: then 200 hello
+  again, and with late bytes: then 200 hello
+  and bytes past its end: closed 6, by the application false
+one whose type hasn't come whole, reset at 1048576: then 200 hello
+  again, and with late bytes: then 200 hello
+  and bytes past its end: closed 6, by the application false
+one of which nothing came, reset at 65536: then 200 hello
+  again, and with late bytes: then 200 hello
+one of which nothing came, reset at 1048576: then 200 hello
+  again, and with late bytes: then 200 hello
+the control stream, reset at 65536: closed 260, by the application true
+the control stream, reset at 1048576: closed 260, by the application true
+QPACK's encoder stream, reset at 65536: closed 260, by the application true
+QPACK's encoder stream, reset at 1048576: closed 260, by the application true
+QPACK's decoder stream, reset at 65536: closed 260, by the application true
+QPACK's decoder stream, reset at 1048576: closed 260, by the application true
+a request before its HEADERS, reset at 65536: then 200 hello
+  again, and with late bytes: then 200 hello
+a request before its HEADERS, reset at 1048576: then 200 hello
+  again, and with late bytes: then 200 hello
+a request after its HEADERS, /late, reset at 500000: events REQUEST piece piece CLOSED, then 200 hello
+  the connection's bytes: true, all taken or skipped true
+a request the server stopped: true, bytes past a gap counted true
+a request after its HEADERS, /early, reset at 500000: events REQUEST, then 200 hello
+  the connection's bytes: true, all taken or skipped true
+h3_stops
+uploads of 28,000 bytes answered before they were read: 100 of 100, the client's bytes true, not given back 0
+answered after a wait, 200 woken: told to stop true, not given back 0
+answered after a wait, 200 timeout: told to stop true, not given back 0
+answered 200 early, then the client's end
+  before: open, 20029 bytes of the client's, not given back 0, queued 0
+  late bytes: open, 21013 bytes of the client's, not given back 0, queued 0
+  its final size: closed, 24580 bytes of the client's, not given back 0, queued 0
+  the same again: closed, 24580 bytes of the client's, not given back 0, queued 0
+answered 200 early, then its RESET_STREAM
+  before: open, 20029 bytes of the client's, not given back 0, queued 0
+  late bytes: open, 21013 bytes of the client's, not given back 0, queued 0
+  its final size: closed, 500003 bytes of the client's, not given back 0, queued 0
+  the same again: closed, 500003 bytes of the client's, not given back 0, queued 0
+  a large answer under way: open, holding bytes, 20027 bytes of the client's, not given back 0, queued 285824
+  stopped by the client: open, 20027 bytes of the client's, not given back 0, queued 0
+RESET_STREAM before anything else
+  its stream: closed, 300003 bytes of the client's, not given back 0, queued 0
+  the one below: open, 300003 bytes of the client's, not given back 0, queued 0
+  with late bytes: closed, 300003 bytes of the client's, not given back 0, queued 0
+  its answer: reset 268
+  the one below: 200 whole
+h3_floods
+requests each with its reset: closed 263 within 544, calls 0
+resets alone: closed 263 within 544, calls 0
+requests that wait, then reset: closed 263 within 544, calls 544
+malformed requests: closed 263 within 544, calls 0
+requests answered, then stopped: open after 2000, calls 2016
+256 at once, reset: open after 256, calls 256
+25 a second for 80 s, reset: open after 2000, calls 2016
+requests among PING, MAX_DATA, and PATH_CHALLENGE: open after 2000, calls 2016
+h3_wait_idle
+an idle connection: the loop sleeps 1000 ms
+  and with a waiting exchange 1000 ms, STALE false
+/wait after 10 minutes: open 1, events none, PINGs answered true
+  woken: 200 woken
+  then nothing: closed after 30 s, by the application false with 0
+/begun after 10 minutes: open 1, events none, PINGs answered true
+  woken: 200 xxxxx!
+  then nothing: closed after 30 s, by the application false with 0
+a client gone, whose idle timeout is 30 s: dropped after 30 s, events CLOSED 0, STALE true
+a client gone, whose idle timeout is 10 s: dropped after 10 s, events CLOSED 0, STALE true
+a response stalled for 9 s: 200  ..., events none
+  for 13 s: reset 268, events CLOSED 0, STALE true
+  the one beside it: open 1, STALE false
+  woken: 200 woken
+  the only one stalled: reset 268, events CLOSED 0, STALE true

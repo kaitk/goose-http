@@ -1,2 +1,6 @@
-the second listener's client served among the first few: true
-and all of the first's: true
+most on the first listener
+  the other's client served among the first few: true
+  and the rest each in turn: true
+most on the second listener
+  the other's client served among the first few: true
+  and the rest each in turn: true

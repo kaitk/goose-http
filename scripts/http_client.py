@@ -885,11 +885,12 @@ def slow(port):
     def steady():
         # A slow client that finishes a request every 3 s is never cut off.
         c = Conn(port)
-        for _ in range(5):
+        for i in range(5):
+            if i > 0:
+                time.sleep(3)
             c.send(request(b"/plaintext"))
             if c.response().status != 200:
                 errors.append("steady client refused")
-            time.sleep(3)
 
     def no_reader():
         # Pipelines without reading. The server stops reading once its
@@ -1124,19 +1125,21 @@ def tls_slow(port):
     cut short, and a whole one followed by nothing. The server closes each
     within request_ms of the accept, and serves the next client meanwhile."""
     hello = client_hello()
+    stalled = []
     for name, data in (("a ClientHello cut short", hello[:20]), ("a handshake without Finished", hello)):
         sock = socket.create_connection((HOST, port), 5)
-        t0 = time.time()
+        stalled.append((name, sock, time.time()))
         sock.sendall(data)
         sock.settimeout(REQUEST_TIMEOUT + 3)
-        global TLS
-        TLS = True
-        c = Conn(port)
-        c.send(request(b"/plaintext"))
-        if c.response().status != 200:
-            fail(f"tls: no answer beside {name}")
-        c.close()
-        TLS = False
+    global TLS
+    TLS = True
+    c = Conn(port)
+    c.send(request(b"/plaintext"))
+    if c.response().status != 200:
+        fail("tls: no answer beside stalled handshakes")
+    c.close()
+    TLS = False
+    for name, sock, t0 in stalled:
         try:
             while sock.recv(65536):
                 pass

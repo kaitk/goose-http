@@ -121,6 +121,8 @@ fn serves(ctx: tls::Context, port: i32, host: u8) {
     var t = h3client::open(ctx, port, h3client::Hello { host: host, .. });
     h3client::until(t, 3000) { it.confirmed || it.strays > 0 };
     print("  through a Retry: ", t.confirmed, ", retries ", t.retries);
+    // Or the stop waits grace_ms for it. The silent one stays silent.
+    if t.confirmed { h3client::leave(t); }
     h3client::close(t);
     h3client::close(silent);
 }

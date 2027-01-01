@@ -1,12 +1,14 @@
-// Waits on serve, which later books when it's called: no room to wait, on a
+// Waits on serve and serve_epoll, which later books when it's called: no room to wait, on a
 // loop with no box or one whose max_waiting is taken, is known in the call;
 // a handler that ignores it and waits again isn't called again and again; a
 // time limit passes, again after a wait made at TIMEOUT. later_reply's
 // address: a wake meanwhile comes to the exchange as WAKE and the reply as
 // REPLY, and a reply that comes too late, queued before a newer wait or sent
-// after TIMEOUT, reaches no later wait. later_waits_epoll checks
-// serve_epoll. The loops listen on TCP loopback, so this runs on IOCP.
+// after TIMEOUT, reaches no later wait. serve listens on TCP loopback, so its
+// part runs on IOCP, and serve_epoll, which Windows lacks, on Unix sockets in
+// TMPDIR.
 import std;
+import os;
 import http from "../../";
 import check from "../";
 
@@ -124,22 +126,32 @@ fn at_limit(st: St&, out: http::Reply, since: i64) {
     http::respond(out, 200, "text/plain", st.log);
 }
 
-thread_fn ring_worker(cfg: http::Config) {
-    http::report(http::serve(cfg, St { .. }) { ev, st, out => handle(ev, st, out); });
+thread_fn worker(cfg: http::Config, epoll: bool) {
+    let e = if epoll { http::serve_epoll(cfg, St { .. }) { ev, st, out => handle(ev, st, out); } }
+            else { http::serve(cfg, St { .. }) { ev, st, out => handle(ev, st, out); } };
+    http::report(e);
 }
 
-thread_fn long_get(name: u8[..48], port: i32) { get(name, port, "/long"); }
+// Where a loop listens.
+struct At { address: u8[..160] = "127.0.0.1", port: i32 = 0 }
 
-// A request for path to the loop on port, and its status and body, which a
-// close may cut short.
-fn get(name: const u8[:], port: i32, path: const u8[:] = "/") {
-    var s = http::Socket { .. };
+thread_fn long_get(name: u8[..48], at: At) { get(name, at, "/long"); }
+
+// A connection to the loop at at, once it listens.
+fn dial(at: At) -> http::Socket {
     for i in 500 {
-        let c, e = http::connect("127.0.0.1", port, 1000);
-        if e.code == 0 { s = c; break; }
+        let c, e = http::connect(at.address, at.port, 1000);
+        if e.code == 0 { return c; }
         sleep_ms(10);
     }
-    assert(s.fd >= 0);
+    assert(false);
+    return http::Socket { .. };
+}
+
+// A request for path to the loop at at, and its status and body, which a
+// close may cut short.
+fn get(name: const u8[:], at: At, path: const u8[:] = "/") {
+    let s = dial(at);
     var req: u8[>..] = [];
     format(req, "GET ", path, " HTTP/1.1\r\nHost: test\r\nConnection: close\r\n\r\n");
     assert(http::send_all(s, req, 5000).code == 0);
@@ -154,15 +166,14 @@ fn get(name: const u8[:], port: i32, path: const u8[:] = "/") {
     http::hangup(s);
     let head = find(got, "\r\n\r\n");
     assert(head > 12);
-    print(name, ": ", got[9..12], " ", got[head + 4..]);
+    print("  ", name, ": ", got[9..12], " ", got[head + 4..]);
 }
 
 // An upload answered while its wait takes the body, then a request that waits
 // on the same loop: the upload's connection is closing, its client still
 // there, and the one waiting exchange is free.
-fn after_upload(name: const u8[:], port: i32) {
-    let s, e = http::connect("127.0.0.1", port, 1000);
-    assert(e.code == 0);
+fn after_upload(name: const u8[:], at: At) {
+    let s = dial(at);
     // Longer than the read buffer, so that it comes in pieces.
     var body: u8[>..] = [];
     body.resize(40000, 'x');
@@ -176,40 +187,71 @@ fn after_upload(name: const u8[:], port: i32) {
         assert(n > 0);
         got.append(buf[..n]);
     }
-    get(name, port);
+    get(name, at);
     http::hangup(s);
 }
 
+// The i-th of a loop's three workers' place: serve's on a port, and
+// serve_epoll's on a Unix socket.
+fn place(epoll: bool, port: i32, i: i64) -> At {
+    var at = At { port: port + i as i32, .. };
+    if epoll {
+        var dir: u8[>..] = [];
+        at.port = 0;
+        at.address.clear();
+        if env("TMPDIR", dir) && dir.len > 0 { format(at.address, "unix:", dir, "/lw", i, ".sock"); }
+        else { format(at.address, "unix:lw", i, ".sock"); }
+    }
+    return at;
+}
+
 fn main() {
-    let p = check::ports(3);
-    let w = [
-        thread_spawn(ring_worker, http::Config { address: "127.0.0.1", port: p, workers: 1, .. }),
-        thread_spawn(ring_worker, http::Config { address: "127.0.0.1", port: p + 1, workers: 1, mail_slots: 16, max_waiting: 16, .. }),
-        thread_spawn(ring_worker, http::Config { address: "127.0.0.1", port: p + 2, workers: 1, mail_slots: 16, max_waiting: 1, .. }),
-    ];
-    get("serve, no box", p);
-    get("serve, no box, ignored", p, "/ignore");
-    get("serve, no box, ignored while open", p, "/ignore-open");
-    get("serve, no box, calls", p, "/calls");
-    get("serve, a timer", p + 1);
-    get("serve, twice", p + 1, "/again");
-    get("serve, a wake during a reply wait", p + 1, "/reply");
-    get("serve, replies too late", p + 1, "/late");
-    get("serve, wakes while it waits", p + 1, "/wakes");
-    get("serve, mails itself while it waits", p + 1, "/sends");
-    full("serve, max_waiting taken", p + 2);
-    after_upload("serve, after an upload", p + 2);
+    let port = check::ports(3);
+    var w: i64[>..] = [];
+    // The emulated ring, the third of them, shares serve's code for a wait.
+    let kinds = check::loops();
+    for kind in kinds {
+        if kind == 2 { continue; }
+        for i in 3 {
+            let at = place(kind == 0, port, i);
+            var cfg = http::Config { address: at.address, port: at.port, workers: 1, .. };
+            if i > 0 {
+                cfg.mail_slots = 16;
+                cfg.max_waiting = if i == 1 { 16 } else { 1 };
+            }
+            w.push(thread_spawn(worker, cfg, kind == 0));
+        }
+    }
+    for kind in kinds {
+        if kind == 2 { continue; }
+        print(if kind == 0 { "serve_epoll" } else { "serve" });
+        let none = place(kind == 0, port, 0);
+        let some = place(kind == 0, port, 1);
+        let one = place(kind == 0, port, 2);
+        get("no box", none);
+        get("no box, ignored", none, "/ignore");
+        get("no box, ignored while open", none, "/ignore-open");
+        get("no box, calls", none, "/calls");
+        get("a timer", some);
+        get("twice", some, "/again");
+        get("a wake during a reply wait", some, "/reply");
+        get("replies too late", some, "/late");
+        get("wakes while it waits", some, "/wakes");
+        get("mails itself while it waits", some, "/sends");
+        full("max_waiting taken", one);
+        after_upload("after an upload", one);
+    }
     http::stop();
     for t in w { thread_wait(t); }
 }
 
 // A request to a loop whose one waiting exchange /long holds.
-fn full(name: const u8[:], port: i32) {
+fn full(name: const u8[:], at: At) {
     var n: u8[..48] = "";
     n.append(name);
     n.append(", long");
-    let t = thread_spawn(long_get, n, port);
+    let t = thread_spawn(long_get, n, at);
     sleep_ms(100);
-    get(name, port);
+    get(name, at);
     thread_wait(t);
 }

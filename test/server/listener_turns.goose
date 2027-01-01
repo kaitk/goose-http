@@ -1,12 +1,14 @@
 // serve_epoll with two listeners and one place: clients that wait on both get
 // it in turn, so that one listener's don't keep the other's waiting until all
-// of them were served.
+// of them were served. Two servers, as the worker may take the first client from
+// either listener: most wait on the first listener of one, and on the second of
+// the other.
 // Windows lacks serve_epoll.
 import std;
 import http from "../../";
 import check from "../";
 
-let WAITING = 40;
+let WAITING: i64 = 8;
 
 var served = 0;
 
@@ -42,24 +44,44 @@ fn place(s: http::Socket) -> i64 {
     }
 }
 
+// A server's clients: WAITING on one listener, and one on the other.
+struct Line { many: http::Socket[..8] = [], other: http::Socket = http::Socket { .. } }
+
 fn main() {
-    let port = check::ports(2);
-    var cfg = http::Config { address: "127.0.0.1", port: port, workers: 1, max_conns: 1, .. };
-    cfg.listeners.push(http::Listener { port: port + 1 });
-    // All of them wait before the worker takes the first.
-    assert(http::open_listeners(cfg).code == 0);
-    var all: http::Socket[>..] = [];
-    for i in WAITING { all.push(ask(port)); }
-    let other = ask(port + 1);
-    let thread = thread_spawn(server, cfg);
-    let at = place(other);
-    print("the second listener's client served among the first few: ", at > 0 && at <= 4);
-    var last: i64 = 0;
-    for s in all { last = max(last, place(s)); }
-    print("and all of the first's: ", last == WAITING + 1);
+    let port = check::ports(4);
+    var lines:   Line[..2] = [];
+    var threads: i64[..2]  = [];
+    for i in 2 {
+        let at = port + 2 * i as i32;
+        var cfg = http::Config { address: "127.0.0.1", port: at, workers: 1, max_conns: 1, .. };
+        cfg.listeners.push(http::Listener { port: at + 1 });
+        // All of them wait before the worker takes the first.
+        assert(http::open_listeners(cfg).code == 0);
+        var line = Line { .. };
+        for k in WAITING { line.many.push(ask(at + i as i32)); }
+        line.other = ask(at + 1 - i as i32);
+        lines.push(line);
+        threads.push(thread_spawn(server, cfg));
+    }
+    for &line, i in lines {
+        print(if i == 0 { "most on the first listener" } else { "most on the second listener" });
+        let at = place(line.other);
+        print("  the other's client served among the first few: ", at > 0 && at <= 4);
+        // In the order they came, with the other's among them.
+        var in_turn = true;
+        var want: i64 = 1;
+        for s in line.many {
+            if want == at { want++; }
+            let got = place(s);
+            if got != want { in_turn = false; }
+            want++;
+        }
+        print("  and the rest each in turn: ", in_turn);
+    }
     http::stop();
-    for &s in all { http::hangup(s); }
-    var o = other;
-    http::hangup(o);
-    thread_wait(thread);
+    for &line in lines {
+        for &s in line.many { http::hangup(s); }
+        http::hangup(line.other);
+    }
+    for t in threads { thread_wait(t); }
 }

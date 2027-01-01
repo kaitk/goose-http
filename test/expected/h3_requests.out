@@ -1,0 +1,171 @@
+field_sections
+small trailers: REQUEST GET /a, trailers 12 bytes, status 204
+trailers past max_head: reset 0x10e
+a head past max_head: status 431
+a :path of max_line and 0: REQUEST GET /ppppppppppppppppppp, trailers 0 bytes, status 204
+a content-length of max_body and 0: REQUEST POST /a, trailers 0 bytes, status 204
+a :path of max_line and 1: status 414
+a content-length of max_body and 1: status 413
+:path with an escape character: reset 0x10e
+:path with a space: reset 0x10e
+:path with a byte past ASCII: reset 0x10e
+:path with no '/' first: reset 0x10e
+:path with a broken escape: reset 0x10e
+:path with * for GET: reset 0x10e
+:method with an escape character: reset 0x10e
+:method with a space: reset 0x10e
+:method with nothing: reset 0x10e
+OPTIONS *: REQUEST OPTIONS *, trailers 0 bytes, status 204
+content-length 0: REQUEST GET /a, trailers 0 bytes, status 204
+content-length +0: reset 0x10e
+content-length -0: reset 0x10e
+:authority x:443: REQUEST GET /a, trailers 0 bytes, status 204
+host x:443: REQUEST GET /a, trailers 0 bytes, status 204
+:authority u@x: reset 0x10e
+host u@x: reset 0x10e
+:authority x/y: reset 0x10e
+host x/y: reset 0x10e
+a field named transfer-encoding(x: reset 0x10e
+a field named host/x: reset 0x10e
+a field named x"y: reset 0x10e
+a field named x!#$%&'*+-.^_`|~09az: REQUEST GET /a, trailers 0 bytes, status 204
+a value with byte 1: reset 0x10e
+a value with byte 27: reset 0x10e
+a value with byte 127: reset 0x10e
+a value with byte 9: REQUEST GET /a, trailers 0 bytes, status 204
+a value with byte 255: REQUEST GET /a, trailers 0 bytes, status 204
+trailers with a field named x(y: reset 0x10e
+content-length 3, no body: reset 0x10e
+content-length 3 and 3 bytes: REQUEST POST /a, trailers 0 bytes, status 204
+  again, no body: reset 0x10e
+neither :authority nor Host: reset 0x10e
+:authority x and host x: REQUEST GET /a, trailers 0 bytes, status 204
+  again: REQUEST GET /a, trailers 0 bytes, status 204
+:authority x and host X: REQUEST GET /a, trailers 0 bytes, status 204
+  again: REQUEST GET /a, trailers 0 bytes, status 204
+:authority x and host y: reset 0x10e
+  again: reset 0x10e
+:authority x and host x:443: reset 0x10e
+  again: reset 0x10e
+two hosts: reset 0x10e
+  again: reset 0x10e
+CONNECT: status 501
+  again: status 501
+  with 3 bytes: status 501
+CONNECT with a :path: reset 0x10e
+  again: reset 0x10e
+CONNECT with a :scheme: reset 0x10e
+  again: reset 0x10e
+CONNECT without :authority: reset 0x10e
+GET after CONNECT: REQUEST GET /a, trailers 0 bytes, status 204
+a section to remember: REQUEST GET /m, trailers 0 bytes, status 204
+  fields: content-length: 0\r\ncookie: a=1\r\nhost: x\r\n
+the same section: REQUEST GET /m, trailers 0 bytes, status 204
+  fields: x-marked: 1\r\nhost: x\r\n
+one as long that differs: REQUEST GET /n, trailers 0 bytes, status 204
+  fields: content-length: 0\r\ncookie: a=1\r\nhost: x\r\n
+the same under a max_head of 256: REQUEST GET /n, trailers 0 bytes, status 204
+  fields: x-marked: 1\r\nhost: x\r\n
+the same under a max_head of 255: status 431
+a section to remember: REQUEST GET /a, trailers 0 bytes, status 204
+trailers the same as the memo's head: reset 0x10e
+request_trailers
+a body of 3 bytes:
+  no trailers:
+    REQUEST, 3 bytes, whole
+  trailers with FIN:
+    REQUEST, 3 bytes, whole, trailers x-t: v
+  trailers, then FIN:
+    REQUEST, 3 bytes, whole, trailers x-t: v
+  no trailers again:
+    REQUEST, 3 bytes, whole
+  empty trailers, then FIN:
+    REQUEST, 3 bytes, whole
+  trailers, then an unknown frame in two parts:
+    REQUEST, 3 bytes, whole, trailers x-t: v
+  trailers, then an unknown frame cut short:
+    reset 0x106
+  trailers, then DATA:
+    closed 0x105
+  trailers, an unknown frame, then DATA of 0 bytes:
+    closed 0x105
+  empty trailers, then DATA:
+    closed 0x105
+  trailers twice:
+    closed 0x105
+  empty trailers, then trailers:
+    closed 0x105
+  malformed trailers, then FIN:
+    reset 0x10e
+a body of 9000 bytes:
+  no trailers:
+    REQUEST, 0 bytes
+    END
+  trailers with FIN:
+    REQUEST, 0 bytes
+    END, trailers x-t: v
+  trailers, then FIN:
+    REQUEST, 0 bytes
+    END, trailers x-t: v
+  no trailers again:
+    REQUEST, 0 bytes
+    END
+  empty trailers, then FIN:
+    REQUEST, 0 bytes
+    END
+  trailers, then an unknown frame in two parts:
+    REQUEST, 0 bytes
+    END, trailers x-t: v
+  trailers, then an unknown frame cut short:
+    REQUEST, 0 bytes
+    CLOSED
+    reset 0x106
+  trailers, then DATA:
+    REQUEST, 0 bytes
+    closed 0x105
+    CLOSED
+  trailers, an unknown frame, then DATA of 0 bytes:
+    REQUEST, 0 bytes
+    closed 0x105
+    CLOSED
+  empty trailers, then DATA:
+    REQUEST, 0 bytes
+    closed 0x105
+    CLOSED
+  trailers twice:
+    REQUEST, 0 bytes
+    closed 0x105
+    CLOSED
+  empty trailers, then trailers:
+    REQUEST, 0 bytes
+    closed 0x105
+    CLOSED
+  malformed trailers, then FIN:
+    REQUEST, 0 bytes
+    CLOSED
+    reset 0x10e
+response_trailers
+/trailers:
+  HEADERS :status=200 content-type=application/grpc
+  DATA 'body'
+  HEADERS grpc-status=0 grpc-message=ok
+  end: true
+/none:
+  HEADERS :status=200 content-type=application/grpc
+  DATA 'body'
+  end: true
+/cut:
+  end: false
+  reset: 268 owed: true, stop: 268 owed: true
+/cut-early:
+  end: false
+  reset: 268 owed: true, stop: 268 owed: true
+unknown_length
+65536 bytes: status 200, 'gathered 65536, same'
+65537 bytes: status 413
+65536 bytes: status 200, 'early'
+  BODY after the response: 0
+gather_budget
+60000 bytes announced, 40000 sent, budget 20000: :status 503 retry-after 1 and the stream's end
+STOP_SENDING owed: H3_NO_ERROR
+promised after: 0

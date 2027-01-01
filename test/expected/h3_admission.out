@@ -1,0 +1,46 @@
+h3_retry
+a client before the flood: connects true, retries 0, 200 hello
+an address that shows nothing for 10 s: sent past 2,400 bytes true, past 3,600 false, open 1
+200 Initials: open 3, unproven 2, slots ever used 3
+  the one before them: 200 hello
+a client: connects true, retries 1, 200 hello
+  its first connection ID true, the Retry's true, the server's own true
+  open 4, unproven 2
+  and without a Retry none is named: true
+a token changed in any byte: open 4, retries 2
+another address's: open 4
+its own at another connection ID: open 4
+its own: connects true, open 5
+another server's: retries 2, open 5
+10 s later: open 3, unproven 0
+  a token from before: open 3
+  a new client: connects true, retries 0, 200 hello
+  the first: 200 hello
+h3_give_way
+three clients: true
+  true, 200 hello
+  true, 200 hello, open 3
+200 Initials: open 3, CLOSED 0
+  the busy one kept, the older kept, the younger kept
+a new client: connects true, retries 1, 200 hello, open 3
+  the busy one kept, the older closed 256, application's true, the younger kept
+with none quiet: connects false, retries 0, open 3
+  one's request ends: 200 hello
+  and the client that sends again: connects true, retries 1, open 3
+  the busy one kept, the younger closed 256, application's true, the one after kept
+a third: connects true, open 3
+  a fourth: connects true, 200 hello
+  a fifth: connects true, 200 hello
+  the third closed 256, application's true
+  its Initial comes late: the fourth kept, the fifth kept, open 3
+a damaged one with a token: retries 1, the fourth kept, the fifth kept, open 3
+  and whole: connects true, the fourth closed 256, application's true, open 3
+CLOSED 0
+h3_gaps
+3 MB in packets of 1100, every other one lost: 200 3000000 bytes, as sent true, at most 476 gaps, done true
+3 MB in packets of 500, every other one lost: 200 3000000 bytes, as sent true, at most 512 gaps, all it notes, done true
+gaps never filled: 512 ranges, their run 512, its bytes' 512000 of 1048576
+  closed after 30 s, by the application true with 256
+a request before a refused frame: acknowledged false, calls 1, 200 10 bytes, as sent true
+a request before a refused frame: acknowledged false, calls 1, 200 10 bytes, as sent true
+a request before a refused frame: acknowledged false, calls 1, 200 10 bytes, as sent true

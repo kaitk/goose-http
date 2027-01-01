@@ -1,7 +1,0 @@
-a forged packet, 1 before the limit: closed false, code 0
-a forged packet, 0 before the limit: closed true, code 15
-closed, 20 packets more: 5 answers
-before the last packet its key may seal: true, closed false, code 0
-after it: closed true, code 15
-a sweep resets 8 of the 12 held
-a sweep resets 4 of the 12 held

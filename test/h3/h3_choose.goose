@@ -161,6 +161,8 @@ fn main() {
         print("  b.test over TCP: ", over_tcp(at, b, "b.test"));
         var c = h3client::connected(ctx, at, h3client::Hello { name: "a.test", .. });
         print("  then ", h3client::get(c, 0, "/"));
+        // Or the stop waits grace_ms for it.
+        h3client::leave(c);
         h3client::close(c);
     }
     http::stop();

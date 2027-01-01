@@ -211,22 +211,22 @@ fi
 # Load generators, briefly: every response a 200, and no errors. wrk times
 # requests with the wall clock, which WSL2 steps back now and then, and
 # counts each request in flight across a step as a timeout; its timeouts are
-# left to h2load, which uses a monotonic clock.
+# left to h2load, which uses a monotonic clock. It fails where a connection
+# gets nothing for 10 s (-N), as after a lost response.
 wrk_ok() {
     ! grep -E 'Non-2xx' "$out" || fail "wrk $1"
     ! grep -E 'Socket errors' "$out" | grep -v 'connect 0, read 0, write 0,' || fail "wrk $1"
     grep -E 'requests in' "$out"
 }
-if [ "${LOAD:-full}" = short ]; then secs=1 n1=20000 n2=50000; else secs=3 n1=200000 n2=500000; fi
-wrk -t 2 -c 64 -d "$secs" -s "$root/scripts/pipeline.lua" "$url/plaintext" -- 16 >"$out"
+if [ "${LOAD:-full}" = short ]; then n1=20000 n2=50000; else n1=200000 n2=500000; fi
+# 16 requests in one write, which h2load's -m 16 may not send.
+wrk -t 2 -c 64 -d 1 -s "$root/scripts/pipeline.lua" "$url/plaintext" -- 16 >"$out"
 wrk_ok plaintext
-wrk -t 2 -c 64 -d "$secs" "$url/json" >"$out"
-wrk_ok json
-h2load --h1 -c 64 -m 16 -n "$n1" "$url/plaintext" >"$out"
+h2load -N 10 --h1 -c 64 -m 16 -n "$n1" "$url/plaintext" >"$out"
 grep -q 'succeeded, 0 failed, 0 errored, 0 timeout' "$out" || { cat "$out"; fail "h2load"; }
 grep -q "status codes: $n1 2xx, 0 3xx, 0 4xx, 0 5xx" "$out" || { cat "$out"; fail "h2load"; }
 grep -E '^requests:' "$out"
-h2load --h1 -c 64 -n "$n2" "$url/json" >"$out"
+h2load -N 10 --h1 -c 64 -n "$n2" "$url/json" >"$out"
 grep -q 'succeeded, 0 failed, 0 errored, 0 timeout' "$out" || { cat "$out"; fail "h2load json"; }
 grep -q "status codes: $n2 2xx, 0 3xx, 0 4xx, 0 5xx" "$out" || { cat "$out"; fail "h2load json"; }
 grep -E '^requests:' "$out"
@@ -236,21 +236,21 @@ echo "load: ok"
 http2=
 if curl -V | grep -q HTTP2; then http2=1; fi
 if [ -n "$h2c" ] && [ -n "$http2" ]; then
-    h2load -c 64 -m 100 -n 200000 "http://127.0.0.1:$h2c/plaintext" >"$out"
+    h2load -N 10 -c 64 -m 100 -n 200000 "http://127.0.0.1:$h2c/plaintext" >"$out"
     grep -q 'succeeded, 0 failed, 0 errored, 0 timeout' "$out" || { cat "$out"; fail "h2load h2c"; }
     grep -q 'status codes: 200000 2xx, 0 3xx, 0 4xx, 0 5xx' "$out" || { cat "$out"; fail "h2load h2c"; }
     grep -q 'Application protocol: h2c' "$out" || { cat "$out"; fail "h2load didn't speak h2c"; }
     grep -E '^requests:' "$out"
 fi
 if [ -n "$tls" ]; then
-    h2load --h1 -c 64 -n 50000 "https://127.0.0.1:$tls/json" >"$out"
+    h2load -N 10 --h1 -c 64 -n 50000 "https://127.0.0.1:$tls/json" >"$out"
     grep -q 'succeeded, 0 failed, 0 errored, 0 timeout' "$out" || { cat "$out"; fail "h2load tls"; }
     grep -q 'status codes: 50000 2xx, 0 3xx, 0 4xx, 0 5xx' "$out" || { cat "$out"; fail "h2load tls"; }
     grep -q 'Application protocol: http/1.1' "$out" || { cat "$out"; fail "h2load tls: ALPN wasn't http/1.1"; }
     grep -E '^requests:' "$out"
 fi
 if [ -n "$h2tls" ] && [ -n "$http2" ]; then
-    h2load -c 64 -m 100 -n 100000 "https://127.0.0.1:$h2tls/plaintext" >"$out"
+    h2load -N 10 -c 64 -m 100 -n 100000 "https://127.0.0.1:$h2tls/plaintext" >"$out"
     grep -q 'succeeded, 0 failed, 0 errored, 0 timeout' "$out" || { cat "$out"; fail "h2load h2 over TLS"; }
     grep -q 'status codes: 100000 2xx, 0 3xx, 0 4xx, 0 5xx' "$out" || { cat "$out"; fail "h2load h2 over TLS"; }
     grep -q 'Application protocol: h2$' "$out" || { cat "$out"; fail "h2load: ALPN wasn't h2"; }

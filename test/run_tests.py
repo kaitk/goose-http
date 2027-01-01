@@ -54,7 +54,7 @@ LEVELS = (0, 2)
 # missing here costs only time.
 LONGEST = ("h2_blocked_output", "listener_turns", "h2_unread_credit", "trusted_turns",
            "trusted", "budget_both", "closed_status", "outbound_loop", "trusted_places",
-           "h3_drop", "h3_source", "h3_wait_idle", "h3_choose", "h3_head_first",
+           "h3_drop", "h3_source", "h3_simulated", "h3_choose", "h3_head_first",
            "h3_stream_stall", "slow_readers", "trusted_budget", "unread_rest",
            "h2_stream_stall", "contract", "h2_paused_output", "h2_read_turn", "ring_arms")
 # Long enough for the mail tests' threads on a loaded machine; a test that
@@ -234,7 +234,7 @@ class Tests:
         # The largest first, so none of them is left to build alone.
         began = time.monotonic()
         builds = {f: self.pool.submit(self.build, f)
-                  for f in sorted(programs, key=lambda f: -f.stat().st_size)}
+                  for f in sorted(programs, key=lambda f: -size(f))}
         failures = {f: b.result() for f, b in builds.items()}
         print(f"== built in {time.monotonic() - began:.0f} s", flush=True)
 
@@ -252,13 +252,20 @@ class Tests:
         print(f"== ran in {time.monotonic() - began:.0f} s", flush=True)
 
     def check_run(self, test, level, code, out, err):
+        """One run against what the test expects. A failure in a program of
+        several parts names the part, which prints its name as it starts."""
         label = f"-O{level}"
+        names = {f.stem for f in parts(test)}
+
+        def within(lines):
+            began = [l for l in lines if l in names]
+            return f", in {began[-1]}" if began else ""
         expected = EXPECTED / f"{test.stem}.out"
         aborts = (EXPECTED / f"{test.stem}.aborts").exists()
         if aborts and code == 0:
             return self.report(test, label, "exit 0, expected an abort", out + err)
         if not aborts and code != 0:
-            return self.report(test, label, f"exit {code}", out + err)
+            return self.report(test, label, f"exit {code}" + within(out.splitlines()), out + err)
         stderr_file = EXPECTED / f"{test.stem}.stderr"
         if stderr_file.exists():
             lines = [l.strip() for l in stderr_file.read_text(encoding="utf-8").splitlines()]
@@ -278,18 +285,29 @@ class Tests:
             want = serve_alone(want)
         got = joined(out)
         if got != want:
-            diff = difflib.unified_diff(want.splitlines(), got.splitlines(),
-                                        "expected", "got", lineterm="")
-            return self.report(test, label, "stdout differs", "\n".join(diff))
+            a, b = want.splitlines(), got.splitlines()
+            diff = difflib.unified_diff(a, b, "expected", "got", lineterm="")
+            same = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
+            return self.report(test, label, "stdout differs" + within(a[:same + 1]), "\n".join(diff))
         self.report(test, label)
 
 
+def parts(test):
+    """The files of the parts of a program that was several, test/<area>/parts/."""
+    names = re.findall(r"^import parts\.(\w+);", test.read_text(encoding="utf-8"), re.MULTILINE)
+    return [test.parent / "parts" / f"{n}.goose" for n in names]
+
+
+def size(test):
+    """What a test's build takes is about as its source is long."""
+    return sum(f.stat().st_size for f in [test, *parts(test)])
+
+
 def find_tests(names):
-    """test/<area>/*.goose, or those of them whose area or name is in `names`."""
+    """test/<area>/*.goose, or those of them whose area, name or part is in `names`."""
     tests = sorted(p for p in HERE.glob("*/*.goose") if p.parent != EXPECTED)
     # Windows lacks serve_epoll, and these listen on Unix sockets and serve on
-    # it: outbound_loop, proxy_loop, later_waits_epoll, client/client,
-    # client/ws_client, and tls/choose, whose TLS listener IOCP doesn't take
+    # it: outbound_loop, proxy_loop, client/client, client/ws_client, and tls/choose, whose TLS listener IOCP doesn't take
     # either. tls_config's golden output is the other loops': IOCP has no TLS
     # and one listener.
     # h3/send_stall's net_udp_open fails on Windows. h2_stream_idle_epoll,
@@ -313,7 +331,7 @@ def find_tests(names):
     # The rest of h3/ from budget_both on opens UDP sockets, as send_stall.
     # server/listener_turns is about serve_epoll's listeners.
     if WINDOWS:
-        skip = {"outbound_loop", "proxy_loop", "later_waits_epoll", "client",
+        skip = {"outbound_loop", "proxy_loop", "client",
                 "ws_client", "choose", "tls_config", "send_stall",
                 "h2_stream_idle_epoll", "h2_continuation_cap_epoll",
                 "h2_negative_window_epoll", "prior_knowledge", "never_early",
@@ -322,14 +340,14 @@ def find_tests(names):
                 "h2_paused_output", "h2_stream_stall", "h2_held_budget",
                 "h2_blocked_output", "h2_unread_credit",
                 "h2_upload_budget", "h2_read_turn", "h2_half_close", "slow_handler", "stop_closes",
-                "unread_rest", "h3_limits",
+                "unread_rest",
                 "notify_waiting", "key_updates", "ring_arms", "waits_closed",
                 "write_progress", "closed_status", "cut_notify", "pipelined", "pipelined_notify",
                 "contract", "stop_first", "open_listeners", "second_process", "open_udp",
                 "acme_close",
-                "budget_both", "h3_budget", "h3_choose", "h3_drop", "h3_floods", "h3_gaps", "h3_give_way",
-                "h3_lost_reset", "h3_peer", "h3_pieces", "h3_resets", "h3_retry", "h3_source",
-                "h3_stops", "h3_stream_stall", "h3_update", "h3_wait", "h3_wait_idle", "serve_again",
+                "budget_both", "h3_budget", "h3_choose", "h3_drop", "h3_simulated", "h3_admission",
+                "h3_peer", "h3_pieces", "h3_source",
+                "h3_stream_stall", "h3_wait", "serve_again",
                 "h3_head_first", "listener_turns"}
         tests = [t for t in tests if t.stem not in skip]
     # Only Linux samples a socket's unacknowledged bytes (net_unacked), which
@@ -344,7 +362,8 @@ def find_tests(names):
         stems[t.stem] = t
     if names:
         wanted = [Path(n).stem for n in names]
-        tests = [t for t in tests if t.stem in wanted or t.parent.name in wanted]
+        tests = [t for t in tests if t.stem in wanted or t.parent.name in wanted
+                 or any(f.stem in wanted for f in parts(t))]
         if not tests:
             sys.exit(f"no test or area named {', '.join(names)}")
     return tests
@@ -361,7 +380,7 @@ def part_of(tests, part):
     m = re.fullmatch(r"(\d+)/(\d+)", part)
     if not m or not 1 <= int(m[1]) <= int(m[2]):
         sys.exit(f"--part takes K/N, such as 1/3, not {part}")
-    order = sorted(tests, key=lambda t: (turn(t), -t.stat().st_size, t.stem))
+    order = sorted(tests, key=lambda t: (turn(t), -size(t), t.stem))
     return sorted(order[int(m[1]) - 1::int(m[2])])
 
 

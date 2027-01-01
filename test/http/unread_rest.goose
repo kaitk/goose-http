@@ -18,16 +18,28 @@ let NAPS = 12;
 // Bytes of /sink's body since the worker's last nap.
 var sunk: i64 = 0;
 
+// Keeps the worker until another client's request waits for it: says on the
+// bell, a socket's descriptor, that it naps, and wakes when the bell answers.
+// Meanwhile the upload fills what the sockets hold.
+fn nap(bell: const u8[:]) {
+    let fd, ok = parse_int(bell);
+    assert(ok);
+    let s = http::Socket { fd: fd as i32 };
+    assert(http::send_all(s, "z", 1000).code == 0);
+    var rung: u8[1] = [0];
+    assert(http::recv(s, rung, 5000) == 1);
+}
+
 fn handle(ev: http::Event, out: http::Reply) {
     if ev.kind == http::REQUEST {
         let t = ev.req.target;
         if t == "/drop" {
             http::drop_input(out);
             http::begin(out, 200, -1);
-        } else if t == "/nap" {
-            sleep_ms(60);
+        } else if starts_with(t, "/nap?") {
+            nap(t[5..]);
             sunk = 0;
-            http::respond(out, 200, "text/plain", str(http::net_clock_ms()));
+            http::respond(out, 200, "text/plain", "");
         } else if t == "/sunk" { http::respond(out, 200, "text/plain", str(sunk)); }
         else if t != "/sink" { http::respond(out, 200, "text/plain", "early"); }
         return;
@@ -185,23 +197,30 @@ fn main() {
     sleep_ms(300);
     var naps = dial(port);
     var asks = dial(port);
+    // The bell's two ends, the worker's first.
+    let a, known = http::address("127.0.0.1");
+    let door = http::net_listen(a.ip, 0, 1, 0);
+    assert(known && door >= 0);
+    let mine = dial(http::net_port(door));
+    http::net_poll(door, http::EPOLLIN, 1000);
+    let theirs = http::net_accept(door, 0);
+    assert(theirs >= 0);
     var most: i64 = 0;
-    // Only a request that came during the nap says what the worker read before it.
-    var asked = 0;
-    for i in 10 * NAPS {
-        guard asked < NAPS else { break; }
-        assert(http::send_all(naps, "GET /nap HTTP/1.1\r\nHost: x\r\n\r\n", 1000).code == 0);
-        sleep_ms(20);
+    var waited = 0;
+    for i in NAPS {
+        assert(http::send_all(naps, str("GET /nap?", theirs, " HTTP/1.1\r\nHost: x\r\n\r\n"), 1000).code == 0);
+        var z: u8[1] = [0];
+        guard http::recv(mine, z, 5000) == 1 else { break; }
         assert(http::send_all(asks, "GET /sunk HTTP/1.1\r\nHost: x\r\n\r\n", 1000).code == 0);
-        let sent = http::net_clock_ms();
-        let woke, told = parse_int(reply(naps));
-        assert(told);
+        sleep_ms(60);
+        assert(http::send_all(mine, "w", 1000).code == 0);
+        reply(naps);
         let n, ok = parse_int(reply(asks));
-        assert(ok);
-        guard sent < woke else { continue; }
-        asked++;
+        guard ok else { break; }
+        waited++;
         most = max(most, n);
     }
-    print("serve_epoll, beside an upload: at most 128 KiB of it read before another client's request: ", asked == NAPS && most <= 131072);
+    print("serve_epoll, beside an upload: another client's request waited for the worker each time: ", waited == NAPS);
+    print("  and was answered after at most 128 KiB more of it: ", most <= 131072);
     exit(0);
 }

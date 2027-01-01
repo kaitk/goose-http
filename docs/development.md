@@ -175,6 +175,10 @@ compiler `goose build` uses.
   `test/expected/<name>.out`, so names are unique across areas. `<name>.stderr` lists
   lines its standard error must hold, and `<name>.aborts` marks a test that must exit
   with an error.
+- A test can be made of parts, `test/<area>/parts/<part>.goose`, so that they are built
+  once: `h3_simulated` runs seven. A part is a module with a `thread_fn run()`, and the
+  test prints its name and runs it on a thread of its own, which starts with fresh
+  globals. The runner names the part that failed, and takes a part's name for its test's.
 - A file with `// error: <message>` lines, in `test/errors/`, must fail to compile with
   each message in a diagnostic.
 - The helpers the tests share are `test/check.goose`, which a test imports with
@@ -191,6 +195,7 @@ reports every failure, with a diff against the golden file, and a count per area
 ```sh
 test/run_tests.py                # every test, at -O0 and -O2
 test/run_tests.py parse          # one test
+test/run_tests.py h3_retry       # the test that runs this part
 test/run_tests.py http mail      # the areas http and mail
 test/run_tests.py -O 2 -v parse  # at -O2 only, and print the passes too
 test/run_tests.py --part 1/3     # one of three parts, which add up to every test
@@ -593,10 +598,11 @@ The io_uring loop's listener outlives its process by a moment: the kernel tears 
 down after the process exits, and the queued multishot accept holds the listener until
 then. `test-http.sh` waits up to 5 s for the port to free before each start.
 
-The load runs check correctness, not speed; their numbers aren't measurements.
-`test-http.sh` ignores wrk's timeouts, which WSL2's clock steps make up
+The load runs check correctness, not speed; their numbers aren't measurements. wrk runs
+once, for 1 s, since its pipelined requests arrive 16 in one write; h2load covers the
+rest. `test-http.sh` ignores wrk's timeouts, which WSL2's clock steps make up
 ([known issues](known-issues.md#wrks-clock-in-wsl2)), and relies on h2load, which uses
-a monotonic clock.
+a monotonic clock and fails a connection that gets nothing for 10 s.
 
 ### Test the echo servers
 

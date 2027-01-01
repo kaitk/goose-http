@@ -20,7 +20,8 @@ protocol or a loop. [API](api.md) describes the options, and
 `a` / `b` is `serve_epoll`'s function and then `serve`'s, where each loop has its own.
 "Both" is a function of the same name in each. A test named `test-http.sh slow` is that
 mode of `scripts/http_client.py`, as `scripts/test-http.sh` runs it; `test-drain-turns`
-is in `scripts/`; the rest are under `test/`.
+is in `scripts/`; the rest are under `test/`. One in a `parts/` folder there, such as
+`h3_retry`, runs in the test that imports it, and `test/run_tests.py` takes its name too.
 
 ### Which paths behave alike
 
@@ -135,7 +136,7 @@ Every buffer that grows with what a client sends, or fails to read.
 | A least rate for a slow reader | 16 KiB each `write_ms` on Linux, `acked_step`: `acked_step`, `write_progress` | None, by decision: a byte keeps the stream, and the budget charges what waits | None, as h2. Under a budget, `h3_paced`: `upload_pace`, `h3_budget` |
 | A handshake | `request_ms` from the accept, whatever comes: `wait` / `touch`, by `tls_ready`: `test-http.sh tls-slow` | The same | 10 s until the address is proven, `H3_PROVE_MS`: `h3_retry`. 30 s in all, `h3_packet`: `handshake_idle` |
 | A refused or closing connection | `linger_ms`, in both: `contract`, `notify_waiting` on `serve`. 64 KiB more, `LINGER_BYTES`: `contract` | The same | Three timeouts of its own (`h3_close_conn`), then the state goes: `h3_stops`, `h3_wait_idle` |
-| A wait for the program's answer | The `later` limit, `timed_out` in both: `later_waits`, `later_waits_epoll` | The same: `h2_paused_output` | The same, `h3_timed_out`: `h3_wait` |
+| A wait for the program's answer | The `later` limit, `timed_out` in both: `later_waits` | The same: `h2_paused_output` | The same, `h3_timed_out`: `h3_wait` |
 | Streams reset in one pass | n/a | 8, in `h2_answer`: `driver` | 8 a sweep, `h3_sweep`: `h3_limits` |
 
 HTTP/3's 10 and 30 s are constants, not `Config`'s.

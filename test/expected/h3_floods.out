@@ -1,8 +1,0 @@
-requests each with its reset: closed 263 within 544, calls 0
-resets alone: closed 263 within 544, calls 0
-requests that wait, then reset: closed 263 within 544, calls 544
-malformed requests: closed 263 within 544, calls 0
-requests answered, then stopped: open after 2000, calls 2016
-256 at once, reset: open after 256, calls 256
-25 a second for 80 s, reset: open after 2000, calls 2016
-requests among PING, MAX_DATA, and PATH_CHALLENGE: open after 2000, calls 2016

@@ -7,4 +7,5 @@ serve: answered early, the connection goes on after 128 KiB: true, 512 KiB: fals
 serve, emulated: answered early, the connection goes on after 128 KiB: true, 512 KiB: false, chunked, 128 KiB: true, 512 KiB: false
   before the body came: 128 KiB announced ends it: false, 512 KiB: true
   dropped, beside a response nobody reads: less than half of 64 MiB taken: true
-serve_epoll, beside an upload: at most 128 KiB of it read before another client's request: true
+serve_epoll, beside an upload: another client's request waited for the worker each time: true
+  and was answered after at most 128 KiB more of it: true
