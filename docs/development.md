@@ -114,7 +114,8 @@ port + 363 (`H2_PORT`, 8443 beside 8080).
 0. `goose format --check` of every `.goose` file, but on Windows, where `\r\n` line
    breaks would flag them all. Fix a report with `goose format <files>`.
 1. `scripts/build-tests.sh`: builds the server, the examples, and the fixtures of
-   `scripts/test-drain.sh`, a build per processor at once. The server is the TLS build
+   `scripts/test-drain.sh` and `scripts/test-budget-limit.sh`, a build per processor at
+   once. The server is the TLS build
    (`TLS=1`), which serves every loop but iocp as `LOOP` says at run time. It typechecks
    the programs this system doesn't build, such as `server/server.goose`.
 2. `test/run_tests.py`: the tests in `test/` ([below](#run-the-tests-in-test)). Then, but
@@ -136,6 +137,10 @@ port + 363 (`H2_PORT`, 8443 beside 8080).
      ([below](#arm-under-docker)).
    - `scripts/test-echo.sh`.
    - But on Windows, `scripts/test-drain.sh` with `PART=beside`.
+   - On Linux, `scripts/test-budget-limit.sh`: the memory budget of a process in a cgroup
+     with a limit, which `systemd-run` makes, as root, by `sudo` without a password, or
+     for the user. Without one it says `NOT RUN`. In a container begun with
+     `docker run --memory 1g`, run it with `CGROUP_LIMIT=1073741824`.
 4. One at a time, as they read CPU time, memory, or open files, or load the machine:
    `scripts/test-drain.sh`, and for each loop `scripts/test-http.sh`, with `PART=alone`.
    Then with `AUTOBAHN=1`, `scripts/test-autobahn.sh` for each loop, which needs Docker:

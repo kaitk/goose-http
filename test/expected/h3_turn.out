@@ -1,0 +1,4 @@
+300 datagrams wait: h3_ready takes 256
+a response of 1 MiB: h3_ready, which calls h3_flush once, sends 256 datagrams
+  and h3_flush again 256
+  and the rest in later turns: whole true

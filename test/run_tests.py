@@ -310,8 +310,8 @@ def find_tests(names):
     # it: outbound_loop, proxy_loop, client/client, client/ws_client, and tls/choose, whose TLS listener IOCP doesn't take
     # either. tls/tls_start's golden output is the other loops': IOCP has no TLS
     # and one listener.
-    # h3/send_stall's net_udp_open fails on Windows. h2/prior_knowledge serves
-    # on serve_epoll, and http/budget_shed,
+    # h3/send_stall's net_udp_open fails on Windows. h2/prior_knowledge and
+    # h2/h2_new_streams serve on serve_epoll, and http/budget_shed,
     # http/file_wait_lost, http/readers, h2/malformed_heads,
     # h2/h2_paused_output, h2/h2_stream_stall, h2/h2_held_budget, h2/h2_blocked_output,
     # h2/h2_unread_credit, h2/h2_upload_budget, h2/h2_read_turn, h2/h2_half_close,
@@ -332,7 +332,7 @@ def find_tests(names):
     if WINDOWS:
         skip = {"outbound_loop", "proxy_loop", "client",
                 "ws_client", "choose", "tls_start", "send_stall",
-                "prior_knowledge", "never_early",
+                "prior_knowledge", "h2_new_streams", "never_early",
                 "budget_shed", "file_wait_lost",
                 "readers", "malformed_heads",
                 "h2_paused_output", "h2_stream_stall", "h2_held_budget",
@@ -345,7 +345,7 @@ def find_tests(names):
                 "budget_both", "h3_budget", "h3_choose", "h3_drop", "h3_simulated", "h3_admission",
                 "h3_peer", "h3_pieces", "h3_source",
                 "h3_stream_stall", "h3_wait", "serve_again",
-                "h3_head_first", "listener_turns"}
+                "h3_head_first", "h3_turn", "listener_turns"}
         tests = [t for t in tests if t.stem not in skip]
     # Only Linux samples a socket's unacknowledged bytes (net_unacked), which
     # write_progress tests, and has the listener's options unsent_mark tests.

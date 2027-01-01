@@ -10,8 +10,8 @@
 # - Side by side: for each loop scripts/test-http.sh, which tests h2c and TLS too
 #   where the loop serves them, and then scripts/test-h2spec.sh where h2spec has a
 #   binary; scripts/test-echo.sh; scripts/test-examples.sh, which requests each
-#   example's routes; and scripts/test-drain.sh. Every failure among them is
-#   reported.
+#   example's routes; scripts/test-drain.sh; and on Linux
+#   scripts/test-budget-limit.sh. Every failure among them is reported.
 # - One at a time, as they measure: the rest of test-drain.sh, and each loop's
 #   load runs and memory and open files (test-http.sh, PART=alone).
 # - With AUTOBAHN=1, scripts/test-autobahn.sh on each loop, and with H3=1,
@@ -95,7 +95,7 @@ fi
 # 29080, and 1, 2, and 363 more, and 10 more for each loop after the first, and
 # for the echo servers.
 # Overrides of the last three would be the same for every loop. The examples
-# listen on 8080 and 8443, and the fixtures on 27880 to 27898.
+# listen on 8080 and 8443, and the fixtures on 27880 to 27899.
 unset H2C_PORT TLS_PORT H2_PORT
 base=${PORT:-29080}
 case $os in
@@ -119,6 +119,7 @@ lane "test-examples.sh" "$root/scripts/test-examples.sh"
 if [ "$loops" != iocp ]; then
     lane "test-drain.sh" env PART=beside "$root/scripts/test-drain.sh"
 fi
+[ "$os" != Linux ] || lane "test-budget-limit.sh" "$root/scripts/test-budget-limit.sh"
 lanes_end
 
 # What needs the machine to itself. The first test-http.sh run has the full

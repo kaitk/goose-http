@@ -80,7 +80,7 @@ connections before it's passed. Without a budget only the limits
 | TCP and HTTP/3 share one amount | `fit_h3`: `budget_both` | The same, and before a response is stored, from `room_for`: `budget_both` | `h3_make_room`: `budget_both` |
 | A marked connection goes last | `charge_first`: `trusted_budget` | The same | n/a: HTTP/3 has no marks |
 | A share too small for one charge stops the loop | `memory_share`: `memory_budget` | The same | The same |
-| The budget is the cgroup's limit by default, on Linux | `budget_limit`: **no test** | The same | The same |
+| The budget is the cgroup's limit by default, on Linux | `budget_limit`: `scripts/test-budget-limit.sh` | The same | The same |
 | Under a budget the kernel holds less: 32 KiB `SO_RCVBUF`, 16 KiB `TCP_NOTSENT_LOWAT` | `listen_on`'s `SMALL_BUFFERS`: `unsent_mark` for the shim's low-water mark. **No test** for the receive buffer, or that a loop asks for either | The same | n/a: `net_udp_buffers` sizes the UDP sockets', and `h3_fixed` counts them |
 | Under a budget each connection's part shrinks | n/a | n/a | `h3_budget` sets `h3window_max`: `send_caps`; `long_gives`: `h3_budget`; `h3queue` and `h3max_conns`: `worker_limits` |
 | Late packets of an ended connection open none | n/a: TCP's handshake | n/a | `h3_was_shed`: `h3_budget` |
@@ -192,10 +192,10 @@ HTTP/3's 10 and 30 s are constants, not `Config`'s.
 
 | Protection | HTTP/1.1 | h2 | HTTP/3 |
 |---|---|---|---|
-| Bytes read from one connection in a turn | `max_read`, `advance`: `unread_rest` / none: an upload can delay the others | The same | 8 batches of 32 datagrams, `h3_ready`: **no test** |
-| Bytes sent for one connection in a turn | `ROUNDS` in `advance` / one send a completion: `slow_handler` | `ROUNDS` / `H2_TURN` in `pump_h2`: `slow_handler`. `h2_pass`: `h2_blocked_output` on `serve`, **no test** on `serve_epoll` | 256 datagrams, `h3_flush`: **no test** |
+| Bytes read from one connection in a turn | `max_read`, `advance`: `unread_rest` / none: an upload can delay the others | The same | 8 batches of 32 datagrams, `h3_ready`: `h3_turn` |
+| Bytes sent for one connection in a turn | `ROUNDS` in `advance` / one send a completion: `slow_handler` | `ROUNDS` / `H2_TURN` in `pump_h2`: `slow_handler`. `h2_pass`: `h2_blocked_output` on `serve`, `h2_new_streams` on `serve_epoll` | 256 datagrams, `h3_flush`: `h3_turn` |
 | A publisher's `DRAINED` | One a turn, `advance`: `test-drain-turns` / one a completion, `sent` | n/a: HTTP/1.1 upgrades | n/a |
-| Waits that end at once | All that are due, `expire` / 64 a pass, `TIMERS_A_PASS`: **no test** | The same | The same |
+| Waits that end at once | All that are due, `expire` / 64 a pass, `TIMERS_A_PASS`: `due_at_once` | The same | The same |
 | `MORE` only as the client takes it | `answer`, `ROOM`: `contract` | An open window, `schedule`: `driver` | `h3_wants_more`: `contract` |
 
 ## Lifecycle

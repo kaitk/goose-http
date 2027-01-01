@@ -1,6 +1,6 @@
 # 105: A test suite that takes much less time
 
-Status: todo
+Status: in-progress
 
 On GitHub, the run for `v0.10.0` on 2026-12-29 took 11 minutes on Windows, 21 on macOS, 25 on
 Linux, and 16 more for the fuzzer, which waits for Linux. Every release of this package waits for it, and
@@ -49,6 +49,66 @@ reset, and a socket can take far more than its buffer. Measure on the server's s
 simulated time as the `h3_update` test does, rather than by what a client could send.
 
 Have a second reviewer, Codex for one, read the plan and that list before anything changes.
+
+## What changed
+
+The tests in `test/` stay; none was dropped. The steps are in
+[development](../docs/development.md#run-every-test).
+
+- The runner builds every test first, a build per processor, and then runs them, most of
+  which wait, 12 more at once than there are processors. It no longer typechecks what it
+  builds anyway.
+- `scripts/test.sh` builds everything else at once, and runs the loops' HTTP tests, h2spec,
+  the echo servers, the examples and the drain fixtures side by side. What measures CPU
+  time, memory or load runs alone after them.
+- Most of the 10,000 connections of `many` close with a reset, and the echo test opens
+  600 rather than 12,000, so no run waits for ports on macOS.
+- GitHub runs the tests in parts, a job each, and the fuzzer beside them. `every-test`
+  fails if the parts leave one out.
+
+### Dropped, merged, and rewritten
+
+Each fault was put into a scratch copy of the library, and the run failed and named the
+test, or the part (`in h3_stops`). Where one test covers several limits, there's a fault
+for each.
+
+| Test | Change and reason | Fault put back |
+|---|---|---|
+| `test-http.sh`'s wrk run of `/json` | Dropped: h2load's finds the same. h2load now fails a connection that gets nothing for 10 s | One send in 15,000 reported but not made |
+| `test-http.sh`'s pipelined wrk run | 1 s, from 3: it checks responses, not speed | |
+| `many`, `test-echo.sh` | Fewer closes that hold a port | Accepts past 2,000 closed; `SIGPIPE` on a send |
+| `max_queued`, `memory_budget`, `no_tls`, `require_ring` | Merged, `startup`: each only calls a loop that refuses to start | Each one's refusal left out or given another error |
+| `h3_update`, `h3_limits`, `h3_lost_reset`, `h3_resets`, `h3_stops`, `h3_floods`, `h3_wait_idle` | Merged, `h3_simulated`: the same program in simulated time | A key update before the last is acknowledged; 100 times the forged packets; a lost reset not sent again; a reset stream's rest not skipped; no `STOP_SENDING` at a resumed answer; 1,000 times the resets; no PING while a handler waits |
+| `h3_retry`, `h3_give_way`, `h3_gaps` | Merged, `h3_admission` | A token without the address; the place given before the packet is read; a gap past the limit closing the connection |
+| `field_sections`, `request_trailers`, `response_trailers`, `unknown_length`, `gather_budget` | Merged, `h3_requests` | A content-length that isn't digits; DATA after trailers; trailers left out; BODY after an early answer; no `STOP_SENDING` after one |
+| `later_waits`, `later_waits_epoll` | Merged: the same checks on each loop | A wait with no room for its timer; timeouts never called |
+| `h2_stream_idle`, `h2_continuation_cap`, `h2_negative_window`, and each one's `_epoll` | Merged, both loops at once: the same checks | A deadline moved at every turn, on each loop; 100 times the CONTINUATIONs, and a count that isn't reset; a negative length |
+| `slow_readers`, `paused_readers` | Merged, `readers`, at once: both wait out the same `write_ms` | A part sent that isn't progress; a paused response's wait that restarts, on each loop |
+| `tls_config`, `acme_close` | Merged, `tls_start` | Another error; the ACME connection going on |
+| `listener_turns` | 8 clients rather than 40, every one's place checked, and a second server with the sides swapped, since the first alone could pass by luck | Always starting from the first listener |
+| `h3_choose`, `h3_head_first`, `h3_source` | The client leaves, rather than the stop waiting `grace_ms` for it | Any ALPN taken; a head not handed over first; a wrong source address |
+| `unread_rest` | Each nap meets a request, and too few requests is told apart from too much read | No `max_read` |
+| `file_wait_lost` | Checks in the handler: `main` read its own copy of the global, so the check could not fail | A dropped body handed on |
+| `test-http.sh slow`, `tls-slow` | No sleep after the last request; both stalled handshakes at once | Progress that doesn't restart the clock; a handshake given 3 times as long |
+| `contract` | A client that leaves mid-response waits for its status, which it failed without, under load | A trickle that restarts the clock; no 408 |
+| `h2_blocked_output` | Looks at what the worker holds over three of its turns, rather than half a second | No limit on a blocked connection's output, on each loop |
+| `h2_unread_credit` | One wait for all clients' sockets to fill | Time behind blocked output counted, on both loops and on `serve_epoll` alone |
+| `trusted_turns`, `trusted_places`, `trusted`, `closed_status`, `outbound_loop` | Each loop's clients at once, with a worker, ports and backend of their own | An answered guest not first, a slow reader not noted; a refused one kept; a mark that can't be taken off, no limit of marks, a marked one giving way; no status at `CLOSED`; input not held during a wait |
+| `budget_both` | Two groups of steps at once. All five at once ran macOS out of socket buffers | HTTP/3 not making room |
+| `test-http.sh max-conns` | The busy connections watched at once | Two TLS connections giving way for one client; a busy h2c one giving way |
+
+Found on the way, for tasks of their own: on macOS, `serve_epoll` uses a whole core while
+clients wait at `max_conns`, since its workers share a listener that stays ready. And
+`tls/key_updates` shows its fault only with `GOOSE_TLS_SERVER=openssl`, which nothing sets.
+
+### The five limits
+
+| Limit | Test | Fault put back |
+|---|---|---|
+| `budget_limit` | `scripts/test-budget-limit.sh`, in a cgroup with a limit | No limit read; a limit for a budget of -1; the whole limit shared out |
+| `h2_pass` on `serve_epoll` | `h2_new_streams` | No hold on new streams |
+| `TIMERS_A_PASS` | `due_at_once` | 65 a pass; 64 on `serve_epoll`, which ends all |
+| `h3_ready`, `h3_flush` | `h3_turn`, in simulated time | 100 batches; 100,000 datagrams |
 
 ## Acceptance criteria
 

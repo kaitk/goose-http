@@ -1,0 +1,6 @@
+serve_epoll
+  65 waits due at once, 0 ended before it: one pass ends 65
+serve
+  65 waits due at once, 0 ended before it: one pass ends 64
+serve, emulated
+  65 waits due at once, 0 ended before it: one pass ends 64
