@@ -321,13 +321,13 @@ suite's last stage fails with "h3 isn't listening after 10 s". Run
   job in nine, mostly between 09:00 and 21:00 UTC. Rerun it with
   `gh run rerun <run id> --failed`.
 - macOS holds closed client ports in `TIME_WAIT` for 30 s. Wait between large client
-  runs; `scripts/test.sh` drains between stages. Count remaining sockets with
+  runs, or close with a reset (`SO_LINGER` of 0 s) once the answer has come, as
+  `test-http.sh`'s `many` does for most of its 10,000. Count remaining sockets with
   `netstat -an -p tcp | grep -c TIME_WAIT`.
 - Two checkouts' `scripts/test.sh` at once share the 16,384 ephemeral ports
-  (49152-65535), and `test-http.sh`'s `many` holds 10,000 of them, then leaves them in
-  `TIME_WAIT`. The second run's `many` then fails with `Can't assign requested address`
-  or a connect timeout, on any loop (2026-10-19). Run one suite at a time, or wait 30 s
-  after the other's `many`; a distinct `PORT` doesn't help.
+  (49152-65535), and `test-http.sh`'s `many` holds 10,000 of them at once. A second run's
+  `many` beside it then fails with `Can't assign requested address` or a connect timeout,
+  on any loop (2026-10-19). Run one suite at a time; a distinct `PORT` doesn't help.
 - `kern.ipc.somaxconn` defaults to 128 and caps every listen backlog, whatever the
   server asks for; `sudo sysctl kern.ipc.somaxconn=4096` raises it until reboot. A
   burst of connects past it fails while the server is short of CPU: `many` opening all

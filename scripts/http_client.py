@@ -69,6 +69,7 @@ import select
 import signal
 import socket
 import ssl
+import struct
 import subprocess
 import sys
 import threading
@@ -1441,6 +1442,11 @@ def full_busy(port, n):
     print("full-busy: ok")
 
 
+# A struct linger that closes with a reset: on, for 0 s. Windows' fields are
+# 16 bits each.
+NO_LINGER = struct.pack("hh" if sys.platform == "win32" else "ii", 1, 0)
+
+
 def many(port, n):
     async def client(i, slots):
         async with slots:
@@ -1463,7 +1469,13 @@ def many(port, n):
         # at kern.ipc.somaxconn, 128 by default, and fails a connect past it.
         slots = asyncio.Semaphore(100)
         writers = await asyncio.gather(*(client(i, slots) for i in range(n)))
-        for w in writers:
+        # Every answer has come whole, so most close with a reset, which leaves
+        # no port in TIME_WAIT: macOS has 16,384 for clients, and holds each for
+        # 30 s (docs/known-issues.md). The last few hundred close as others do.
+        for i, w in enumerate(writers):
+            if i < n - 300:
+                w.get_extra_info("socket").setsockopt(
+                    socket.SOL_SOCKET, socket.SO_LINGER, NO_LINGER)
             w.close()
 
     asyncio.run(run())

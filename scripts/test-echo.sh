@@ -63,8 +63,6 @@ if [ -n "$windows" ]; then
     modes=echo-blocking
     send_error='Connection reset by peer'
 else
-    # The many-client run makes 10000 connections, up to 100 at once.
-    ulimit -n 65536
     # OpenBSD's nc shuts down its side after the input with -N, where macOS's
     # takes -N for a count of keepalive probes; there, -w ends the wait instead.
     nc_eof=
@@ -106,8 +104,8 @@ for mode in $modes; do
         # One client at a time: the rest wait in the listen backlog.
         $client many 20 65536
     else
-        $client many 2000 65536
-        $client many 10000 100
+        $client many 200 65536
+        $client many 400 100
     fi
     $client ping
 

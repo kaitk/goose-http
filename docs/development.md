@@ -134,6 +134,7 @@ port + 363 (`H2_PORT`, 8443 beside 8080).
    - `scripts/test-examples.sh`: requests the examples' routes on port 8080, including
      the device example with simulated hardware. ARM builds are checked separately
      ([below](#arm-under-docker)).
+   - `scripts/test-echo.sh`.
    - But on Windows, `scripts/test-drain.sh` with `PART=beside`.
 4. One at a time, as they read CPU time, memory, or open files, or load the machine:
    `scripts/test-drain.sh`, and for each loop `scripts/test-http.sh`, with `PART=alone`.
@@ -142,7 +143,7 @@ port + 363 (`H2_PORT`, 8443 beside 8080).
    `crossbario/autobahn-testsuite` image, pinned by digest, against the server's `/ws`,
    every case but the extension sections 12 and 13. The image is x86-64 only, so on an
    arm64 host Docker runs it under emulation; the run takes under a minute. Its report
-   is in `build/autobahn/reports/`. Then `scripts/test-echo.sh`.
+   is in `build/autobahn/reports/`.
 5. With `H3=1`, `scripts/test-h3.sh`, which needs Docker: it builds `examples/h3`,
    serves `test/fixtures/static/` with it, and runs `scripts/h3_client.py` against it
    with aioquic 1.7.0, a QUIC and TLS of its own, in a `python:3.12-slim` container:
@@ -155,8 +156,8 @@ scripts/test.sh
 ```
 
 `GOOSE`, `GOOSE_COMMIT`, `CC`, `PORT`, and `WORKERS` pass through to the scripts it runs.
-On macOS it waits for `TIME_WAIT` to drain before each run
-([known issues](known-issues.md#macos)). On Windows, in Git Bash, its first step includes
+On macOS it waits before each load run while another program's clients hold thousands of
+ports in `TIME_WAIT` ([known issues](known-issues.md#macos)). On Windows, in Git Bash, its first step includes
 the Windows typecheck that [Edit on Windows](#edit-on-windows) describes. Git Bash leaves out
 the load runs and the fd-limit check.
 
@@ -608,12 +609,12 @@ It needs `nc` (`netcat-openbsd`) and `python3`. Against each server it runs:
   later `send` fails with `EPIPE`, the error that raises `SIGPIPE`. The script checks
   that the server logged an `EPIPE` and is still running.
 - Many clients at once, each sending random bytes and checking the echo: 20 clients of
-  64 KB for the blocking server, and 2,000 of 64 KB, then 10,000 of 100 bytes, for the
-  epoll server.
+  64 KB for the blocking server, and 200 of 64 KB, then 400 of 100 bytes, for the epoll
+  server.
 
-`PORT` picks the port (default 29080). Keep it below 32768: the many-client runs leave
-thousands of client sockets in `TIME_WAIT` on ports in the kernel's ephemeral range,
-and a server port among them fails to bind with `EADDRINUSE`.
+`PORT` picks the port (default 29080). Keep it below 32768: closed clients leave sockets
+in `TIME_WAIT` on ports in the kernel's ephemeral range, and a server port among them
+fails to bind with `EADDRINUSE`.
 
 ### Fuzz the parsers
 
