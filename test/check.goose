@@ -20,12 +20,25 @@ fn same(got: const u8[:], want: const u8[:]) {
 // below the ephemeral ports (32768 up), where another test's client blocks the
 // bind. A server listens with SO_REUSEPORT, so two tests that the runner runs
 // at once, or two runs, could each listen on one port and answer the other's
-// clients: a listener without it fails to bind where one is.
+// clients: a listener without it fails to bind where one is. Nothing holds the
+// ports from then until the test listens, so the runner gives each test it runs
+// at once ports of its own, TEST_PORTS ("20000 400", the first and how many).
 fn ports(n: i32) -> i32 {
     let a, ok = http::address("127.0.0.1");
     assert(ok);
+    var first: i64     = 20000;
+    var count: i64     = 9000;
+    var given: u8[>..] = [];
+    if env("TEST_PORTS", given) {
+        let at = find(given, " ");
+        let f, whole = parse_int(given[..at]);
+        let c, many = parse_int(given[at + 1..]);
+        assert(whole && many);
+        first = f;
+        count = c;
+    }
     for tries in 1000 {
-        let p = 20000 + (random_seed() % 9000) as i32;
+        let p = (first + (random_seed() >> 1) as i64 % (count - n)) as i32;
         var free = true;
         for i in n {
             let fd = http::net_listen(a.ip, p + i, 1, 0);
@@ -34,6 +47,13 @@ fn ports(n: i32) -> i32 {
                 break;
             }
             http::net_close(fd);
+            if on_windows() { continue; }
+            let udp = http::net_udp_open(a.ip, p + i, 0);
+            if udp < 0 {
+                free = false;
+                break;
+            }
+            http::net_close(udp);
         }
         if free { return p; }
     }

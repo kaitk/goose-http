@@ -178,11 +178,11 @@ compiler `goose build` uses.
 - A test that declares the package by `mail.goose` alone has a sidecar of its own,
   `test/mail/<name>.build`, naming the C that mail needs.
 
-The runner typechecks every file in batches, many files to one
-`goose --multi-test --check`. It then builds each test with `goose build` at `-O0` and
-at `-O2`, in `build/test/O<level>/<name>/`, and runs it there, the tests in parallel
-(`-j`, one per processor by default). It reports every failure, with a diff against the
-golden file, and a count per area:
+The runner builds each test with `goose build`, which typechecks it, at `-O0` and at
+`-O2`, in `build/test/O<level>/<name>/`, a build per processor at once. Then it runs each
+there, 12 more at once than there are processors, since most of them wait on a clock or a
+socket, and the longest first. `-j N` does N builds, and then N tests, at once instead. It
+reports every failure, with a diff against the golden file, and a count per area:
 
 ```sh
 test/run_tests.py                # every test, at -O0 and -O2

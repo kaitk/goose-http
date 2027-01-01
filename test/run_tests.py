@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Runs the tests under test/<area>/, as Goose's own test/run_tests.py does.
 
-Each test/<area>/<name>.goose is a program. The runner typechecks them in
-batches, a `goose --multi-test --check` run per batch; builds each with
-`goose build` at -O0 and at -O2, which compiles the C the package's sidecar
-(http.build), or a test's own, names for the platform; and runs each as a
-process of its own, all in parallel. A run passes when its stdout is
+Each test/<area>/<name>.goose is a program. The runner builds each with
+`goose build` at -O0 and at -O2, which typechecks it and compiles the C the
+package's sidecar (http.build), or a test's own, names for the platform, a
+build per processor at once. Then it runs each as a process of its own, more
+at once than there are processors, as most of them wait on a clock or a
+socket, and the longest first. A run passes when its stdout is
 test/expected/<name>.out, every nonblank line of test/expected/<name>.stderr,
 if there is one, occurs in its stderr, and it exits 0, or not 0 where
 test/expected/<name>.aborts exists. Each test builds and runs in a directory
@@ -28,11 +29,13 @@ import argparse
 import concurrent.futures
 import difflib
 import os
+import queue
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -42,6 +45,14 @@ OUT = ROOT / "build" / "test"
 WINDOWS = os.name == "nt"
 EXE = ".exe" if WINDOWS else ""
 LEVELS = (0, 2)
+# The tests that run for more than about 5 s, the longest first. They start in
+# this order, before the others: one started last would run on alone. A test
+# missing here costs only time.
+LONGEST = ("h2_blocked_output", "listener_turns", "h2_unread_credit", "trusted_turns",
+           "trusted", "budget_both", "closed_status", "outbound_loop", "trusted_places",
+           "h3_drop", "h3_source", "h3_wait_idle", "h3_choose", "h3_head_first",
+           "h3_stream_stall", "slow_readers", "trusted_budget", "unread_rest",
+           "h2_stream_stall", "contract", "h2_paused_output", "h2_read_turn", "ring_arms")
 # Long enough for the mail tests' threads on a loaded machine; a test that
 # hangs fails rather than stopping the run.
 TIMEOUT = 300
@@ -51,15 +62,17 @@ TIMEOUT = 300
 MULTIMARK = "==== goose --multi-test: exit"
 
 
+def text(output):
+    return (output or b"").decode("utf-8", errors="replace").replace("\r\n", "\n")
+
+
 def run(argv, cwd=None, env=None):
     """(exit code, stdout, stderr) of argv, as text with LF line endings."""
     try:
         r = subprocess.run([str(a) for a in argv], cwd=cwd, env=env, capture_output=True,
                            timeout=TIMEOUT)
-    except subprocess.TimeoutExpired:
-        return None, "", f"timed out after {TIMEOUT} s"
-    def text(b):
-        return b.decode("utf-8", errors="replace").replace("\r\n", "\n")
+    except subprocess.TimeoutExpired as e:
+        return None, text(e.stdout), text(e.stderr) + f"\ntimed out after {TIMEOUT} s"
     return r.returncode, text(r.stdout), text(r.stderr)
 
 
@@ -134,11 +147,17 @@ def serve_alone(text):
 
 
 class Tests:
-    def __init__(self, goose, cc, jobs, levels, bless, verbose):
+    def __init__(self, goose, cc, jobs, runs, levels, bless, verbose):
         self.goose, self.cc, self.levels = goose, cc, levels
         self.bless, self.verbose = bless, verbose
         self.pool = concurrent.futures.ThreadPoolExecutor(jobs)
-        self.jobs = jobs
+        self.jobs, self.runs = jobs, runs
+        # The ports for the tests' servers, 20000 to 28999, in a part for each
+        # test that runs at once (test/check.goose, ports).
+        each = 9000 // runs
+        self.ports = queue.SimpleQueue()
+        for i in range(runs):
+            self.ports.put(f"{20000 + i * each} {each}")
         self.failed = set()
 
     def report(self, test, label, problem=None, detail=""):
@@ -178,43 +197,57 @@ class Tests:
             else:
                 self.report(f, "--check")
 
-    def build_and_run(self, test):
-        """{level: (build failure, or None; exit code, stdout, stderr of the
-        run)}. The levels build one after another: goose build writes a
-        program's C to the same file under ~/.goose/build/prog/ at each."""
-        results = {}
+    def build(self, test):
+        """{level: the build's failure, or None}. The levels build one after
+        another: goose build writes a program's C to the same file under
+        ~/.goose/build/prog/ at each."""
+        failures = {}
         for level in self.levels:
-            work = OUT / f"O{level}" / test.stem
-            work.mkdir(parents=True, exist_ok=True)
-            exe = work / test.stem
+            exe = self.exe(test, level)
+            exe.parent.mkdir(parents=True, exist_ok=True)
             cc = ["--cc", self.cc] if self.cc else []
             code, out, err = run([self.goose, "build", f"-O{level}", *cc, "-o", exe,
-                                  test.as_posix()], cwd=work)
-            if code != 0:
-                results[level] = (out + err, None)
-            else:
-                tmp = tempfile.mkdtemp(prefix=f"goose-http-{test.stem}-")
-                try:
-                    results[level] = (None, run([exe.with_name(test.stem + EXE)], cwd=work,
-                                                env={**os.environ, "TMPDIR": tmp}))
-                finally:
-                    shutil.rmtree(tmp, ignore_errors=True)
-        return results
+                                  test.as_posix()], cwd=exe.parent)
+            failures[level] = None if code == 0 else out + err
+        return failures
 
-    def check_programs(self, programs, checked):
-        runs = {}
+    def exe(self, test, level):
+        return OUT / f"O{level}" / test.stem / test.stem
+
+    def run_test(self, test, level):
+        """(exit code, stdout, stderr) of one built test."""
+        exe = self.exe(test, level)
+        ports = self.ports.get()
+        tmp = tempfile.mkdtemp(prefix=f"goose-http-{test.stem}-")
+        try:
+            return run([exe.with_name(test.stem + EXE)], cwd=exe.parent,
+                       env={**os.environ, "TMPDIR": tmp, "TEST_PORTS": ports})
+        finally:
+            self.ports.put(ports)
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def check_programs(self, programs):
+        # The largest first, so none of them is left to build alone.
+        began = time.monotonic()
+        builds = {f: self.pool.submit(self.build, f)
+                  for f in sorted(programs, key=lambda f: -f.stat().st_size)}
+        failures = {f: b.result() for f, b in builds.items()}
+        print(f"== built in {time.monotonic() - began:.0f} s", flush=True)
+
+        def turn(f):
+            return LONGEST.index(f.stem) if f.stem in LONGEST else len(LONGEST)
+        began = time.monotonic()
+        with concurrent.futures.ThreadPoolExecutor(self.runs) as pool:
+            runs = {(f, level): pool.submit(self.run_test, f, level)
+                    for f in sorted(programs, key=turn)
+                    for level in self.levels if failures[f][level] is None}
         for f in programs:
-            code, out, err = checked[f]
-            if code != 0:
-                self.report(f, "--check", "doesn't compile", out + err)
-            else:
-                runs[f] = self.pool.submit(self.build_and_run, f)
-        for f, future in sorted(runs.items(), key=lambda r: str(r[0])):
-            for level, (failure, result) in future.result().items():
-                if failure is not None:
-                    self.report(f, f"-O{level}", "goose build failed", failure)
+            for level in self.levels:
+                if failures[f][level] is not None:
+                    self.report(f, f"-O{level}", "goose build failed", failures[f][level])
                 else:
-                    self.check_run(f, level, *result)
+                    self.check_run(f, level, *runs[f, level].result())
+        print(f"== ran in {time.monotonic() - began:.0f} s", flush=True)
 
     def check_run(self, test, level, code, out, err):
         label = f"-O{level}"
@@ -319,8 +352,9 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("names", nargs="*", metavar="AREA | NAME",
                     help="run only these areas (http) or tests (parse)")
-    ap.add_argument("-j", "--jobs", type=int, default=min(32, os.cpu_count() or 1),
-                    help="how many things to do at once (default: one per processor)")
+    ap.add_argument("-j", "--jobs", type=int,
+                    help="how many things to do at once (default: a build per processor, "
+                         "and 12 more tests than that)")
     ap.add_argument("-O", dest="level", type=int, choices=LEVELS,
                     help="build at this level only (default: -O0 and -O2)")
     ap.add_argument("--bless", action="store_true",
@@ -334,12 +368,13 @@ def main():
     programs = [t for t in tests if t not in errors]
     goose = find_goose()
     levels = (args.level,) if args.level is not None else LEVELS
-    suite = Tests(goose, os.environ.get("CC"), args.jobs, levels, args.bless, args.verbose)
-    checked = suite.typecheck(tests)
+    cpus = min(32, os.cpu_count() or 1)
+    suite = Tests(goose, os.environ.get("CC"), args.jobs or cpus, args.jobs or cpus + 12,
+                  levels, args.bless, args.verbose)
     if errors:
-        suite.check_errors(errors, checked)
+        suite.check_errors(errors, suite.typecheck(errors))
     if programs:
-        suite.check_programs(programs, checked)
+        suite.check_programs(programs)
     suite.pool.shutdown()
 
     for area in sorted({t.parent.name for t in tests}):
