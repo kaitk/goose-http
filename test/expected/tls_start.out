@@ -1,3 +1,9 @@
+tls_config
+no context: tls true
+serve, no context: tls true
+h2c and TLS: tls true
+serve, h2c and TLS: tls true
+acme_close
 serve:
   acme-tls/1, nothing after the handshake:
     got '', then close_notify, then the close

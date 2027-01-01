@@ -411,7 +411,8 @@ fn flood(c: Client&) {
 // ping says so.
 fn tick(c: Client&, elapsed: i64, ping: bool, quics: h3client::Client[>..]&) {
     guard !c.ended && !c.gone else { return; }
-    let leaves = elapsed >= LEAVE_MS && (c.kind == CANCEL || c.kind == LEAVE || c.kind == VANISH && c.p != H3);
+    // In the middle of a response, once its status came too.
+    let leaves = elapsed >= LEAVE_MS && (c.kind == CANCEL || c.kind == LEAVE || c.kind == VANISH && c.p != H3 && c.said.len > 0);
     var out: u8[>..] = [];
     if c.p == H3 {
         let q .= quics[c.quic];

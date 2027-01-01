@@ -3,10 +3,12 @@
 // handler, whether the client sends nothing after its Finished, a request in
 // the same flight, or HTTP/2's preface. Another protocol's connection to the
 // same port is served.
+namespace acme_close;
+
 import std;
 import os;
-import http from "../../";
-import check from "../";
+import http from "../../../";
+import check from "../../";
 import tls from "github.com/kaitk/goose-tls@v0.0.12";
 import http.tls;
 
@@ -73,7 +75,7 @@ fn client(port: i32, trusted: const u8[:], protocol: const u8[:], early: const u
     http::hangup(s);
 }
 
-fn main() {
+thread_fn run() {
     var chain: u8[>..] = [];
     var key:   u8[>..] = [];
     let failed = tls::run() {

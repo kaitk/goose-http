@@ -154,80 +154,79 @@ fn leave(cs: h3client::Client[>..]&) {
         h3client::close(c);
     }
     cs.clear();
-    sleep_ms(500);
 }
 
-// Each step on both loops at once: loop k's TCP listener is port + 2k + 1, and
+// Step by, on both loops at once: loop k's TCP listener is port + 2k + 1, and
 // its clients are those of k * n on.
-fn run(ctx: tls::Context, port: i32) {
-    // Three of TCP's take 9 MiB of the 13, and two of HTTP/3's the rest and
-    // more.
+fn step(by: i64, ctx: tls::Context, port: i32) {
     var tcp:  http::Socket[>..]     = [];
     var quic: h3client::Client[>..] = [];
-    for k: i32 in 2 { for i in 3 { tcp.push(blocked(port + 2 * k + 1)); } }
-    sleep_ms(2000);
-    for k: i32 in 2 { for i in 2 { quic.push(stalled(ctx, port + 2 * k)); } }
-    sleep_ms(300);
-    for k in 2 {
-        let a = end(tcp[3 * k]);
-        let b = end(tcp[3 * k + 1]);
-        let c = end(tcp[3 * k + 2]);
-        print(NAMES[k], ": HTTP/3 needs room: TCP's first ", a, ", second ", b, ", third ", c, "; HTTP/3's ended ", ended(quic[2 * k]), " ",
-              ended(quic[2 * k + 1]));
+    if by == 0 {
+        // Three of TCP's take 9 MiB of the 13, and two of HTTP/3's the rest and
+        // more.
+        for k: i32 in 2 { for i in 3 { tcp.push(blocked(port + 2 * k + 1)); } }
+        sleep_ms(2000);
+        for k: i32 in 2 { for i in 2 { quic.push(stalled(ctx, port + 2 * k)); } }
+        sleep_ms(300);
+        for k in 2 {
+            let a = end(tcp[3 * k]);
+            let b = end(tcp[3 * k + 1]);
+            let c = end(tcp[3 * k + 2]);
+            check::say(str(NAMES[k], ": HTTP/3 needs room: TCP's first ", a, ", second ", b, ", third ", c, "; HTTP/3's ended ", ended(quic[2 * k]), " ",
+                  ended(quic[2 * k + 1])));
+        }
+    } else if by == 1 {
+        for k: i32 in 2 { for i in 7 { quic.push(stalled(ctx, port + 2 * k)); } }
+        sleep_ms(2500);
+        for k: i32 in 2 { tcp.push(blocked(port + 2 * k + 1)); }
+        for k in 2 {
+            let first = ended(quic[7 * k]);
+            let last = ended(quic[7 * k + 6]);
+            check::say(str(NAMES[k], ": TCP does: HTTP/3's first ended ", first, ", last ", last, "; TCP's ", end(tcp[k])));
+        }
+    } else if by == 2 {
+        for k: i32 in 2 { for i in 3 { tcp.push(blocked(port + 2 * k + 1, "/huge/known")); } }
+        sleep_ms(2000);
+        for k: i32 in 2 { for i in 2 { quic.push(stalled(ctx, port + 2 * k)); } }
+        sleep_ms(300);
+        for k in 2 {
+            let a = end(tcp[3 * k]);
+            let b = end(tcp[3 * k + 1]);
+            let c = end(tcp[3 * k + 2]);
+            check::say(str(NAMES[k], ": and three marked: ", a, ", ", b, ", ", c, "; HTTP/3's ended ", ended(quic[2 * k]) || ended(quic[2 * k + 1])));
+        }
+    } else if by == 3 {
+        for k: i32 in 2 { for i in 7 { quic.push(stalled(ctx, port + 2 * k)); } }
+        sleep_ms(2500);
+        for k: i32 in 2 { tcp.push(held(port + 2 * k + 1, 6)); }
+        sleep_ms(300);
+        for k in 2 {
+            let held_most, past = seen(port + 2 * k as i32 + 1);
+            check::say(str(NAMES[k], ": h2 stores 6 MiB: HTTP/3's first ended ", ended(quic[7 * k]), ", last ", ended(quic[7 * k + 6]), "; h2's ", gone(tcp[k]),
+                  "; at its last request ", held_most, " MiB charged, ever past the share ", past));
+        }
+    } else if by == 4 {
+        for k: i32 in 2 { for i in 3 { quic.push(stalled(ctx, port + 2 * k)); } }
+        for k: i32 in 2 { tcp.push(held(port + 2 * k + 1, 12)); }
+        sleep_ms(300);
+        for k in 2 {
+            let held_most, past = seen(port + 2 * k as i32 + 1);
+            check::say(str(NAMES[k], ": and 12 MiB, beside HTTP/3's that move: HTTP/3's ended ", ended(quic[3 * k]) || ended(quic[3 * k + 1]) || ended(quic[3 * k + 2]),
+                  "; h2's ", gone(tcp[k]), ", ever past the share ", past));
+        }
     }
     for &s in tcp { http::hangup(s); }
-    tcp.clear();
     leave(quic);
+    check::said(by);
+}
 
-    for k: i32 in 2 { for i in 7 { quic.push(stalled(ctx, port + 2 * k)); } }
-    sleep_ms(2500);
-    for k: i32 in 2 { tcp.push(blocked(port + 2 * k + 1)); }
-    for k in 2 {
-        let first = ended(quic[7 * k]);
-        let last = ended(quic[7 * k + 6]);
-        print(NAMES[k], ": TCP does: HTTP/3's first ended ", first, ", last ", last, "; TCP's ", end(tcp[k]));
+// Steps from to last, one after the other.
+thread_fn steps(from: i64, last: i64, ctx: tls::Context, port: i32) {
+    for by in from..last + 1 {
+        step(by, ctx, port);
+        // For the loops to see the clients leave.
+        if by < last { sleep_ms(500); }
     }
-    for &s in tcp { http::hangup(s); }
-    tcp.clear();
-    leave(quic);
-
-    for k: i32 in 2 { for i in 3 { tcp.push(blocked(port + 2 * k + 1, "/huge/known")); } }
-    sleep_ms(2000);
-    for k: i32 in 2 { for i in 2 { quic.push(stalled(ctx, port + 2 * k)); } }
-    sleep_ms(300);
-    for k in 2 {
-        let a = end(tcp[3 * k]);
-        let b = end(tcp[3 * k + 1]);
-        let c = end(tcp[3 * k + 2]);
-        print(NAMES[k], ": and three marked: ", a, ", ", b, ", ", c, "; HTTP/3's ended ", ended(quic[2 * k]) || ended(quic[2 * k + 1]));
-    }
-    for &s in tcp { http::hangup(s); }
-    tcp.clear();
-    leave(quic);
-
-    for k: i32 in 2 { for i in 7 { quic.push(stalled(ctx, port + 2 * k)); } }
-    sleep_ms(2500);
-    for k: i32 in 2 { tcp.push(held(port + 2 * k + 1, 6)); }
-    sleep_ms(300);
-    for k in 2 {
-        let held_most, past = seen(port + 2 * k as i32 + 1);
-        print(NAMES[k], ": h2 stores 6 MiB: HTTP/3's first ended ", ended(quic[7 * k]), ", last ", ended(quic[7 * k + 6]), "; h2's ", gone(tcp[k]),
-              "; at its last request ", held_most, " MiB charged, ever past the share ", past);
-    }
-    for &s in tcp { http::hangup(s); }
-    tcp.clear();
-    leave(quic);
-
-    for k: i32 in 2 { for i in 3 { quic.push(stalled(ctx, port + 2 * k)); } }
-    for k: i32 in 2 { tcp.push(held(port + 2 * k + 1, 12)); }
-    sleep_ms(300);
-    for k in 2 {
-        let held_most, past = seen(port + 2 * k as i32 + 1);
-        print(NAMES[k], ": and 12 MiB, beside HTTP/3's that move: HTTP/3's ended ", ended(quic[3 * k]) || ended(quic[3 * k + 1]) || ended(quic[3 * k + 2]),
-              "; h2's ", gone(tcp[k]), ", ever past the share ", past);
-    }
-    for &s in tcp { http::hangup(s); }
-    leave(quic);
 }
 
 fn main() {
@@ -244,14 +243,19 @@ fn main() {
     assert(made);
     http::budget_share_set(SHARE);
     defer http::budget_share_set(http::BUDGET_UNSET);
-    let port = check::ports(4);
+    // Two groups of steps at once, each on workers of its own. All five would
+    // take more of the sockets' buffers than macOS has.
+    let port = check::ports(8);
     var threads: i64[>..] = [];
-    for i in 2 {
+    for i in 4 {
         var cfg = http::Config { address: "127.0.0.1", port: port + 2 * i as i32, tls: true, h3: true, workers: 1, max_trusted: 4, .. };
         cfg.listeners.push(http::Listener { port: port + 2 * i as i32 + 1 });
-        threads.push(thread_spawn(worker, cfg, ctx, i == 1));
+        threads.push(thread_spawn(worker, cfg, ctx, i % 2 == 1));
     }
-    run(ctx, port);
+    threads.push(thread_spawn(steps, 0, 1, ctx, port));
+    threads.push(thread_spawn(steps, 2, 4, ctx, port + 4));
+    check::print_said(["TCP's three, and then HTTP/3's two", "HTTP/3's seven, and then TCP's", "TCP's three, marked", "HTTP/3's seven, and then h2's 6 MiB",
+                       "HTTP/3's three that move, and h2's 12 MiB"]);
     http::stop();
     for t in threads { thread_wait(t); }
     tls::free(ctx);

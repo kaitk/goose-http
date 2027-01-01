@@ -14,11 +14,18 @@ import http.h2frame;
 
 struct St { n: i64 = 0 }
 
+// The statuses of the worker's CLOSEDs since the last /log.
+var log: u8[..4096] = [];
+var logged = 0;
+
 fn handle(ev: http::Event, st: St&, out: http::Reply) {
     if ev.kind == http::CLOSED {
-        print("  CLOSED ", ev.status);
+        format(log, "  CLOSED ", ev.status, "\n");
     } else if ev.kind == http::REQUEST && ev.req.target == "/drop" {
         http::drop_input(out);
+    } else if ev.kind == http::REQUEST && ev.req.target == "/log" {
+        http::respond(out, 200, "text/plain", log[logged..]);
+        logged = log.len;
     } else if ev.kind == http::REQUEST && ev.req.target == "/ok" {
         http::respond(out, 201, "text/plain", "ok");
     } else if ev.kind == http::REQUEST && ev.req.target == "/stream" {
@@ -69,18 +76,30 @@ fn read_for(s: http::Socket, ms: i64) -> u8[>..] {
     return got;
 }
 
-// Sends data on a connection of its own, prints the status line of what
-// comes back within ms, or that nothing did, and closes; then waits for the
-// loop to see the close.
+// Says which CLOSEDs the loop on port had since the last call, once it has had
+// time to see a close, and to call the handler twice.
+fn closes(port: i32) {
+    sleep_ms(200);
+    var s = dial(port);
+    assert(http::send_all(s, "GET /log HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n", 2000).code == 0);
+    let got = read_for(s, 5000);
+    http::hangup(s);
+    let text = got[find(got, "\r\n\r\n") + 4..];
+    check::say(if text.len > 0 { text[..text.len - 1] } else { "  no CLOSED" });
+}
+
+// Sends data on a connection of its own, says the status line of what
+// comes back within ms, or that nothing did, and closes; then says what
+// the handler's CLOSED said.
 fn h1(port: i32, name: const u8[:], data: const u8[:], ms: i64) {
-    print(name);
+    check::say(str(name));
     var s = dial(port);
     assert(http::send_all(s, data, 2000).code == 0);
     let got = read_for(s, ms);
     let eol = find(got, "\r\n");
-    print("  ", if eol > 0 { got[..eol] } else { "nothing" });
+    check::say(str("  ", if eol > 0 { got[..eol] } else { "nothing" }));
     http::hangup(s);
-    sleep_ms(200);
+    closes(port);
 }
 
 fn filler(n: i64) -> u8[>..] {
@@ -134,18 +153,18 @@ fn h2_status(got: const u8[:]) -> i64 {
     return code;
 }
 
-// Sends first, then, after the server has had it, then; prints stream 1's
-// status, and closes.
-fn h2(port: i32, name: const u8[:], first: const u8[:], then: const u8[:]) {
-    print(name);
+// Sends first, then, after the server has had it, then; says stream 1's
+// status, and closes, as h1 does. HTTP/1.1 is on h1_port.
+fn h2(port: i32, h1_port: i32, name: const u8[:], first: const u8[:], then: const u8[:]) {
+    check::say(str(name));
     var s = dial(port);
     assert(http::send_all(s, first, 2000).code == 0);
     sleep_ms(100);
     if then.len > 0 { assert(http::send_all(s, then, 2000).code == 0); }
     let got = read_for(s, 300);
-    print("  :status ", h2_status(got));
+    check::say(str("  :status ", h2_status(got)));
     http::hangup(s);
-    sleep_ms(200);
+    closes(h1_port);
 }
 
 // Starts a loop that serves HTTP/1.1 on port and h2c on h2_port.
@@ -157,8 +176,7 @@ fn start(loop_kind: i64, port: i32, h2_port: i32) -> i64 {
     return thread_spawn(worker, cfg, loop_kind);
 }
 
-fn run(loop_kind: i64, port: i32, h2_port: i32) {
-    print(["serve_epoll", "serve", "serve, emulated"][loop_kind]);
+thread_fn run(by: i64, port: i32, h2_port: i32) {
     var big: u8[>..] = [];
     big.append("POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n10000\r\n");
     big.append(filler(100));
@@ -192,14 +210,15 @@ fn run(loop_kind: i64, port: i32, h2_port: i32) {
     h2_data(head, 20000);
     var more: u8[>..] = [];
     h2_data(more, 30000);
-    h2(h2_port, "h2: DATA past max_body", head, more);
+    h2(h2_port, port, "h2: DATA past max_body", head, more);
 
     var drop: u8[>..] = [];
     h2_post("/drop", drop);
     h2_data(drop, 20000);
-    h2(h2_port, "h2: a dropped body, not answered", drop, "");
+    h2(h2_port, port, "h2: a dropped body, not answered", drop, "");
 
-    h2(h2_port, "h2: a client that leaves mid-body", head, "");
+    h2(h2_port, port, "h2: a client that leaves mid-body", head, "");
+    check::said(by);
 }
 
 fn main() {
@@ -207,7 +226,9 @@ fn main() {
     let kinds = [EPOLL, RING, EMULATED];
     var w: i64[>..] = [];
     for kind, i: i32 in kinds { w.push(start(kind, port + i, port + 3 + i)); }
-    for kind, i: i32 in kinds { run(kind, port + i, port + 3 + i); }
+    // Each loop's clients on a thread of their own.
+    for kind, i: i32 in kinds { w.push(thread_spawn(run, kind, port + i, port + 3 + i)); }
+    check::print_said(["serve_epoll", "serve", "serve, emulated"]);
     http::stop();
     for t in w { thread_wait(t); }
 }

@@ -52,11 +52,11 @@ LEVELS = (0, 2)
 # The tests that run for more than about 5 s, the longest first. They start in
 # this order, before the others: one started last would run on alone. A test
 # missing here costs only time.
-LONGEST = ("h2_blocked_output", "listener_turns", "h2_unread_credit", "trusted_turns",
-           "trusted", "budget_both", "closed_status", "outbound_loop", "trusted_places",
-           "h3_drop", "h3_source", "h3_simulated", "h3_choose", "h3_head_first",
-           "h3_stream_stall", "slow_readers", "trusted_budget", "unread_rest",
-           "h2_stream_stall", "contract", "h2_paused_output", "h2_read_turn", "ring_arms")
+LONGEST = ("h2_unread_credit", "h3_simulated", "h2_blocked_output", "h3_drop", "budget_both",
+           "readers", "listener_turns", "unread_rest", "contract", "trusted_turns",
+           "closed_status", "trusted", "h3_stream_stall", "trusted_budget",
+           "h2_stream_stall", "outbound_loop", "h2_stream_idle", "trusted_places",
+           "h3_choose", "h3_source", "h2_paused_output", "h2_read_turn", "ring_arms")
 # Long enough for the mail tests' threads on a loaded machine; a test that
 # hangs fails rather than stopping the run.
 TIMEOUT = 300
@@ -308,12 +308,11 @@ def find_tests(names):
     tests = sorted(p for p in HERE.glob("*/*.goose") if p.parent != EXPECTED)
     # Windows lacks serve_epoll, and these listen on Unix sockets and serve on
     # it: outbound_loop, proxy_loop, client/client, client/ws_client, and tls/choose, whose TLS listener IOCP doesn't take
-    # either. tls_config's golden output is the other loops': IOCP has no TLS
+    # either. tls/tls_start's golden output is the other loops': IOCP has no TLS
     # and one listener.
-    # h3/send_stall's net_udp_open fails on Windows. h2_stream_idle_epoll,
-    # h2_continuation_cap_epoll, h2_negative_window_epoll, and
-    # h2/prior_knowledge serve on serve_epoll, and http/budget_shed,
-    # http/file_wait_lost, http/paused_readers, http/slow_readers, h2/malformed_heads,
+    # h3/send_stall's net_udp_open fails on Windows. h2/prior_knowledge serves
+    # on serve_epoll, and http/budget_shed,
+    # http/file_wait_lost, http/readers, h2/malformed_heads,
     # h2/h2_paused_output, h2/h2_stream_stall, h2/h2_held_budget, h2/h2_blocked_output,
     # h2/h2_unread_credit, h2/h2_upload_budget, h2/h2_read_turn, h2/h2_half_close,
     # server/slow_handler, server/stop_closes, http/unread_rest,
@@ -326,17 +325,16 @@ def find_tests(names):
     # http/pipelined's runs are io_uring's, its emulation's, and direct
     # descriptors', and its golden output names them; tls/pipelined_notify
     # serves TLS on both loops. http/stop_first, server/open_listeners,
-    # server/second_process, which forks, h3/open_udp, and tls/acme_close
+    # server/second_process, which forks, and h3/open_udp
     # run both loops too, and server/contract every loop and protocol.
     # The rest of h3/ from budget_both on opens UDP sockets, as send_stall.
     # server/listener_turns is about serve_epoll's listeners.
     if WINDOWS:
         skip = {"outbound_loop", "proxy_loop", "client",
-                "ws_client", "choose", "tls_config", "send_stall",
-                "h2_stream_idle_epoll", "h2_continuation_cap_epoll",
-                "h2_negative_window_epoll", "prior_knowledge", "never_early",
+                "ws_client", "choose", "tls_start", "send_stall",
+                "prior_knowledge", "never_early",
                 "budget_shed", "file_wait_lost",
-                "paused_readers", "slow_readers", "malformed_heads",
+                "readers", "malformed_heads",
                 "h2_paused_output", "h2_stream_stall", "h2_held_budget",
                 "h2_blocked_output", "h2_unread_credit",
                 "h2_upload_budget", "h2_read_turn", "h2_half_close", "slow_handler", "stop_closes",
@@ -344,7 +342,6 @@ def find_tests(names):
                 "notify_waiting", "key_updates", "ring_arms", "waits_closed",
                 "write_progress", "closed_status", "cut_notify", "pipelined", "pipelined_notify",
                 "contract", "stop_first", "open_listeners", "second_process", "open_udp",
-                "acme_close",
                 "budget_both", "h3_budget", "h3_choose", "h3_drop", "h3_simulated", "h3_admission",
                 "h3_peer", "h3_pieces", "h3_source",
                 "h3_stream_stall", "h3_wait", "serve_again",

@@ -177,7 +177,7 @@ HTTP/3's 10 and 30 s are constants, not `Config`'s.
 |---|---|---|---|
 | Frames that ask for a reply and carry nothing | n/a: none | 100, then 10 a second, `spend_control`: `driver`. WINDOW_UPDATE spends none: it gets no answer, and costs less than a small request | None: each costs the client a datagram, and `h3_flush` answers many at once |
 | Requests begun and reset | n/a | 512, then 32 a second, `spend_reset`: `driver`. Refused streams spend none, and cost less than a small request | The same rate, `h3_fault`: `h3_floods` |
-| Field blocks without an end | n/a | `H2_CONTINUATION_CAP`: `h2_continuation_cap`, `h2_continuation_cap_epoll` | n/a: one frame |
+| Field blocks without an end | n/a | `H2_CONTINUATION_CAP`: `h2_continuation_cap` | n/a: one frame |
 | TLS records that carry nothing | goose-tls ends the connection | The same | n/a: QUIC has none |
 | Key updates | goose-tls's server ends the connection. With libssl's, the socket / `received` stops reading: `key_updates`, which shows it only with that server | The same | One at a time, `h3_packet`: `h3_update` |
 | Forged packets, and keys used too long | n/a: TLS ends the connection | n/a | `H3_FORGERIES` and `H3_AEAD_PACKETS`: `h3_limits` |

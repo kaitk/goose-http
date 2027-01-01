@@ -5,9 +5,11 @@
 // longer than write_ms with nothing unsent. An h2 stream that has waited past
 // idle_ms when its client's window first holds its DATA has idle_ms from then.
 // Windows lacks serve_epoll.
+namespace paused_readers;
+
 import std;
-import http from "../../";
-import check from "../";
+import http from "../../../";
+import check from "../../";
 import http.hpack;
 import http.h2frame;
 
@@ -149,7 +151,7 @@ fn ask(l: const Clients&) {
     get_h2(l.late, "/late", 10);
 }
 
-fn main() {
+thread_fn run(by: i64) {
     let port = check::ports(2);
     let cfg = http::Config { address: "127.0.0.1", port: port, workers: 1, write_ms: WRITE_MS, idle_ms: IDLE_MS,
                              mail_slots: 64, max_waiting: 64, .. };
@@ -175,14 +177,15 @@ fn main() {
         }
     }
     for &l, i in loops {
-        print(names[i], ", closed: ", closed(l.port)[..], "; a long wait answered: ", l.ended);
+        check::say(str(names[i], ", closed: ", closed(l.port)[..], "; a long wait answered: ", l.ended));
         http::hangup(l.stalled);
         http::hangup(l.stalled_h2);
         http::hangup(l.quiet);
         http::hangup(l.late);
         for &s in l.slow { http::hangup(s); }
     }
-    http::stop();
+    // The test stops both parts' loops.
+    check::said(by);
     thread_wait(a);
     thread_wait(b);
 }

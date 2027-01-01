@@ -201,16 +201,16 @@ fn ask_h2(s: http::Socket, enc: http::HpackTable&, id: i64) -> bool {
     return true;
 }
 
-// Returns the thread of the flood, which ends at the stop.
-fn run(port: i32, chain: const u8[:]) -> i64 {
+// Waits for the flood, which ends at the stop.
+thread_fn run(by: i64, port: i32, chain: u8[>..]) {
     var busy = enter(port, "");
     var idle = enter(port, "");
     var idle_tls = enter(port, chain);
     let h2 = dial(if check::on_windows() { port } else { port + 2 });
     var enc = http::hpack_table();
-    print("  before: ", ask(busy, "/known"), ", h2c ", ask_h2(h2, enc, 1));
+    check::say(str("  before: ", ask(busy, "/known"), ", h2c ", ask_h2(h2, enc, 1)));
     var fifth = open(port, "");
-    print("  past max_trusted: ", ask(fifth, "/known"));
+    check::say(str("  past max_trusted: ", ask(fifth, "/known")));
     http::hangup(fifth.s);
     let flood = thread_spawn(strangers, port);
     sleep_ms(200);
@@ -219,8 +219,8 @@ fn run(port: i32, chain: const u8[:]) -> i64 {
         if ask(busy, "/known") == "200 true" { good++; }
         sleep_ms(20);
     }
-    print("  a marked connection in the flood: ", good, " of 100");
-    print("  idle ones after it: ", ask(idle, "/known"), ", ", ask(idle_tls, "/known"), ", h2c ", ask_h2(h2, enc, 3));
+    check::say(str("  a marked connection in the flood: ", good, " of 100"));
+    check::say(str("  idle ones after it: ", ask(idle, "/known"), ", ", ask(idle_tls, "/known"), ", h2c ", ask_h2(h2, enc, 3)));
 
     // Places for new ones.
     http::hangup(h2);
@@ -230,20 +230,21 @@ fn run(port: i32, chain: const u8[:]) -> i64 {
     let at = http::net_clock_ms();
     var late = enter(port, "");
     var late_tls = enter(port, chain);
-    print("  new ones in the flood: in time ", http::net_clock_ms() - at < 15000);
+    check::say(str("  new ones in the flood: in time ", http::net_clock_ms() - at < 15000));
     good = 0;
     for i in 20 {
         if ask(late, "/known") == "200 true" && ask(late_tls, "/known") == "200 true" { good++; }
         sleep_ms(50);
     }
-    print("    and stay: ", good, " of 20");
+    check::say(str("    and stay: ", good, " of 20"));
 
-    print("  a client known once: ", ask(late, "/once"), ", and then revoked");
+    check::say(str("  a client known once: ", ask(late, "/once"), ", and then revoked"));
     ask(busy, "/revoke/known");
-    print("  revoked: ", ask(late, "/once"), "then ", closes(late));
-    print("  its mark taken off: ", ask(late_tls, "/off/known"), ", then ", closes(late_tls));
+    check::say(str("  revoked: ", ask(late, "/once"), "then ", closes(late)));
+    check::say(str("  its mark taken off: ", ask(late_tls, "/off/known"), ", then ", closes(late_tls)));
     http::hangup(busy.s);
-    return flood;
+    check::said(by);
+    thread_wait(flood);
 }
 
 // Whether the server closes c in the flood.
@@ -285,10 +286,13 @@ fn main() {
         }
         ids.push(thread_spawn(worker, cfg, ctx, kind));
     }
+    // Each loop's clients on a thread of their own.
+    var names: const u8[:][..3] = [];
     for kind, i: i32 in kinds {
-        print(["serve_epoll", "serve", "serve, emulated"][kind]);
-        ids.push(run(port + 3 * i, chain));
+        names.push(["serve_epoll", "serve", "serve, emulated"][kind]);
+        ids.push(thread_spawn(run, i as i64, port + 3 * i, copy(chain)));
     }
+    check::print_said(names);
     http::stop();
     for id in ids { thread_wait(id); }
 }

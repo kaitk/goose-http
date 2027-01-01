@@ -8,7 +8,7 @@
 // until WINDOW_UPDATE credit comes and then completed exactly once, trailers
 // carrying END_STREAM with no preceding empty DATA, and the window-0 and
 // positive-window controls. Every scenario runs on a fresh connection, over
-// serve, so on IOCP on Windows too; h2_negative_window_epoll checks serve_epoll.
+// each loop: on Windows over IOCP alone.
 import std;
 import http from "../../";
 import check from "../";
@@ -34,8 +34,9 @@ fn handle(ev: http::Event, st: St&, out: http::Reply) {
     }
 }
 
-thread_fn on_ring(cfg: http::Config) {
-    let e = http::serve(cfg, St { .. }) { ev, st, out => handle(ev, st, out); };
+thread_fn worker(cfg: http::Config, epoll: bool) {
+    let e = if epoll { http::serve_epoll(cfg, St { .. }) { ev, st, out => handle(ev, st, out); } }
+            else { http::serve(cfg, St { .. }) { ev, st, out => handle(ev, st, out); } };
     if e.code != 0 { http::report(e); }
 }
 
@@ -161,21 +162,32 @@ fn health(port: i32) -> u8[>..] {
     return r;
 }
 
-fn check(port: i32) {
-    print("  negative window, empty final request DATA: ", scenario(port, "/abort", 0, 0, false));
-    print("  negative window, 1-byte final request DATA: ", scenario(port, "/abort", 0, 1, false));
-    print("  still serving after the attacks: ", health(port));
-    print("  window held at 0 (control): ", scenario(port, "/abort", 1, 0, false));
-    print("  window positive (control): ", scenario(port, "/abort", 2, 0, false));
-    print("  non-empty final response, credit later: ", scenario(port, "/deferred", 0, 0, true));
-    print("  trailers at a negative window: ", scenario(port, "/trailers", 0, 0, false));
+fn check_all(port: i32) {
+    check::say(str("  negative window, empty final request DATA: ", scenario(port, "/abort", 0, 0, false)));
+    check::say(str("  negative window, 1-byte final request DATA: ", scenario(port, "/abort", 0, 1, false)));
+    check::say(str("  still serving after the attacks: ", health(port)));
+    check::say(str("  window held at 0 (control): ", scenario(port, "/abort", 1, 0, false)));
+    check::say(str("  window positive (control): ", scenario(port, "/abort", 2, 0, false)));
+    check::say(str("  non-empty final response, credit later: ", scenario(port, "/deferred", 0, 0, true)));
+    check::say(str("  trailers at a negative window: ", scenario(port, "/trailers", 0, 0, false)));
+}
+
+thread_fn run(by: i64, port: i32) {
+    check_all(port);
+    check::said(by);
 }
 
 fn main() {
-    let port = check::ports(1);
-    let w = thread_spawn(on_ring, http::Config { address: "127.0.0.1", port: port, workers: 1, h2c: true, .. });
-    print("serve:");
-    check(port);
+    // Every loop at once.
+    let names: const u8[:][..2] = if check::on_windows() { ["serve"] } else { ["serve_epoll", "serve"] };
+    let port = check::ports(names.len as i32);
+    var ids: i64[>..] = [];
+    for name, i in names {
+        let cfg = http::Config { address: "127.0.0.1", port: port + i as i32, workers: 1, h2c: true, .. };
+        ids.push(thread_spawn(worker, cfg, name == "serve_epoll"));
+        ids.push(thread_spawn(run, i, port + i as i32));
+    }
+    check::print_said(names);
     http::stop();
-    thread_wait(w);
+    for id in ids { thread_wait(id); }
 }

@@ -75,6 +75,38 @@ fn loops() -> i64[..3] {
     return all;
 }
 
+// What a thread of a test's says, to be printed in the threads' order.
+struct Said { by: i64, text: u8[..8192] }
+
+// This thread's lines so far.
+var lines: u8[..8192] = [];
+
+fn say(line: const u8[:]) {
+    lines.append(line);
+    lines.append("\n");
+}
+
+// Gives main the lines of this thread, its by-th, which says no more.
+fn said(by: i64) {
+    qput(Said { by: by, text: lines });
+    lines.clear();
+}
+
+// Those that main has had.
+var all: Said[>..] = [];
+
+// Waits for one thread more to be through (said).
+fn await_said() { all.push(qget<Said>()); }
+
+// Waits for a thread of each name to be through, and prints its lines under it.
+fn print_said(names: const u8[:][:]) {
+    while all.len < names.len { await_said(); }
+    for name, i in names {
+        print(name);
+        for &s in all { if s.by == i { print(s.text[..max(s.text.len - 1, 0)]); } }
+    }
+}
+
 // Sleeps ms, and on Windows until its clock, which moves every 15.6 ms, has
 // moved, so that the loop takes two clients at times of their own.
 fn apart(ms: i64) { sleep_ms(if on_windows() { 40 } else { ms }); }

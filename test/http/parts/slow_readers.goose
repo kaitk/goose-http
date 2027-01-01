@@ -2,9 +2,11 @@
 // take several times write_ms to read it: they get every byte, as its parts
 // count as progress. One that takes nothing is closed.
 // Windows lacks serve_epoll.
+namespace slow_readers;
+
 import std;
-import http from "../../";
-import check from "../";
+import http from "../../../";
+import check from "../../";
 import http.shared;
 
 let WRITE_MS = 2000;
@@ -68,7 +70,7 @@ fn verdict(c: const Client&) -> u8[>..] {
     return if c.got == SIZE { str("every byte") } else if c.closed { str("closed early") } else { str("open, short") };
 }
 
-fn main() {
+thread_fn run(by: i64) {
     var bytes: u8[>..] = [];
     bytes.resize(SIZE, 's');
     let blob, e = http::shared_put(bytes, 1);
@@ -98,11 +100,12 @@ fn main() {
     for name, k in names {
         // What its socket's buffers took, and then the close.
         read(clients[k * 3 + 2], buf, SIZE, 2000);
-        print(name, ": a slow reader: ", verdict(clients[k * 3]), "; of shared bytes: ", verdict(clients[k * 3 + 1]),
-              "; one that doesn't read: ", verdict(clients[k * 3 + 2]));
+        check::say(str(name, ": a slow reader: ", verdict(clients[k * 3]), "; of shared bytes: ", verdict(clients[k * 3 + 1]),
+              "; one that doesn't read: ", verdict(clients[k * 3 + 2])));
     }
     for &c in clients { http::hangup(c.s); }
-    http::stop();
+    // The test stops both parts' loops.
+    check::said(by);
     thread_wait(a);
     thread_wait(b);
 }

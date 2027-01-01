@@ -18,11 +18,11 @@ a response begun, then a client that leaves mid-body
   HTTP/1.1 202 Accepted
   CLOSED 0
 h2: DATA past max_body
-  CLOSED 413
   :status 413
+  CLOSED 413
 h2: a dropped body, not answered
-  CLOSED 500
   :status 500
+  CLOSED 500
 h2: a client that leaves mid-body
   :status 0
   CLOSED 0
@@ -46,11 +46,11 @@ a response begun, then a client that leaves mid-body
   HTTP/1.1 202 Accepted
   CLOSED 0
 h2: DATA past max_body
-  CLOSED 413
   :status 413
+  CLOSED 413
 h2: a dropped body, not answered
-  CLOSED 500
   :status 500
+  CLOSED 500
 h2: a client that leaves mid-body
   :status 0
   CLOSED 0
@@ -74,11 +74,11 @@ a response begun, then a client that leaves mid-body
   HTTP/1.1 202 Accepted
   CLOSED 0
 h2: DATA past max_body
-  CLOSED 413
   :status 413
+  CLOSED 413
 h2: a dropped body, not answered
-  CLOSED 500
   :status 500
+  CLOSED 500
 h2: a client that leaves mid-body
   :status 0
   CLOSED 0

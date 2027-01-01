@@ -127,11 +127,11 @@ fn again(port: i32, name: const u8[:], first: const u8[:], says: const u8[:], ne
     all.push(used);
     sleep_ms(700);
     all.push(dial(port, HALF));
-    print("  ", name, ": ", gone(used, false), "; an older busy one: ", if first_gone(all[..3]) >= 0 { "gone" } else { "stays" });
+    check::say(str("  ", name, ": ", gone(used, false), "; an older busy one: ", if first_gone(all[..3]) >= 0 { "gone" } else { "stays" }));
     hang_up(all);
 }
 
-fn run(port: i32, h2_port: i32) {
+thread_fn run(by: i64, port: i32, h2_port: i32) {
     again(port, "with part of a second head", get("/"), "answered", HALF, port);
     again(port, "marked once, with part of a body", get("/known"), "marked true",
           "POST /known HTTP/1.1\r\nHost: x\r\nContent-Length: 5\r\n\r\nhe", port);
@@ -174,9 +174,10 @@ fn run(port: i32, h2_port: i32) {
     }
     sleep_ms(100);
     all.push(dial(port, HALF));
-    print("  behind many turns, a busy one: ", if first >= 0 { "gone" } else { "stays" }, "; the slow reader, with all of its answer ", got >= BIG, ": ",
-          gone(slow, true), "; the other busy one: ", gone(all[if first == 0 { 1 } else { 0 }], false));
+    check::say(str("  behind many turns, a busy one: ", if first >= 0 { "gone" } else { "stays" }, "; the slow reader, with all of its answer ", got >= BIG, ": ",
+          gone(slow, true), "; the other busy one: ", gone(all[if first == 0 { 1 } else { 0 }], false)));
     hang_up(all);
+    check::said(by);
 }
 
 fn main() {
@@ -189,10 +190,13 @@ fn main() {
         if !check::on_windows() { cfg.listeners.push(http::Listener { port: port + 2 * i + 1, h2c: true }); }
         ids.push(thread_spawn(worker, cfg, kind));
     }
+    // Each loop's clients on a thread of their own.
+    var names: const u8[:][..3] = [];
     for kind, i: i32 in kinds {
-        print(["serve_epoll", "serve", "serve, emulated"][kind]);
-        run(port + 2 * i, if check::on_windows() { port + 2 * i } else { port + 2 * i + 1 });
+        names.push(["serve_epoll", "serve", "serve, emulated"][kind]);
+        ids.push(thread_spawn(run, i as i64, port + 2 * i, if check::on_windows() { port + 2 * i } else { port + 2 * i + 1 }));
     }
+    check::print_said(names);
     http::stop();
     for id in ids { thread_wait(id); }
 }

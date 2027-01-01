@@ -7,7 +7,7 @@
 // trailers at and past the cap, a single-frame HEADERS after a fragmented
 // block, the empty-fragment control budget still tripping across blocks, and
 // a large-fragment control. Every scenario runs on a fresh connection, over
-// serve, so on IOCP on Windows too; h2_continuation_cap_epoll checks serve_epoll.
+// each loop: on Windows over IOCP alone.
 import std;
 import http from "../../";
 import check from "../";
@@ -24,8 +24,9 @@ fn handle(ev: http::Event, st: St&, out: http::Reply) {
     }
 }
 
-thread_fn on_ring(cfg: http::Config) {
-    let e = http::serve(cfg, St { .. }) { ev, st, out => handle(ev, st, out); };
+thread_fn worker(cfg: http::Config, epoll: bool) {
+    let e = if epoll { http::serve_epoll(cfg, St { .. }) { ev, st, out => handle(ev, st, out); } }
+            else { http::serve(cfg, St { .. }) { ev, st, out => handle(ev, st, out); } };
     if e.code != 0 { http::report(e); }
 }
 
@@ -151,25 +152,25 @@ fn open(out: u8[>..]&) {
     http::h2_write_settings(out, http::H2Settings { .. });
 }
 
-fn check(port: i32) {
+fn check_all(port: i32) {
     let fb = get_block();
     var b: u8[>..] = [];
     open(b);
     fragmented(b, fb, 63, 1, true);
-    print("  63 CONTINUATIONs: ", run(port, b));
+    check::say(str("  63 CONTINUATIONs: ", run(port, b)));
     b.clear();
     open(b);
     fragmented(b, fb, 64, 1, true);
-    print("  64 CONTINUATIONs (the cap): ", run(port, b));
+    check::say(str("  64 CONTINUATIONs (the cap): ", run(port, b)));
     b.clear();
     open(b);
     fragmented(b, fb, 65, 1, true);
-    print("  65 CONTINUATIONs, the last final: ", run(port, b));
+    check::say(str("  65 CONTINUATIONs, the last final: ", run(port, b)));
     b.clear();
     open(b);
     fragmented(b, fb, 64, 1, true);
     fragmented(b, fb, 64, 3, true);
-    print("  two capped blocks on one connection: ", run(port, b));
+    check::say(str("  two capped blocks on one connection: ", run(port, b)));
     // Fragmented trailers: a request HEADERS and a DATA, then the trailing
     // block split across HEADERS and CONTINUATIONs, END_STREAM on the HEADERS.
     var tfb: u8[>..] = [];
@@ -186,13 +187,13 @@ fn check(port: i32) {
     frame(b, http::H2_HEADERS, http::H2_END_HEADERS, 1, rb);
     frame(b, http::H2_DATA, 0, 1, "x");
     fragmented(b, tfb, 64, 1, true);
-    print("  fragmented trailers at the cap: ", run(port, b));
+    check::say(str("  fragmented trailers at the cap: ", run(port, b)));
     b.clear();
     open(b);
     frame(b, http::H2_HEADERS, http::H2_END_HEADERS, 1, rb);
     frame(b, http::H2_DATA, 0, 1, "x");
     fragmented(b, tfb, 65, 1, true);
-    print("  fragmented trailers past the cap: ", run(port, b));
+    check::say(str("  fragmented trailers past the cap: ", run(port, b)));
     b.clear();
     open(b);
     fragmented(b, fb, 64, 1, true);
@@ -203,7 +204,7 @@ fn check(port: i32) {
     http::hpack_encode(enc2, sb, ":path", "/");
     http::hpack_encode(enc2, sb, ":authority", "localhost");
     http::h2_write_headers(b, 3, sb, true);
-    print("  single-frame HEADERS after a fragmented block: ", run(port, b));
+    check::say(str("  single-frame HEADERS after a fragmented block: ", run(port, b)));
     // The empty-fragment control budget, across two blocks: 63 empty
     // non-final CONTINUATIONs each spend control, so the second block trips
     // the connection-wide budget (burst 100) partway through.
@@ -211,20 +212,31 @@ fn check(port: i32) {
     open(b);
     fragmented_empty(b, fb, 64, 1);
     fragmented_empty(b, fb, 64, 3);
-    print("  empty-fragment control across two blocks: ", run(port, b));
+    check::say(str("  empty-fragment control across two blocks: ", run(port, b)));
     b.clear();
     open(b);
     let half = fb.len / 2;
     frame(b, http::H2_HEADERS, http::H2_END_STREAM, 1, fb[..half]);
     frame(b, http::H2_CONTINUATION, http::H2_END_HEADERS, 1, fb[half..]);
-    print("  one large CONTINUATION (control): ", run(port, b));
+    check::say(str("  one large CONTINUATION (control): ", run(port, b)));
+}
+
+thread_fn run(by: i64, port: i32) {
+    check_all(port);
+    check::said(by);
 }
 
 fn main() {
-    let port = check::ports(1);
-    let w = thread_spawn(on_ring, http::Config { address: "127.0.0.1", port: port, workers: 1, h2c: true, .. });
-    print("serve:");
-    check(port);
+    // Every loop at once.
+    let names: const u8[:][..2] = if check::on_windows() { ["serve"] } else { ["serve_epoll", "serve"] };
+    let port = check::ports(names.len as i32);
+    var ids: i64[>..] = [];
+    for name, i in names {
+        let cfg = http::Config { address: "127.0.0.1", port: port + i as i32, workers: 1, h2c: true, .. };
+        ids.push(thread_spawn(worker, cfg, name == "serve_epoll"));
+        ids.push(thread_spawn(run, i, port + i as i32));
+    }
+    check::print_said(names);
     http::stop();
-    thread_wait(w);
+    for id in ids { thread_wait(id); }
 }

@@ -21,6 +21,7 @@
 import std;
 import os;
 import http from "../../";
+import check from "../";
 import http.hpack;
 import http.h2frame;
 
@@ -77,7 +78,7 @@ fn send_text(fd: i32, text: const u8[:]) {
 // and answers nothing, e says whether the client closes within 500 ms, h
 // takes the next connection on tell, sends it h, and answers go once that
 // connection sends a byte, x closes at once, and q ends.
-thread_fn backend(lfd: i32, tell: i32) {
+thread_fn backend(by: i64, lfd: i32, tell: i32) {
     var buf: u8[>..] = [];
     buf.resize(65536, 0);
     loop {
@@ -115,7 +116,7 @@ thread_fn backend(lfd: i32, tell: i32) {
                         break;
                     }
                 }
-                print("the backend: ", if closed { "closed at once" } else { "still open" });
+                check::say(str("the backend: ", if closed { "closed at once" } else { "still open" }));
                 break;
             } else if cmd == 'h' {
                 let t = http::net_accept(tell, 0);
@@ -137,6 +138,7 @@ thread_fn backend(lfd: i32, tell: i32) {
     }
     http::net_close(lfd);
     http::net_close(tell);
+    check::said(by);
 }
 
 let PING:        u8 = 1;
@@ -522,8 +524,19 @@ fn get(address: const u8[:], path: const u8[:]) -> u8[>..] {
     return text;
 }
 
-fn on_epoll(address: const u8[:], path: const u8[:]) {
-    print(path, ": ", get(address, path));
+fn on_epoll(address: const u8[:], h2_address: const u8[:], tell: i32) {
+    // A socket still open would keep the backend from the next connection.
+    for path in ["/ping", "/large", "/closes", "/refused", "/timeout", "/hangup", "/dropped", "/ping", "/answered", "/ping"] {
+        check::say(str(path, ": ", get(address, path)));
+    }
+    check::say(str("/upgrade: ", tunnel(address)));
+    check::say(str("/cut: ", cut(address)));
+    check::say(str("/held: ", held(address)));
+    check::say(str("/upload: ", upload(address)));
+    check::say(str("/upload-held: ", upload_held(address, tell)));
+    check::say(str("/ping: ", get(address, "/ping")));
+    let h2_got = on_h2(h2_address, tell);
+    check::say(h2_got[..h2_got.len - 1]);
 }
 
 // Reads from s until got holds want bytes after its head, or 10 s pass.
@@ -686,16 +699,16 @@ fn held(address: const u8[:]) -> u8[>..] {
 fn on_ring(label: const u8[:], address: const u8[:], h2_address: const u8[:], tell: i32) {
     for path in ["/ping", "/large", "/closes", "/refused", "/timeout", "/stale", "/hangup", "/dropped", "/ping", "/answered",
                  "/ping"] {
-        print(label, " ", path, ": ", get(address, path));
+        check::say(str(label, " ", path, ": ", get(address, path)));
     }
-    print(label, " /upgrade: ", tunnel(address));
-    print(label, " /cut: ", cut(address));
-    print(label, " /held: ", held(address));
-    print(label, " /upload: ", upload(address));
-    print(label, " /upload-held: ", upload_held(address, tell));
+    check::say(str(label, " /upgrade: ", tunnel(address)));
+    check::say(str(label, " /cut: ", cut(address)));
+    check::say(str(label, " /held: ", held(address)));
+    check::say(str(label, " /upload: ", upload(address)));
+    check::say(str(label, " /upload-held: ", upload_held(address, tell)));
     let got = on_h2(h2_address, tell);
-    print(label, " h2: ", got == H2_WANT);
-    if got != H2_WANT { print(got); }
+    check::say(str(label, " h2: ", got == H2_WANT));
+    if got != H2_WANT { check::say(str(got)); }
 }
 
 // An h2c connection to the loop at address, its preface and SETTINGS sent.
@@ -909,12 +922,49 @@ let H2_WANT = "h2 /reset: waiting\nh2 /ping: pongpong\nh2 /answered: answered\nh
 // gather before the handler's REQUEST.
 let H2_MAX_BODY = 16384;
 
+// A loop's clients, in their order, with a backend and workers of its own: of
+// serve_epoll, serve, or serve's emulated ring.
+thread_fn side(kind: i64, lfd: i32, port: i32, tell: i32, tell_port: i32, refused: i32, full: i32) {
+    let ports = Ports { backend: port, refused: refused, full: full };
+    let b = thread_spawn(backend, 2 * kind + 1, lfd, tell);
+    let address = unix_address(["epoll.sock", "ring.sock", "emu.sock"][kind]);
+    let h2_address = unix_address(["epoll_h2.sock", "ring_h2.sock", "emu_h2.sock"][kind]);
+    let cfg = http::Config { address: address, emulate_ring: kind == 2, workers: 1, mail_slots: 16, max_waiting: 16, .. };
+    let h2_cfg = http::Config { address: h2_address, emulate_ring: kind == 2, h2c: true, workers: 1, mail_slots: 16,
+                                max_waiting: 16, max_body: H2_MAX_BODY, .. };
+    if kind == 0 {
+        let w = thread_spawn(worker, cfg, ports);
+        let w2 = thread_spawn(worker, h2_cfg, ports);
+        on_epoll(address, h2_address, tell_port);
+        check::said(2 * kind);
+        thread_wait(w);
+        thread_wait(w2);
+    } else {
+        // serve's ring, io_uring where it can run, then the emulation, which is
+        // macOS's ring, and Linux's where io_uring is blocked.
+        let w = thread_spawn(ring_worker, cfg, ports);
+        let w2 = thread_spawn(ring_worker, h2_cfg, ports);
+        on_ring(["", "serve", "emulated"][kind], address, h2_address, tell_port);
+        check::said(2 * kind);
+        thread_wait(w);
+        thread_wait(w2);
+    }
+    thread_wait(b);
+}
+
 fn main() {
-    let lfd, port = listener(16);
-    // Before gone closes, so that it can't take gone's port.
-    let tell, tell_port = listener(1);
-    let gone, gone_port = listener(1);
-    http::net_close(gone);
+    var lfds:       i32[..3] = [];
+    var ports:      i32[..3] = [];
+    var tells:      i32[..3] = [];
+    var tell_ports: i32[..3] = [];
+    for k in 3 {
+        let lfd, port = listener(16);
+        let tell, tell_port = listener(1);
+        lfds.push(lfd);
+        ports.push(port);
+        tells.push(tell);
+        tell_ports.push(tell_port);
+    }
     let full, full_port = listener(1);
     var fillers: http::Socket[>..] = [];
     for i in 8 {
@@ -922,62 +972,23 @@ fn main() {
         assert(fe.code == 0);
         fillers.push(f);
     }
-    let ports = Ports { backend: port, refused: gone_port, full: full_port };
-    let b = thread_spawn(backend, lfd, tell);
-    let epoll = unix_address("epoll.sock");
-    let cfg = http::Config { address: epoll, workers: 1, mail_slots: 16, max_waiting: 16, .. };
-    let w = thread_spawn(worker, cfg, ports);
-    on_epoll(epoll, "/ping");
-    on_epoll(epoll, "/large");
-    on_epoll(epoll, "/closes");
-    on_epoll(epoll, "/refused");
-    on_epoll(epoll, "/timeout");
-    // A socket still open would keep the backend from the next connection.
-    on_epoll(epoll, "/hangup");
-    on_epoll(epoll, "/dropped");
-    on_epoll(epoll, "/ping");
-    on_epoll(epoll, "/answered");
-    on_epoll(epoll, "/ping");
-    print("/upgrade: ", tunnel(epoll));
-    print("/cut: ", cut(epoll));
-    print("/held: ", held(epoll));
-    print("/upload: ", upload(epoll));
-    print("/upload-held: ", upload_held(epoll, tell_port));
-    on_epoll(epoll, "/ping");
-    let epoll_h2 = unix_address("epoll_h2.sock");
-    let w2 = thread_spawn(worker, http::Config { address: epoll_h2, h2c: true, workers: 1, mail_slots: 16,
-                                                 max_waiting: 16, max_body: H2_MAX_BODY, .. }, ports);
-    let h2_got = on_h2(epoll_h2, tell_port);
-    print(h2_got[..h2_got.len - 1]);
-    // serve's ring, io_uring where it can run, then the emulation, which is
-    // macOS's ring, and Linux's where io_uring is blocked.
-    let ring = unix_address("ring.sock");
-    let ring_h2 = unix_address("ring_h2.sock");
-    let r = thread_spawn(ring_worker, http::Config { address: ring, workers: 1, mail_slots: 16, max_waiting: 16, .. },
-                         ports);
-    let r2 = thread_spawn(ring_worker, http::Config { address: ring_h2, h2c: true, workers: 1, mail_slots: 16,
-                                                      max_waiting: 16, max_body: H2_MAX_BODY, .. }, ports);
-    on_ring("serve", ring, ring_h2, tell_port);
-    let emu = unix_address("emu.sock");
-    let emu_h2 = unix_address("emu_h2.sock");
-    let e1 = thread_spawn(ring_worker, http::Config { address: emu, emulate_ring: true, workers: 1, mail_slots: 16,
-                                                      max_waiting: 16, .. }, ports);
-    let e2 = thread_spawn(ring_worker, http::Config { address: emu_h2, emulate_ring: true, h2c: true, workers: 1,
-                                                      mail_slots: 16, max_waiting: 16, max_body: H2_MAX_BODY, .. },
-                          ports);
-    on_ring("emulated", emu, emu_h2, tell_port);
+    // After the others, so that none can take its port.
+    let gone, gone_port = listener(1);
+    http::net_close(gone);
+    // Every loop's clients at once.
+    var ids: i64[>..] = [];
+    for k in 3 { ids.push(thread_spawn(side, k, lfds[k], ports[k], tells[k], tell_ports[k], gone_port, full_port)); }
+    // A backend says its own once it's told to end.
+    for k in 3 { check::await_said(); }
     http::stop();
-    thread_wait(w);
-    thread_wait(w2);
-    thread_wait(r);
-    thread_wait(r2);
-    thread_wait(e1);
-    thread_wait(e2);
+    for k in 3 {
+        var q, e = http::connect("127.0.0.1", ports[k], 5000);
+        assert(e.code == 0);
+        assert(http::send_all(q, "q", 5000).code == 0);
+        http::hangup(q);
+    }
+    check::print_said(["serve_epoll", "serve_epoll's backend", "serve", "serve's backend", "serve, emulated", "the emulated ring's backend"]);
+    for id in ids { thread_wait(id); }
     for i in fillers.len { http::hangup(fillers[i]); }
     http::net_close(full);
-    var q, e = http::connect("127.0.0.1", port, 5000);
-    assert(e.code == 0);
-    assert(http::send_all(q, "q", 5000).code == 0);
-    thread_wait(b);
-    http::hangup(q);
 }

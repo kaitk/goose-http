@@ -193,13 +193,15 @@ fn open(port: i32, secure: bool, path: const u8[:], ctx: tls::Context) -> Client
     request(out, enc, 3, path);
     http::h2_write_window_update(out, 3, http::H2_MAX_WINDOW);
     write(c, out);
-    // Once the socket is full.
-    sleep_ms(200);
-    out.clear();
-    http::h2_write_window_update(out, 1, HELD);
-    write(c, out);
     http::hpack_free(enc);
     return c;
+}
+
+// Gives the stream that waits its credit.
+fn credit(c: Client&) {
+    var out: u8[>..] = [];
+    http::h2_write_window_update(out, 1, HELD);
+    write(c, out);
 }
 
 fn describe(c: const Client&, k: i64, want: i64) -> u8[>..] {
@@ -240,6 +242,9 @@ fn main() {
             clients.last().pauses = true;
         }
     }
+    // Once their sockets are full.
+    sleep_ms(200);
+    for &c in clients { credit(c); }
     let start = http::net_clock_ms();
     loop {
         let elapsed = http::net_clock_ms() - start;

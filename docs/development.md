@@ -183,6 +183,8 @@ compiler `goose build` uses.
   each message in a diagnostic.
 - The helpers the tests share are `test/check.goose`, which a test imports with
   `import check from "../";`.
+- A test that runs each loop's clients at once gives them a thread a loop. Each says its
+  lines with `check::say`, and `check::print_said` prints them in the loops' order.
 - A test that declares the package by `mail.goose` alone has a sidecar of its own,
   `test/mail/<name>.build`, naming the C that mail needs.
 

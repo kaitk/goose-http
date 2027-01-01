@@ -1,6 +1,5 @@
-// An h2c connection's deadline is idle_ms from a stream's last move, on serve,
-// so on IOCP on Windows too; h2_stream_idle_epoll checks serve_epoll. A stalled
-// upload, a response a window of 0 holds, and a header block
+// An h2c connection's deadline is idle_ms from a stream's last move, on each
+// loop: on Windows on IOCP alone. A stalled upload, a response a window of 0 holds, and a header block
 // trickled a byte per CONTINUATION each end there though the client sends a
 // frame every 100 ms, while a stream whose body keeps coming stays open. The
 // 9,000 bytes the stalled upload gathered hold most of the worker's gather
@@ -36,9 +35,10 @@ fn config(port: i32) -> http::Config {
     return http::Config { address: "127.0.0.1", port: port, workers: 1, h2c: true, idle_ms: IDLE_MS, .. };
 }
 
-thread_fn on_ring(cfg: http::Config) {
+thread_fn worker(cfg: http::Config, epoll: bool) {
     http::gather_budget(BUDGET);
-    let e = http::serve(cfg, St { .. }) { ev, st, out => handle(ev, st, out); };
+    let e = if epoll { http::serve_epoll(cfg, St { .. }) { ev, st, out => handle(ev, st, out); } }
+            else { http::serve(cfg, St { .. }) { ev, st, out => handle(ev, st, out); } };
     if e.code != 0 { http::report(e); }
 }
 
@@ -178,9 +178,7 @@ fn upload(port: i32, n: i64) -> i64 {
     return status(c);
 }
 
-fn main() {
-    let port = check::ports(1);
-    let w = thread_spawn(on_ring, config(port));
+thread_fn run(by: i64, port: i32) {
     var clients: Client[>..] = [];
     for kind in [STALL, ZERO_WINDOW, TRICKLE, MOVING] { clients.push(open(port, kind)); }
     // Four times idle_ms, for the sweep each second, and a loaded machine.
@@ -201,11 +199,24 @@ fn main() {
                  "an upload while the stalled one holds the budget"];
     for i in 4 {
         let c .= clients[i];
-        print(names[c.kind], ": ", if c.closed { "closed" } else { "open" });
+        check::say(str("  ", names[c.kind], ": ", if c.closed { "closed" } else { "open" }));
     }
-    print(names[PROBE], ": ", status(clients[4]));
-    print("an upload once the stalled one closed: ", upload(port, 12000));
+    check::say(str("  ", names[PROBE], ": ", status(clients[4])));
+    check::say(str("  ", "an upload once the stalled one closed: ", upload(port, 12000)));
     for &c in clients { http::hangup(c.s); }
+    check::said(by);
+}
+
+fn main() {
+    // Every loop at once.
+    let names: const u8[:][..2] = if check::on_windows() { ["serve"] } else { ["serve_epoll", "serve"] };
+    let port = check::ports(names.len as i32);
+    var ids: i64[>..] = [];
+    for name, i in names {
+        ids.push(thread_spawn(worker, config(port + i as i32), name == "serve_epoll"));
+        ids.push(thread_spawn(run, i, port + i as i32));
+    }
+    check::print_said(names);
     http::stop();
-    thread_wait(w);
+    for id in ids { thread_wait(id); }
 }

@@ -1,10 +1,10 @@
+serve_epoll
 /ping: HTTP/1.1 200 OK: pongpong
 /large: HTTP/1.1 200 OK: closed after "4194304"
 /closes: HTTP/1.1 200 OK: closed after ""
 /refused: HTTP/1.1 502 Bad Gateway: connect refused
 /timeout: HTTP/1.1 504 Gateway Timeout: connect timed out
 /hangup: HTTP/1.1 200 OK: hung up
-the backend: closed at once
 /dropped: HTTP/1.1 200 OK: timed out
 /ping: HTTP/1.1 200 OK: pongpong
 /answered: HTTP/1.1 200 OK: answered
@@ -24,6 +24,9 @@ h2 /ping: pongpong
 h2 /upload: 200
 h2 /open-big: reset 8
 h2 /upload-held: 200 10000 bytes in order, 0 pieces while held
+serve_epoll's backend
+the backend: closed at once
+serve
 serve /ping: HTTP/1.1 200 OK: pongpong
 serve /large: HTTP/1.1 200 OK: closed after "4194304"
 serve /closes: HTTP/1.1 200 OK: closed after ""
@@ -31,7 +34,6 @@ serve /refused: HTTP/1.1 502 Bad Gateway: connect refused
 serve /timeout: HTTP/1.1 504 Gateway Timeout: connect timed out
 serve /stale: HTTP/1.1 200 OK: no stale wake
 serve /hangup: HTTP/1.1 200 OK: hung up
-the backend: closed at once
 serve /dropped: HTTP/1.1 200 OK: timed out
 serve /ping: HTTP/1.1 200 OK: pongpong
 serve /answered: HTTP/1.1 200 OK: answered
@@ -42,6 +44,9 @@ serve /held: HTTP/1.1 101 Switching Protocols: [a]T[b]
 serve /upload: HTTP/1.1 200 OK: heard during the upload
 serve /upload-held: HTTP/1.1 200 OK: 20004 bytes in order, 0 pieces while held
 serve h2: true
+serve's backend
+the backend: closed at once
+serve, emulated
 emulated /ping: HTTP/1.1 200 OK: pongpong
 emulated /large: HTTP/1.1 200 OK: closed after "4194304"
 emulated /closes: HTTP/1.1 200 OK: closed after ""
@@ -49,7 +54,6 @@ emulated /refused: HTTP/1.1 502 Bad Gateway: connect refused
 emulated /timeout: HTTP/1.1 504 Gateway Timeout: connect timed out
 emulated /stale: HTTP/1.1 200 OK: no stale wake
 emulated /hangup: HTTP/1.1 200 OK: hung up
-the backend: closed at once
 emulated /dropped: HTTP/1.1 200 OK: timed out
 emulated /ping: HTTP/1.1 200 OK: pongpong
 emulated /answered: HTTP/1.1 200 OK: answered
@@ -60,3 +64,5 @@ emulated /held: HTTP/1.1 101 Switching Protocols: [a]T[b]
 emulated /upload: HTTP/1.1 200 OK: heard during the upload
 emulated /upload-held: HTTP/1.1 200 OK: 20004 bytes in order, 0 pieces while held
 emulated h2: true
+the emulated ring's backend
+the backend: closed at once

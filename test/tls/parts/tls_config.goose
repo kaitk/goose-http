@@ -1,12 +1,14 @@
 // What serve_epoll and serve with a TlsServer refuse before they open a
 // listener: a TLS listener without a context, and TLS on an h2c listener:
 // h2c is h2 by prior knowledge, and over TLS ALPN chooses h2 (alpn.goose).
+namespace tls_config;
+
 import std;
-import http from "../../";
+import http from "../../../";
 import tls from "github.com/kaitk/goose-tls@v0.0.12";
 import http.tls;
 
-fn main() {
+thread_fn run() {
     var none = http::TlsServer { .. };
     var cfg = http::Config { port: 1, tls: true, .. };
     var e = http::serve_epoll(cfg, none) { req, body, out => http::respond(out, 200, "text/plain", ""); };

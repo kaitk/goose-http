@@ -124,12 +124,12 @@ fn h2_request(out: u8[>..]&, enc: http::HpackTable&, id: i64, path: const u8[:],
     http::h2_write_headers(out, id, fb, length.len == 0);
 }
 
-fn run(port: i32, h2_port: i32) {
+thread_fn run(by: i64, port: i32, h2_port: i32) {
     var all: http::Socket[>..] = [];
     let from = http::net_clock_ms();
     for i in 4 { all.push(dial(port, HALF)); }
     let a, said = enter(port);
-    print("  a client while four are busy: ", said, ", after their 500 ms ", http::net_clock_ms() - from >= 500);
+    check::say(str("  a client while four are busy: ", said, ", after their 500 ms ", http::net_clock_ms() - from >= 500));
     all.push(a);
     hang_up(all);
 
@@ -153,8 +153,8 @@ fn run(port: i32, h2_port: i32) {
     };
     got.append(more);
     let b, said2 = enter(port);
-    print("  a marked one the loop refused: ", h2_status(got, 1), ", ", h2_status(got, 3), ", ", gone(known, true),
-          "; the client in its place: ", said2);
+    check::say(str("  a marked one the loop refused: ", h2_status(got, 1), ", ", h2_status(got, 3), ", ", gone(known, true),
+          "; the client in its place: ", said2));
     all.push(b);
     hang_up(all);
 
@@ -165,7 +165,7 @@ fn run(port: i32, h2_port: i32) {
     assert(http::send_all(known1, "POST /known HTTP/1.1\r\nHost: x\r\nContent-Length: 999999999\r\n\r\n", 1000).code == 0);
     let refusal, over3 = read(known1, 5000) { it => find(it, "\r\n\r\n") >= 0 };
     let b1, said5 = enter(port);
-    print("  over HTTP/1.1: ", said4, ", ", refusal[..12], "; the client in its place: ", said5, "; the oldest busy one: ", gone(all[1], false));
+    check::say(str("  over HTTP/1.1: ", said4, ", ", refusal[..12], "; the client in its place: ", said5, "; the oldest busy one: ", gone(all[1], false)));
     all.push(b1);
     hang_up(all);
 
@@ -174,7 +174,7 @@ fn run(port: i32, h2_port: i32) {
     all.push(dial(port, "POST /no HTTP/1.1\r\nHost: x\r\nContent-Length: 100\r\n\r\n"));
     read(all[3], 5000) { it => find(it, "\r\n\r\n") >= 0 };
     all.push(dial(port, HALF));
-    print("  one refused before its body: ", gone(all[3], true), "; the oldest busy one: ", gone(all[0], false));
+    check::say(str("  one refused before its body: ", gone(all[3], true), "; the oldest busy one: ", gone(all[0], false)));
     hang_up(all);
 
     for i in 4 { all.push(dial(port, HALF)); }
@@ -185,7 +185,7 @@ fn run(port: i32, h2_port: i32) {
     read(all[2], 5000) { it => find(it, "\r\n\r\n") >= 0 };
     all.push(dial(port, HALF));
     let answered = gone(all[2], true);
-    print("  of four busy ones, the first: ", first, "; the third, answered since: ", answered, "; the second: ", gone(all[1], false));
+    check::say(str("  of four busy ones, the first: ", first, "; the third, answered since: ", answered, "; the second: ", gone(all[1], false)));
     hang_up(all);
 
     for i in 100 {
@@ -195,9 +195,10 @@ fn run(port: i32, h2_port: i32) {
     }
     let at = http::net_clock_ms();
     let c, said3 = enter(port);
-    print("  one that comes once, behind 100 silent: ", said3, ", in time ", http::net_clock_ms() - at < 3000);
+    check::say(str("  one that comes once, behind 100 silent: ", said3, ", in time ", http::net_clock_ms() - at < 3000));
     all.push(c);
     hang_up(all);
+    check::said(by);
 }
 
 fn main() {
@@ -210,10 +211,13 @@ fn main() {
         if !check::on_windows() { cfg.listeners.push(http::Listener { port: port + 2 * i + 1, h2c: true }); }
         ids.push(thread_spawn(worker, cfg, kind));
     }
+    // Each loop's clients on a thread of their own.
+    var names: const u8[:][..3] = [];
     for kind, i: i32 in kinds {
-        print(["serve_epoll", "serve", "serve, emulated"][kind]);
-        run(port + 2 * i, if check::on_windows() { port + 2 * i } else { port + 2 * i + 1 });
+        names.push(["serve_epoll", "serve", "serve, emulated"][kind]);
+        ids.push(thread_spawn(run, i as i64, port + 2 * i, if check::on_windows() { port + 2 * i } else { port + 2 * i + 1 }));
     }
+    check::print_said(names);
     http::stop();
     for id in ids { thread_wait(id); }
 }

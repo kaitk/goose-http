@@ -1,10 +1,15 @@
+TCP's three, and then HTTP/3's two
 serve: HTTP/3 needs room: TCP's first reset, second whole, third whole; HTTP/3's ended false false
 serve_epoll: HTTP/3 needs room: TCP's first reset, second whole, third whole; HTTP/3's ended false false
+HTTP/3's seven, and then TCP's
 serve: TCP does: HTTP/3's first ended true, last false; TCP's whole
 serve_epoll: TCP does: HTTP/3's first ended true, last false; TCP's whole
+TCP's three, marked
 serve: and three marked: whole, whole, whole; HTTP/3's ended true
 serve_epoll: and three marked: whole, whole, whole; HTTP/3's ended true
+HTTP/3's seven, and then h2's 6 MiB
 serve: h2 stores 6 MiB: HTTP/3's first ended true, last false; h2's false; at its last request 5 MiB charged, ever past the share false
 serve_epoll: h2 stores 6 MiB: HTTP/3's first ended true, last false; h2's false; at its last request 5 MiB charged, ever past the share false
+HTTP/3's three that move, and h2's 12 MiB
 serve: and 12 MiB, beside HTTP/3's that move: HTTP/3's ended false; h2's true, ever past the share false
 serve_epoll: and 12 MiB, beside HTTP/3's that move: HTTP/3's ended false; h2's true, ever past the share false

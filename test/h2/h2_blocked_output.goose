@@ -295,12 +295,14 @@ fn look(port: i32, path: const u8[:] = "/stats") -> i64[..3] {
     return all;
 }
 
-// look, once it's the same for half a second.
+// look, once it's the same three times in a row: the worker drives every
+// connection that's ready between two of them, so what it still had to write
+// for a client would show.
 fn settled(port: i32) -> i64[..3] {
     var last = look(port);
     var same = 0;
-    while same < 5 {
-        sleep_ms(100);
+    while same < 3 {
+        sleep_ms(20);
         let now = look(port);
         if now[0] == last[0] && now[1] == last[1] && now[2] == last[2] { same++; } else { same = 0; }
         last = now;
@@ -401,8 +403,9 @@ fn run(port: i32, secure: bool, ctx: tls::Context) {
                 }
                 began(port, was[2] + N);
             }
-            // So that the ends below come in one read.
-            sleep_ms(300);
+            // So that the ends below come in one read: the worker has had what
+            // came before them.
+            settled(port);
             var ends: u8[>..] = [];
             for i in N { http::h2_write_data(ends, 2 * i + 1, "x", true); }
             write(c, ends);

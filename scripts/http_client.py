@@ -59,6 +59,7 @@ is the Server field tfb expects (goose), for checking the servers in bench/.
 """
 
 import asyncio
+import concurrent.futures
 import base64
 import email.utils
 import gzip
@@ -1758,6 +1759,13 @@ def kept(s, what, timeout=0.5):
     s.settimeout(was)
 
 
+def all_kept(socks, timeout=0.5):
+    """kept for each socket of socks, {what: socket}, in the same timeout."""
+    with concurrent.futures.ThreadPoolExecutor(len(socks)) as pool:
+        for r in [pool.submit(kept, s, what, timeout) for what, s in socks.items()]:
+            r.result()
+
+
 def max_conns_busy(port, n):
     """Against one worker with MAX_CONNS=n >= 6 and MAIL_SLOTS: of n
     connections, those busy keep their places while n - 5 idle ones give
@@ -1790,9 +1798,7 @@ def max_conns_busy(port, n):
         gone(c.sock, "an idle connection")
     busy = {"a body upload": upload, "a mail wait": mail, "an upgraded connection": upgraded,
             "an unsent response": unsent, "a head half sent": head}
-    for what, c in busy.items():
-        if what != "an unsent response":
-            kept(c.sock, what, 0.1)
+    all_kept({what: c.sock for what, c in busy.items() if what != "an unsent response"})
     upload.send(bytes(90))
     if upload.response().status != 200:
         fail("a body upload kept at max_conns didn't finish")
@@ -1862,9 +1868,9 @@ def max_conns_h2c(port, n, h2c):
     for s in calm:
         if not any(f[0] == 7 and f[3][4:8] == bytes(4) for f in h2_frames(gone(s, "an idle h2c connection"))):
             fail("an h2c connection gave way without a GOAWAY of NO_ERROR")
-    kept(fields, "an h2c connection in the middle of a field block")
-    kept(big, "an h2c connection in the middle of a large frame")
-    kept(data, "an h2c connection in the middle of a DATA frame")
+    all_kept({"an h2c connection in the middle of a field block": fields,
+              "an h2c connection in the middle of a large frame": big,
+              "an h2c connection in the middle of a DATA frame": data})
     stream.settimeout(5)
     got = b""
     while not any(f[0] == 1 and f[2] == 1 for f in h2_frames(got)):
@@ -1902,8 +1908,7 @@ def max_conns_tls(port, n, tls):
         fail("an idle TLS connection gave way without close_notify")
     except (socket.timeout, TimeoutError):
         fail("the TLS connection idle longest didn't give way")
-    for s in idle[1:]:
-        kept(s, "an idle TLS connection past the one client waiting")
+    all_kept({f"idle TLS connection {i + 2}, past the one client waiting,": s for i, s in enumerate(idle[1:])})
     for s in idle:
         s.close()
     time.sleep(0.5)
