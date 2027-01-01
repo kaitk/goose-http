@@ -76,8 +76,11 @@ step "build-tests.sh"
 "$root/scripts/build-tests.sh"
 export PREBUILT=1
 
-step "test/run_tests.py"
-python3 "$root/test/run_tests.py"
+# SKIP_TESTS=1 leaves these to CI's other jobs.
+if [ "${SKIP_TESTS:-}" != 1 ]; then
+    step "test/run_tests.py"
+    python3 "$root/test/run_tests.py"
+fi
 
 # A program run through the JIT, as `goose file.goose` runs one, loads the package's
 # library once it calls the shim, and the library needs the C of every extern the

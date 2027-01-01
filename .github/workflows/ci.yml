@@ -25,9 +25,37 @@ defaults:
     shell: bash
 
 jobs:
-  linux:
+  # The tests in test/, in parts. A pull request gets only these on Linux; the
+  # rest runs on main.
+  linux-tests:
     runs-on: ubuntu-26.04
-    timeout-minutes: 60
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        with:
+          path: build/goose-v*
+          key: goose-${{ runner.os }}-${{ hashFiles('scripts/goose.sh') }}
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libssl-dev
+          # What a UDP socket asks for: h3/'s test client takes no lost datagram.
+          sudo sysctl -w net.core.rmem_max=4194304
+      - run: python3 test/run_tests.py --part ${{ matrix.part }}/3
+      - run: python3 test/run_tests.py --list > build/test/all.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: tests-linux-${{ matrix.part }}
+          path: build/test/*.txt
+
+  linux-scripts:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: actions/cache@v6
@@ -37,18 +65,33 @@ jobs:
       - run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq libssl-dev wrk nghttp2-client netcat-openbsd
-          # What a UDP socket asks for: h3/'s test client takes no lost datagram.
-          sudo sysctl -w net.core.rmem_max=4194304
-      # A pull request gets only the tests in test/; the rest runs on main.
-      - if: github.event_name == 'pull_request'
-        run: python3 test/run_tests.py
-      - if: github.event_name != 'pull_request'
-        run: scripts/test.sh
+      - run: SKIP_TESTS=1 scripts/test.sh
 
-  macos:
+  macos-tests:
     if: github.event_name != 'pull_request'
     runs-on: macos-26
-    timeout-minutes: 60
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        with:
+          path: build/goose-v*
+          key: goose-${{ runner.os }}-${{ hashFiles('scripts/goose.sh') }}
+      - run: python3 test/run_tests.py --part ${{ matrix.part }}/2
+      - run: python3 test/run_tests.py --list > build/test/all.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: tests-macos-${{ matrix.part }}
+          path: build/test/*.txt
+
+  macos-scripts:
+    if: github.event_name != 'pull_request'
+    runs-on: macos-26
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: actions/cache@v6
@@ -56,12 +99,12 @@ jobs:
           path: build/goose-v*
           key: goose-${{ runner.os }}-${{ hashFiles('scripts/goose.sh') }}
       - run: brew install wrk nghttp2
-      - run: scripts/test.sh
+      - run: SKIP_TESTS=1 scripts/test.sh
 
   windows:
     if: github.event_name != 'pull_request'
     runs-on: windows-2025
-    timeout-minutes: 60
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: actions/cache@v6
@@ -70,8 +113,22 @@ jobs:
           key: goose-${{ runner.os }}-${{ hashFiles('scripts/goose.sh') }}
       - run: scripts/test.sh
 
+  # Whether the parts that ran were every test, each once.
+  every-test:
+    needs: [linux-tests, macos-tests]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: parts
+      - run: scripts/every-test.sh parts linux
+      - if: github.event_name != 'pull_request'
+        run: scripts/every-test.sh parts macos
+
   fuzz:
-    needs: linux
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-26.04
     timeout-minutes: 30
@@ -83,8 +140,4 @@ jobs:
           key: goose-${{ runner.os }}-${{ hashFiles('scripts/goose.sh') }}
       - run: fuzz/build.sh
       - name: Fuzz each target for 2 minutes
-        run: |
-          for t in request hpack h2frame multipart response forwarded fields; do
-            mkdir -p build/fuzz/corpus-$t
-            build/fuzz/fuzz_$t -max_total_time=120 build/fuzz/corpus-$t fuzz/seeds/$t
-          done
+        run: fuzz/run.sh 120

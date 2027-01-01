@@ -22,7 +22,11 @@ Every failure is reported, with a count per area at the end. GOOSE or
 GOOSE_COMMIT names the compiler (default: the pinned release,
 scripts/goose.sh), and CC the C compiler, as for `goose build --cc`.
 
-    test/run_tests.py [-j N] [-O LEVEL] [--bless] [-v] [AREA | NAME ...]
+--part K/N runs the K-th of N parts of the tests, which CI gives a job each.
+build/test/ran.txt names the tests of the last run, and --list prints those a
+run would take, by which CI checks that its jobs' parts add up to every test.
+
+    test/run_tests.py [-j N] [-O LEVEL] [--part K/N] [--list] [--bless] [-v] [AREA | NAME ...]
 """
 
 import argparse
@@ -234,8 +238,6 @@ class Tests:
         failures = {f: b.result() for f, b in builds.items()}
         print(f"== built in {time.monotonic() - began:.0f} s", flush=True)
 
-        def turn(f):
-            return LONGEST.index(f.stem) if f.stem in LONGEST else len(LONGEST)
         began = time.monotonic()
         with concurrent.futures.ThreadPoolExecutor(self.runs) as pool:
             runs = {(f, level): pool.submit(self.run_test, f, level)
@@ -348,6 +350,21 @@ def find_tests(names):
     return tests
 
 
+def turn(test):
+    """What a test sorts by to run: those of LONGEST in its order, then the others."""
+    return LONGEST.index(test.stem) if test.stem in LONGEST else len(LONGEST)
+
+
+def part_of(tests, part):
+    """The tests of part "K/N". Each takes every N-th of them, in the order they
+    run, the larger builds first, so each has its share of both."""
+    m = re.fullmatch(r"(\d+)/(\d+)", part)
+    if not m or not 1 <= int(m[1]) <= int(m[2]):
+        sys.exit(f"--part takes K/N, such as 1/3, not {part}")
+    order = sorted(tests, key=lambda t: (turn(t), -t.stat().st_size, t.stem))
+    return sorted(order[int(m[1]) - 1::int(m[2])])
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("names", nargs="*", metavar="AREA | NAME",
@@ -357,12 +374,20 @@ def main():
                          "and 12 more tests than that)")
     ap.add_argument("-O", dest="level", type=int, choices=LEVELS,
                     help="build at this level only (default: -O0 and -O2)")
+    ap.add_argument("--part", metavar="K/N", help="run only this part of them, such as 1/3")
+    ap.add_argument("--list", action="store_true", help="print the tests, and run none")
     ap.add_argument("--bless", action="store_true",
                     help="write each run's stdout to its test/expected/<name>.out")
     ap.add_argument("-v", "--verbose", action="store_true", help="print the passes too")
     args = ap.parse_args()
 
     tests = find_tests(args.names)
+    if args.part:
+        tests = part_of(tests, args.part)
+    names = "".join(f"{t.parent.name}/{t.stem}\n" for t in tests)
+    if args.list:
+        print(names, end="")
+        return
     errors = [t for t in tests if re.search(r"^// error: ", t.read_text(encoding="utf-8"),
                                             re.MULTILINE)]
     programs = [t for t in tests if t not in errors]
@@ -376,6 +401,9 @@ def main():
     if programs:
         suite.check_programs(programs)
     suite.pool.shutdown()
+    OUT.mkdir(parents=True, exist_ok=True)
+    with open(OUT / "ran.txt", "w", encoding="utf-8", newline="\n") as f:
+        f.write(names)
 
     for area in sorted({t.parent.name for t in tests}):
         n = sum(1 for t in tests if t.parent.name == area)

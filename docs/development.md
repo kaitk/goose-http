@@ -193,6 +193,7 @@ test/run_tests.py                # every test, at -O0 and -O2
 test/run_tests.py parse          # one test
 test/run_tests.py http mail      # the areas http and mail
 test/run_tests.py -O 2 -v parse  # at -O2 only, and print the passes too
+test/run_tests.py --part 1/3     # one of three parts, which add up to every test
 test/run_tests.py --bless parse  # rewrite test/expected/parse.out with what it prints
 ```
 
@@ -640,6 +641,8 @@ mkdir -p build/fuzz/corpus-request
 build/fuzz/fuzz_request -max_total_time=600 build/fuzz/corpus-request fuzz/seeds/request
 ```
 
+`fuzz/run.sh 120` runs each target for two minutes, four at once.
+
 A crash, a sanitizer report, or a failed assert is a finding; libFuzzer writes the
 input to `crash-*` in the working directory, and running the target on that file alone
 repeats it.
@@ -664,14 +667,22 @@ hash>/`. Check both `goose build` and `goose run`, the second with a program tha
 
 ## Continuous integration
 
-`.github/workflows/ci.yml` runs on GitHub Actions. On a push to `main`, nightly, and by
-manual dispatch (`gh workflow run CI`), it runs `scripts/test.sh` on Ubuntu 26.04,
-macOS 26 (arm64), and Windows Server 2025, then fuzzes each target in `fuzz/` for two
-minutes on Linux. The Linux runner has io_uring, so the uring loop runs on a real ring
-there, and the macOS runner has Rosetta 2, so h2spec runs there too. A pull request gets
-only `test/run_tests.py` on Linux. The runners fetch Goose through `scripts/goose.sh`,
+`.github/workflows/ci.yml` runs on GitHub Actions: on a push to `main`, nightly, and by
+manual dispatch (`gh workflow run CI`), with these jobs at once:
+
+| Jobs | What they run |
+|---|---|
+| `linux-tests`, three, on Ubuntu 26.04, and `macos-tests`, two, on macOS 26 (arm64) | A part each of the tests in `test/`: `test/run_tests.py --part 1/3` |
+| `linux-scripts`, `macos-scripts` | `SKIP_TESTS=1 scripts/test.sh`, which is the rest |
+| `windows`, on Windows Server 2025 | `scripts/test.sh` |
+| `fuzz`, on Linux | `fuzz/build.sh`, then `fuzz/run.sh 120`: each target for two minutes, four at once |
+| `every-test`, after the parts | `scripts/every-test.sh`: that on each system the parts that ran were every test, each once |
+
+The Linux runner has io_uring, so the uring loop runs on a real ring there, and the macOS
+runner has Rosetta 2, so h2spec runs there too. A pull request gets only `linux-tests` and
+its `every-test`. The runners fetch Goose through `scripts/goose.sh`,
 and cache it under a key made from that script's hash, so moving the pin needs no
-change to the workflow (2026-12-10). The Linux job raises `net.core.rmem_max`
+change to the workflow (2026-12-10). `linux-tests` raises `net.core.rmem_max`
 ([above](#run-the-tests-in-test)). Only a pull request shares a concurrency group
 (a newer push cancels the older run); every other run has its own, because GitHub keeps
 one pending run per group and cancels the waiting one when a third push to `main`
