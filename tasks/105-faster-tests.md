@@ -115,7 +115,7 @@ for each.
 | `h3_choose`, `h3_head_first`, `h3_source` | The client leaves, rather than the stop waiting `grace_ms` for it | Any ALPN taken; a head not handed over first; a wrong source address |
 | `unread_rest` | Each nap meets a request, and too few requests is told apart from too much read | No `max_read` |
 | `file_wait_lost` | Checks in the handler: `main` read its own copy of the global, so the check could not fail | A dropped body handed on |
-| `test-http.sh slow`, `tls-slow` | No sleep after the last request; both stalled handshakes at once | Progress that doesn't restart the clock; a handshake given 3 times as long |
+| `test-http.sh slow`, `tls-slow` | No sleep after the last request; both stalled handshakes at once. The client that doesn't read had sent half requests, which the server refused, so on macOS it mostly passed without the timeout; it now sends whole ones, and counts the time from when bytes last moved | Progress that doesn't restart the clock; a handshake given 3 times as long; a server whose `write_ms` is 60 s |
 | `contract` | A client that leaves mid-response waits for its status, which it failed without, under load. The client whose head trickles in sends its first byte as it connects: when opening the others took over a second, it was closed with no 408, as on GitHub's first run | A trickle that restarts the clock; no 408 |
 | `h2_blocked_output` | Looks at what the worker holds over three of its turns, rather than half a second | No limit on a blocked connection's output, on each loop |
 | `h2_unread_credit` | One wait for all clients' sockets to fill | Time behind blocked output counted, on both loops and on `serve_epoll` alone |

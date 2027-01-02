@@ -60,6 +60,7 @@ is the Server field tfb expects (goose), for checking the servers in bench/.
 
 import asyncio
 import concurrent.futures
+import ctypes
 import base64
 import email.utils
 import gzip
@@ -76,6 +77,10 @@ import sys
 import threading
 import time
 import zlib
+
+if sys.platform != "win32":
+    import fcntl
+    import termios
 
 try:
     from compression import zstd  # Python 3.14
@@ -845,6 +850,28 @@ def hostile(port):
     print("hostile: ok")
 
 
+def waiting(sock):
+    """The bytes that came for sock and weren't read."""
+    if sys.platform == "win32":
+        n = ctypes.c_ulong()
+        ctypes.windll.ws2_32.ioctlsocket(ctypes.c_size_t(sock.fileno()), 0x4004667F, ctypes.byref(n))
+        return n.value
+    return struct.unpack("i", fcntl.ioctl(sock, termios.FIONREAD, bytes(4)))[0]
+
+
+def server_holds(port, sock):
+    """Whether the server still has its end of sock, for a client that saw no
+    close: on macOS one can miss the reset (docs/known-issues.md)."""
+    if sys.platform != "darwin":
+        return True
+    mine = sock.getsockname()[1]
+    table = subprocess.run(["lsof", "-nP", f"-iTCP:{mine}"], capture_output=True, text=True).stdout
+    # Its own end is listed, or lsof said nothing of either.
+    if f"{HOST}:{mine}->{HOST}:{port} " not in table:
+        fail(f"lsof doesn't list the client's connection: {table}")
+    return f"{HOST}:{port}->{HOST}:{mine} " in table
+
+
 def slow(port):
     """Runs the slow clients at once, so the run takes one timeout."""
     errors = []
@@ -895,18 +922,35 @@ def slow(port):
 
     def no_reader():
         # Pipelines without reading. The server stops reading once its
-        # buffers and the socket's are full, and closes it after the write
-        # timeout.
-        c = Conn(port, timeout=WRITE_TIMEOUT + 5)
-        sent = 0
-        try:
-            while time.time() - t0 < WRITE_TIMEOUT + 4:
-                sent += c.sock.send(request(b"/plaintext") * 1000)
-            errors.append(f"no-reader still open after {sent} bytes")
-        except (socket.timeout, TimeoutError):
-            errors.append(f"no-reader still open after {sent} bytes")
-        except (BrokenPipeError, ConnectionResetError):
-            pass
+        # buffers and the socket's are full, and closes it once nothing has
+        # moved for the write timeout. On macOS the sockets' buffers can go
+        # on growing for seconds (docs/known-issues.md), so the time counts
+        # from when this end last sent some or last had more to read.
+        c = Conn(port)
+        c.sock.setblocking(False)
+        # From where the last send ended, or the server gets half a request,
+        # refuses it, and closes long before the timeout.
+        data = request(b"/plaintext") * 1000
+        sent, had, moved = 0, 0, time.time()
+        while True:
+            try:
+                sent += c.sock.send(data[sent % len(data):])
+                moved = time.time()
+            except BlockingIOError:
+                time.sleep(0.02)
+            except (BrokenPipeError, ConnectionResetError):
+                took = time.time() - t0
+                if took < WRITE_TIMEOUT - 1:
+                    errors.append(f"no-reader closed after {took:.1f} s and {sent} bytes")
+                return
+            unread = waiting(c.sock)
+            if unread > had:
+                had, moved = unread, time.time()
+            still = time.time() - moved
+            if still > WRITE_TIMEOUT + 4 or time.time() - t0 > WRITE_TIMEOUT + 40:
+                if server_holds(port, c.sock):
+                    errors.append(f"no-reader still open after {sent} bytes, {still:.1f} s after the last moved")
+                return
 
     def counted(f):
         # A client that dies before its checks is a failure too.

@@ -346,7 +346,10 @@ suite's last stage fails with "h3 isn't listening after 10 s". Run
 - On macOS, a client on loopback can miss the reset of a connection that is closed with
   data in flight, and then sees it open until it sends (2026-12-31). A program without
   goose-http lost 101 of 623 under load, and none of 362,392 on Linux. A test that waits
-  for a reset sends something while it waits, as `h2_upload_budget` does.
+  for a reset sends something while it waits, as `h2_upload_budget` does. A client that
+  can't, since its buffers are full, looks for the server's end with `lsof`, as
+  `test-http.sh`'s `slow` does: under load, 10 of 63 such clients that saw no reset after
+  10 s had lost it (2027-01-02).
 - On macOS, a socket whose program has stopped reading can go on taking bytes past its
   receive buffer, some 5 MiB a second: 35 MiB lay unread on one with a buffer of 1.2 MiB
   (`SO_NREAD`, 2026-12-31). What a client could send doesn't say what a server read.
