@@ -55,17 +55,18 @@ thread_fn worker(cfg: http::Config, kind: i64) {
     http::exit_on_error(e);
 }
 
-fn ask(port: i32, path: const u8[:]) -> http::Socket {
+fn dial(port: i32) -> http::Socket {
     for i in 500 {
-        let s, e = http::connect("127.0.0.1", port, 1000);
-        if e.code == 0 {
-            assert(http::send_all(s, str("GET ", path, " HTTP/1.1\r\nHost: x\r\n\r\n"), 1000).code == 0);
-            return s;
-        }
+        let s, e = http::connect("127.0.0.1", port, 5000);
+        if e.code == 0 { return s; }
         sleep_ms(10);
     }
     assert(false);
     return http::Socket { .. };
+}
+
+fn ask(s: http::Socket, path: const u8[:]) {
+    assert(http::send_all(s, str("GET ", path, " HTTP/1.1\r\nHost: x\r\n\r\n"), 1000).code == 0);
 }
 
 fn answer(s: http::Socket) -> u8[>..] {
@@ -82,11 +83,21 @@ fn main() {
     for kind, k: i32 in kinds {
         let at = port + k;
         ids.push(thread_spawn(worker, http::Config { address: "127.0.0.1", port: at, workers: 1, mail_slots: 256, max_waiting: 256, .. }, kind));
+        // Every connection first, as one can take a second when its packet is lost.
         var all: http::Socket[>..] = [];
-        all.push(ask(at, "/long"));
-        for i in WAITS { all.push(ask(at, "/wait")); }
-        // The nap begins before the first is due.
-        var nap = ask(at, "/nap");
+        for i in WAITS + 1 { all.push(dial(at)); }
+        var nap = dial(at);
+        for &s, i in all { ask(s, if i == 0 { "/long" } else { "/wait" }); }
+        // The nap begins once every wait has, and before the first is due.
+        var have: u8[>..] = [];
+        for i in 5000 {
+            ask(nap, "/");
+            have = answer(nap);
+            guard have != str(WAITS + 1) else { break; }
+            sleep_ms(1);
+        }
+        assert(have == str(WAITS + 1));
+        ask(nap, "/nap");
         let early = answer(nap);
         print(["serve_epoll", "serve", "serve, emulated"][kind]);
         print("  ", WAITS, " waits due at once, ", early, ": one pass ends ", answer(all[0]));

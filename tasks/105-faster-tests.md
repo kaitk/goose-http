@@ -70,6 +70,28 @@ The tests in `test/` stay; none was dropped. The steps are in
 - GitHub runs the tests in parts, a job each, and the fuzzer beside them. `every-test`
   fails if the parts leave one out.
 
+### Times
+
+Mac: M1 Pro, macOS 27.3.1, on AC power, kept awake, no other suite or benchmark running,
+from a clean clone. Before is one run of `24cdb216`; after is ten in a row of `644372ee`
+on 2027-01-02, with steps from the last.
+
+| Step | Before | After |
+|---|---:|---:|
+| Typechecks of the server and the examples | 32 s | |
+| `test/run_tests.py` | 301 s | 198 s: 168 to build, 30 to run |
+| HTTP tests and h2spec of both loops | 265 s | 77 s, beside the three below |
+| Drain fixtures | 84 s | 15 s, and some alone |
+| Examples, with their builds | 80 s | 1 s |
+| Echo servers | 9 s | 4 s |
+| The server's build; after, every build but the tests', and what runs alone | 18 s | about 54 s |
+| The whole suite | 787 s | 326 to 335 s, 42% |
+
+Linux: a fresh `ubuntu:26.04` arm64 container on the same Mac, 10 processors and 7.7 GB,
+with all four loops and no h2spec, which has no arm64 build: 443 to 454 s. It wasn't
+timed before. GitHub's run of `24cdb216` took 58 minutes from start to end: Linux 42,
+macOS 29, Windows 15, and the fuzzer 16 after Linux.
+
 ### Dropped, merged, and rewritten
 
 Each fault was put into a scratch copy of the library, and the run failed and named the
@@ -101,7 +123,9 @@ for each.
 | `budget_both` | Two groups of steps at once. All five at once ran macOS out of socket buffers | HTTP/3 not making room |
 | `test-http.sh max-conns` | The busy connections watched at once | Two TLS connections giving way for one client; a busy h2c one giving way |
 
-Found on the way, for tasks of their own: on macOS, `serve_epoll` uses a whole core while
+Found on the way, for tasks of their own: once in the container, `write_progress`
+failed in a case that task 095 doesn't have: on `serve`, at `-O2`, the client below the
+floor was closed after 10.8 s, and the test allows 8. On macOS, `serve_epoll` uses a whole core while
 clients wait at `max_conns`, since its workers share a listener that stays ready. And
 `tls/key_updates` shows its fault only with `GOOSE_TLS_SERVER=openssl`, which nothing sets.
 
@@ -116,12 +140,13 @@ clients wait at `max_conns`, since its workers share a listener that stays ready
 
 ## Acceptance criteria
 
-- [ ] The time of each step is recorded, with the machine and how it was measured.
-- [ ] The local suite, and GitHub's run from start to end, take at most half as long.
-- [ ] Every test was looked at, also for whether each loop and system needs it, and the list
+- [x] The time of each step is recorded, with the machine and how it was measured.
+- [ ] The local suite, and GitHub's run from start to end, take at most half as long. The local suite does (42%); GitHub's run is still to be measured.
+- [x] Every test was looked at, also for whether each loop and system needs it, and the list
       of those dropped, merged, and rewritten has a reason for each. What the suite caught
       before, it still catches: a fault put back for each of them fails the run, and the
       output names it.
-- [ ] Each of the five limits above has a test that fails without it, or a reason it has none.
+- [x] Each of the five limits above has a test that fails without it, or a reason it has none.
 - [ ] Ten runs in a row pass on each system. `write_progress`, which fails now and then on
-      Linux, is counted apart.
+      Linux, is counted apart. The Mac has passed ten. In the container 11 of 13 passed, and
+      `write_progress` failed the other two. Ten on GitHub are still to run.
