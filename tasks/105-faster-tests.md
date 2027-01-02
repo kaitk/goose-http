@@ -56,12 +56,13 @@ The tests in `test/` stay; none was dropped. The steps are in
 [development](../docs/development.md#run-every-test).
 
 - The runner builds every test first, a build per processor, and then runs them, most of
-  which wait, 12 more at once than there are processors. It no longer typechecks what it
+  which wait, two at once for each processor. It was 12 more than there are processors,
+  with which `budget_shed` and `later_waits` failed on GitHub's macOS. It no longer typechecks what it
   builds anyway.
 - Of the five tests that fill socket buffers, three runs go at once. With all ten, macOS
   denied 28,000 to 47,000 requests for buffers in each pass, and in one full run of ten
-  `client/deadline`'s connect took over 300 ms. With three it denied 0 to 400, and the
-  tests take 30 s to run rather than 23.
+  `client/deadline`'s connect took over 300 ms. With three it denied 0 to 3,900, and the
+  tests take 30 s to run rather than 23. The runner prints the count.
 - `scripts/test.sh` builds everything else at once, and runs the loops' HTTP tests, h2spec,
   the echo servers, the examples and the drain fixtures side by side. What measures CPU
   time, memory or load runs alone after them.
@@ -107,7 +108,7 @@ for each.
 | `h3_update`, `h3_limits`, `h3_lost_reset`, `h3_resets`, `h3_stops`, `h3_floods`, `h3_wait_idle` | Merged, `h3_simulated`: the same program in simulated time | A key update before the last is acknowledged; 100 times the forged packets; a lost reset not sent again; a reset stream's rest not skipped; no `STOP_SENDING` at a resumed answer; 1,000 times the resets; no PING while a handler waits |
 | `h3_retry`, `h3_give_way`, `h3_gaps` | Merged, `h3_admission` | A token without the address; the place given before the packet is read; a gap past the limit closing the connection |
 | `field_sections`, `request_trailers`, `response_trailers`, `unknown_length`, `gather_budget` | Merged, `h3_requests` | A content-length that isn't digits; DATA after trailers; trailers left out; BODY after an early answer; no `STOP_SENDING` after one |
-| `later_waits`, `later_waits_epoll` | Merged: the same checks on each loop | A wait with no room for its timer; timeouts never called |
+| `later_waits`, `later_waits_epoll` | Merged: the same checks on each loop. It asks whether the long wait has begun rather than sleeping 100 ms, and ten wakes in a wait are enough: a busy machine failed both | A wait with no room for its timer; timeouts never called; a `wait_on` that starts the limit again |
 | `h2_stream_idle`, `h2_continuation_cap`, `h2_negative_window`, and each one's `_epoll` | Merged, both loops at once: the same checks | A deadline moved at every turn, on each loop; 100 times the CONTINUATIONs, and a count that isn't reset; a negative length |
 | `slow_readers`, `paused_readers` | Merged, `readers`, at once: both wait out the same `write_ms` | A part sent that isn't progress; a paused response's wait that restarts, on each loop |
 | `tls_config`, `acme_close` | Merged, `tls_start` | Another error; the ACME connection going on |

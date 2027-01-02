@@ -79,7 +79,7 @@ fn size_of(port: i32, request: const u8[:]) -> i64 {
     var head: u8[>..]  = [];
     var buf:  u8[4096] = [0; 4096];
     while find(head, "\r\n\r\n") < 0 {
-        let n = http::recv(probe, buf, 1000);
+        let n = http::recv(probe, buf, 10000);
         assert(n > 0);
         head.append(buf[..n]);
     }

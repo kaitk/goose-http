@@ -18,8 +18,10 @@ import check from "../";
 // calls those got. /reply and /late wait for replies (later_reply).
 struct St { waits: i64 = 0, reply: http::MailAddress = http::MailAddress { .. }, log: u8[..96] = "", since: i64 = 0 }
 
-// The handler's calls for /ignore and /ignore-open, on this worker.
+// The handler's calls for /ignore and /ignore-open, on this worker, and its
+// /long requests.
 var calls = 0;
+var longs = 0;
 
 fn sent(r: i32) -> const u8[:] { if r == http::SENT { "SENT" } else if r == http::STALE { "STALE" } else { "other" } }
 
@@ -79,9 +81,12 @@ fn handle(ev: http::Event, st: St&, out: http::Reply) {
         let second = http::later_reply(out, 2000);
         format(st.log, "first after second: ", sent(http::mail_send(first, 1, "older")));
         assert(http::mail_send(second, 2, "new") == http::SENT);
+    } else if ev.kind == http::REQUEST && ev.req.target == "/longs" {
+        http::respond(out, 200, "text/plain", str(longs));
     } else if ev.kind == http::REQUEST {
+        if ev.req.target == "/long" { longs++; }
         st.waits = if ev.req.target == "/again" { 2 } else { 1 };
-        http::later(out, if ev.req.target == "/long" { 300 } else { 20 });
+        http::later(out, if ev.req.target == "/long" { 1000 } else { 20 });
         if !out.stream.waiting { http::respond(out, 200, "text/plain", "no room"); }
     } else if ev.kind == http::WAKE {
         format(st.log, "WAKE ", ev.tag);
@@ -119,10 +124,11 @@ fn handle(ev: http::Event, st: St&, out: http::Reply) {
 }
 
 // /wakes' and /sends' answer, at the end of a wait that began at since: each
-// wait_on kept the limit, neither early nor late.
+// wait_on kept the limit, neither early nor late. A busy machine gets fewer in
+// than an idle one's thousands.
 fn at_limit(st: St&, out: http::Reply, since: i64) {
     let ms = (http::timer_clock() - since) / 1000;
-    format(st.log, "after many wakes: ", st.waits > 100, ", at the limit: ", ms >= 100 && ms < 1000);
+    format(st.log, "after many wakes: ", st.waits > 10, ", at the limit: ", ms >= 100 && ms < 1000);
     http::respond(out, 200, "text/plain", st.log);
 }
 
@@ -148,9 +154,9 @@ fn dial(at: At) -> http::Socket {
     return http::Socket { .. };
 }
 
-// A request for path to the loop at at, and its status and body, which a
-// close may cut short.
-fn get(name: const u8[:], at: At, path: const u8[:] = "/") {
+// The status and body of a request for path to the loop at at, which a close
+// may cut short.
+fn answer(at: At, path: const u8[:]) -> u8[>..] {
     let s = dial(at);
     var req: u8[>..] = [];
     format(req, "GET ", path, " HTTP/1.1\r\nHost: test\r\nConnection: close\r\n\r\n");
@@ -166,8 +172,10 @@ fn get(name: const u8[:], at: At, path: const u8[:] = "/") {
     http::hangup(s);
     let head = find(got, "\r\n\r\n");
     assert(head > 12);
-    print("  ", name, ": ", got[9..12], " ", got[head + 4..]);
+    return str(got[9..12], " ", got[head + 4..]);
 }
+
+fn get(name: const u8[:], at: At, path: const u8[:] = "/") { print("  ", name, ": ", answer(at, path)); }
 
 // An upload answered while its wait takes the body, then a request that waits
 // on the same loop: the upload's connection is closing, its client still
@@ -251,7 +259,10 @@ fn full(name: const u8[:], at: At) {
     n.append(name);
     n.append(", long");
     let t = thread_spawn(long_get, n, at);
-    sleep_ms(100);
+    for i in 5000 {
+        guard answer(at, "/longs") == "200 0" else { break; }
+        sleep_ms(1);
+    }
     get(name, at);
     thread_wait(t);
 }

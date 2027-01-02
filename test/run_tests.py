@@ -4,8 +4,8 @@
 Each test/<area>/<name>.goose is a program. The runner builds each with
 `goose build` at -O0 and at -O2, which typechecks it and compiles the C the
 package's sidecar (http.build), or a test's own, names for the platform, a
-build per processor at once. Then it runs each as a process of its own, more
-at once than there are processors, as most of them wait on a clock or a
+build per processor at once. Then it runs each as a process of its own, two
+at once for each processor, as most of them wait on a clock or a
 socket, and the longest first. A run passes when its stdout is
 test/expected/<name>.out, every nonblank line of test/expected/<name>.stderr,
 if there is one, occurs in its stderr, and it exits 0, or not 0 where
@@ -83,6 +83,14 @@ def run(argv, cwd=None, env=None):
     except subprocess.TimeoutExpired as e:
         return None, text(e.stdout), text(e.stderr) + f"\ntimed out after {TIMEOUT} s"
     return r.returncode, text(r.stdout), text(r.stderr)
+
+
+def denied():
+    """How often macOS had no buffer for a socket since it started, or None."""
+    if sys.platform != "darwin":
+        return None
+    found = re.search(r"(\d+) requests for memory denied", run(["netstat", "-m"])[1])
+    return int(found[1]) if found else None
 
 
 def joined(text):
@@ -243,7 +251,7 @@ class Tests:
         failures = {f: b.result() for f, b in builds.items()}
         print(f"== built in {time.monotonic() - began:.0f} s", flush=True)
 
-        began = time.monotonic()
+        began, before = time.monotonic(), denied()
         fills = min(FILLS, self.runs - 1)
         with (concurrent.futures.ThreadPoolExecutor(self.runs - fills) as pool,
               concurrent.futures.ThreadPoolExecutor(max(fills, 1)) as filling):
@@ -258,6 +266,10 @@ class Tests:
                 else:
                     self.check_run(f, level, *runs[f, level].result())
         print(f"== ran in {time.monotonic() - began:.0f} s", flush=True)
+        # A connect or a datagram may have been lost for it: see FILLERS.
+        short = (denied() or 0) - (before or 0)
+        if short > 0:
+            print(f"== macOS had no buffer for a socket {short} times", flush=True)
 
     def check_run(self, test, level, code, out, err):
         """One run against what the test expects. A failure in a program of
@@ -395,7 +407,7 @@ def main():
                     help="run only these areas (http) or tests (parse)")
     ap.add_argument("-j", "--jobs", type=int,
                     help="how many things to do at once (default: a build per processor, "
-                         "and 12 more tests than that)")
+                         "and twice as many tests)")
     ap.add_argument("-O", dest="level", type=int, choices=LEVELS,
                     help="build at this level only (default: -O0 and -O2)")
     ap.add_argument("--part", metavar="K/N", help="run only this part of them, such as 1/3")
@@ -418,7 +430,7 @@ def main():
     goose = find_goose()
     levels = (args.level,) if args.level is not None else LEVELS
     cpus = min(32, os.cpu_count() or 1)
-    suite = Tests(goose, os.environ.get("CC"), args.jobs or cpus, args.jobs or cpus + 12,
+    suite = Tests(goose, os.environ.get("CC"), args.jobs or cpus, args.jobs or 2 * cpus,
                   levels, args.bless, args.verbose)
     if errors:
         suite.check_errors(errors, suite.typecheck(errors))
