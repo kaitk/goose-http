@@ -58,6 +58,10 @@ The tests in `test/` stay; none was dropped. The steps are in
 - The runner builds every test first, a build per processor, and then runs them, most of
   which wait, 12 more at once than there are processors. It no longer typechecks what it
   builds anyway.
+- Of the five tests that fill socket buffers, three runs go at once. With all ten, macOS
+  denied 28,000 to 47,000 requests for buffers in each pass, and in one full run of ten
+  `client/deadline`'s connect took over 300 ms. With three it denied 0 to 400, and the
+  tests take 30 s to run rather than 23.
 - `scripts/test.sh` builds everything else at once, and runs the loops' HTTP tests, h2spec,
   the echo servers, the examples and the drain fixtures side by side. What measures CPU
   time, memory or load runs alone after them.
