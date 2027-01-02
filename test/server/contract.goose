@@ -370,6 +370,11 @@ fn open(kind: i64, p: i64, port: i32, ctx: tls::Context, sctx: tls::Context, qui
         format(out, "POST ", path, " HTTP/1.1\r\nHost: x\r\nContent-Length: 30000\r\n\r\n", body);
     } else if kind != TRICKLE {
         format(out, "GET ", path, " HTTP/1.1\r\nHost: x\r\n\r\n");
+    } else {
+        // The head's first byte: a connection that has sent nothing is closed with
+        // no 408, which it was when opening the other clients took request_ms.
+        out.push('G');
+        c.typed = 1;
     }
     c.from = http::net_clock_ms();
     write(c, out);

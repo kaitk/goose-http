@@ -46,8 +46,11 @@ jobs:
           # What a UDP socket asks for: h3/'s test client takes no lost datagram.
           sudo sysctl -w net.core.rmem_max=4194304
       - run: python3 test/run_tests.py --part ${{ matrix.part }}/3
-      - run: python3 test/run_tests.py --list > build/test/all.txt
-      - uses: actions/upload-artifact@v7
+      # After a failed test too, or every-test would fail for the part's list.
+      - if: ${{ !cancelled() }}
+        run: python3 test/run_tests.py --list > build/test/all.txt
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
         with:
           name: tests-linux-${{ matrix.part }}
           path: build/test/*.txt
@@ -82,8 +85,11 @@ jobs:
           path: build/goose-v*
           key: goose-${{ runner.os }}-${{ hashFiles('scripts/goose.sh') }}
       - run: python3 test/run_tests.py --part ${{ matrix.part }}/2
-      - run: python3 test/run_tests.py --list > build/test/all.txt
-      - uses: actions/upload-artifact@v7
+      # After a failed test too, or every-test would fail for the part's list.
+      - if: ${{ !cancelled() }}
+        run: python3 test/run_tests.py --list > build/test/all.txt
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
         with:
           name: tests-macos-${{ matrix.part }}
           path: build/test/*.txt

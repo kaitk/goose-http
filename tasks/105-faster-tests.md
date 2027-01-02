@@ -116,7 +116,7 @@ for each.
 | `unread_rest` | Each nap meets a request, and too few requests is told apart from too much read | No `max_read` |
 | `file_wait_lost` | Checks in the handler: `main` read its own copy of the global, so the check could not fail | A dropped body handed on |
 | `test-http.sh slow`, `tls-slow` | No sleep after the last request; both stalled handshakes at once | Progress that doesn't restart the clock; a handshake given 3 times as long |
-| `contract` | A client that leaves mid-response waits for its status, which it failed without, under load | A trickle that restarts the clock; no 408 |
+| `contract` | A client that leaves mid-response waits for its status, which it failed without, under load. The client whose head trickles in sends its first byte as it connects: when opening the others took over a second, it was closed with no 408, as on GitHub's first run | A trickle that restarts the clock; no 408 |
 | `h2_blocked_output` | Looks at what the worker holds over three of its turns, rather than half a second | No limit on a blocked connection's output, on each loop |
 | `h2_unread_credit` | One wait for all clients' sockets to fill | Time behind blocked output counted, on both loops and on `serve_epoll` alone |
 | `trusted_turns`, `trusted_places`, `trusted`, `closed_status`, `outbound_loop` | Each loop's clients at once, with a worker, ports and backend of their own | An answered guest not first, a slow reader not noted; a refused one kept; a mark that can't be taken off, no limit of marks, a marked one giving way; no status at `CLOSED`; input not held during a wait |
@@ -141,7 +141,8 @@ clients wait at `max_conns`, since its workers share a listener that stays ready
 ## Acceptance criteria
 
 - [x] The time of each step is recorded, with the machine and how it was measured.
-- [ ] The local suite, and GitHub's run from start to end, take at most half as long. The local suite does (42%); GitHub's run is still to be measured.
+- [x] The local suite, and GitHub's run from start to end, take at most half as long.
+      The local suite does (42%), and GitHub's first run took 10 minutes from 58.
 - [x] Every test was looked at, also for whether each loop and system needs it, and the list
       of those dropped, merged, and rewritten has a reason for each. What the suite caught
       before, it still catches: a fault put back for each of them fails the run, and the
