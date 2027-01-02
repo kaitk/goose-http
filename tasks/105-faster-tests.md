@@ -64,7 +64,8 @@ The tests in `test/` stay; none was dropped. The steps are in
   denied 28,000 to 47,000 requests for buffers in each pass, and in one full run of ten
   `client/deadline`'s connect took over 300 ms. With three it denied 0 to 3,900, and the
   tests take 30 s to run rather than 23. The runner prints the
-  count: on GitHub's macOS, with 3 at once on fewer processors, 62,000 to 67,000.
+  count: on GitHub's macOS, 62,000 to 67,000 in the worse
+  part with three at once, and 37,000 to 41,000 with one.
 - `scripts/test.sh` builds everything else at once, and runs the loops' HTTP tests, h2spec,
   the echo servers, the examples and the drain fixtures side by side. What measures CPU
   time, memory or load runs alone after them.
@@ -145,7 +146,8 @@ clients wait at `max_conns`, since its workers share a listener that stays ready
 
 - [x] The time of each step is recorded, with the machine and how it was measured.
 - [x] The local suite, and GitHub's run from start to end, take at most half as long.
-      The local suite does (42%), and GitHub's first run took 10 minutes from 58.
+      The local suite does (42%), and GitHub's runs took 9 to 22 minutes from
+      58, as long as macOS machines were free.
 - [x] Every test was looked at, also for whether each loop and system needs it, and the list
       of those dropped, merged, and rewritten has a reason for each. What the suite caught
       before, it still catches: a fault put back for each of them fails the run, and the
@@ -153,4 +155,6 @@ clients wait at `max_conns`, since its workers share a listener that stays ready
 - [x] Each of the five limits above has a test that fails without it, or a reason it has none.
 - [ ] Ten runs in a row pass on each system. `write_progress`, which fails now and then on
       Linux, is counted apart. The Mac has passed ten. In the container 11 of 13 passed, and
-      `write_progress` failed the other two. Ten on GitHub are still to run.
+      `write_progress` failed the other two. On GitHub the last six
+      passed, four of them of `7a5a074d`, once two jobs that got no macOS machine ran again;
+      ten of one commit are still to run.

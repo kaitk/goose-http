@@ -58,8 +58,9 @@ LONGEST = ("h2_unread_credit", "h3_simulated", "h2_blocked_output", "h3_drop", "
            "h2_stream_stall", "outbound_loop", "h2_stream_idle", "trusted_places",
            "h3_choose", "h3_source", "h2_paused_output", "h2_read_turn", "ring_arms")
 # The tests that fill 20 to 140 MiB of socket buffers, by clients that don't read.
-# One of their runs for three processors goes at once, as fills: with more, macOS runs out of buffers, and
-# another test's connect or datagram can be lost (netstat -m, memory denied).
+# One of their runs goes at once for three processors: with more, macOS runs out
+# of buffers, and another test's connect or datagram can be lost (netstat -m,
+# memory denied).
 FILLERS = ("h2_unread_credit", "budget_both", "readers", "unread_rest", "contract")
 # Long enough for the mail tests' threads on a loaded machine; a test that
 # hangs fails rather than stopping the run.
