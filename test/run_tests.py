@@ -58,10 +58,9 @@ LONGEST = ("h2_unread_credit", "h3_simulated", "h2_blocked_output", "h3_drop", "
            "h2_stream_stall", "outbound_loop", "h2_stream_idle", "trusted_places",
            "h3_choose", "h3_source", "h2_paused_output", "h2_read_turn", "ring_arms")
 # The tests that fill 20 to 140 MiB of socket buffers, by clients that don't read.
-# FILLS of their runs go at once: with more, macOS runs out of buffers, and
+# One of their runs for three processors goes at once, as fills: with more, macOS runs out of buffers, and
 # another test's connect or datagram can be lost (netstat -m, memory denied).
 FILLERS = ("h2_unread_credit", "budget_both", "readers", "unread_rest", "contract")
-FILLS = 3
 # Long enough for the mail tests' threads on a loaded machine; a test that
 # hangs fails rather than stopping the run.
 TIMEOUT = 300
@@ -252,7 +251,7 @@ class Tests:
         print(f"== built in {time.monotonic() - began:.0f} s", flush=True)
 
         began, before = time.monotonic(), denied()
-        fills = min(FILLS, self.runs - 1)
+        fills = min(max(1, self.runs // 6), self.runs - 1)
         with (concurrent.futures.ThreadPoolExecutor(self.runs - fills) as pool,
               concurrent.futures.ThreadPoolExecutor(max(fills, 1)) as filling):
             runs = {(f, level): (filling if f.stem in FILLERS and fills else pool).submit(

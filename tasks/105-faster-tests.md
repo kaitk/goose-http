@@ -59,10 +59,12 @@ The tests in `test/` stay; none was dropped. The steps are in
   which wait, two at once for each processor. It was 12 more than there are processors,
   with which `budget_shed` and `later_waits` failed on GitHub's macOS. It no longer typechecks what it
   builds anyway.
-- Of the five tests that fill socket buffers, three runs go at once. With all ten, macOS
+- Of the five tests that fill socket buffers, one run goes at once for three processors,
+  so three on the Mac. With all ten, macOS
   denied 28,000 to 47,000 requests for buffers in each pass, and in one full run of ten
   `client/deadline`'s connect took over 300 ms. With three it denied 0 to 3,900, and the
-  tests take 30 s to run rather than 23. The runner prints the count.
+  tests take 30 s to run rather than 23. The runner prints the
+  count: on GitHub's macOS, with 3 at once on fewer processors, 62,000 to 67,000.
 - `scripts/test.sh` builds everything else at once, and runs the loops' HTTP tests, h2spec,
   the echo servers, the examples and the drain fixtures side by side. What measures CPU
   time, memory or load runs alone after them.

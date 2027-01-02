@@ -196,8 +196,8 @@ compiler `goose build` uses.
 The runner builds each test with `goose build`, which typechecks it, at `-O0` and at
 `-O2`, in `build/test/O<level>/<name>/`, a build per processor at once. Then it runs each
 there, two at once for each processor, since most of them wait on a clock or a
-socket, and the longest first. Of those that fill socket buffers (`FILLERS`), three go at
-once, or macOS runs out of them; the runner says how often it did. `-j N` does N builds, and then N tests, at once instead. It
+socket, and the longest first. Of those that fill socket buffers (`FILLERS`), one goes at
+once for three processors, or macOS runs out of them; the runner says how often it did. `-j N` does N builds, and then N tests, at once instead. It
 reports every failure, with a diff against the golden file, and a count per area:
 
 ```sh
